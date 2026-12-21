@@ -108,6 +108,7 @@
   function ratioText(r) {
     const n = num(r);
     if (n === null) return "—";
+    if (n > 0 && n < 0.05) return "<0.05×";
     return `${Number(n.toFixed(n >= 10 ? 0 : 1))}×`;
   }
   function plural(n, word) {
@@ -200,40 +201,38 @@
 
   /* —— Page frame —— */
   root.innerHTML = `
-    <header class="uz-bar pl-bar">
-      <div class="pl-bar-left">
-        <div class="uz-seg pl-tabs" role="tablist" aria-label="Plans sections" data-pl-tabs>
-          <button type="button" role="tab" data-pl-tab="compare" aria-selected="true" class="on">Compare <span class="pl-tab-count" data-pl-count hidden></span></button>
-          <button type="button" role="tab" data-pl-tab="history" aria-selected="false">History</button>
-          <button type="button" role="tab" data-pl-tab="accounts" aria-selected="false">Accounts <span class="pl-tab-count" data-pl-acct-count hidden></span></button>
-        </div>
-        <p class="pl-status" data-plans-status aria-live="polite">Loading plans…</p>
+    <header class="pl-bar">
+      <div class="pl-tabs" role="tablist" aria-label="Plans sections" data-pl-tabs>
+        <button type="button" role="tab" id="pl-tab-compare" aria-controls="pl-view-compare" data-pl-tab="compare" aria-selected="true" class="on">Compare <span class="pl-tab-count" data-pl-count hidden></span></button>
+        <button type="button" role="tab" id="pl-tab-history" aria-controls="pl-view-history" data-pl-tab="history" aria-selected="false">History</button>
+        <button type="button" role="tab" id="pl-tab-accounts" aria-controls="pl-view-accounts" data-pl-tab="accounts" aria-selected="false">Accounts <span class="pl-tab-count" data-pl-acct-count hidden></span></button>
       </div>
-      <div class="uz-controls pl-bar-right">
-        <div class="uz-seg" role="group" aria-label="Group plans" data-pl-groups>
-          <button type="button" data-pl-group="price" aria-pressed="true" class="on">By price</button>
-          <button type="button" data-pl-group="provider" aria-pressed="false">By provider</button>
-        </div>
-        <div class="uz-seg" role="group" aria-label="Units" data-pl-units>
-          <button type="button" data-pl-unit="usd" aria-pressed="true" class="on" title="API-equivalent value">API $</button>
-          <button type="button" data-pl-unit="tokens" aria-pressed="false" title="Total tokens (input, cache, output)">Tokens</button>
-        </div>
-        <div class="uz-seg pl-range" role="group" aria-label="Measure over" data-pl-range>
-          ${RANGES.map((d) => `<button type="button" data-days="${d}" aria-pressed="false" title="Quota cycles of the last ${d} days">${d}d</button>`).join("")}
-          <button type="button" data-days="0" aria-pressed="false" hidden>All</button>
-        </div>
+      <div class="uz-seg pl-range" role="group" aria-label="Measure over" data-pl-range>
+        ${RANGES.map((d) => `<button type="button" data-days="${d}" aria-pressed="false" title="Quota cycles of the last ${d} days">${d}d</button>`).join("")}
+        <button type="button" data-days="0" aria-pressed="false" hidden>All</button>
       </div>
     </header>
+    <div class="pl-tools">
+      <p class="pl-status" data-plans-status aria-live="polite">Loading plans…</p>
+      <div class="uz-seg" role="group" aria-label="Group plans" data-pl-groups>
+        <button type="button" data-pl-group="price" aria-pressed="true" class="on">By price</button>
+        <button type="button" data-pl-group="provider" aria-pressed="false">By provider</button>
+      </div>
+      <div class="uz-seg" role="group" aria-label="Units" data-pl-units>
+        <button type="button" data-pl-unit="usd" aria-pressed="true" class="on" title="API-equivalent value">API $</button>
+        <button type="button" data-pl-unit="tokens" aria-pressed="false" title="Total tokens (input, cache, output)">Tokens</button>
+      </div>
+    </div>
     <div data-pl-changes hidden></div>
-    <div class="pl-view" data-pl-view="compare"></div>
-    <div class="pl-view" data-pl-view="history" hidden></div>
-    <div class="pl-view" data-pl-view="accounts" hidden>
+    <div class="pl-view" id="pl-view-compare" role="tabpanel" aria-labelledby="pl-tab-compare" data-pl-view="compare"></div>
+    <div class="pl-view" id="pl-view-history" role="tabpanel" aria-labelledby="pl-tab-history" data-pl-view="history" hidden></div>
+    <div class="pl-view" id="pl-view-accounts" role="tabpanel" aria-labelledby="pl-tab-accounts" data-pl-view="accounts" hidden>
       <section class="uz-panel pl-accounts" aria-labelledby="pl-accounts-title">
-        <h2 id="pl-accounts-title">Your accounts</h2>
+        <h2 id="pl-accounts-title" class="visually-hidden">Account overview</h2>
         <dl class="pl-sum" data-pl-sum></dl>
       </section>
       <div class="pl-acct-groups" data-pl-accounts></div>
-      <section class="uz-panel pl-detail" id="pl-detail" data-pl-detail aria-labelledby="pl-detail-title" hidden></section>
+      <section class="pl-detail" id="pl-detail" data-pl-detail aria-labelledby="pl-detail-title" hidden></section>
     </div>`;
 
   function syncPressed(group, attr, value) {
@@ -357,6 +356,7 @@
     }
     syncPressed("[data-pl-tabs]", "data-pl-tab", state.tab);
     root.querySelectorAll("[data-pl-view]").forEach((el) => { el.hidden = el.dataset.plView !== state.tab; });
+    $(".pl-tools").hidden = state.tab === "accounts" && Boolean(data);
     $("[data-pl-groups]").hidden = state.tab === "accounts";
     $("[data-pl-units]").hidden = state.tab === "accounts";
     $('[data-days="0"]').hidden = !historical;
@@ -368,8 +368,8 @@
     const nPlans = measuredTiers().length;
     $("[data-pl-count]").textContent = String(nPlans);
     $("[data-pl-count]").hidden = !nPlans;
-    const days = state.tab === "history" ? state.historyDays : data.days;
-    $("[data-plans-status]").textContent = days ? `Last ${days}d` : "All dates";
+    const unit = state.unit === "usd" ? "API value" : "Tokens";
+    $("[data-plans-status]").textContent = state.tab === "history" ? unit + " per full quota window" : unit + " per month at full use";
   }
 
   function renderChanges() {
@@ -378,6 +378,9 @@
       .sort((x, y) => y.e.recorded - x.e.recorded);
     el.hidden = !data.accounts.length;
     const open = el.querySelector("details")?.open;
+    el.classList.toggle("is-empty", !entries.length);
+    if (entries.length) $(".pl-tools").after(el);
+    else root.append(el);
     if (!entries.length) {
       el.innerHTML = `<details class="uz-panel pl-changes"${open ? " open" : ""}>
         <summary>Capacity changes <span>No confirmed shifts</span></summary>
@@ -733,27 +736,27 @@
     const selected = series.find((s) => s.model === state.models.get(id)) || series[0];
     const accounts = meter.accounts || [];
     const split = accounts.length > 0 && state.byAccount.has(id);
-    const top = Math.max(...series.map((s) => s[state.unit]));
+    const count = new Set(accounts.map((p) => p.account_id)).size;
+    const splitLabel = count > 1 ? `By account (${count})` : accounts.length > 1 ? `By period (${accounts.length})` : "Account details";
     const windows = meters.map((m, i) => `<button type="button" data-pl-window="${i}" aria-pressed="${m === meter}" class="${m === meter ? "on" : ""}">${esc(shortWindowName(m.k, m.label))}</button>`);
     const alternative = meters.find((m) => m.series.length > 1);
     const hint = alternative ? `Select ${shortWindowName(alternative.k, alternative.label)} for individual models.` : "No single-model estimate available.";
     const options = series.map((s, i) => {
       const v = s[state.unit];
       return `<button type="button" class="pl-series" data-pl-series="${i}" aria-pressed="${s === selected}">
-        <span>${esc(s.model || "All models")}${s.model ? ` <small>· ${plural(s.cycles, "cycle")}</small>` : ""}</span>
+        <span>${esc(s.model || "All models")}${s.model ? `<small>${plural(s.cycles, "cycle")}</small>` : ""}</span>
         <strong>${s.confidence === "high" ? "" : "≈"}${esc(trendValue(v))}</strong>
-        <i aria-hidden="true"><i style="width:${top ? v * 100 / top : 0}%"></i></i>
       </button>`;
     });
     return `<article class="pl-trend" data-pl-history="${id}" style="--series:${providerColor(t.provider)}" tabindex="-1">
       <header class="pl-block-head"><h3><i class="uz-dot"></i>${esc(planName(t))} <small>${t.inferred ? "≈" : ""}${perMonth(t.monthly_usd)} list</small></h3>
         <div class="pl-actions">
-          ${accounts.length ? `<button type="button" class="btn sm ghost pl-split" data-pl-split aria-pressed="${split}">By account · ${accounts.length}</button>` : ""}
+          ${accounts.length ? `<button type="button" class="btn sm ghost pl-split" data-pl-split aria-pressed="${split}">${split ? "Combined view" : splitLabel}</button>` : ""}
           <div class="uz-seg uz-seg-sm" role="group" aria-label="Quota window">${windows.join("")}</div>
         </div></header>
       <div class="pl-trend-body">
         <div class="pl-series-list" role="group" aria-label="Show history by model">
-          <p>${esc(meter.label)} · full quota</p>${options.join("")}
+          <p>${esc(meter.label)} average</p>${options.join("")}
           ${series.length === 1 ? `<small>${esc(hint)}</small>` : ""}
         </div>
         <div class="pl-trend-chart" data-pl-chart="${meters.indexOf(meter)}" data-series="${series.indexOf(selected)}">
@@ -767,9 +770,9 @@
     return p.series.length !== 2 || p.series[1].cycles !== p.cycles;
   }
 
-  function drawTrends() {
+  function drawTrends(rows = historyView.querySelectorAll("[data-pl-history]")) {
     if (!historyData || state.tab !== "history") return;
-    historyView.querySelectorAll("[data-pl-history]").forEach((row) => {
+    rows.forEach((row) => {
       const el = row.querySelector("[data-pl-chart]");
       const meter = historyData.tiers[row.dataset.plHistory][el.dataset.plChart];
       const selected = meter.series[el.dataset.series];
@@ -848,36 +851,53 @@
     const band = points.length < 2 ? "" : `<rect x="${left}" width="${right - left}" y="${y(ref + margin)}" height="${y(ref - margin) - y(ref + margin)}" fill="var(--series)" opacity=".11"/>
       <line x1="${left}" x2="${right}" y1="${y(ref)}" y2="${y(ref)}" stroke="var(--series)" stroke-dasharray="4 4"/>`;
     el.innerHTML = `<div class="pl-trend-summary"><strong>${esc(series.model || "All models")}</strong><span>${points.length === 1 ? "One estimate · no trend yet" : `${plural(points.length, "day")} measured${delta}`}</span></div>
-      <div class="pl-plot"><svg width="${width}" height="148" viewBox="0 0 ${width} 148" tabindex="0" role="slider" aria-label="${esc(label)} capacity, ${esc(series.model || "all models")}, UTC" aria-valuemin="0" aria-valuemax="${end - start}">
+      <div class="pl-plot"><svg width="${width}" height="148" viewBox="0 0 ${width} 148" tabindex="0" role="slider" aria-label="${esc(label)} capacity, ${esc(series.model || "all models")}, UTC" aria-valuemin="0" aria-valuemax="${points.length - 1}">
         ${axis.join("")}${band}<path class="line gap" stroke="var(--series)" d="${gaps}"/><path class="line" stroke="var(--series)" d="${path}"/>${dots.join("")}
-        <line class="cursor" y1="8" y2="119"/></svg></div>
-      <p class="pl-readout"></p>`;
+        <line class="cursor" y1="8" y2="119"/><circle class="pl-marker" r="6" fill="none" stroke="var(--series)"/></svg></div>
+      <div class="pl-readout"></div>`;
     const plot = el.querySelector("svg"), cursor = plot.querySelector(".cursor"), out = el.querySelector(".pl-readout");
+    const marker = plot.querySelector(".pl-marker");
+    const days = points.map((p) => day(p.day));
     let current;
-    function inspect(d) {
-      current = Math.max(start, Math.min(end, d));
-      const p = dates.get(current);
-      const stamp = new Date(current * DAY * 1000).toISOString().slice(0, 10);
-      const sample = p?.measured_pct != null ? ` · ${p.measured_pct}% quota sampled · ${share(p.cache_share)} cache reads` : "";
-      const value = p ? `${money(p.usd)} · ${compact(p.tokens)} tokens per full window${sample}${p.open ? " · provisional" : ""}` : "No estimate";
-      const offer = spans.find(([a, b]) => a <= current && current <= b)?.[2];
-      out.textContent = `${trendDate(stamp)} · ${value}${p && offer ? ` · ${offer.label}, counted at the standard rate` : ""}`;
-      plot.setAttribute("aria-valuenow", current - start);
-      plot.setAttribute("aria-valuetext", out.textContent);
-      cursor.setAttribute("x1", x(current));
-      cursor.setAttribute("x2", x(current));
+    function inspect(index) {
+      const next = Math.max(0, Math.min(points.length - 1, index));
+      if (current === next) return;
+      current = next;
+      const p = points[current], d = days[current];
+      const offer = spans.find(([a, b]) => a <= d && d <= b)?.[2];
+      const value = money(p.usd), tokens = `${compact(p.tokens)} tokens`;
+      const sample = p.measured_pct != null ? `${p.measured_pct}% quota sampled · ${share(p.cache_share)} cache reads` : "";
+      const notes = [sample, offer ? `${offer.label} at standard rate` : ""].filter(Boolean).join(" · ");
+      out.innerHTML = `<span>${esc(trendDate(p.day))}${p.open ? " · provisional" : ""}</span>
+        <strong>${esc(unit === "usd" ? value : tokens)}</strong> <span>${esc(unit === "usd" ? tokens : value)}</span>
+        ${notes || spans.length ? `<small>${esc(notes)}</small>` : ""}`;
+      plot.setAttribute("aria-valuenow", current);
+      plot.setAttribute("aria-valuetext", out.textContent.trim());
+      cursor.setAttribute("x1", x(d));
+      cursor.setAttribute("x2", x(d));
+      marker.setAttribute("cx", x(d));
+      marker.setAttribute("cy", y(p[unit]));
     }
-    const point = (e) => inspect(start + Math.round((e.clientX - plot.getBoundingClientRect().left - left) * (end - start) / (right - left)));
+    function point(e) {
+      const pos = e.clientX - plot.getBoundingClientRect().left;
+      let lo = 0, hi = days.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (pos > (x(days[mid]) + x(days[mid + 1])) / 2) lo = mid + 1;
+        else hi = mid;
+      }
+      inspect(lo);
+    }
     plot.addEventListener("pointermove", point);
     plot.addEventListener("pointerdown", point);
-    plot.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") inspect(day(last.day)); });
+    plot.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !plot.matches(":focus-visible")) inspect(points.length - 1); });
     plot.addEventListener("keydown", (e) => {
-      const next = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: start, End: end }[e.key];
+      const next = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: points.length - 1 }[e.key];
       if (next == null) return;
       e.preventDefault();
       inspect(next);
     });
-    inspect(day(last.day));
+    inspect(points.length - 1);
   }
 
   function renderHistory() {
@@ -887,10 +907,10 @@
       historyView.innerHTML = `<p class="uz-panel uz-empty">No qualifying quota measurements${state.historyDays ? " in this range. Try All." : " yet. A window needs at least 5% of clean quota use."}</p>`;
       return;
     }
-    historyView.innerHTML = `<div class="pl-how"><p>Estimated ${state.unit === "usd" ? "API value" : "tokens"} per full quota window. Select a model${data.accounts.length ? " or compare by account" : ""}.</p>
-      <details><summary>How to read this</summary>
+    historyView.innerHTML = `<div class="pl-how"><p><i></i>Measured day <i class="open"></i>Provisional <i class="avg"></i>Average</p>
+      <details><summary>Reading the chart</summary>
         ${data.accounts.length ? "<p>By account shows each plan period on the same dates and scale. Set the price paid to distinguish complimentary and paid access. List price alone never marks an account as paid.</p>" : ""}
-        <p>Bars show the range average weighted by quota used. Each dot is what that day's use (UTC) says a full window is worth. A day that moved a window by less than 10 points joins the next one, so a weekly window can skip days. Open circles can change. A faint line crosses dates without an estimate; they are not zero usage.</p>
+        <p>Model values are averages weighted by quota used. Each dot is what that day's use (UTC) says a full window is worth. A day that moved a window by less than 10 points joins the next one, so a weekly window can skip days. Open circles can change. A faint line crosses dates without an estimate; they are not zero usage.</p>
         <p>Resets never count as extra value: each stretch is measured by the quota it used. During a limited-time offer (marked along the top) use is counted at the standard rate.</p>
         <p>Shading marks ±${pct(historyData.threshold * 100)} around the average, not a confidence interval or a confirmed change. API prices, model mix, cache use and traffic outside Fuse can affect estimates.</p>
         <p>“All models” includes mixed usage across the plan. Model rows say what a full window buys on that model alone, ${admin ? "across accounts" : "on accounts you own"}; days with several models are split by how each one moved the quota. Dots show days on one model. Tokens include cache reads and writes. Separate quota limits are shown independently.</p>
@@ -930,6 +950,7 @@
     const el = $("[data-pl-sum]");
     const t = data.totals || {};
     const accounts = data.accounts;
+    el.closest(".pl-accounts").hidden = !accounts.length;
     if (!accounts.length) {
       el.hidden = true;
       return;
@@ -942,14 +963,16 @@
     const measured = active.filter((a) => num(a.month.possible_usd) !== null);
     const possible = num(t.possible_usd);
     const util = num(t.utilization);
-    const utilText = util === null ? "" : `${util > 1 ? "100%+ of average capacity" : `${share(util)} of full capacity`}${measured.length < accounts.length ? ` on ${measured.length} measured` : ""}`;
     const off = accounts.length - active.length;
+    const cost = priced ? money(t.cost_usd) : active.length ? "No prices yet" : "No active plans";
     const coverage = [priced === active.length ? plural(priced, "account") : `${priced} of ${plural(active.length, "account")} priced`,
-      listPrices ? `${listPrices} at list price` : "", off ? `${off} disabled left out` : ""].filter(Boolean).join(" · ");
+      listPrices ? `${listPrices} at list price` : ""].filter(Boolean).join(" · ");
+    const capacity = [`${measured.length} measured`, util === null ? "" : util > 1 ? "Over 100% used" : `${share(util)} used`];
+    if (num(t.value_per_dollar) !== null) capacity.push(`${ratioText(t.value_per_dollar)} on priced plans`);
     el.innerHTML = `
-      <div><dt>Monthly cost</dt><dd>${priced ? perMonth(t.cost_usd) : "No prices yet"}<small>${coverage}</small></dd></div>
-      ${measured.length ? `<div><dt>Potential API value</dt><dd>${perMonth(possible)}<small>${measured.length} measured${num(t.value_per_dollar) !== null ? ` · ${ratioText(t.value_per_dollar)} on priced plans` : ""}</small></dd></div>` : ""}
-      <div><dt>API value used · ${data.days}d</dt><dd>${money(t.realized_usd)}<small>${utilText}</small></dd></div>`;
+      <div><dt>Monthly cost</dt><dd>${cost}<small>${active.length ? coverage : "Disabled plans excluded"}</small></dd></div>
+      ${measured.length ? `<div><dt>Monthly API capacity</dt><dd>${money(possible)}<small>${capacity.filter(Boolean).join(" · ")}</small></dd></div>` : ""}
+      <div><dt>API value used in ${data.days} days</dt><dd>${money(t.realized_usd)}<small>${off ? `Includes ${plural(off, "disabled account")}` : "All accounts"}</small></dd></div>`;
   }
   // "Claude Gpt · Weekly" -> "Claude Gpt": one row per metered group, shortest window first.
   function quotaGroup(w) {
@@ -960,12 +983,12 @@
   function quotaLine(w) {
     const p = num(w.pct);
     const fill = Math.max(0, Math.min(100, p || 0));
-    const bits = [resetText(w.reset_at), w.rolling ? "rolling" : "", w.capacity ? `${dollars(w.capacity.usd)} full` : ""].filter(Boolean);
+    const bits = [resetText(w.reset_at), w.rolling ? "rolling" : "", w.capacity ? `${dollars(w.capacity.usd)} at 100%` : ""].filter(Boolean);
     return `<div class="pl-q">
       <span class="pl-q-name">${esc(w.label)}</span>
       <span class="pl-meter${p >= 90 ? " is-high" : ""}" role="meter" aria-label="${esc(w.label)} quota used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${fill}"><span style="width:${fill}%"></span></span>
-      <b>${p === null ? "—" : pct(p)}</b>
-      ${bits.length ? `<small>${bits.map((b) => `<span>${esc(b)}</span>`).join(" · ")}</small>` : ""}
+      <b>${p === null ? "No reading" : pct(p) + " used"}</b>
+      ${bits.length ? `<small>${bits.map((b) => `<span>${esc(b)}</span>`).join("")}</small>` : ""}
     </div>`;
   }
   function planCell(a) {
@@ -1000,8 +1023,8 @@
     const m = a.month;
     const open = state.account === a.id;
     const util = num(m.utilization);
-    const owner = admin && !a.own && a.owner && a.owner !== a.name ? `<span>${esc(a.owner)}</span>` : "";
-    const meta = [a.disabled ? "disabled" : "", a.read_at ? "read " + ago(a.read_at) : "not read yet"].filter(Boolean).map((b) => `<span>${esc(b)}</span>`).join("");
+    const owner = admin && !a.own && a.owner && a.owner !== a.name ? `<span>Owner: ${esc(a.owner)}</span>` : "";
+    const meta = a.read_at ? "Updated " + ago(a.read_at) : "No readings yet";
     const notes = [];
     if (num(a.offsite_share) > 0.05) notes.push(`<p class="pl-note warn">${share(a.offsite_share)} of quota use came from outside Fuse and is excluded from plan valuation.</p>`);
     if (m.unpriced) notes.push(`<p class="pl-note warn">Partial API value: ${plural(m.unpriced, "usage record")} without a price.</p>`);
@@ -1022,11 +1045,11 @@
     return `<li class="pl-acct${open ? " is-open" : ""}">
       <div class="pl-acct-top">
         <div class="pl-acct-id">
-          <h3 id="pl-acct-${a.id}" title="${esc(a.name)}">${esc(a.name)}</h3>
-          <p class="pl-acct-meta">${planCell(a)}${owner}${meta}</p>
+          <div class="pl-acct-name"><h3 id="pl-acct-${a.id}">${esc(a.name)}</h3>${a.disabled ? '<span class="pl-disabled">Disabled</span>' : ""}</div>
+          <p class="pl-acct-meta">${planCell(a)}${owner}<span>${esc(meta)}</span></p>
         </div>
-        <div class="pl-item-val" title="API value used in the last ${data.days} days"><b class="pl-val-num">${dollars(m.realized_usd)}</b></div>
-        <div class="pl-item-mult">${badge}</div>
+        <div class="pl-acct-stat"><span>API use · ${data.days}d</span><b class="pl-val-num">${money(m.realized_usd)}</b></div>
+        <div class="pl-acct-stat"><span>Utilization</span>${badge}</div>
       </div>
       <div class="pl-acct-body">
         <div class="pl-acct-quota">${a.windows.length ? [...a.windows].sort((x, y) => quotaGroup(x).localeCompare(quotaGroup(y)) || (num(x.span) || 0) - (num(y.span) || 0)).map(quotaLine).join("") : '<p class="uz-quiet">No quota reading yet</p>'}</div>
@@ -1039,19 +1062,18 @@
   function renderAccounts() {
     renderSummary();
     const el = $("[data-pl-accounts]");
+    const box = $("[data-pl-detail]");
+    if (el.contains(box)) el.after(box);
     if (!data.accounts.length) {
       el.innerHTML = '<section class="uz-panel"><p class="uz-empty">Accounts appear here once Fuse reads a subscription account\'s quota.</p></section>';
       return;
     }
     if (state.editing && !accountById(state.editing)) state.editing = 0;
     const providers = [...new Set(data.accounts.map((a) => a.provider))];
-    el.innerHTML = providers.map((p, idx) => {
+    el.innerHTML = providers.map((p) => {
       const rows = data.accounts.filter((a) => a.provider === p);
-      const cost = rows.reduce((s, a) => s + (num(a.month.cost_usd) || 0), 0);
+      const cost = rows.reduce((s, a) => s + (a.disabled ? 0 : num(a.month.cost_usd) || 0), 0);
       const sub = [rows.length > 1 ? plural(rows.length, "account") : "", cost ? perMonth(cost) : ""].filter(Boolean).join(" · ");
-      const head = idx === 0
-        ? `<div class="pl-col-labels pl-acct-cols" aria-hidden="true"><span>Used · ${data.days}d</span><span>Of full use</span></div>`
-        : "";
       return `<section class="uz-panel pl-group-card" aria-labelledby="pl-prov-${esc(p)}">
         <header class="pl-group-head">
           <div class="pl-group-title">
@@ -1059,11 +1081,11 @@
             <h2 id="pl-prov-${esc(p)}">${esc(rows[0].provider_label)}</h2>
             ${sub ? `<span class="pl-group-sub">${esc(sub)}</span>` : ""}
           </div>
-          ${head}
         </header>
         <ul class="pl-accts">${rows.map(accountRow).join("")}</ul>
       </section>`;
     }).join("");
+    if (state.account) $(".pl-acct.is-open")?.append(box);
   }
   function syncOpenButtons() {
     root.querySelectorAll("[data-pl-open]").forEach((b) => {
@@ -1156,6 +1178,7 @@
     syncUrl();
     syncOpenButtons();
     const box = $("[data-pl-detail]");
+    $(".pl-acct.is-open").append(box);
     renderDetailShell();
     box.hidden = false;
     loadDetail();
@@ -1172,6 +1195,7 @@
     const box = $("[data-pl-detail]");
     box.hidden = true;
     box.innerHTML = "";
+    $("[data-pl-accounts]").after(box);
     syncUrl();
     syncOpenButtons();
     root.querySelector(`[data-pl-open="${id}"]`)?.focus();
@@ -1197,8 +1221,13 @@
     if (detailController) detailController.abort();
     const own = (detailController = new AbortController());
     const q = new URLSearchParams();
-    if (state.start) q.set("start", state.start);
-    if (state.end) q.set("end", state.end);
+    // Match the page range unless the account has its own dates.
+    if (state.start || state.end) {
+      if (state.start) q.set("start", state.start);
+      if (state.end) q.set("end", state.end);
+    } else {
+      q.set("start", new Date(Date.now() - (state.days - 1) * DAY * 1000).toISOString().slice(0, 10));
+    }
     body.setAttribute("aria-busy", "true");
     try {
       const r = await fetch(`/plans/account/${id}${q.toString() ? "?" + q : ""}`, { signal: own.signal });
@@ -1223,7 +1252,7 @@
     const dates = box.querySelector("[data-pl-dates]");
     dates.elements.namedItem("start").value = detail.start.slice(0, 10);
     dates.elements.namedItem("end").value = lastDay(detail.end);
-    box.querySelector("[data-pl-detail-body]").innerHTML = quotaBlock() + cyclesBlock() + usageBlock() + compareBlock(editable(accountById(detail.id)));
+    box.querySelector("[data-pl-detail-body]").innerHTML = quotaBlock() + usageBlock() + cyclesBlock() + compareBlock(editable(accountById(detail.id)));
     drawQuota();
     drawDaily();
   }
@@ -1369,21 +1398,21 @@
         ].filter(Boolean);
         return `<tr>
           <td>${esc(c.label)}</td>
-          <td>${esc(when(c.start, SHORT))}</td>
-          <td>${esc(when(c.end, SHORT))}</td>
-          <td class="num">${pct(c.pct)}</td>
-          <td class="num">${money(c.cost_usd)}</td>
-          <td class="num">${money(c.capacity_usd)}</td>
-          <td class="num">${intFmt.format(c.events || 0)}</td>
-          <td class="pl-cell-notes">${notes.length ? esc(notes.join(", ")) : '<span class="uz-quiet">—</span>'}</td>
+          <td data-label="Started">${esc(when(c.start, SHORT))}</td>
+          <td data-label="Last reading">${esc(when(c.end, SHORT))}</td>
+          <td class="num" data-label="Used">${pct(c.pct)}</td>
+          <td class="num" data-label="API value">${money(c.cost_usd)}</td>
+          <td class="num" data-label="Full window">${money(c.capacity_usd)}</td>
+          <td class="num" data-label="Requests">${intFmt.format(c.events || 0)}</td>
+          <td class="pl-cell-notes${notes.length ? "" : " is-empty"}">${notes.length ? esc(notes.join(", ")) : '<span class="uz-quiet">—</span>'}</td>
         </tr>`;
       })
       .join("");
     const more = cycles.length > CYCLES_PREVIEW
       ? `<button type="button" class="uz-more" data-pl-more-cycles aria-expanded="${state.allCycles}">${state.allCycles ? "Show fewer" : `Show all ${cycles.length}`}</button>`
       : "";
-    return `<div class="pl-scroll"><table class="uz-table">
-      <thead><tr><th scope="col">Window</th><th scope="col">Started</th><th scope="col">Last reading</th><th scope="col" class="num">Used</th><th scope="col" class="num">Fuse cost</th><th scope="col" class="num">100% worth</th><th scope="col" class="num">Requests</th><th scope="col">Notes</th></tr></thead>
+    return `<div class="pl-scroll"><table class="uz-table pl-cycle-table">
+      <thead><tr><th scope="col">Window</th><th scope="col">Started</th><th scope="col">Last reading</th><th scope="col" class="num">Used</th><th scope="col" class="num">API value</th><th scope="col" class="num">Full window</th><th scope="col" class="num">Requests</th><th scope="col">Notes</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>${more}`;
   }
@@ -1401,7 +1430,7 @@
   function cyclesBlock() {
     return `<section class="pl-block" aria-labelledby="pl-cycles-title">
       <div class="pl-block-head"><div><h3 id="pl-cycles-title">Cycles</h3><p class="uz-sub">One row per window cycle. Only clean cycles count toward capacity.</p>${planHistory()}</div></div>
-      <div data-pl-cycles>${cyclesTable()}</div>
+      <details class="pl-fold"><summary>Review ${plural(detail.cycles.length, "cycle")}</summary><div data-pl-cycles>${cyclesTable()}</div></details>
     </section>`;
   }
 
@@ -1413,12 +1442,12 @@
     const tokens = `${compact(t.input)} in · ${compact(t.cache_read)} cache read · ${compact(t.output)} out`;
     const row = (m, name) => `<tr>
         <td class="pl-cell-name">${name}</td>
-        <td class="num">${intFmt.format(m.requests || 0)}</td>
-        <td class="num" title="${intFmt.format(m.input || 0)}">${compact(m.input)}</td>
-        <td class="num" title="${intFmt.format(m.cache_read || 0)}">${compact(m.cache_read)}</td>
-        <td class="num" title="${intFmt.format(m.cache_write || 0)}">${compact(m.cache_write)}</td>
-        <td class="num" title="${intFmt.format(m.output || 0)}">${compact(m.output)}</td>
-        <td class="num">${money(m.cost_usd)}${m.unpriced ? `<small>${plural(m.unpriced, "request")} unpriced</small>` : ""}</td>
+        <td class="num" data-label="${USAGE_COLUMNS[0]}">${intFmt.format(m.requests || 0)}</td>
+        <td class="num" data-label="${USAGE_COLUMNS[1]}" title="${intFmt.format(m.input || 0)}">${compact(m.input)}</td>
+        <td class="num" data-label="${USAGE_COLUMNS[2]}" title="${intFmt.format(m.cache_read || 0)}">${compact(m.cache_read)}</td>
+        <td class="num" data-label="${USAGE_COLUMNS[3]}" title="${intFmt.format(m.cache_write || 0)}">${compact(m.cache_write)}</td>
+        <td class="num" data-label="${USAGE_COLUMNS[4]}" title="${intFmt.format(m.output || 0)}">${compact(m.output)}</td>
+        <td class="num" data-label="${USAGE_COLUMNS[5]}">${money(m.cost_usd)}${m.unpriced ? `<small>${plural(m.unpriced, "request")} unpriced</small>` : ""}</td>
       </tr>`;
     const table = models.length
       ? `<div class="pl-scroll"><table class="uz-table pl-models">
@@ -1767,7 +1796,11 @@
     $("[data-plans-status]").textContent = "Could not load plans";
     $('[data-pl-view="compare"]').innerHTML = msg;
     historyView.innerHTML = msg;
+    const box = $("[data-pl-detail]");
+    box.hidden = true;
+    $("[data-pl-accounts]").after(box);
     $("[data-pl-accounts]").innerHTML = msg;
+    $(".pl-accounts").hidden = true;
   }
   async function load() {
     syncPressed("[data-pl-range]", "data-days", state.days);
@@ -1813,12 +1846,16 @@
     if (ds.plTab || ds.plTrend) {
       if (ds.plTab === state.tab) return;
       state.tab = ds.plTab || "history";
-      if (ds.plTrend && state.historyDays) {
-        state.historyDays = 0;
+      if (ds.plTrend) {
+        const t = data.tiers.find((item) => item.plan_id === Number(ds.plTrend));
+        state.historyDays = t?.measured_through ? 0 : state.days;
         historyData = null;
       }
       syncTabs();
       syncUrl();
+      if (ds.plTab && $(".pl-bar").getBoundingClientRect().top > root.getBoundingClientRect().top + 1) {
+        root.scrollIntoView({ block: "start" });
+      }
       showHistory(Number(ds.plTrend));
       if (state.tab === "accounts" && data && state.account && editable(accountById(state.account)) && $("[data-pl-detail]").hidden) openDetail(state.account, false);
       if (state.tab === "accounts" && detail) {
@@ -1834,7 +1871,7 @@
       else if (ds.plWindow) state.meters.set(id, meters[ds.plWindow].k);
       else state.models.set(id, meters[row.querySelector("[data-pl-chart]").dataset.plChart].series[ds.plSeries].model);
       row.outerHTML = historyRow(data.tiers.find((t) => t.plan_id === id));
-      drawTrends();
+      drawTrends([$(`[data-pl-history="${id}"]`)]);
       const pressed = ds.plWindow ? "[data-pl-window][aria-pressed=true]" : ds.plSeries ? "[data-pl-series][aria-pressed=true]" : "[data-pl-split]";
       $(`[data-pl-history="${id}"] ${pressed}`)?.focus({ preventScroll: true });
     } else if (ds.days && state.tab === "history") {
@@ -1847,6 +1884,7 @@
     } else if (ds.days) {
       if (Number(ds.days) === state.days) return;
       state.days = Number(ds.days);
+      if (state.account && !state.start && !state.end) loadDetail();
       load();
     } else if (ds.plGroup) {
       if (ds.plGroup === state.group || !data) return;
@@ -1857,6 +1895,7 @@
     } else if (ds.plUnit) {
       if (ds.plUnit === state.unit || !data) return;
       state.unit = ds.plUnit;
+      renderCaption();
       syncUrl();
       renderCompare();
       renderHistory();
