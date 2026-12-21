@@ -758,7 +758,7 @@
     const options = series.map((s, i) => {
       const v = s[state.unit];
       return `<button type="button" class="pl-series" data-pl-series="${i}" aria-pressed="${s === selected}">
-        <span>${esc(s.model || "All models")}${s.model ? `<small>${plural(s.cycles, "cycle")}</small>` : ""}</span>
+        <span>${esc(s.model || "All models")}${s.model ? `<small>${plural(s.cycles, "cycle")}${capped(s) ? ` · ${share(s.share)} cap` : ""}</small>` : ""}</span>
         <strong>${s.confidence === "high" ? "" : "≈"}${esc(trendValue(v))}</strong>
       </button>`;
     });
@@ -791,8 +791,9 @@
       const meter = historyData.tiers[row.dataset.plHistory][el.dataset.plChart];
       const selected = meter.series[el.dataset.series];
       const accounts = meter.accounts || [];
-      // One date axis for all of the plan's windows, so switching compares the same days.
-      const start = historyData.tiers[row.dataset.plHistory].map((m) => m.series[0].points[0].day).sort()[0];
+      // Fixed ranges include days without measurements, even before the first point.
+      const start = state.allHistory ? historyData.tiers[row.dataset.plHistory].map((m) => m.series[0].points[0]?.day).sort()[0]
+        : new Date(Date.parse(historyData.today) - (state.days - 1) * DAY * 1000).toISOString().slice(0, 10);
       if (!accounts.length || !state.byAccount.has(Number(row.dataset.plHistory))) {
         const relevant = accounts.filter((p) => p.series.some((s) => s.model === selected.model));
         let note = "";
@@ -818,18 +819,39 @@
     return niceMax(Math.max(top, ...series.points.map((p) => p[state.unit])) * 1.06);
   }
 
+  function trendSummary(series, label, mixed) {
+    const t = series.trend?.[state.unit];
+    const heading = `<div class="pl-trend-summary"><strong>${esc(series.model || "All models")}</strong><span>${esc([plural(series.points.length, "observation"), mixed].filter(Boolean).join(" · "))}</span></div>`;
+    const cap = capped(series) ? `<p class="pl-note warn">100% extrapolation only · usable share capped at ${share(series.share)}.</p>` : "";
+    if (!t || num(t.before) === null || num(t.after) === null) return `${heading}${cap}<p class="pl-note">Not enough history to compare periods.</p>`;
+    const p = num(t.percent);
+    const sparse = series.confidence === "low" || series.points.length < 3;
+    const caution = [t.caution || (sparse ? "Limited evidence" : ""), mixed ? "Workloads may differ" : ""].filter(Boolean).join(" · ");
+    const unit = state.unit === "usd" ? "API value" : "tokens";
+    const direction = p > 0 ? "Up" : p < 0 ? "Down" : "";
+    const amount = p === null ? "No % comparison" : p === 0 ? "0% measured" : `${p > 0 ? "+" : "−"}${Number(Math.abs(p).toFixed(2)) || "<0.01"}%`;
+    const dates = (a, b) => a === b ? trendDate(a) : `${a.slice(0, 4) === b.slice(0, 4) ? dayLabel(a) : trendDate(a)} – ${trendDate(b)}`;
+    const value = state.unit === "usd" ? money : (v) => intFmt.format(Math.round(v));
+    const period = (name, v, a, b) => `<div>${name} <b>${esc(value(v))}</b><small>${esc(dates(a, b))}</small></div>`;
+    return `${heading}${cap}<div class="pl-trend-change">
+      <div><b class="${caution ? "" : p > 0 ? "pl-done" : p < 0 ? "pl-flag" : ""}">
+        ${direction ? `<span aria-hidden="true">${p > 0 ? "↑" : "↓"}</span><span class="visually-hidden">${direction}</span>` : ""} ${esc(amount)}</b>
+        <small>Observed ${unit} · ${esc(label)}</small></div>
+      ${period("Earlier", t.before, t.from, lastDay(t.split))}${period("Recent", t.after, t.split, t.through)}
+      ${caution ? `<p class="pl-note warn">${esc(caution)}</p>` : ""}
+    </div>`;
+  }
+
   function drawTrend(el, series, label, mixed, startDay, max) {
     const width = Math.floor(el.clientWidth);
     if (width < 120) return;
     const { points } = series;
+    const summary = trendSummary(series, label, mixed);
     if (!points.length) {
-      el.innerHTML = `<p class="uz-sub">${series.model ? `${esc(series.model)} was only used beside other models here. Its estimate is worked out from those mixed days, so it has no day of its own to plot.` : "Too little quota use on any one day to plot."}</p>`;
+      el.innerHTML = `${summary}<p class="uz-sub">${series.model ? "Mixed usage can inform an estimate without enough single-model evidence to plot." : "Too little quota use to plot."}</p>`;
       return;
     }
-    const first = points[0], last = points.at(-1);
     const unit = state.unit;
-    const change = first[unit] > 0 && points.length > 1 ? Math.round((last[unit] / first[unit] - 1) * 1000) / 10 : null;
-    const delta = mixed ? ` · ${mixed}` : change === null ? "" : ` · ${change > 0 ? "+" : ""}${change}% vs first day`;
     const ref = series[unit], margin = ref * historyData.threshold;
     const ticks = [0, max / 2, max];
     const left = Math.max(...ticks.map((v) => trendValue(v).length)) * 7.5 + 12;
@@ -855,7 +877,7 @@
     const dots = points.map((p) => `<circle cx="${x(day(p.day))}" cy="${y(p[unit])}" r="${points.length > 90 ? 2 : 3.5}" fill="${p.open ? "var(--panel)" : "var(--series)"}" stroke="var(--series)" stroke-width="1.5"/>`);
     const band = points.length < 2 ? "" : `<rect x="${left}" width="${right - left}" y="${y(ref + margin)}" height="${y(ref - margin) - y(ref + margin)}" fill="var(--series)" opacity=".11"/>
       <line x1="${left}" x2="${right}" y1="${y(ref)}" y2="${y(ref)}" stroke="var(--series)" stroke-dasharray="4 4"/>`;
-    el.innerHTML = `<div class="pl-trend-summary"><strong>${esc(series.model || "All models")}</strong><span>${points.length === 1 ? "One estimate · no trend yet" : `${plural(points.length, "day")} measured${delta}`}</span></div>
+    el.innerHTML = `${summary}
       <div class="pl-plot"><svg width="${width}" height="148" viewBox="0 0 ${width} 148" tabindex="0" role="slider" aria-label="${esc(label)} capacity, ${esc(series.model || "all models")}, UTC" aria-valuemin="0" aria-valuemax="${points.length - 1}">
         ${axis.join("")}${band}<path class="line gap" stroke="var(--series)" d="${gaps}"/><path class="line" stroke="var(--series)" d="${path}"/>${dots.join("")}
         <line class="cursor" y1="8" y2="119"/><circle class="pl-marker" r="6" fill="none" stroke="var(--series)"/></svg></div>
@@ -872,9 +894,9 @@
       const factor = num(p.factor);
       const adjustment = factor === 0 ? "Mixed offer rates · normalized" : factor > 1 ? `${factor}× offer · normalized` : "";
       const value = money(p.usd), tokens = `${compact(p.tokens)} tokens`;
-      const sample = p.measured_pct != null ? `${p.measured_pct}% quota sampled · ${share(p.cache_share)} cache reads` : "";
-      const notes = [sample, adjustment].filter(Boolean).join(" · ");
-      out.innerHTML = `<span>${esc(trendDate(p.day))}${p.open ? " · provisional" : ""}</span>
+      const sample = p.measured_pct != null ? `${p.measured_pct}% quota sampled` : "";
+      const notes = [sample, p.cache_share != null ? `${share(p.cache_share)} cache reads` : "", adjustment].filter(Boolean).join(" · ");
+      out.innerHTML = `<span>Through ${esc(trendDate(p.day))}${p.open ? " · provisional" : ""}</span>
         <strong>${esc(unit === "usd" ? value : tokens)}</strong> <span>${esc(unit === "usd" ? tokens : value)}</span>
         ${notes ? `<small>${esc(notes)}</small>` : ""}`;
       plot.setAttribute("aria-valuenow", current);
@@ -913,13 +935,14 @@
       historyView.innerHTML = `<p class="uz-panel uz-empty">No qualifying quota measurements${!state.allHistory ? " in this range. Try All." : " yet. A window needs at least 5% of clean quota use."}</p>`;
       return;
     }
-    historyView.innerHTML = `<div class="pl-how"><p><i></i>Measured day <i class="open"></i>Provisional <i class="avg"></i>Average</p>
+    historyView.innerHTML = `<p class="pl-note">Earlier vs recent: quota-weighted halves of observed history, not confirmed plan changes. Models, caching and API prices can shift.</p>
+      <div class="pl-how"><p><i></i>Estimate <i class="open"></i>Provisional <i class="avg"></i>Average</p>
       <details><summary>Reading the chart</summary>
         ${data.accounts.length ? "<p>By account shows each plan period on the same dates and scale. Set the price paid to distinguish complimentary and paid access. List price alone never marks an account as paid.</p>" : ""}
-        <p>Model values are averages weighted by quota used. Each dot is what that day's use (UTC) says a full window is worth. A day that moved a window by less than 10 points joins the next one, so a weekly window can skip days. Open circles can change. A faint line crosses dates without an estimate; they are not zero usage.</p>
-        <p>Resets never count as extra value: each stretch is measured by the quota it used. During a limited-time offer (marked along the top) use is counted at the standard rate.</p>
+        <p>Each dot estimates a full window through that UTC date. Small samples can span days. Open circles can change. A faint line crosses dates without an estimate, not zero usage.</p>
+        <p>Early resets aren’t extra plan value. An offer rate on a point marks actual adjustments to standard rates, not eligibility for the whole day.</p>
         <p>Shading marks ±${pct(historyData.threshold * 100)} around the average, not a confidence interval or a confirmed change. API prices, model mix, cache use and traffic outside Fuse can affect estimates.</p>
-        <p>“All models” includes mixed usage across the plan. Model rows say what a full window buys on that model alone, ${admin ? "across accounts" : "on accounts you own"}; days with several models are split by how each one moved the quota. Dots show days on one model. Tokens include cache reads and writes. Separate quota limits are shown independently.</p>
+        <p>“All models” includes mixed usage across the plan. Model rows say what a full window buys on that model alone, ${admin ? "across accounts" : "on accounts you own"}; mixed usage can inform estimates. Model dots need sufficiently isolated usage. Tokens include cache reads and writes. Separate quota limits are shown independently.</p>
         <p>≈ means limited or variable data. Each cycle needs at least 5 percentage points of clean use. Repricing can change past estimates. For mixed billing, some paid traffic may be included.</p>
       </details></div>` + planGroups(rows).map((g) => `<section class="uz-panel pl-group-card"><header class="pl-group-head"><div class="pl-group-title"><h2>${esc(g.title)}</h2></div></header>${g.rows.map(historyRow).join("")}</section>`).join("");
     drawTrends();

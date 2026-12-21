@@ -238,6 +238,21 @@
 .pl-series strong, .pl-trend-summary strong { color: var(--mist); font-weight: 600; }
 .pl-series strong { font-size: 1rem; }
 .pl-trend-summary { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0.2rem 0.75rem; margin-bottom: 0.5rem; }
+.pl-trend-change {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem 0.8rem; align-items: baseline;
+  padding: 0.7rem 0; margin-bottom: 0.6rem; border-block: 1px solid var(--line);
+  font-size: var(--fs-sm); color: var(--uz-sub); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.pl-trend-change b { color: var(--mist); font-size: var(--fs-md); }
+.pl-trend-change b.pl-done { color: var(--uz-good); }
+.pl-trend-change b.pl-flag { color: var(--uz-warn); }
+.pl-trend-change div:first-child b { font-size: 1.35rem; line-height: 1.1; }
+.pl-trend-change small { display: block; margin-top: 0.25rem; }
+.pl-trend-change p { grid-column: 1 / -1; }
+@container page (max-width: 36rem) {
+  .pl-trend-change { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pl-trend-change div:first-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.25rem 0.7rem; align-items: baseline; }
+}
 .pl-trend svg { cursor: crosshair; }
 .pl-trend svg:focus-visible { outline: 2px solid var(--focus-ring); }
 .pl-trend .pl-readout {
