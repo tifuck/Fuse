@@ -60,6 +60,7 @@ def test_utc_range_clips_cost_tokens_and_offer_inside_a_cycle(plan):
     assert series["points"] == [{"day": at(2 * DAY)[:10], "usd": 20, "tokens": 20000, "factor": 2, "open": False}]
     detail = views.account(uid, False, cred, at(2 * DAY), at(9 * DAY))
     assert sum(hour[1] for hour in detail["hourly"]) == detail["usage"]["totals"]["cost_usd"] == 4
+    assert (detail["cycles"][0]["capacity_usd"], detail["cycles"][0]["offer_usd"]) == (20, 2)
 
 
 def test_current_return_uses_only_this_price_period_and_accepts_a_tier_alias(plan):

@@ -15,7 +15,7 @@ from itertools import groupby
 from .. import accounts, db
 from . import catalog, changes, fetch, ledger, reports, rules
 from .capture import HEARTBEAT
-from .cycles import KEEP_DAYS, PART_PCT, iso, ts
+from .cycles import KEEP_DAYS, iso, ts
 from .estimates import (
     MIN_CLEAN_PCT, MONTH, _ALONE, _CONFIDENCE, _TRACE, _by_model, _confidence,
     _parts, _per_window, _possible, _solve, _spans, by_window, capacity, model_values, project,
@@ -25,6 +25,7 @@ from .windows import current_keys, same_plan, split_key
 _BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
 _PUBLIC_CAP = ("usd", "tokens", "min_tokens", "units", "confidence", "rolling", "long_share", "limited")
 _MIXED = ("nanogpt", "opencode_go", "lyber")
+_DISPLAY_PCT = 10.0
 
 
 def window_label(k: str) -> str:
@@ -194,7 +195,7 @@ def _series(parts: list[dict], private: bool) -> dict:
     groups, pending = [], []
     for _, group in sorted(daily.items()):
         pending.extend(group)
-        if sum(p["pct"] for p in pending) >= PART_PCT:
+        if sum(p["pct"] for p in pending) >= _DISPLAY_PCT:
             groups.append(pending)
             pending = []
     if pending:
@@ -266,7 +267,7 @@ def _account_history(rows: list) -> list[dict]:
 def history(user_id: int, is_admin: bool, days: int = 0) -> dict:
     """Tier capacity by the day it was measured on, never carried into missing
     days. A weekly window has a point for every day that moved it enough
-    (cycles.PART_PCT), like a five-hour one, not one per week.
+    (_DISPLAY_PCT), like a five-hour one, not one per week.
 
     Independent meters may finish on different days. Keep them separate so
     an absent group cannot look like a quota cut.
@@ -573,6 +574,16 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
     cycles = db.fetchall(
         f"SELECT {_CYCLE_COLUMNS} FROM quota_cycles WHERE credential_id=? AND end_at>=? AND start_at<? ORDER BY end_at DESC",
         (cred_id, start, end))
+
+    # Keep the provider cycle's actual dates and counters intact for audit.
+    # The valuation and offer chips use only the selected dates.
+    def valuation(c):
+        measured = _clip(c, start, end)
+        if not measured:
+            return {"capacity_usd": None, "offer_usd": None}
+        value = round(measured["cost_clean"] * 100 / measured["pct_clean"]) if _measured(measured) else None
+        return {"capacity_usd": _usd(value), "offer_usd": _usd(measured["cost_offer"])}
+
     return {
         "id": cred_id,
         "provider": row["type"],
@@ -585,10 +596,9 @@ def account(user_id: int, is_admin: bool, cred_id: int, start: str, end: str) ->
             "k": c["k"], "label": window_label(c["k"]), "start": c["start_at"], "end": c["end_at"],
             "closed": bool(c["closed"]), "rolling": bool(c["rolling"]), "clean": bool(c["clean"]),
             "pct": c["pct_total"], "cost_usd": _usd(c["cost_total"]),
-            "capacity_usd": _usd(round(c["cost_clean"] * 100 / c["pct_clean"])) if _measured(c) else None,
+            **valuation(c),
             "events": c["events"], "unmetered": c["unmetered"], "offsite_pct": c["offsite_pct"],
             "peak_share": c["peak_share"], "plan": c["plan"], "start_kind": c["start_kind"], "reset_pct": c["reset_pct"],
-            "offer_usd": _usd(c["cost_offer"]),
         } for c in cycles if c["pct_total"] or c["events"]],
         "periods": [{"detected": p["detected"], "plan_id": p["plan_id"], "started_at": p["started_at"], "ended_at": p["ended_at"]}
                     for p in db.fetchall("SELECT * FROM credential_plans WHERE credential_id=? ORDER BY started_at, id", (cred_id,))],
