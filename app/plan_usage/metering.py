@@ -145,10 +145,11 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
     tok = [round(sum(p["tok"][j] for p in days)) for j in range(4)]
     standard = round(sum(p["cost"] for p in days))
     offered = round(sum(p["offer"] for p in days))
-    clean = (not anomaly and any(p["requests"] for p in days) and standard > 0 and sum(tok) > 0
+    moved = sum(p["pct"] for p in days)
+    clean = (not anomaly and moved > 0 and any(p["requests"] for p in days) and standard > 0 and sum(tok) > 0
              and max(sum(tok), gross, standard, round(reasoning)) <= db.SQLITE_INT_MAX
              and all(same_plan(a, b) for a in names for b in names))
-    pct_clean = sum(p["pct"] for p in days) if clean else 0.0
+    pct_clean = moved if clean else 0.0
     used_clean = None
     if clean and used_total is not None:
         used_clean = used_total * pct_clean / pct_total if pct_total else used_total
