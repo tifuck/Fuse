@@ -202,8 +202,8 @@ def reading_plan(conn, cred_id: int, provider: str, detected: str, now: str) -> 
                              (plan_id, cred_id, current["started_at"]))
                 # A finer detection can change which offers or paid extras
                 # applied. Capture holds the credential lock: rebuild later.
-                from .cycles import PRICES_KEY
-                conn.execute("DELETE FROM schema_meta WHERE key=?", (PRICES_KEY,))
+                from .cycles import queue_rebuild
+                queue_rebuild(conn, cred_id)
         return detected
     if current is not None:
         conn.execute("UPDATE credential_plans SET ended_at=? WHERE id=?", (now, current["id"]))

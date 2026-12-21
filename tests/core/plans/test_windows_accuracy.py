@@ -5,7 +5,7 @@ import json
 import pytest
 
 from app import db
-from app.plan_usage import cycles, windows
+from app.plan_usage import catalog, cycles, windows
 from ._support import account, at, epoch, event, read, reading
 
 DAY = 1440
@@ -53,6 +53,18 @@ def test_a_returning_meter_with_the_same_deadline_excludes_the_gap(fresh_db):
     assert (after["start_at"], after["cost_clean"], after["pct_clean"], after["reset_pct"]) == (at(40), 2000, 20, None)
 
 
+def test_a_new_meter_does_not_inherit_a_siblings_observation_period(fresh_db):
+    uid, cred = account()
+    week = _win(0, 7 * DAY, "7d", 604800)
+    reading(cred, -10, [week])
+    event(uid, cred, 5, 9000)
+    reading(cred, 10, [week, _win(40)])
+    event(uid, cred, 15, 1000)
+    reading(cred, 20, [week, _win(50)])
+    (cycle,) = _cycles(cred)
+    assert (cycle["start_at"], cycle["pct_clean"], cycle["cost_clean"]) == (at(10), 10, 1000)
+
+
 def test_a_reported_capacity_change_is_not_free_quota(fresh_db):
     _, cred = account("zai")
     for t, pct, cap in [(0, 0, 100), (10, 60, 100), (20, 30, 200), (30, 50, 200)]:
@@ -88,6 +100,18 @@ def test_small_reset_seen_idle_is_counted_once_at_next_first_use(fresh_db, deadl
     before, after = _cycles(cred)
     assert before["closed"] and before["reset_pct"] is None
     assert (after["reset_pct"], after["start_at"], after["cost_clean"]) == (1, at(400), 2000)
+
+
+def test_repeated_idle_reads_transfer_one_reset_without_idle_traffic(fresh_db):
+    uid, cred = account("chatgpt")
+    for t, pct in [(0, 0), (10, 60), (20, 0), (30, 0)]:
+        reading(cred, t, [_win(pct)])
+    event(uid, cred, 25, 9000)
+    event(uid, cred, 45, 1000)
+    reading(cred, 50, [_win(10, 340)])
+    before, after = _cycles(cred)
+    assert before["reset_pct"] is None
+    assert (after["reset_pct"], after["start_at"], after["cost_clean"]) == (60, at(40), 1000)
 
 
 def test_moved_deadline_distinguishes_partial_return_from_full_grants_near_expiry(fresh_db):
@@ -132,6 +156,59 @@ def test_incremental_pass_sees_a_long_meter_missing_from_the_latest_read(fresh_d
     reading(cred, 10, [_win(0)])
     (cycle,) = _cycles(cred, "30d")
     assert (cycle["start_at"], cycle["pct_clean"], cycle["cost_clean"]) == (at(-20 * DAY), 30, 3000)
+
+
+@pytest.mark.parametrize("rolling", [False, True])
+def test_open_split_cycle_closes_at_real_deadline_without_a_new_read(fresh_db, monkeypatch, rolling):
+    now = 50
+    monkeypatch.setattr(cycles.time, "time", lambda: epoch(now))
+    _, cred = account()
+    for t, pct in [(0, 0), (10, 30), (20, 60), (30, 15), (40, 25)]:
+        reading(cred, t, [_win(pct, t + 300 if rolling else 300)])
+    sql = "SELECT closed FROM quota_cycles WHERE credential_id=? ORDER BY start_at"
+    assert cycles.build_due() == 1
+    assert [r["closed"] for r in db.fetchall(sql, (cred,))] == [1, 0]
+    assert cycles.build_due() == 0
+    now = 300
+    assert cycles.build_due() == 1
+    assert [r["closed"] for r in db.fetchall(sql, (cred,))] == [1, 1]
+    assert cycles.build_due() == 0
+
+
+def test_a_retry_without_retained_readings_is_retired(fresh_db, monkeypatch):
+    _, cred = account()
+    reading(cred, 0, [_win(10)])
+    monkeypatch.setattr(cycles, "build", lambda cred_id, *, full: None)
+    assert cycles.build_due() == 1
+    db.execute("DELETE FROM quota_readings WHERE credential_id=?", (cred,))
+    assert cycles.build_due() == 0
+    assert not db.fetchone("SELECT value FROM schema_meta WHERE key=?", (cycles.RETRY_KEY,))
+
+
+def test_finer_tier_during_a_full_build_requeues_only_that_account(fresh_db, monkeypatch):
+    catalog.ensure_seed()
+    _, cred = account()
+    _, other = account()
+    for cid in (cred, other):
+        reading(cid, 0, [_win(10)])
+    with db.tx() as conn:
+        catalog.note_plan(conn, cred, "claude", "", at(0))
+        catalog.note_plan(conn, cred, "claude", "max", at(1))
+    calls = []
+
+    def build(cred_id, *, full):
+        calls.append((cred_id, full))
+        if cred_id == cred:
+            with db.tx() as conn:
+                catalog.note_plan(conn, cred, "claude", "max_20x", at(2))
+        return 0
+
+    monkeypatch.setattr(cycles, "build", build)
+    assert cycles.build_due() == 2
+    calls.clear()
+    assert cycles.build_due() == 1
+    assert calls == [(cred, True)]
+    assert cycles.build_due() == 0
 
 
 @pytest.mark.parametrize("deferred", [False, True])
