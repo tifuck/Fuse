@@ -73,6 +73,7 @@ SAME_RESET = 120
 PART_PCT = 10.0
 KEEP_DAYS = 180
 PRICES_KEY = "plan_usage_prices_at"
+RETRY_KEY = "plan_usage_retry"
 # Legacy events have no routing lane. A positive NanoGPT bill still
 # identifies paid usage, even if today's catalog includes that model.
 PLAN_USAGE = ("(source_type NOT IN ('nanogpt:paid','opencode_go:paid') "
@@ -369,9 +370,12 @@ def _save_cycles(conn, cred_id: int, since: float, values: list[dict], *, full: 
     if full:
         # Pruning lost the beginning of these cycles. Even the key of a
         # surviving tail can change when its first read or plan split is gone.
-        kept = [r for r in existing.values() if r["start_at"] < cutoff]
-        values = [v for v in values if not any(r["k"] == v["k"] and (
-            r["reset_at"] == v["reset_at"] or r["end_at"] >= v["start_at"]) for r in kept)]
+        kept = {key for key, r in existing.items() if r["start_at"] < cutoff}
+        through = {}
+        for key in kept:
+            k = key[0]
+            through[k] = max(through.get(k, ""), existing[key]["end_at"])
+        values = [v for v in values if (v["k"], v["reset_at"]) not in kept and v["start_at"] > through.get(v["k"], "")]
     resets: dict[str, list[int]] = {}
     changed = []
     for v in values:
@@ -383,8 +387,14 @@ def _save_cycles(conn, cred_id: int, since: float, values: list[dict], *, full: 
             changed.append(tuple(v[c] for c in _COLUMNS))
 
     # Apply reset tolerance only to unmatched rows: two real cycles can be close.
-    obsolete = [(r["id"],) for (k, reset), r in existing.items()
-                if r["start_at"] >= cutoff or any(abs(t - reset) <= SAME_RESET for t in resets.get(k, ()))]
+    for times in resets.values():
+        times.sort()
+    obsolete = []
+    for (k, reset), r in existing.items():
+        times = resets.get(k, ())
+        i = bisect_left(times, reset - SAME_RESET)
+        if r["start_at"] >= cutoff or (i < len(times) and times[i] <= reset + SAME_RESET):
+            obsolete.append((r["id"],))
     if obsolete:
         conn.executemany("DELETE FROM quota_cycles WHERE id=?", obsolete)
     if changed:
@@ -432,32 +442,34 @@ def _plan_at(periods, when: str) -> int | None:
     return None
 
 
-def build(cred_id: int, *, full: bool = False) -> int:
+def build(cred_id: int, *, full: bool = False) -> int | None:
     """Recompute the account's cycles that its kept readings cover: the
-    current ones (a span back plus a day), or every one when full."""
+    current ones (a span back plus a day), or every one when full. None
+    means a pending price walk deferred this account."""
     now = time.time()
-    if full:
-        since = load = now - KEEP_DAYS * 86400
-    else:
-        last = db.fetchone("SELECT windows FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
-                           (cred_id,))
-        try:
-            spans = [int(w.get("span") or 0) for w in json.loads(last["windows"] if last else "[]")]
-        except (ValueError, TypeError, AttributeError):
-            spans = []
-        span = max([7 * 86400, *spans])
-        since = now - span - 86400
-        # A cycle that reaches into the range is read whole: a fixed window's
-        # readings go back at most one span before its reset, so a cycle split
-        # by a reset or a new plan keys and measures as a full build makes it.
-        # shortcut: a window with no reset time can run longer; it is cut here.
-        load = since - span
-    rows = db.fetchall(
-        "SELECT taken_at, provider, plan, invokes, busy, windows FROM quota_readings WHERE credential_id=? AND taken_at>=? ORDER BY taken_at, id",
-        (cred_id, iso(load)),
-    )
-    if not rows:
-        return 0
+    cutoff = now - KEEP_DAYS * 86400
+    span = 7 * 86400
+    if not full:
+        # The latest reply alone may omit a long meter. Use saved spans as
+        # a hint, then check all the runs we are about to replace.
+        saved = db.fetchone("SELECT MAX(span) AS span FROM quota_cycles WHERE credential_id=? AND end_at>=?",
+                            (cred_id, iso(now - span - 86400)))
+        span = max(span, int(saved["span"] or 0))
+    while True:
+        since = cutoff if full else max(cutoff, now - span - 86400)
+        # Read a further span to include cycles straddling the rewrite range.
+        load = max(cutoff, since - span)
+        rows = db.fetchall(
+            "SELECT taken_at, provider, plan, invokes, busy, windows FROM quota_readings WHERE credential_id=? AND taken_at>=? ORDER BY taken_at, id",
+            (cred_id, iso(load)),
+        )
+        if not rows:
+            return 0
+        series = _series(rows)
+        longest = max((p.span or 0 for runs in series.values() for run in runs for p in run.points), default=0)
+        if full or longest <= span:
+            break
+        span = longest
     provider = rows[-1]["provider"]
     watched_since = ts(db.fetchone("SELECT MIN(taken_at) AS t FROM quota_readings WHERE credential_id=?", (cred_id,))["t"])
     # Each plan period after the first starts new cycles, also where the
@@ -475,7 +487,6 @@ def build(cred_id: int, *, full: bool = False) -> int:
         # Ten daily samples plus two days of freshness fit the readings
         # already loaded. Only the usual range goes back to quota_cycles.
         measure_since = min(since, max(period_start, now - 12 * changes.DAY))
-    series = _series(rows)
     cycles = []
     full_at = {}
     for k, runs in series.items():
@@ -550,11 +561,10 @@ def build(cred_id: int, *, full: bool = False) -> int:
                        "reset_pct": cycle["gave"],
                        "computed_at": stamp})
     with db.tx() as conn:
-        # A stalled price walk must not freeze every other account. Its
-        # completion invalidates any cycles deferred here.
+        # A stalled price walk must not freeze every other account.
         pending = {r["key"] for r in conn.execute("SELECT key FROM schema_meta WHERE key LIKE 'reprice_pending:%'")}
         if pending and any(db._reprice_marker(provider, model) in pending for model in {e["model"] for e in events}):
-            return 0
+            return None
         # An owner can correct the tier while this build measures events.
         # Resolve it under the same lock as set_account, through the cycle writes.
         periods = conn.execute("SELECT plan_id, started_at, ended_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id"
@@ -572,28 +582,36 @@ def build_due() -> int:
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = f"v6:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
+    prices_at = f"v7:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
     db.execute("DELETE FROM quota_readings WHERE taken_at<? LIMIT 5000", (iso(time.time() - KEEP_DAYS * 86400),))
     rows = db.fetchall("SELECT credential_id, MAX(id) AS top FROM quota_readings WHERE id>? GROUP BY credential_id",
                        (0 if full else _last_id,))
-    top = _last_id
-    failed = False
-    for row in rows:
+    retry = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (RETRY_KEY,))
+    due = {int(row["credential_id"]): full for row in rows}
+    if retry and not full:
+        due.update({int(k): v for k, v in json.loads(retry["value"]).items()})
+    failed = {}
+    for cred_id, rebuild in due.items():
         try:
-            build(int(row["credential_id"]), full=full)
+            if build(cred_id, full=rebuild) is None:
+                failed[cred_id] = rebuild
         except Exception:
-            failed = True
-            logger.warning("Plan cycles for credential %s not rebuilt", row["credential_id"], exc_info=True)
-        top = max(top, int(row["top"]))
-    if failed:
-        return len(rows)
-    _last_id = top
-    if full:
-        db.execute("INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (PRICES_KEY, prices_at))
-    return len(rows)
+            failed[cred_id] = rebuild
+            logger.warning("Plan cycles for credential %s not rebuilt", cred_id, exc_info=True)
+    # Acknowledge successes without losing full-pass failures on restart.
+    if full or failed or retry:
+        upsert = "INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        with db.tx() as conn:
+            if failed:
+                conn.execute(upsert, (RETRY_KEY, json.dumps(failed)))
+            elif retry:
+                conn.execute("DELETE FROM schema_meta WHERE key=?", (RETRY_KEY,))
+            if full:
+                conn.execute(upsert, (PRICES_KEY, prices_at))
+    _last_id = max((int(row["top"]) for row in rows), default=_last_id)
+    return len(due)
 
 
 async def build_due_job() -> None:
