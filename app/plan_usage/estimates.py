@@ -265,14 +265,14 @@ def _possible(windows: dict[str, dict], spans: dict[str, float]) -> tuple[int | 
     return _monthly(limits, spans)[:2]
 
 
-def _fits(cycles):
+def _window_parts(cycles):
     parts = {}
     for i, c in enumerate(cycles):
         if _good(c):
             for p in _parts(c):
                 uncertain = p.get("uncertain") or c.get("unmetered") or c.get("offsite_pct")
                 parts.setdefault(c["k"], []).append({**p, "cycle": i, "uncertain": bool(uncertain)})
-    return {k: model_values(rows) for k, rows in parts.items()}
+    return parts
 
 
 def _matches(provider, k, model):
@@ -284,7 +284,7 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
     A model meter is already a limit, not another pool or another discount."""
     from .views import window_label
 
-    fits = _fits(cycles)
+    fits = {k: model_values(rows) for k, rows in _window_parts(cycles).items()}
     rolling = {c["k"] for c in cycles if c["rolling"]}
     models = dict.fromkeys(m for k, values in fits.items() if not k.startswith("m:") for m in values)
     out = []
@@ -328,18 +328,27 @@ def _weights(cap):
     return {m: v / total for m, v in mix.items() if v > 0}
 
 
-def _blend(cap, anchor, weights, fits, shares):
+def _blend(cap, anchor, weights, parts, shares):
     """Each dollar of the fixed workload consumes weight / model capacity
     windows. Translate a family quota fraction, never a spend fraction."""
     fraction = sum(weights.values())
     observed = _weights(cap)
     same = weights.keys() == observed.keys() and all(abs(v / fraction - observed[m]) < 1e-5 for m, v in weights.items())
     share = min(shares.values(), default=1)
-    capped = [m for m in weights if shares.get(m, 1) < 1]
+    capped = {m for m in weights if shares.get(m, 1) < 1}
     mixed_cap = 0 < len(capped) < len(weights)
     usd = cap["usd"] / fraction
     confidence = cap.get("confidence", "low")
-    if not same or mixed_cap:
+    # Variants can be inseparable but the family's quota directly observed.
+    if same and mixed_cap and parts and all(p["mix"] and (p["mix"].keys() <= capped or capped.isdisjoint(p["mix"])) for p in parts):
+        used = sum(p["pct"] for p in parts if p["mix"].keys() <= capped)
+        if used > 0:
+            share = min(1, share * sum(p["pct"] for p in parts) / used)
+        else:
+            cap["limited"] = True
+            confidence = "low"
+    elif not same or mixed_cap:
+        fits = model_values(parts)
         if not all(fits.get(m, {}).get("usd") for m in weights):
             # Without separable rates the family could consume the entire
             # quota. Show only the conservative bound, not an assumed split.
@@ -374,7 +383,7 @@ def project(cycles: list, caps: dict, spans: dict, provider: str, tier: str) -> 
         if (spans.get(k) or 0) >= _WEEK and not cap.get("rolling"):
             anchors[group] = max(anchors.get(group, k), k, key=lambda key: (spans[key], caps[key].get("pct_measured", 0), key))
     limits = []
-    fits = None
+    parts = None
     for group, key in anchors.items():
         anchor = caps[key]
         mix = _weights(anchor)
@@ -393,9 +402,9 @@ def project(cycles: list, caps: dict, spans: dict, provider: str, tier: str) -> 
             shares = {}
             if not specific and spans[k] == _WEEK:
                 shares = {m: rules.model_share(provider, tier, m) for m in weights}
-            if fits is None and (specific or k != key or len(set(shares.values())) > 1):
-                fits = _fits(cycles)
-            limit = _blend(cap, anchor, weights, (fits or {}).get(k, {}), shares)
+            if parts is None and (specific or k != key or len(set(shares.values())) > 1):
+                parts = _window_parts(cycles)
+            limit = _blend(cap, anchor, weights, (parts or {}).get(k, []), shares)
             limits.append((group, k, limit))
     if expected - anchors.keys():
         for key in anchors.values():

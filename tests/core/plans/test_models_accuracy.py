@@ -65,6 +65,20 @@ def test_fable_family_shares_half_the_week_by_quota_not_dollars(tier):
     assert tokens["input"] == round(10000 * e.MONTH / WEEK)
 
 
+def test_fable_variants_used_together_still_have_a_measurable_family_total():
+    rows = [_cycle(60, {FABLE: 3, "claude-fable-5": 3}), _cycle(20, {OPUS: 6})]
+    usd, _, _ = e.project(rows, _caps(rows), e._spans(rows), "claude", "max")
+    assert usd == round(10e6 * e.MONTH / WEEK)
+
+
+def test_long_prompt_share_does_not_invent_a_chatgpt_discount():
+    rows = [_cycle(50, {"gpt-5.6": 3.5}, long_cost=3_500_000)]
+    caps = _caps(rows)
+    assert caps["7d"]["long_share"] == 1
+    usd, _, _ = e.project(rows, caps, e._spans(rows), "chatgpt", "pro")
+    assert usd == 30_440_000
+
+
 def test_unidentified_weekly_family_share_is_limited():
     rows = [_cycle(50, {OPUS: 2, FABLE: 1}, day=d) for d in range(1, 5)]
     caps = _caps(rows)
