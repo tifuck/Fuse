@@ -114,7 +114,7 @@
       {% else %}<strong>Add an offer</strong>{% endif %}</summary>
       {% if o and o.builtin %}
       <p class="uz-note"><a href="{{ o.url }}" target="_blank" rel="noopener noreferrer">Provider terms</a> ·
-        {% if o.provider == 'claude' %}Five-hour and weekly limits only, not paid credits. Auto requires a matching personal or Team reading before 21 Dec 2026, 18:00 UTC. Unknown eligibility stays unadjusted. Confirm only if the personal account or organization existed before then and the offer applies. Eligible seat-based Enterprise requires confirmation.
+        {% if o.provider == 'claude' %}Five-hour and weekly limits only, not paid credits. Auto uses the last Claude reading before 21 Dec 2026, 18:00 UTC and remembers whether it was personal or Team. If eligibility is unknown, Plans leaves affected usage out of capacity and bonus estimates. Confirm eligible only if the account or organization existed before the cutoff and qualifies, including eligible seat-based Enterprise. Choose Exclude to count usage at the regular rate.
         {% else %}Only {{ o.models }}. Dates assume Singapore time. The regular weekday peak rate (06:00–10:00 UTC) is separate and stays in effect.{% endif %}
       </p>
       <form method="post" action="/admin/plans/offers/builtin">
