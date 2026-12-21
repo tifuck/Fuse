@@ -36,6 +36,7 @@ def _periods(ids, marks):
             for name in catalog.aliases(plan):
                 aliases[plan["provider"], name].add(plan["tier"])
     providers, tiers, starts = {}, {}, {}
+    boundaries = defaultdict(list)
     for r in rows:
         cid, provider = r["cid"], r["provider"]
         key = provider, (r["detected"] or "").strip().lower()
@@ -46,6 +47,8 @@ def _periods(ids, marks):
             elif len(aliases[key]) == 1:
                 tier = next(iter(aliases[key]))
         tiers[cid, r["id"]] = tier
+        if r["started_at"]:
+            boundaries[cid].append(r["started_at"])
         if r["ended_at"] is None:
             if cid in providers:
                 starts[cid] = r["started_at"]
@@ -54,7 +57,7 @@ def _periods(ids, marks):
                 # never backdate either tier to untracked account history.
                 tiers[cid, None] = tier
         providers[cid] = provider
-    return providers, tiers, starts
+    return providers, tiers, starts, boundaries
 
 
 def _windows(raw):
@@ -67,7 +70,7 @@ def _windows(raw):
     return {w["k"]: w for w in values if isinstance(w, dict) and isinstance(w.get("k"), str) and num(w.get("pct")) is not None}
 
 
-def _caps(ids, marks, start, end):
+def _caps(ids, marks, start, end, boundaries):
     """Only read likely full snapshots and their successors. Do not treat an
     in-flight turn as overage when a continuing meter still advances."""
     rows = db.fetchall(
@@ -80,7 +83,7 @@ def _caps(ids, marks, start, end):
               AND (q.taken_at>=? OR q.id=(SELECT r.id FROM quota_readings r
                    WHERE r.credential_id=q.credential_id AND r.taken_at<? ORDER BY r.taken_at DESC, r.id DESC LIMIT 1))
             ORDER BY q.credential_id, q.taken_at, q.id""", (*ids, end, start, start))
-    spans = []
+    caps = defaultdict(list)
     for row in rows:
         before, after = _windows(row["windows"]), _windows(row["next_windows"])
         cid, at = row["credential_id"], row["taken_at"]
@@ -97,11 +100,14 @@ def _caps(ids, marks, start, end):
         if hi <= max(start, lo):
             continue
         flat = any(w["k"] in after and float(after[w["k"]]["pct"]) >= cycles.CAPPED for w in full)
-        if spans and spans[-1][0] == cid and spans[-1][2] == lo and spans[-1][3] == flat:
+        spans = caps[cid]
+        # A new plan needs its own full reading even if both meters look flat.
+        if (spans and spans[-1][2] == lo and spans[-1][3] == flat
+                and not any(spans[-1][1] <= t < lo for t in boundaries[cid])):
             spans[-1][2] = hi
         else:
             spans.append([cid, lo, hi, flat])
-    return spans
+    return caps
 
 
 _DETAIL = """SUM(count_request) AS requests,
@@ -112,46 +118,84 @@ _VALUE = f"""SUM(total_tokens) AS total, SUM({cycles.PLAN_COST}) AS cost,
              SUM(CASE WHEN pricing_known=0 AND total_tokens>0 THEN 1 ELSE 0 END) AS unpriced"""
 
 
-def _groups(ids, start, end, *, bucket=0, detail=False):
-    """Aggregate in SQL, splitting only on boundaries that affect inclusion."""
+_BATCH = 128
+
+
+def _batches(ids, start, end, caps):
+    """Pack whole accounts together. Split a long history only at the start
+    of the next cap, so the uncapped gaps are counted exactly once."""
+    group, spans = [], []
+    for cid in ids:
+        own = caps[cid]
+        if len(own) > _BATCH:
+            lo = start
+            for i in range(0, len(own), _BATCH):
+                stop = i + _BATCH
+                hi = own[stop][1] if stop < len(own) else end
+                yield (cid,), lo, hi, own[i:stop]
+                lo = hi
+            continue
+        if len(spans) + len(own) > _BATCH:
+            yield group, start, end, spans
+            group, spans = [], []
+        group.append(cid)
+        spans.extend(own)
+    if group:
+        yield group, start, end, spans
+
+
+def _aggregate(ids, start, end, spans, bucket, detail):
     marks = ",".join("?" * len(ids))
-    providers, tiers, starts = _periods(ids, marks)
     cases, args = [], []
-    for cid, lo, hi, flat in _caps(ids, marks, start, end):
+    for cid, lo, hi, flat in spans:
         # A cap on a previous plan says nothing about the new period.
         cases.append("WHEN usage_events.credential_id=? AND created_at>=? AND created_at<? "
                      "AND (cp.started_at IS NULL OR cp.started_at<?) THEN ?")
         args.extend((cid, lo, hi, lo, 2 if flat else 1))
     cap = "CASE " + " ".join(cases) + " ELSE 0 END" if cases else "0"
-    rows = db.fetchall(
+    return db.fetchall(
         f"""SELECT usage_events.credential_id AS cid, cp.id AS period_id, model, source_type, {cap} AS capped,
                    SUBSTR(created_at, 1, ?) AS bucket, MIN(created_at) AS first, {_DETAIL if detail else ''} {_VALUE}
             FROM usage_events LEFT JOIN credential_plans cp ON cp.credential_id=usage_events.credential_id
                 AND cp.started_at<=created_at AND (cp.ended_at IS NULL OR created_at<cp.ended_at)
             WHERE usage_events.credential_id IN ({marks}) AND created_at>=? AND created_at<? AND {cycles.PLAN_USAGE}
             GROUP BY cid, period_id, model, source_type, capped, bucket""", (*args, bucket, *ids, start, end))
+
+
+def _groups(ids, start, end, *, bucket=0, detail=False):
+    """Aggregate in SQL, splitting only on boundaries that affect inclusion."""
+    marks = ",".join("?" * len(ids))
+    providers, tiers, starts, boundaries = _periods(ids, marks)
+    caps = _caps(ids, marks, start, end, boundaries)
     included, uncertain = [], set()
-    for row in rows:
-        cid, model = row["cid"], row["model"] or ""
-        provider, tier = providers.get(cid), tiers.get((cid, row["period_id"]))
-        if rules.outside_plan(provider, tier, model):
-            continue
-        if row["capped"] and db.USAGE_LANES.get(row["source_type"]) != "subscription":
-            uncertain.add(cid)
-            if row["capped"] == 2:
+    for batch in _batches(ids, start, end, caps):
+        for row in _aggregate(*batch, bucket, detail):
+            cid, model = row["cid"], row["model"] or ""
+            provider, tier = providers.get(cid), tiers.get((cid, row["period_id"]))
+            if rules.outside_plan(provider, tier, model):
                 continue
-        if (not row["period_id"] and cid in starts) or (not tier and any(
-                rules.outside_plan(provider, t, model) for p, t in rules.OUTSIDE_PLAN if p == provider)):
-            uncertain.add(cid)
-        included.append(row)
+            # Claude's cache TTL tags are pricing metadata, not billing evidence.
+            if row["capped"] and row["source_type"] not in ("nanogpt:subscription", "opencode_go:subscription"):
+                uncertain.add(cid)
+                if row["capped"] == 2:
+                    continue
+            if (not row["period_id"] and cid in starts) or (not tier and any(
+                    rules.outside_plan(provider, t, model) for p, t in rules.OUTSIDE_PLAN if p == provider)):
+                uncertain.add(cid)
+            included.append(row)
     return included, starts, uncertain
 
 
 def summarize(ids, since: str, end: str) -> dict[int, dict]:
     """Included usage in [since,end), and the portion on the current plan."""
-    ids = tuple(ids)
-    if not ids:
-        return {}
+    ids = tuple(dict.fromkeys(ids))
+    result = {}
+    for i in range(0, len(ids), _BATCH):
+        result.update(_summarize(ids[i:i + _BATCH], since, end))
+    return result
+
+
+def _summarize(ids, since, end):
     rows, starts, uncertain = _groups(ids, since, end)
     result = {cid: {"cost": 0, "first": None, "unpriced": 0, "current_cost": 0, "current_first": None,
                     "current_start": starts.get(cid), "uncertain": cid in uncertain} for cid in ids}
