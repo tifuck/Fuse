@@ -278,7 +278,7 @@ def _series(parts: list[dict], private: bool) -> dict:
             daily.setdefault(bucket[-1]["day"], []).extend(bucket)
     groups, pending = [], []
     for _, group in sorted(daily.items()):
-        pending.extend(group)
+        pending.extend(p for p in group if not p["trend_only"])
         if sum(p["pct"] for p in pending) >= _DISPLAY_PCT:
             groups.append(pending)
             pending = []
@@ -294,12 +294,20 @@ def _series(parts: list[dict], private: bool) -> dict:
         if factors != {1} and all(p["visible"] for p in group):
             point["factor"] = factors.pop() if len(factors) == 1 else 0
         points.append(point)
-    return {**(estimate(parts) if daily else {}), **_trend(daily), "points": points}
+    measured = [p for group in groups for p in group]
+    return {**(estimate(measured) if measured else {}), **_trend(daily), "points": points}
 
 
 def _history_series(rows: list, *, private: bool = False) -> list[dict]:
+    # Match Compare's eligible cycles for rates, points and confidence. Small
+    # cycles can support a trend together, but never across periods or meters.
+    measured = [c for c in rows if _measured(c)]
+    small = {}
     parts = []
     for i, c in enumerate(rows):
+        regime = ((c["credential_id"], c["period_id"]), c["epoch"], c["rolling"])
+        if c["pct_clean"] < MIN_CLEAN_PCT:
+            small[regime] = small.get(regime, 0) + c["pct_clean"]
         mine = _parts(c)
         untrusted = bool(c["provider"] in _MIXED or not c["credential_id"] or c["offsite_pct"] or c["unmetered"])
         for p in mine:
@@ -312,11 +320,13 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
             limited = untrusted or not p["cost"] or not p["mix"] or "" in p["mix"]
             parts.append({**p, "cycle": i, "open": not c["closed"] and p is mine[-1], "visible": c["visible"],
                           "untrusted": limited, "uncertain": limited or p.get("uncertain"),
-                          "regime": ((c["credential_id"], c["period_id"]), c["epoch"], c["rolling"])})
+                          "regime": regime, "trend_only": bool(measured) and c["pct_clean"] < MIN_CLEAN_PCT})
+    if small:
+        parts = [p for p in parts if rows[p["cycle"]]["pct_clean"] >= MIN_CLEAN_PCT or small[p["regime"]] >= MIN_CLEAN_PCT]
     if not parts:
         return []
-    if rows[0]["provider"] in _MIXED or any(
-            c["offsite_pct"] or c["unmetered"] or c["pct_clean"] < MIN_CLEAN_PCT for c in rows):
+    rows = measured or rows
+    if not measured or rows[0]["provider"] in _MIXED or any(c["offsite_pct"] or c["unmetered"] for c in rows):
         confidence = "low"
     elif all(not c["events"] and not json.loads(c["parts"] or "[]") for c in rows):
         # Original summaries had no request counts or dated evidence.
@@ -326,8 +336,9 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
         confidence = capacity(rows)["confidence"]
     out = [{"model": None, **_series(parts, private), "confidence": confidence}]
     visible = [p for p in parts if p["visible"]]
+    rates = [p for p in visible if not p["trend_only"]]
     spans = {c["span"] for c in rows if c["visible"] and c["span"]}
-    values = model_values(visible)
+    values = model_values(rates)
     for model, value in sorted(values.items(), key=lambda v: -v[1]["pct"]):
         # A mixed day shows no one model's rate: only days on this one are points.
         alone = [p for p in visible if p["cost"] and p["mix"].get(model, (0, 0))[0] >= _ALONE * p["cost"]]
@@ -335,7 +346,7 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
         capped = share < 1 and not rows[0]["k"].startswith("m:") and spans == {7 * 86400}
         out.append({"model": model, **_series(alone, private), "usd": value["usd"], "tokens": value["tokens"],
                     "confidence": value["confidence"], **({"share": share} if capped else {}),
-                    "cycles": len({p["cycle"] for p in visible if p["mix"].get(model, (0, 0))[0] >= _TRACE * p["cost"]})})
+                    "cycles": len({p["cycle"] for p in rates if p["mix"].get(model, (0, 0))[0] >= _TRACE * p["cost"]})})
     return out
 
 
