@@ -74,13 +74,14 @@ def test_google_display_name_and_tier_id_do_not_split_usage_but_an_upgrade_does(
     assert not windows.same_plan("g1-ultra-lite-tier", "g1-ultra-tier")
 
 
-@pytest.mark.parametrize("deadline", [None, 320])
+@pytest.mark.parametrize("deadline", [None, 300, 320])
 def test_small_reset_seen_idle_is_counted_once_at_next_first_use(fresh_db, deadline):
     uid, cred = account("chatgpt")
     reading(cred, 0, [_win(0)])
     event(uid, cred, 5, 1000)
     reading(cred, 10, [_win(1)])
     reading(cred, 20, [_win(0, deadline)])
+    assert [r["reset_pct"] for r in _cycles(cred)] == [None, 1]
     event(uid, cred, 30, 9000)
     event(uid, cred, 400, 2000)
     reading(cred, 410, [_win(20, 700)])
@@ -99,7 +100,7 @@ def test_moved_deadline_distinguishes_partial_return_from_full_grants_near_expir
         (0, None, 60), (0, 35, 10), (0, 35, 40), (0, 40, 45), (0, 45, 50)]
 
 
-@pytest.mark.parametrize("k", ["m:gpt_5_4", "m:gpt_5_4_weekly", "m:gpt_5_4_5_hour", "m:gpt_5_4_limit"])
+@pytest.mark.parametrize("k", ["m:gpt_5_4", "m:gpt_5_4_weekly", "m:gpt_5_4_5_hour", "m:gpt_5_4_limit", "m:gpt_5_4_limit_weekly"])
 def test_explicit_model_limit_does_not_count_a_variant(fresh_db, k):
     uid, cred = account("chatgpt")
     reading(cred, 0, [_win(0, k=k)])

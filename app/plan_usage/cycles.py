@@ -14,7 +14,7 @@ a little low. Use that falls back before its window's reset (a reset card, or an
 larger limit) ends the cycle at the last reading before the fall, and a new
 one starts at the first reading after it, keyed by when it began; a new plan
 name does the same. Both stay measurable; only the stretch between those two
-readings is lost; a fall of NOISE_PCT or less is noise. A reset the provider
+readings is lost; a small fall short of zero is noise. A reset the provider
 grants can also move the reset time: ChatGPT's starts a full span from then.
 A new window that began before the old one was due, after its last reading,
 is that kind of reset too, measured from 0% at its start. Either way the
@@ -55,8 +55,8 @@ from .windows import _slug, normalize, observations, same_plan, split_key
 logger = logging.getLogger(__name__)
 
 OFFSITE_PCT = 2.0
-# A fall of more than this many points before the window's reset starts a new
-# cycle; a smaller one is noise (Google's percent wobbles down by up to ~1.7
+# A fall to zero or by more than this many points before the reset starts a
+# new cycle; a smaller dip is noise (Google's percent wobbles down by up to ~1.7
 # points between reads with no reset, seen on prod 2026-12-12).
 NOISE_PCT = 2.0
 # Antigravity meters Gemini and the partner models (Claude, GPT) in separate
@@ -221,7 +221,7 @@ def _fixed(points: list[Point], span: int | None, watched_since: float, bounds: 
         fell = _fell(last.pct, p.pct)
         if not same:
             groups.append(("plan", [p], None))
-        elif moved and not reset and not last.pct and groups[-1][2] is not None:
+        elif moved and p.reset and len(group) == 1 and not last.pct and groups[-1][2] is not None:
             # Transfer the idle reset, not a second bonus or an idle stretch.
             opened = p.reset - (p.span or span) if p.span or span else None
             baseline = [] if opened and last.t <= opened <= p.t else [last._replace(reset=p.reset)]
@@ -303,7 +303,8 @@ def _meter(provider: str, key: str) -> str:
     if provider == "chatgpt":
         # ChatGPT's additional limits name a model, optionally followed by
         # a display window. A base model does not include its mini variant.
-        model = re.sub(r"_(?:5_hour|daily|weekly|monthly|usage|\d+[smhd])$", "", _slug(key[2:], 62).removesuffix("_limit"))
+        name = _slug(key[2:], 62).removesuffix("_limit")
+        model = re.sub(r"_(?:5_hour|daily|weekly|monthly|usage|\d+[smhd])$", "", name).removesuffix("_limit")
         if model in ("spark", "codex_spark"):
             return "m:spark"
         if model and model not in ("model", "unknown"):
@@ -427,9 +428,11 @@ def _samples(cycle, events, times, provider, period_start):
             continue
         if p.busy or p.pct - points[first].pct < changes.MIN_MOVE:
             continue
-        if bisect_right(times, p.t) - bisect_right(times, points[first].t) < changes.MIN_REQUESTS:
+        include_start = cycle.get("include_start") and not first
+        lo = (bisect_left if include_start else bisect_right)(times, points[first].t)
+        if bisect_right(times, p.t) - lo < changes.MIN_REQUESTS:
             continue
-        part = _measure({**cycle, "points": points[first:i + 1], "include_start": cycle.get("include_start") and not first},
+        part = _measure({**cycle, "points": points[first:i + 1], "include_start": include_start},
                         events, times, provider)
         yield changes.observation(part, int(points[first].t), int(p.t), span)
         first = i
@@ -505,8 +508,11 @@ def build(cred_id: int, *, full: bool = False) -> int | None:
             for cycle in found:
                 if run.end is not None:
                     cycle["ends"] = min(cycle["ends"] or run.end, run.end)
-                if len(cycle["points"]) >= 2 and cycle["points"][0].t >= load and cycle["points"][-1].t >= measure_since:
-                    cycles.append({"k": k, "span": cycle["points"][0].span or span, **cycle})
+                # A confirmed grant is evidence even before the first request.
+                # Its idle marker is replaced, not added to, on the next build.
+                observed = cycle["points"]
+                if (len(observed) >= 2 or cycle["gave"]) and observed[0].t >= load and observed[-1].t >= measure_since:
+                    cycles.append({"k": k, "span": observed[0].span or span, **cycle})
     events = []
     gain_at = rules.gain(rules.offers(), provider, credential_id=cred_id)
     if cycles:

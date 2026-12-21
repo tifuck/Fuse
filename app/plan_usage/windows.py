@@ -242,6 +242,7 @@ def same_plan(a: str, b: str) -> bool:
     upgrade."""
     if not a or not b or a == b:
         return True
+    a, b = a.strip().lower(), b.strip().lower()
     # Never infer which Ultra tier a generic Google AI Ultra name means.
     if _ALIASES.get(a, a) == _ALIASES.get(b, b):
         return True
