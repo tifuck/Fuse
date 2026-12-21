@@ -43,41 +43,49 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
     account_meter = not c._meter(provider, cycle["k"]) and provider != "nanogpt"
     blocked = cycle.get("blocked", ())
     gain_at = cycle.get("gain_at")
+    unknown_gain = getattr(gain_at, "uncertain", None)
     gross = retained = peak = count = unmetered = 0
     reasoning = idle = offsite = 0.0
     parts = {}
     complete = True
-    spans_days = anomaly = False
+    anomaly = False
+    skipped_days = set()
+    pending = []
+    pending_uncertain = False
     level = first.pct
     lo = bisect_left(times, first.t) if cycle.get("include_start") else bisect_right(times, first.t)
     a = first
     busy = first.busy
-    for prev, b in zip(points, points[1:]):
+    for j, (prev, b) in enumerate(zip(points, points[1:]), 1):
         if prev is last:
             break
         anomaly |= b.pct < prev.pct - c.NOISE_PCT
         busy |= b.busy
-        if busy:
-            complete = False
-            # An in-flight request can move the meter before it is logged.
-            # Account-wide activity cannot explain a model or group meter.
-            if account_meter and b.busy and b is not last:
-                continue
         hi = bisect_right(times, b.t)
+        invoked = b.invokes - a.invokes if account_meter and a.invokes is not None and b.invokes is not None else 0
+        # A request may move the meter before it is logged. Wait one poll
+        # for missing completions, never merging into a clipped reading.
+        if (account_meter and b.busy and a is prev and b is not last and points[j + 1].pct < c.CAPPED
+                and (hi == lo or invoked > hi - lo)):
+            continue
         # Do not count a small dip and recovery as new consumption.
         rise = max(0.0, min(last.pct, b.pct) - level)
         level += rise
-        invoked = b.invokes - a.invokes if account_meter and a.invokes is not None and b.invokes is not None else 0
         active = account_meter and (busy or invoked > 0)
+        uncertain = bool(busy or invoked > hi - lo)
         busy = b.busy
         if hi == lo and not active:
             idle = round(idle + rise, 3)
+            if rise:
+                skipped_days.add(c.iso(b.t)[:10])
+                pending.clear()
+                pending_uncertain = False
+            if rise or uncertain:
+                complete = False
             a = b
             continue
         if idle >= c.OFFSITE_PCT:
             offsite += idle
-        if idle or invoked > hi - lo:
-            complete = False
         idle = 0.0
         eligible = []
         requests = missing = 0
@@ -98,7 +106,10 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
                 missing += 1
                 unmetered += counted
             if incomplete or not counted or not micros or not ev["model"] or ev["usage_status"] != "complete":
-                complete = False
+                uncertain = True
+            if unknown_gain and unknown_gain(ev["model"] or "", ev.get("created_at") or c.iso(times[i]),
+                                             tier=ev.get("tier"), window=cycle["k"]):
+                unpriced = True
             if total:
                 unpriced |= not ev["pricing_known"] or ev["estimated_cost_micros"] is None
                 eligible.append(i)
@@ -106,14 +117,29 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
         capped = b.pct >= c.CAPPED
         # A clipped rise has no known denominator. Keep only an isolated,
         # completely observed single request from zero, never an overflow tail.
-        single_hit = not a.pct and complete and count == 1 and len(eligible) == 1
-        if capped or len(eligible) != hi - lo:
+        single_hit = not a.pct and complete and not uncertain and count == 1 and len(eligible) == 1
+        uncertain |= capped or len(eligible) != hi - lo
+        if uncertain:
             complete = False
+        end = times[hi - 1] if hi > lo else b.t
         a, lo = b, hi
         if not eligible or unpriced or missing > c.MAX_UNMETERED * requests or (capped and not single_hit):
             complete = False
+            skipped_days.add(c.iso(end)[:10])
+            pending.clear()
+            pending_uncertain = False
             continue
-        for i in eligible:
+        # Meter rounding can hide several requests. Carry their costs only
+        # forward to the next matched rise, never into an earlier day's rate.
+        pending.extend(eligible)
+        pending_uncertain |= uncertain
+        if not rise:
+            continue
+        # Without a reading at midnight a stretch is indivisible. Date it
+        # by its final event and keep the lower bound for range clipping.
+        day = c.iso(times[pending[-1]])[:10]
+        from_day = c.iso(times[pending[0]])[:10]
+        for i in pending:
             ev = events[i]
             micros = int(ev["estimated_cost_micros"])
             when = ev.get("created_at") or c.iso(times[i])
@@ -124,19 +150,21 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
                 peak += micros
                 multiplier = rules.PEAK[provider][1]
             retained += micros
-            day = when[:10]
             if day not in parts:
-                parts[day] = {"day": day, "pct": 0.0, "cost": 0.0, "tok": [0.0] * 4, "mix": {},
-                              "offer": 0.0, "factor": factor, "long_cost": 0.0, "requests": 0}
+                parts[day] = {"day": day, "from_day": from_day, "pct": 0.0, "uncertain_pct": 0.0,
+                              "cost": 0.0, "tok": [0.0] * 4, "mix": {}, "offer": 0.0,
+                              "factor": factor, "long_cost": 0.0, "requests": 0}
             reasoning += _charge(parts[day], ev, micros, factor, multiplier)
-        # With no reading at midnight, do not invent the percentage split.
-        # Costs stay on their request dates; movement ends on the last one.
-        spans_days |= times[eligible[0]] // 86400 != times[eligible[-1]] // 86400
         parts[day]["pct"] += rise
+        if pending_uncertain or from_day != day:
+            parts[day]["uncertain_pct"] += rise
+        pending.clear()
+        pending_uncertain = False
+    if pending:
+        complete = False
+        skipped_days.add(c.iso(times[pending[-1]])[:10])
     if idle >= c.OFFSITE_PCT:
         offsite += idle
-    if idle:
-        complete = False
 
     pct_total = max(0.0, last.pct - first.pct)
     used_total = last.used - first.used if last.used is not None and first.used is not None else None
@@ -162,7 +190,8 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
             p[key] = round(p[key])
         p["tok"] = [round(n) for n in p["tok"]]
         p["mix"] = {m: [round(cost), round(t)] for m, (cost, t) in p["mix"].items() if cost}
-        p["uncertain"] = not complete or spans_days or not p["pct"]
+        p["uncertain"] = bool(p["uncertain_pct"] or p["day"] in skipped_days or not p["pct"])
+        p["uncertain_pct"] = round(p["uncertain_pct"], 3)
     return {
         "complete": complete and clean,
         "start_at": c.iso(first.t), "end_at": c.iso(last.t), "readings": len(points),
