@@ -52,6 +52,7 @@ html[data-chat-theme="ivory"] .tm-dash {
 .tm-dash h3, .tm-dash h4 { margin: 0; font-size: var(--fs-sm); font-weight: 500; color: var(--uz-sub); }
 .tm-dash :is(h3, h4) small { display: inline; margin-left: 0.5rem; color: var(--mute); font-size: var(--fs-xs); font-weight: 400; }
 .tm-dash .uz-table-wrap { overflow-x: auto; }
+.uz-note + .uz-table-wrap { margin-top: 0.8rem; }
 .tm-dash .callout[hidden] { display: none; }
 
 /* —— Shared parts: meter, stacked bar, pill, empty state —— */
