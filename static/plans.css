@@ -92,6 +92,7 @@
 .pl-item-sub b { color: var(--uz-sub); font-weight: 500; }
 .pl-step-up { color: var(--uz-sub); }
 .pl-dated { color: var(--uz-warn); }
+.pl-offer { color: var(--brass); }
 
 /* —— Subsidy bar —— */
 .pl-item-bar { min-width: 0; padding: 0 0.25rem; }
@@ -172,6 +173,9 @@
 .pl-exp-meta { display: flex; flex-direction: column; gap: 0.25rem; color: var(--uz-sub); font-size: var(--fs-xs); line-height: 1.45; }
 .pl-exp-meta b { color: var(--mist); font-weight: 500; }
 .pl-exp-admin { color: var(--mute); }
+.pl-exp-meta a { color: var(--brass); }
+.pl-by-model { margin: 0; padding: 0; }
+.pl .pl-by-model .uz-table :is(th, td) { padding-block: 0.4rem; background: none; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 
 /* —— Footer legend —— */
 .pl-footer-notes {
@@ -305,6 +309,8 @@
 .pl-plot .grid.base { stroke: var(--line); }
 .pl-plot .axis { fill: var(--mute); font-family: var(--mono); font-size: var(--fs-2xs); }
 .pl-plot .line { fill: none; stroke-width: 1.75; stroke-linejoin: round; }
+.pl-plot .line.gap { stroke-opacity: 0.3; }
+.pl-plot .offer { fill: var(--brass); }
 .pl-plot .cursor { stroke: var(--mist); stroke-opacity: 0.45; }
 .pl-plot .uz-empty { display: grid; place-items: center; min-height: 7rem; }
 .pl-readout { min-height: 1lh; color: var(--uz-sub); font-size: var(--fs-sm); }

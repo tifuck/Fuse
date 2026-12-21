@@ -10,7 +10,9 @@ db.record_usage, so every rollup stays consistent), their plan periods and
 one provider report, then builds their cycles. Each account uses its quota at
 a fixed hidden rate (CAP: API-equivalent USD per 100% of each window), which
 the page should measure back; one Claude week has a rise with no Fuse traffic
-(used elsewhere). Accounts already seeded are left alone; their cycles are
+(used elsewhere). Claude Max also runs Fable, at twice the quota per dollar.
+Offers and peak hours (app/plan_usage/rules.py) charge as published, and
+ChatGPT Plus gets one granted reset: none of them may show in the figures. Accounts already seeded are left alone; their cycles are
 rebuilt. Disabled credentials never route and hold no real secret.
 
 Refuses any database but fuse_dev. Tracked on dev, never released; nothing in
@@ -33,21 +35,22 @@ os.environ.setdefault("DATABASE_POOL_SIZE", "2")
 
 EMAIL = "qa@dev.fuse.invalid"
 DAYS = 21
-# label, provider, plan name, model, {window: (span s, USD per 100%, rolling)}, tokens per request
+# label, provider, plan name, model, {window: (span s, USD per 100%)}, tokens per request
 ACCOUNTS = (
     ("QA plans · Claude Max", "claude", "max", "claude-opus-5",
-     {"5h": (5 * 3600, 31.0, False), "7d": (7 * 86400, 124.0, False)}, (240_000, 208_000, 9_600)),
+     {"5h": (5 * 3600, 31.0), "7d": (7 * 86400, 124.0)}, (240_000, 208_000, 9_600)),
     ("QA plans · Claude Pro", "claude", "pro", "claude-opus-5",
-     {"5h": (5 * 3600, 6.0, False), "7d": (7 * 86400, 20.0, False)}, (40_000, 34_000, 1_500)),
+     {"5h": (5 * 3600, 6.0), "7d": (7 * 86400, 24.0)}, (40_000, 34_000, 1_500)),
     ("QA plans · Z.AI Pro", "zai", "pro", "glm-5.3",
-     {"5h": (5 * 3600, 2.5, True), "7d": (7 * 86400, 8.0, False)}, (50_000, 44_000, 2_000)),
+     {"5h": (5 * 3600, 2.5), "7d": (7 * 86400, 12.0)}, (50_000, 44_000, 2_000)),
     ("QA plans · ChatGPT Plus", "chatgpt", "plus", "gpt-6-sol",
-     {"5h": (5 * 3600, 3.0, False), "7d": (7 * 86400, 9.0, False)}, (30_000, 24_000, 1_800)),
+     {"5h": (5 * 3600, 3.0), "7d": (7 * 86400, 9.0)}, (30_000, 24_000, 1_800)),
     ("QA plans · ChatGPT Pro 100", "chatgpt", "prolite", "gpt-6-sol",
-     {"5h": (5 * 3600, 16.0, False), "7d": (7 * 86400, 66.0, False)}, (210_000, 168_000, 12_600)),
+     {"5h": (5 * 3600, 16.0), "7d": (7 * 86400, 66.0)}, (210_000, 168_000, 12_600)),
     ("QA plans · Claude Ultra", "claude", "max_20x", "claude-opus-5",
-     {"5h": (5 * 3600, 64.0, False), "7d": (7 * 86400, 255.0, False)}, (480_000, 416_000, 19_200)),
+     {"5h": (5 * 3600, 64.0), "7d": (7 * 86400, 255.0)}, (480_000, 416_000, 19_200)),
 )
+FABLE = "claude-fable-5"  # on Claude Max, every third session
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -57,7 +60,7 @@ def _iso(when: datetime) -> str:
 
 def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, windows: dict, tokens: tuple) -> int:
     from app import accounts, db
-    from app.plan_usage import catalog
+    from app.plan_usage import catalog, rules
 
     source = db.fetchone("SELECT id FROM sources WHERE type=? ORDER BY id LIMIT 1", (provider,))
     if source is None:
@@ -68,7 +71,9 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     start = now - timedelta(days=DAYS)
     week_reset = start + timedelta(days=2, hours=rng.randint(0, 23))
-    history: list[tuple[datetime, float]] = []  # (when, usd) per request
+    history: list[tuple[datetime, float]] = []  # (when, usd at the standard rate) per request
+    gain = rules.gain(rules.offers(), provider)
+    granted = start + timedelta(days=DAYS - 6, hours=13) if plan == "plus" else None
     five_start: datetime | None = None
     invokes = 0
     with db.tx() as conn:
@@ -76,23 +81,22 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
     db.execute("UPDATE credential_plans SET started_at=? WHERE credential_id=?", (_iso(start), cred))
 
     def windows_at(when: datetime) -> list[dict]:
-        nonlocal week_reset, five_start
+        nonlocal week_reset, five_start, granted
+        if granted and when >= granted:
+            week_reset, granted = granted + timedelta(days=7), None
         while week_reset <= when:
             week_reset += timedelta(days=7)
         out = []
-        for k, (span, cap, rolling) in windows.items():
+        for k, (span, cap) in windows.items():
             if k == "7d":
                 begin, reset = week_reset - timedelta(days=7), week_reset
-            elif rolling:
-                begin = when - timedelta(seconds=span)
-                spent = [t for t, _ in history if t > begin]
-                reset = (min(spent) if spent else when) + timedelta(seconds=span)
             else:
                 if five_start is None or when >= five_start + timedelta(seconds=span):
                     five_start = None
                 if five_start is None:
-                    # No window open: 0%, no reset time (as Claude and ChatGPT report it).
-                    out.append({"k": k, "span": span, "pct": 0.0, "reset": None})
+                    # No window open: 0%, with no reset time (Claude) or one that moves with the clock (ChatGPT).
+                    out.append({"k": k, "span": span, "pct": 0.0,
+                                "reset": None if provider == "claude" else int(when.timestamp()) + span})
                     continue
                 begin, reset = five_start, five_start + timedelta(seconds=span)
             used = sum(usd for t, usd in history if begin < t <= when)
@@ -117,6 +121,7 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
                 reading(at + timedelta(minutes=30))
                 continue
             reading(at - timedelta(minutes=3))
+            used = FABLE if plan == "max" and (2 * day + (session_hour == 15)) % 3 == 0 else model
             for _ in range(rng.randint(10, 22)):
                 at += timedelta(minutes=rng.randint(4, 9))
                 if at > now:
@@ -124,13 +129,16 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
                 if five_start is None:
                     five_start = at.replace(minute=0)
                 prompt, cached, output = (int(n * rng.uniform(0.6, 1.4)) for n in tokens)
-                db.record_usage(uid, source["id"], cred, model,
+                db.record_usage(uid, source["id"], cred, used,
                                 {"prompt_tokens": prompt, "cached_tokens": min(cached, prompt), "completion_tokens": output,
                                  "output_tokens": output, "total_tokens": prompt + output, "usage_status": "complete"},
                                 at=_iso(at), provider=provider, source_name=provider)
                 cost = db.fetchone("SELECT estimated_cost_micros FROM usage_events WHERE credential_id=? ORDER BY id DESC LIMIT 1",
                                    (cred,))["estimated_cost_micros"]
-                history.append((at, int(cost) / 1e6))
+                rate = (2 if used == FABLE else 1) / gain(used, _iso(at))
+                if rules.is_peak(provider, at.timestamp()):
+                    rate *= rules.PEAK[provider][1]
+                history.append((at, int(cost) / 1e6 * rate))
                 invokes += 1
                 reading(at + timedelta(minutes=1))
     return cred

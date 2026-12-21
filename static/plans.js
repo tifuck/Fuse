@@ -404,14 +404,58 @@
     </details>`;
   }
 
+  const modelMonth = (m) => num(state.unit === "tokens" ? m.possible_tokens : m.possible_usd);
+  function monthModels(t) {
+    return (t.models || []).filter((m) => modelMonth(m));
+  }
+  // One model buys more of the same quota than another: say so when it matters.
+  function modelRange(t) {
+    const values = monthModels(t).map(modelMonth);
+    const low = Math.min(...values), high = Math.max(...values);
+    return values.length > 1 && high >= low * 1.15 ? `${measureText(low, "month")}–${measureText(high, "month")} by model` : "";
+  }
   function stepUpNote(base, t) {
     if (!base || base.plan_id === t.plan_id) return "";
     const pRatio = num(t.monthly_usd) && num(base.monthly_usd) ? t.monthly_usd / base.monthly_usd : null;
-    const a = measure(base, "month");
-    const b = measure(t, "month");
+    // Two tiers used for different models differ by the models too: compare on one both measured.
+    const rank = (m) => ["low", "medium", "high"].indexOf(m.confidence);
+    const shared = monthModels(t)
+      .map((m) => [m, monthModels(base).find((x) => x.model === m.model)])
+      .filter(([, x]) => x)
+      .sort(([a, x], [b, y]) => Math.min(rank(b), rank(y)) - Math.min(rank(a), rank(x)))[0];
+    const a = shared ? modelMonth(shared[1]) : measure(base, "month");
+    const b = shared ? modelMonth(shared[0]) : measure(t, "month");
     const vRatio = a && b !== null ? b / a : null;
     if (pRatio === null || vRatio === null) return "";
-    return `${ratioText(vRatio)} ${base.label} for ${ratioText(pRatio)} price`;
+    return `${ratioText(vRatio)} ${base.label} for ${ratioText(pRatio)} price${shared && monthModels(t).length > 1 ? ` on ${shared[0].model}` : ""}`;
+  }
+
+  /* —— Limited-time offers —— */
+  const offerFits = (o, model) => !o.models || o.models.split(",").some((n) => model.toLowerCase().includes(n.trim().toLowerCase()));
+  function offersFor(provider) {
+    return (data.offers || []).filter((o) => o.provider === provider);
+  }
+  function liveOffers(provider) {
+    return offersFor(provider).filter((o) => Date.parse(o.end) > Date.now());
+  }
+  function offerNote(o) {
+    const name = o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.label)}</a>` : esc(o.label);
+    return `<span>${name}: quota goes ${esc(o.factor)}× as far${o.models ? ` on ${esc(o.models)}` : ""} until ${esc(when(o.end, DATE))}. These figures leave that out.</span>`;
+  }
+
+  function modelTable(t) {
+    const models = t.models || [];
+    if (!models.length || (models.length === 1 && !(models[0].share < 1))) return "";
+    const keys = windowKeys(t).filter((k) => models.some((m) => m.windows[k]));
+    const groups = [...new Set(models.flatMap((m) => Object.keys(m.windows)))].filter((k) => !keys.includes(k));
+    const cols = [...keys, ...groups];
+    const label = (k) => shortWindowName(k, models.find((m) => m.windows[k]).windows[k].label);
+    const cell = (v, confidence) => `<td class="num">${v ? `${confidence === "high" ? "" : "≈"}${measureText(v, "month")}` : '<span class="uz-quiet">—</span>'}</td>`;
+    return `<div class="pl-scroll pl-by-model"><table class="uz-table">
+      <thead><tr><th scope="col">All quota on one model</th>${cols.map((k) => `<th scope="col" class="num">${esc(label(k))}</th>`).join("")}<th scope="col" class="num">Month</th></tr></thead>
+      <tbody>${models.map((m) => `<tr><th scope="row">${esc(m.model)}${m.share < 1 ? `<small>up to ${share(m.share)} of the week</small>` : ""}</th>
+        ${cols.map((k) => cell(num(m.windows[k]?.[state.unit]), m.windows[k]?.confidence)).join("")}${cell(modelMonth(m), m.confidence)}</tr>`).join("")}</tbody>
+    </table></div>`;
   }
 
   function rowDrawer(t, base, open) {
@@ -442,6 +486,8 @@
     if (t.measured_through) extra.push(`<span>No account measured this tier in the selected range: these are its last ${data.days} days measured, through ${esc(when(t.measured_through, DATE))}.</span>`);
     if (t.inferred) extra.push("<span>Price tier inferred from the provider’s plan code.</span>");
     if (rough(t, "month")) extra.push(`<span>${ROUGH}.</span>`);
+    if (t.peak_factor) extra.push(`<span>Off-peak figures. At peak hours the same work uses ${esc(t.peak_factor)}× the quota.</span>`);
+    liveOffers(t.provider).forEach((o) => extra.push(offerNote(o)));
     if (!t.confirmed && num(t.monthly_usd) !== null) extra.push("<span>List price not checked by an admin yet.</span>");
 
     // Admin-only measurement metadata (already gated on the server via _DONOR_FIELDS).
@@ -472,6 +518,7 @@
 
     return `<div class="pl-exp-wrap" id="pl-exp-${t.plan_id}"${open ? "" : ' aria-hidden="true" inert'}><div class="pl-exp-inner"><div class="pl-exp">
       <div class="pl-exp-wins">${winItems}<button type="button" class="btn sm" data-pl-trend="${t.plan_id}">History by model</button></div>
+      ${modelTable(t)}
       ${extra.length ? `<div class="pl-exp-meta">${extra.join("")}</div>` : ""}
     </div></div></div>`;
   }
@@ -503,6 +550,8 @@
       })
       .filter(Boolean);
     const step = !showProvider ? stepUpNote(base, t) : "";
+    const range = m === null ? "" : modelRange(t);
+    const offer = liveOffers(t.provider).find((o) => !o.models);
 
     let badge = "";
     if (state.unit === "usd" && per1 !== null) {
@@ -529,7 +578,9 @@
           </span>
           <span class="pl-item-sub${showProvider ? " has-dot" : ""}">
             ${winChips.join("")}
+            ${range ? `<span title="The same quota buys more of some models than of others">${esc(range)}</span>` : ""}
             ${step ? `<span class="pl-step-up">${esc(step)}</span>` : ""}
+            ${offer ? `<span class="pl-offer" title="${esc(offer.label)}: not part of these figures">${esc(offer.factor)}× until ${esc(when(offer.end, { month: "short", day: "numeric" }))}, not counted</span>` : ""}
             ${t.measured_through ? `<span class="pl-dated">Data through ${esc(when(t.measured_through, DATE))}</span>` : ""}
           </span>
         </div>
@@ -618,7 +669,7 @@
     const notes = [];
     if (state.unit === "usd") notes.push('<span class="pl-key"><i class="pl-key-tick"></i>Break-even (1× plan price)</span>');
     if (tiers.some((t) => rough(t, "month"))) notes.push('<span class="pl-key"><i class="pl-key-rough"></i>≈ Limited or variable data</span>');
-    notes.push("<span>Estimates use the observed model and cache mix, not guaranteed limits. Tokens include cache reads and writes. Bars scale within each group.</span>");
+    notes.push("<span>Estimates use the observed model and cache mix, not guaranteed limits. Open a plan for each model on its own. Resets and limited-time offers are left out. Tokens include cache reads and writes. Bars scale within each group.</span>");
     if (tiers.some((t) => t.inferred)) notes.push("<span>≈ before a price means the tier was inferred.</span>");
     if (tiers.some((t) => t.measured_through)) notes.push("<span>“Data through” marks a tier with no measurements in this range, shown from its last measured stretch.</span>");
     if (rows.some((t) => !t.confirmed)) notes.push("<span>Some list prices are unconfirmed (editable in Admin › Pricing).</span>");
@@ -658,7 +709,7 @@
           <p class="pl-msg" role="alert" data-pl-msg></p>
           <div><button class="btn sm" type="submit">Save price</button></div>
         </form></details>` : ""}
-      ${series ? `<div data-pl-period-plot="${index}"></div>` : `<p class="uz-sub">No single-model observations for ${esc(model)} in this period.</p>`}
+      ${series ? `<div data-pl-period-plot="${index}"></div>` : `<p class="uz-sub">No estimate for ${esc(model)} in this period.</p>`}
     </section>`;
   }
 
@@ -717,24 +768,26 @@
       const meter = historyData.tiers[row.dataset.plHistory][el.dataset.plChart];
       const selected = meter.series[el.dataset.series];
       const accounts = meter.accounts || [];
+      const offers = offersFor(data.tiers.find((t) => t.plan_id === Number(row.dataset.plHistory)).provider)
+        .filter((o) => (selected.model ? offerFits(o, selected.model) : !o.models));
+      // One date axis for all of the plan's windows, so switching compares the same days.
+      const start = historyData.tiers[row.dataset.plHistory].map((m) => m.series[0].points[0].day).sort()[0];
       if (!accounts.length || !state.byAccount.has(Number(row.dataset.plHistory))) {
         const relevant = accounts.filter((p) => p.series.some((s) => s.model === selected.model));
         let note = "";
         if (!selected.model && !admin) note = "Plan-wide estimate";
         else if (relevant.length > 1) note = new Set(relevant.map((p) => p.account_id)).size > 1 ? "Combined accounts" : "Combined periods";
         else if (!selected.model && relevant.some(mixedModels)) note = "Mixed models";
-        drawTrend(el, selected, meter.label, note);
+        drawTrend(el, selected, meter.label, note, start, trendTop(selected), offers);
         return;
       }
       const samples = accounts.map((p) => p.series.find((s) => s.model === selected.model));
-      const available = samples.filter(Boolean);
-      const start = available.map((s) => s.points[0].day).sort()[0];
-      const max = Math.max(...available.map(trendTop));
+      const max = Math.max(...samples.filter(Boolean).map(trendTop));
       el.querySelectorAll("[data-pl-period-plot]").forEach((plot) => {
         const i = plot.dataset.plPeriodPlot;
         const p = accounts[i];
         const mixed = !selected.model && mixedModels(p);
-        drawTrend(plot, samples[i], meter.label, mixed ? "Mixed or unknown models" : "", start, max);
+        drawTrend(plot, samples[i], meter.label, mixed ? "Mixed or unknown models" : "", start, max, offers);
       });
     });
   }
@@ -744,10 +797,14 @@
     return niceMax(Math.max(top, ...series.points.map((p) => p[state.unit])) * 1.06);
   }
 
-  function drawTrend(el, series, label, mixed, startDay = series.points[0].day, max = trendTop(series)) {
+  function drawTrend(el, series, label, mixed, startDay, max, offers) {
     const width = Math.floor(el.clientWidth);
     if (width < 120) return;
     const { points } = series;
+    if (!points.length) {
+      el.innerHTML = `<p class="uz-sub">${series.model ? `${esc(series.model)} was only used beside other models here. Its estimate is worked out from those mixed days, so it has no day of its own to plot.` : "Too little quota use on any one day to plot."}</p>`;
+      return;
+    }
     const first = points[0], last = points.at(-1);
     const unit = state.unit;
     const change = first[unit] > 0 && points.length > 1 ? Math.round((last[unit] / first[unit] - 1) * 1000) / 10 : null;
@@ -762,21 +819,31 @@
     const y = (v) => 119 - 110 * v / max;
     const dates = new Map(points.map((p) => [day(p.day), p]));
     const axis = ticks.map((v) => `<line class="grid" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" text-anchor="end" x="${left - 7}" y="${y(v) + 4}">${esc(trendValue(v))}</text>`);
-    const labels = Math.min(end - start, Math.max(1, Math.floor((right - left) / (end - start > 330 ? 145 : 98))));
-    for (let i = 0; i <= labels; i++) {
-      const d = start + Math.round((end - start) * i / (labels || 1));
+    // Whole-day steps back from today, so labels are evenly spaced.
+    const labels = Math.max(1, Math.floor((right - left) / (end - start > 330 ? 110 : 72)));
+    const step = Math.max(1, Math.ceil((end - start) / labels));
+    for (let d = end; d >= start; d -= step) {
       const date = new Date(d * DAY * 1000).toISOString().slice(0, 10);
-      const anchor = !labels ? "middle" : !i ? "start" : i === labels ? "end" : "middle";
+      const anchor = start === end ? "middle" : d === end ? "end" : x(d) - left < 24 ? "start" : "middle";
       axis.push(`<text class="axis" x="${x(d)}" y="139" text-anchor="${anchor}">${esc(end - start > 330 ? date : dayLabel(date))}</text>`);
     }
-    // A missing end date is not a zero or a new measurement of the previous value.
-    const path = points.map((p) => `${dates.has(day(p.day) - 1) ? "L" : "M"}${x(day(p.day))},${y(p[unit])}`).join("");
+    const spans = offers.map((o) => [Math.max(start, day(o.start.slice(0, 10))), Math.min(end, day(new Date(Date.parse(o.end) - 1).toISOString().slice(0, 10))), o])
+      .filter(([a, b]) => a <= b);
+    const half = start === end ? 12 : (right - left) / (end - start) / 2;
+    axis.push(...spans.map(([a, b, o]) => {
+      const from = Math.max(left, x(a) - half), to = Math.min(right, x(b) + half);
+      return `<rect class="offer" x="${from}" width="${Math.max(3, to - from)}" y="9" height="3"><title>${esc(o.label)}</title></rect>`;
+    }));
+    // Faint across days without a measurement: they are neither zero nor a repeat of the last value.
+    const at = (p) => `${x(day(p.day))},${y(p[unit])}`;
+    const path = points.map((p) => `${dates.has(day(p.day) - 1) ? "L" : "M"}${at(p)}`).join("");
+    const gaps = points.slice(1).map((p, i) => (dates.has(day(p.day) - 1) ? "" : `M${at(points[i])}L${at(p)}`)).join("");
     const dots = points.map((p) => `<circle cx="${x(day(p.day))}" cy="${y(p[unit])}" r="${points.length > 90 ? 2 : 3.5}" fill="${p.open ? "var(--panel)" : "var(--series)"}" stroke="var(--series)" stroke-width="1.5"/>`);
     const band = points.length < 2 ? "" : `<rect x="${left}" width="${right - left}" y="${y(ref + margin)}" height="${y(ref - margin) - y(ref + margin)}" fill="var(--series)" opacity=".11"/>
       <line x1="${left}" x2="${right}" y1="${y(ref)}" y2="${y(ref)}" stroke="var(--series)" stroke-dasharray="4 4"/>`;
     el.innerHTML = `<div class="pl-trend-summary"><strong>${esc(series.model || "All models")}</strong><span>${points.length === 1 ? "One estimate · no trend yet" : `${plural(points.length, "day")} measured${delta}`}</span></div>
       <div class="pl-plot"><svg width="${width}" height="148" viewBox="0 0 ${width} 148" tabindex="0" role="slider" aria-label="${esc(label)} capacity, ${esc(series.model || "all models")}, UTC" aria-valuemin="0" aria-valuemax="${end - start}">
-        ${axis.join("")}${band}<path class="line" stroke="var(--series)" d="${path}"/>${dots.join("")}
+        ${axis.join("")}${band}<path class="line gap" stroke="var(--series)" d="${gaps}"/><path class="line" stroke="var(--series)" d="${path}"/>${dots.join("")}
         <line class="cursor" y1="8" y2="119"/></svg></div>
       <p class="pl-readout"></p>`;
     const plot = el.querySelector("svg"), cursor = plot.querySelector(".cursor"), out = el.querySelector(".pl-readout");
@@ -787,7 +854,8 @@
       const stamp = new Date(current * DAY * 1000).toISOString().slice(0, 10);
       const sample = p?.measured_pct != null ? ` · ${p.measured_pct}% quota sampled · ${share(p.cache_share)} cache reads` : "";
       const value = p ? `${money(p.usd)} · ${compact(p.tokens)} tokens per full window${sample}${p.open ? " · provisional" : ""}` : "No estimate";
-      out.textContent = `${trendDate(stamp)} · ${value}`;
+      const offer = spans.find(([a, b]) => a <= current && current <= b)?.[2];
+      out.textContent = `${trendDate(stamp)} · ${value}${p && offer ? ` · ${offer.label}, counted at the standard rate` : ""}`;
       plot.setAttribute("aria-valuenow", current - start);
       plot.setAttribute("aria-valuetext", out.textContent);
       cursor.setAttribute("x1", x(current));
@@ -816,9 +884,10 @@
     historyView.innerHTML = `<div class="pl-how"><p>Estimated ${state.unit === "usd" ? "API value" : "tokens"} per full quota window. Select a model${data.accounts.length ? " or compare by account" : ""}.</p>
       <details><summary>How to read this</summary>
         ${data.accounts.length ? "<p>By account shows each plan period on the same dates and scale. Set the price paid to distinguish complimentary and paid access. List price alone never marks an account as paid.</p>" : ""}
-        <p>Bars show the range average weighted by quota used. Dots group cycles by their last reading (UTC). Open circles can change. Missing dates have no estimate, not zero usage.</p>
+        <p>Bars show the range average weighted by quota used. Each dot is what that day's use (UTC) says a full window is worth. A day that moved a window by less than 10 points joins the next one, so a weekly window can skip days. Open circles can change. A faint line crosses dates without an estimate; they are not zero usage.</p>
+        <p>Resets never count as extra value: each stretch is measured by the quota it used. During a limited-time offer (marked along the top) use is counted at the standard rate.</p>
         <p>Shading marks ±${pct(historyData.threshold * 100)} around the average, not a confidence interval or a confirmed change. API prices, model mix, cache use and traffic outside Fuse can affect estimates.</p>
-        <p>“All models” includes mixed usage across the plan. Model rows use only cycles with one priced model ${admin ? "across accounts" : "on accounts you own"}. Tokens include cache reads and writes. Separate quota limits are shown independently.</p>
+        <p>“All models” includes mixed usage across the plan. Model rows say what a full window buys on that model alone, ${admin ? "across accounts" : "on accounts you own"}; days with several models are split by how each one moved the quota. Dots show days on one model. Tokens include cache reads and writes. Separate quota limits are shown independently.</p>
         <p>≈ means limited or variable data. Each cycle needs at least 5 percentage points of clean use. Repricing can change past estimates. For mixed billing, some paid traffic may be included.</p>
       </details></div>` + planGroups(rows).map((g) => `<section class="uz-panel pl-group-card"><header class="pl-group-head"><div class="pl-group-title"><h2>${esc(g.title)}</h2></div></header>${g.rows.map(historyRow).join("")}</section>`).join("");
     drawTrends();
@@ -932,6 +1001,7 @@
     if (m.unpriced) notes.push(`<p class="pl-note warn">Partial API value: ${plural(m.unpriced, "usage record")} without a price.</p>`);
     if (num(a.unmetered_share) > 0) notes.push(`<p class="pl-note">${share(a.unmetered_share)} of requests lacked token counts.</p>`);
     if (m.bonus_resets) notes.push(`<p class="pl-note">${plural(m.bonus_resets, "early reset")} gave back about ${money(m.bonus_usd)} of quota in ${data.days}d. It counts as bonus use, not plan value.</p>`);
+    if (num(m.offer_usd) >= 0.01) notes.push(`<p class="pl-note">Limited-time offers covered about ${money(m.offer_usd)} of use in ${data.days}d. It counts as bonus use, not plan value.</p>`);
     const utilCaption = util === null
       ? ""
       : util > 1
@@ -1289,6 +1359,7 @@
           c.offsite_pct > 0 ? `${pct(c.offsite_pct)} outside Fuse` : "",
           c.unmetered ? `${intFmt.format(c.unmetered)} unmetered` : "",
           num(c.peak_share) ? `${share(c.peak_share)} peak` : "",
+          num(c.offer_usd) >= 0.01 ? `${money(c.offer_usd)} covered by an offer` : "",
         ].filter(Boolean);
         return `<tr>
           <td>${esc(c.label)}</td>
