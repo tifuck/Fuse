@@ -146,8 +146,8 @@ def parse_quota_payload(data: dict) -> dict:
             token_rows.append(
                 {
                     "kind": kind,
-                    "unit": _as_int(item.get("unit")),
-                    "number": _as_int(item.get("number")),
+                    "unit": _as_float(item.get("unit")),
+                    "number": _as_float(item.get("number")),
                     "percent": pct,
                     "reset_ms": reset_ms,
                     "current": _as_int(item.get("currentValue") if "currentValue" in item else item.get("current_value")),
@@ -165,20 +165,14 @@ def parse_quota_payload(data: dict) -> dict:
 
     five = None
     weekly = None
-    leftover: list[dict] = []
+    # Reset order is not evidence of a duration. Unknown token limits
+    # still count for pool guards, never as a five-hour or weekly meter.
     for row in token_rows:
         unit, number = row["unit"], row["number"]
         if unit == 3 and number == 5:
             five = row
         elif unit == 6 and number in (1, 7):
             weekly = row
-        else:
-            leftover.append(row)
-    leftover.sort(key=lambda r: r.get("reset_ms") or 0)
-    if five is None and leftover:
-        five = leftover.pop(0)
-    if weekly is None and leftover:
-        weekly = leftover.pop(0)
 
     windows = []
     products = []
@@ -199,7 +193,7 @@ def parse_quota_payload(data: dict) -> dict:
     if mcp and mcp.get("percent") is not None:
         products.append({"product": "MCP", "usage_percent": mcp["percent"]})
 
-    pcts = [w["percent"] for w in windows if w.get("percent") is not None]
+    pcts = [row["percent"] for row in token_rows if row["percent"] is not None]
     hero = None
     for win in windows:
         if hero is None or win["seconds"] > hero["seconds"]:
@@ -235,7 +229,7 @@ def billing_has_subscription(billing: dict | None) -> bool:
     windows = billing.get("windows") if isinstance(billing.get("windows"), list) else []
     if windows:
         return True
-    if billing.get("five_hour_percent") is not None or billing.get("weekly_percent") is not None:
+    if any(billing.get(key) is not None for key in ("five_hour_percent", "weekly_percent", "credit_usage_percent")):
         return True
     return False
 
@@ -428,8 +422,8 @@ def _store_billing(cred_id: int, parsed: dict, *, error: str = "", region: str |
             accounts.update_extra(cred_id, extra)
         return billing
     clean = {k: v for k, v in parsed.items() if not str(k).startswith("_")}
-    windows = clean.get("windows") or []
-    if windows and all((w.get("percent") or 0) < 100 for w in windows):
+    peak = clean.get("credit_usage_percent")
+    if peak is not None and peak < 100:
         lift_cooldown(cred_id)
     billing.update(clean)
     billing["fetched_at"] = now

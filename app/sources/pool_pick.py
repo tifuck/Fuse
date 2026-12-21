@@ -347,16 +347,16 @@ def chatgpt_usage_percent(extra: dict | None) -> float | None:
 def zai_usage_percent(extra: dict | None) -> float | None:
     extra = extra if isinstance(extra, dict) else {}
     billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
-    pcts: list[float] = []
+    # The peak includes token limits whose span is unknown.
+    peak = _as_float(billing.get("credit_usage_percent"))
+    pcts = [peak] if peak is not None else []
     for win in billing.get("windows") or []:
         if not isinstance(win, dict):
             continue
         pct = _as_float(win.get("percent", win.get("usage_percent")))
         if pct is not None:
             pcts.append(pct)
-    if pcts:
-        return max(pcts)
-    return _as_float(billing.get("credit_usage_percent"))
+    return max(pcts) if pcts else None
 
 
 def mimo_usage_percent(extra: dict | None) -> float | None:
@@ -392,7 +392,7 @@ def kimi_usage_percent(extra: dict | None) -> float | None:
 def grok_usage_percent(row, extra: dict | None) -> float | None:
     extra = extra if isinstance(extra, dict) else {}
     billing = extra.get("billing") if isinstance(extra.get("billing"), dict) else {}
-    pcts = [_as_float(billing.get("credit_usage_percent"))]
+    pcts = [_as_float(billing.get("credit_usage_percent")), _as_float(billing.get("on_demand_usage_percent"))]
     for product in billing.get("products") or []:
         if isinstance(product, dict):
             pcts.append(_as_float(product.get("usage_percent")))
