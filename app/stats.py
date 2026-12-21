@@ -479,7 +479,8 @@ def _lifetime_rows(
     viewer's days summed in SQL: one row per day, user, API key, provider and
     model, dated at its first hour. Day and week buckets, totals and the first
     bucket fold out of them as out of the hourly rows, without reading every
-    hour the rollup holds; the heatmap reads its hours apart (_lifetime_heat)."""
+    hour the rollup holds; the heatmap reads its hours apart (_lifetime_heat).
+    Keep Go's hours separate for its time-dependent cache read discount."""
     last = _hour_floor(end)
     rows = list(_event_rows(3600, [(last, end)], user_id, provider, all_users, subject_id=subject_id)) if last < end else []
     where, args = _window_filters(user_id, "", last, provider, all_users, subject_id=subject_id, column="e.hour")
@@ -491,7 +492,9 @@ def _lifetime_rows(
             FROM usage_rollup_hourly e
             WHERE {where}
             GROUP BY CAST(strftime('%s', e.hour) + ? AS INTEGER) / {_DAY},
-                     e.user_id, e.api_key_id, e.source_type, e.model""",
+                     e.user_id, e.api_key_id, e.source_type, e.model,
+                     CASE WHEN e.source_type IN ('opencode_go','opencode_go:subscription','opencode_go:paid')
+                          THEN e.hour ELSE '' END""",
         (*args, utc_offset),
     )
     return rows
@@ -560,7 +563,7 @@ def _rate(part: int, whole: int) -> float | None:
     return round((part * 100) / whole, 1) if whole else None
 
 
-def _cache_savings(models: list[dict]) -> tuple[int, bool]:
+def _cache_savings(models: list[dict], go_peak: Counter) -> tuple[int, bool]:
     """Approximate cost avoided by cache reads: cached tokens at (input - cached) base rates.
 
     Only models with a known cached-input rate count; tiered and long-context
@@ -570,7 +573,7 @@ def _cache_savings(models: list[dict]) -> tuple[int, bool]:
     if not keys:
         return 0, False
     rows = db.fetchall(
-        "SELECT provider, model, input_micros_per_million, cached_input_micros_per_million, cached_input_known "
+        "SELECT provider, model, origin, input_micros_per_million, cached_input_micros_per_million, cached_input_known "
         "FROM model_prices WHERE provider IN ({}) ".format(",".join("?" * len({k[0] for k in keys}))),
         tuple(sorted({k[0] for k in keys})),
     )
@@ -579,11 +582,20 @@ def _cache_savings(models: list[dict]) -> tuple[int, bool]:
     known = False
     for model in models:
         rate = rates.get((model["provider"], model["name"]))
-        if not rate or not rate["cached_input_known"] or not model["cached"]:
+        if not model["cached"]:
+            continue
+        # OpenRouter's catalog quotes one endpoint, not necessarily the one
+        # billed. A total charge alone can't recover the cache discount.
+        if not rate or not rate["cached_input_known"]:
+            continue
+        if model["provider"] == "openrouter" and rate["origin"] != "manual":
             continue
         diff = int(rate["input_micros_per_million"] or 0) - int(rate["cached_input_micros_per_million"] or 0)
         if diff > 0:
-            saved += (model["cached"] * diff) // 1_000_000
+            cached = model["cached"]
+            if model["provider"] == "opencode_go" and rate["origin"] == "auto":
+                cached += go_peak[model["name"]]
+            saved += (cached * diff) // 1_000_000
             known = True
     return saved, known
 
@@ -779,6 +791,7 @@ def usage_analytics(
     # cost is fully known: every request and every attempt priced.
     priced_rows = {"cost": 0, "requests": 0}
     kinds: dict[tuple[str, str], str] = {}
+    go_peak = Counter()
     for item in rows:
         for key in _SUMMARY_KEYS:
             summary[key] += item[key]
@@ -797,6 +810,10 @@ def usage_analytics(
             hour[0] += item["tokens"]
             hour[1] += item["requests"]
         pid = item["provider"]
+        if pid == "opencode_go" and item["cached"]:
+            from .pricing import go_multiplier
+
+            go_peak[item["model"]] += item["cached"] * (go_multiplier(item["model"], item["first_at"]) - 1)
         model_key = f"{pid}\x1f{item['model']}"
         model_item = model_totals.setdefault(
             model_key,
@@ -1001,7 +1018,7 @@ def usage_analytics(
     prev_success = _rate(previous["ok_requests"], previous["requests"])
     per_request = summary["tokens"] / summary["requests"] if summary["requests"] else None
     prev_per_request = previous["tokens"] / previous["requests"] if previous["requests"] else None
-    saved, saved_known = _cache_savings(ranked_models)
+    saved, saved_known = _cache_savings(ranked_models, go_peak)
     peak = max(points, key=lambda point: point["tokens"], default=None)
     return {
         "range": {"id": range_id, "from": start, "to": end, "bucket": bucket_label, "bucket_seconds": bucket_seconds,

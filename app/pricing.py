@@ -894,6 +894,22 @@ def _lyber_values(model: str) -> dict | None:
             "reasoning_rate": None, "cache_write_rate": None, "tiers": [], "openrouter_id": None}
 
 
+# opencode.ai/inference/go/v1/models: off-peak input, cache read and output
+# in microdollars per million. Auto prices yield to the request's list_cost.
+_GO_RATES = {
+    "deepseek-v4.1-flash": (150_000, 3_000, 600_000),
+    "deepseek-v4.1-flash-fast": (300_000, 6_000, 1_200_000),
+    "deepseek-v4-pro": (660_000, 22_000, 1_980_000),
+}
+
+
+def go_multiplier(model: str, at: str) -> int:
+    if model not in _GO_RATES or not at:
+        return 1
+    when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    return 2 if when.weekday() < 5 and (1 <= when.hour < 4 or 6 <= when.hour < 10) else 1
+
+
 def _openrouter_values(catalog: dict | None, model: str) -> dict | None:
     """OpenRouter's own rate for one of its ids; a free id costs $0."""
     rec = ((catalog or {}).get("by_id") or {}).get(model)
@@ -942,8 +958,8 @@ def _with_hour_write(values: dict, catalog: dict | None) -> dict:
 
 def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None = None) -> dict | None:
     if provider == OPENROUTER_PROVIDER:
-        # OpenRouter bills each id at its own catalog rate, never another
-        # spelling's. A retired free id has left the catalog but cost nothing.
+        # The exact id's catalog rate is a fallback when no charge arrived.
+        # A retired free id has left the catalog but cost nothing.
         values = _openrouter_values(catalog, model)
         if values is None and model.endswith(":free"):
             values = {"input_rate": 0, "cached_rate": None, "output_rate": 0, "reasoning_rate": None,
@@ -958,6 +974,10 @@ def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None
         return _refuseless_values(model)
     if provider == LYBER_PROVIDER:
         return _lyber_values(model)
+    if provider == "opencode_go" and model in _GO_RATES:
+        inp, cached, out = _GO_RATES[model]
+        return {"input_rate": inp, "cached_rate": cached, "output_rate": out,
+                "reasoning_rate": None, "cache_write_rate": None, "tiers": [], "openrouter_id": None}
     full = price_key(model)
     for key in price_keys(model, tiered=provider in _TIER_TAIL_PROVIDERS):
         refs = index.get(key)
