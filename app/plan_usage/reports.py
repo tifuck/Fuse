@@ -15,52 +15,38 @@ from __future__ import annotations
 
 import json
 import math
+from collections import Counter, defaultdict
 
 from .. import db
-from .cycles import PLAN_COST, PLAN_USAGE
+from . import ledger
 
 METRICS = ("requests", "input", "prompt", "cache_read", "cache_write", "output", "tokens", "cost_usd")
 
 
-def _usd(micros: int) -> float:
-    """Round half up to four decimal places, after summing integer micros."""
-    return (micros + 50) // 100 / 10_000
-
-
 def breakdown(cred_id: int, start: str, end: str, *, plan_only: bool = False) -> dict:
     """The provider's report covers both lanes. Plan valuation does not."""
-    where = "credential_id=? AND created_at>=? AND created_at<?"
-    if plan_only:
-        where += f" AND {PLAN_USAGE}"
-    rows = db.fetchall(
-        f"""SELECT model, SUM(count_request) AS requests,
-                  SUM(CASE WHEN request_status='success' THEN count_request ELSE 0 END) AS ok,
-                  SUM(prompt_tokens) AS prompt, SUM(cached_tokens) AS cached, SUM(cache_write_tokens) AS written,
-                  SUM(output_tokens) AS output, SUM(reasoning_tokens) AS reasoning, SUM(total_tokens) AS total,
-                  SUM({PLAN_COST}) AS cost,
-                  SUM(CASE WHEN pricing_known=0 AND total_tokens>0 THEN 1 ELSE 0 END) AS unpriced
-           FROM usage_events WHERE {where} GROUP BY model""",
-        (cred_id, start, end),
-    )
+    by_model, by_day = defaultdict(Counter), defaultdict(Counter)
+    for row in ledger.daily(cred_id, start, end, plan_only=plan_only):
+        model, day = by_model[row["model"] or ""], by_day[row["bucket"]]
+        for key in ("requests", "total", "cost"):
+            day[key] += int(row[key])
+            model[key] += int(row[key])
+        for key in ("ok", "prompt", "cached", "written", "output", "reasoning", "unpriced"):
+            model[key] += int(row[key])
     models = []
-    for r in rows:
-        prompt, cached, written = int(r["prompt"] or 0), int(r["cached"] or 0), int(r["written"] or 0)
+    for name, r in by_model.items():
         models.append({
-            "model": r["model"] or "", "requests": int(r["requests"] or 0), "ok": int(r["ok"] or 0),
-            "input": max(prompt - cached - written, 0), "prompt": prompt, "cache_read": cached, "cache_write": written,
-            "output": int(r["output"] or 0), "reasoning": int(r["reasoning"] or 0), "tokens": int(r["total"] or 0),
-            "cost_usd": _usd(int(r["cost"] or 0)), "unpriced": int(r["unpriced"] or 0),
+            "model": name, "requests": r["requests"], "ok": r["ok"],
+            "input": max(r["prompt"] - r["cached"] - r["written"], 0), "prompt": r["prompt"],
+            "cache_read": r["cached"], "cache_write": r["written"], "output": r["output"],
+            "reasoning": r["reasoning"], "tokens": r["total"], "cost_usd": ledger.usd(r["cost"]), "unpriced": r["unpriced"],
         })
     models.sort(key=lambda m: -m["cost_usd"])
     totals = {key: sum(m[key] for m in models) for key in ("requests", "ok", "input", "prompt", "cache_read", "cache_write",
                                                            "output", "reasoning", "tokens", "unpriced")}
-    totals["cost_usd"] = _usd(sum(int(r["cost"] or 0) for r in rows))
-    daily = [{"day": r["day"], "cost_usd": _usd(int(r["cost"] or 0)), "tokens": int(r["tokens"] or 0),
-              "requests": int(r["requests"] or 0)} for r in db.fetchall(
-        f"""SELECT SUBSTR(created_at, 1, 10) AS day, SUM({PLAN_COST}) AS cost, SUM(total_tokens) AS tokens,
-                  SUM(count_request) AS requests
-           FROM usage_events WHERE {where}
-           GROUP BY SUBSTR(created_at, 1, 10) ORDER BY day""", (cred_id, start, end))]
+    totals["cost_usd"] = ledger.usd(sum(r["cost"] for r in by_day.values()))
+    daily = [{"day": day, "cost_usd": ledger.usd(r["cost"]), "tokens": r["total"], "requests": r["requests"]}
+             for day, r in sorted(by_day.items())]
     return {"start": start, "end": end, "totals": totals, "models": models, "daily": daily}
 
 
