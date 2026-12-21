@@ -14,7 +14,7 @@ import time
 import httpx
 
 from ..proxy import STREAM_STALLED, UpstreamProtocolError, _int
-from .antigravity_catalog import fuse_id
+from .antigravity_catalog import _meta_for, fuse_id, upstream_id
 from .base import ALIVE_MARK, THINKING_MARK
 
 SSE_EVENT_MAX = 32 * 1024 * 1024
@@ -104,6 +104,8 @@ class _Translator:
         self.thinking: list[dict] = []
         self.tool_calls: list[dict] = []
         self.usage: dict = {}
+        self.usage_complete = False
+        self.served_model = ""
         self.error = ""
         self.error_type = ""
         self.finish_reason = ""
@@ -130,9 +132,7 @@ class _Translator:
     def _error_chunk(self, message: str, etype: str = "upstream_error") -> bytes:
         return _sse({"error": {"message": message, "type": etype}})
 
-    def _note_usage(self, meta: dict) -> None:
-        if not isinstance(meta, dict):
-            return
+    def _note_usage(self, meta: dict, terminal: bool) -> None:
         prompt = _int(meta.get("promptTokenCount"))
         cand = _int(meta.get("candidatesTokenCount"))
         thoughts = _int(meta.get("thoughtsTokenCount"))
@@ -149,6 +149,18 @@ class _Translator:
         if thoughts > 0:
             usage["completion_tokens_details"] = {"reasoning_tokens": thoughts}
         self.usage = usage
+        # Intermediate snapshots are cumulative, not necessarily final.
+        counts = (meta.get("promptTokenCount"), meta.get("candidatesTokenCount"), meta.get("thoughtsTokenCount", 0),
+                  meta.get("cachedContentTokenCount", 0), meta.get("totalTokenCount", total))
+        self.usage_complete = (terminal and cached <= prompt and meta.get("totalTokenCount", total) == prompt + completion
+                               and all(type(n) is int and n >= 0 and _int(n) == n for n in counts))
+
+    def settlement(self, success: bool) -> dict:
+        status = "complete" if success and self.usage_complete else "partial"
+        usage = {**self.usage, "usage_status": status if self.usage.get("total_tokens") else "unknown"}
+        if self.served_model:
+            usage["served_model"] = self.served_model
+        return usage
 
     def handle(self, event: dict) -> list[bytes]:
         if isinstance(event.get("error"), dict):
@@ -163,15 +175,17 @@ class _Translator:
         elif isinstance(event.get("traceId"), str) and event["traceId"]:
             self.completion_id = f"chatcmpl-{event['traceId']}"
 
-        if isinstance(resp.get("usageMetadata"), dict):
-            self._note_usage(resp["usageMetadata"])
-
+        version = resp.get("modelVersion")
+        if isinstance(version, str) and _meta_for(version):
+            self.served_model = upstream_id(version) if version != upstream_id(self.model) else ""
         chunks: list[bytes] = []
         candidates = resp.get("candidates")
-        if not isinstance(candidates, list) or not candidates:
-            return chunks
-
-        cand = candidates[0] if isinstance(candidates[0], dict) else {}
+        cand = candidates[0] if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict) else {}
+        raw_finish = str(cand.get("finishReason") or cand.get("finish_reason") or "").strip().upper()
+        if raw_finish:
+            self.finish_reason = raw_finish
+        if isinstance(resp.get("usageMetadata"), dict):
+            self._note_usage(resp["usageMetadata"], bool(self.finish_reason))
         content = cand.get("content") if isinstance(cand.get("content"), dict) else {}
         for part in content.get("parts") or []:
             if not isinstance(part, dict):
@@ -246,9 +260,6 @@ class _Translator:
                 # empty-text part; replay it on the final text part next turn.
                 self.thinking.append({"thinking": "", "signature": sig, "after_text": True})
 
-        raw_finish = str(cand.get("finishReason") or cand.get("finish_reason") or "").strip().upper()
-        if raw_finish:
-            self.finish_reason = raw_finish
         return chunks
 
     def _finish_reason(self) -> str:
@@ -303,7 +314,7 @@ async def _translated_stream(
         raise
     finally:
         if translator.usage:
-            collected.update(translator.usage)
+            collected.update(translator.settlement(collected.get("stream_status") == "complete"))
         reply["text"] = "".join(translator.text)
         reply["tool_calls"] = translator.tool_calls
         reply["thinking"] = translator.thinking
@@ -339,4 +350,4 @@ async def _aggregate(resp: httpx.Response, model: str, reply: dict, public_id: s
     reply["text"] = message["content"]
     reply["tool_calls"] = translator.tool_calls
     reply["thinking"] = translator.thinking
-    return 200, body, translator.usage
+    return 200, body, translator.settlement(True)

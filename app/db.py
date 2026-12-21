@@ -330,6 +330,9 @@ ROLLUP_MODEL_SQL = "SUBSTR(COALESCE(NULLIF(e.model, ''), 'Unknown'), 1, 512)"
 # lanes share a price). Bare provider ids also cover pre-lane history.
 USAGE_LANES = {f"{provider}:{lane}": lane
                for provider in ("nanogpt", "opencode_go") for lane in ("paid", "subscription")}
+# Keep the reported TTL through repricing. The ledger has one write count,
+# so it cannot reproduce a mixed-TTL split at a single model rate.
+USAGE_LANES.update({"claude:5m": "subscription", "claude:mixed": "subscription"})
 _ROLLUP_PRICE = ("cost", "estimated_cost", "priced", "priced_tokens", "unpriced_events")
 ROLLUP_SUMS = ("tokens", "requests", "prompt", "completion", "output", "reasoning", "cached", "cache_write",
                "ok_requests", "failed", "cancelled") + _ROLLUP_PRICE
@@ -406,6 +409,10 @@ def record_usage(
         source = conn.execute("SELECT type, name FROM sources WHERE id=?", (source_id,)).fetchone() if source_id and not known else None
         provider = provider or (source["type"] if source else "unknown")
         source_name = source_name if known else source["name"] if source else provider
+        if provider in ("claude", "antigravity") and usage.get("served_model"):
+            # Only catalog-confirmed identities from the native translators.
+            requested_model = requested_model or model
+            model = usage["served_model"]
         if provider == "chatgpt" and credential_id and model.endswith("-fast"):
             from .sources import chatgpt_catalog, pool_policy
 
@@ -427,9 +434,13 @@ def record_usage(
         # Only NanoGPT's positive charge implies paid fallback: OpenCode Go
         # also reports a positive list price for covered requests.
         lane = "paid" if provider == "nanogpt" and reported_cost else usage.get("billing_lane")
+        if provider == "claude" and token("cache_write_5m_tokens"):
+            lane = "5m" if token("cache_write_5m_tokens") == cache_write else "mixed"
         source_type = f"{provider}:{lane}"
         if source_type not in USAGE_LANES:
             source_type = provider
+        if source_type == "claude:mixed":
+            price = None
         estimated_cost = _estimated_cost(
             price, pt, output, visible, rt, cached, cache_write, ts, reported_cost, source_type,
         ) if price else 0
@@ -620,6 +631,8 @@ def _estimated_cost(
             write_rate = int(tier["cache_write_rate"])
         elif not write_known:
             write_rate = input_rate
+    if source_type == "claude:5m" and origin != "manual":
+        write_rate = (input_rate * 5 + 2) // 4
     reasoning_known = bool(_pget(price, "reasoning_known"))
     reasoning_rate = int(_pget(price, "reasoning_micros_per_million") or 0)
     output = max(int(output or 0), 0)
@@ -830,7 +843,8 @@ def resume_reprices() -> None:
 
 def _reprice_history(provider: str, model: str, price) -> None:
     for source_type in usage_sources(provider):
-        _walk_history(source_type, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
+        if source_type != "claude:mixed":
+            _walk_history(source_type, model, lambda conn, rows: _reprice_batch(conn, provider, model, rows, price))
     with tx() as conn:
         conn.execute("DELETE FROM schema_meta WHERE key=?", (_reprice_marker(provider, model),))
         invalidate_plan_estimates(conn)

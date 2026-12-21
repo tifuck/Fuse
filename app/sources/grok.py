@@ -307,7 +307,7 @@ def _money_val(obj) -> int | None:
 def _usage_percent(billing: dict | None) -> float | None:
     if not isinstance(billing, dict):
         return None
-    values = [_as_float(billing.get("credit_usage_percent"))]
+    values = [_as_float(billing.get("credit_usage_percent")), _as_float(billing.get("on_demand_usage_percent"))]
     for product in billing.get("products") or []:
         if isinstance(product, dict):
             values.append(_as_float(product.get("usage_percent")))
@@ -338,27 +338,23 @@ def parse_billing_payload(data: dict) -> dict:
             if name:
                 products.append({"product": name, "usage_percent": pct_v})
     pct = cfg.get("creditUsagePercent")
-    if pct is None:
-        pct = cfg.get("credit_usage_percent")
-    try:
-        value = float(pct) if pct is not None else None
-        pct_v = max(0.0, min(100.0, value)) if value is not None and math.isfinite(value) else None
-    except (TypeError, ValueError, OverflowError):
-        pct_v = None
-    if pct_v is None:
-        used = _money_val(cfg.get("onDemandUsed"))
-        cap = _money_val(cfg.get("onDemandCap"))
-        if used is not None and cap:
-            pct_v = max(0.0, min(100.0, (used / cap) * 100.0))
+    pct = _as_float(pct if pct is not None else cfg.get("credit_usage_percent"))
+    # The spending cap still guards pool use, but is not included quota.
+    used = _money_val(cfg.get("onDemandUsed"))
+    cap = _money_val(cfg.get("onDemandCap"))
+    spend_pct = None
+    if pct is None and used is not None and cap:
+        spend_pct = max(0.0, min(100.0, (used / cap) * 100.0))
     return {
-        "credit_usage_percent": pct_v,
+        "credit_usage_percent": max(0.0, min(100.0, pct)) if pct is not None else None,
+        "on_demand_usage_percent": spend_pct,
         "period_type": str(period.get("type") or ""),
         "period_start": str(period.get("start") or cfg.get("billingPeriodStart") or ""),
         "period_end": str(period.get("end") or cfg.get("billingPeriodEnd") or ""),
         "products": products,
         "prepaid_cents": _money_val(cfg.get("prepaidBalance")) or 0,
-        "on_demand_used_cents": _money_val(cfg.get("onDemandUsed")) or 0,
-        "on_demand_cap_cents": _money_val(cfg.get("onDemandCap")) or 0,
+        "on_demand_used_cents": used or 0,
+        "on_demand_cap_cents": cap or 0,
         "monthly_limit_cents": _money_val(cfg.get("monthlyLimit")),
         "used_cents": _money_val(cfg.get("used")),
         "unified": bool(cfg.get("isUnifiedBillingUser") or cfg.get("unified")),
