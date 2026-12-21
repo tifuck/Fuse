@@ -6,8 +6,8 @@ import pytest
 
 from app import db
 from app.plan_usage import catalog, views
-from ._support import at, event, reading
-from .test_views_accuracy import DAY, WEEK, _cycle, plan
+from tests.core.plans._support import at, event, reading
+from tests.core.plans.test_views_accuracy import DAY, WEEK, _cycle, plan
 
 
 def _series(plan, days=0):
@@ -81,6 +81,20 @@ def test_small_daily_movements_accumulate_without_unmatched_costs(plan):
     _cycle(plan, (8, 0, 100, 1))
     trend = _series(plan)[0]["trend"]["usd"]
     assert (trend["before"], trend["after"], trend["percent"]) == (25, 50, 100)
+
+
+def test_small_cycles_can_support_a_trend_without_changing_comparable_rates(plan):
+    for day in (1, 7):
+        _cycle(plan, (day, 10, 1, 1))
+    for day in (2, 3, 5, 6):
+        _cycle(plan, (day, 4, 1 if day < 4 else 2, 1))
+    cap = views.page(plan[0], False)["tiers"][0]["windows"]["7d"]
+    for series in _series(plan):
+        assert series["usd"] == cap["usd"] == 10
+        assert series["tokens"] == cap["tokens"]["input"] == 10000
+        assert series["confidence"] == cap["confidence"] == "medium"
+        assert [p["usd"] for p in series["points"]] == [10, 10]
+        assert series["trend"]["usd"]["percent"] == 66.7
 
 
 def test_unknown_model_and_divergent_metrics_warn_even_when_samples_are_large(plan):
