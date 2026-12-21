@@ -424,7 +424,7 @@ def record_usage(
         # A model with no price yet keeps the cost its provider reported.
         if reported_cost is not None and price and not _trusts_reported_cost(provider):
             reported_cost = None
-        estimated_cost = _estimated_cost(price, pt, output, visible, rt, cached, cache_write) if price else 0
+        estimated_cost = _estimated_cost(price, pt, output, visible, rt, cached, cache_write, ts, reported_cost) if price else 0
         effective_cost = reported_cost if reported_cost is not None else estimated_cost
         # Only NanoGPT's positive charge implies paid fallback: OpenCode Go
         # also reports a positive list price for covered requests.
@@ -561,8 +561,15 @@ def _event_total(prompt: int, output: int, total: int) -> int:
 
 
 def _estimated_cost(
-    price, prompt: int, output: int, visible: int, reasoning: int, cached: int, cache_write: int
+    price, prompt: int, output: int, visible: int, reasoning: int, cached: int, cache_write: int,
+    at: str = "", reported: int | None = None,
 ) -> int:
+    provider = _pget(price, "provider")
+    origin = _pget(price, "origin")
+    # The route's charge or Go's list_cost already includes the serving
+    # endpoint and time band. A manual rate is an independent comparison.
+    if reported is not None and provider in ("openrouter", "opencode_go") and origin != "manual":
+        return int(reported)
     cached = min(max(cached, 0), max(prompt, 0))
     cache_write = min(max(cache_write, 0), max(prompt - cached, 0))
     normal_input = max(prompt - cached - cache_write, 0)
@@ -623,6 +630,10 @@ def _estimated_cost(
         + cache_write * write_rate
         + (output * output_rate if not reasoning_known else (output - reasoning) * output_rate + reasoning * reasoning_rate)
     )
+    if provider == "opencode_go" and origin == "default":
+        from .pricing import go_multiplier
+
+        numerator *= go_multiplier(price["model"], at)
     return min(SQLITE_INT_MAX, max(0, (numerator + 500_000) // 1_000_000))
 
 
@@ -939,6 +950,8 @@ def _reprice_batch(conn, provider, model, rows, price) -> None:
                 int(row["reasoning_tokens"] or 0),
                 int(row["cached_tokens"] or 0),
                 int(row["cache_write_tokens"] or 0),
+                row["created_at"],
+                row["reported_cost_micros"],
             )
         old_estimate, old_known = int(row["estimated_cost_micros"] or 0), int(row["pricing_known"] or 0)
         drop = unreport and row["reported_cost_micros"] is not None

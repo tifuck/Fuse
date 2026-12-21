@@ -63,6 +63,40 @@ def test_series_buckets_hold_each_event_once_at_its_own_hour(fresh_db):
     assert data["range"]["from"] == "2026-11-10T12:30:01Z"
 
 
+def test_openrouter_catalog_is_not_the_serving_endpoints_rate(fresh_db):
+    uid = user()
+    model = "deepseek/deepseek-v4.1-flash-1214"
+    db.save_model_price("openrouter", model, 34_000, 16_500, 600_000, None, origin="auto")
+    _event(uid, _ago(hours=1), model, "openrouter", prompt=516046, cached=512000, output=5632, cost_micros=4052)
+    summary = stats.usage_analytics(uid, range_id="24h")["summary"]
+    assert (summary["cache_saved"], summary["cache_saved_known"], summary["cached"]) == (0, False, 512000)
+    assert summary["estimated_cost"] == summary["cost"] == 4052
+
+    db.save_model_price("openrouter", model, 32_000, 8900, 350_000, None, origin="openrouter")
+    summary = stats.usage_analytics(uid, range_id="24h")["summary"]
+    assert not summary["cache_saved_known"] and summary["estimated_cost"] == 4052
+    _priced_zai()
+    _event(uid, _ago(hours=2))
+    assert stats.usage_analytics(uid, range_id="24h")["summary"]["cache_saved"] == 540
+    db.save_model_price("openrouter", model, 90_000, 3000, 382_000, None)
+    routed = stats.usage_analytics(uid, range_id="24h", provider="openrouter")
+    assert routed["summary"]["cache_saved"] == 44544
+
+
+def test_go_cache_savings_follow_utc_peak_hours_including_lifetime(fresh_db):
+    from app import pricing
+
+    uid = user()
+    pricing.ensure_default_prices()
+    for hour in (3, 4):
+        _event(uid, f"2026-11-11T{hour:02}:00:00Z", "deepseek-v4.1-flash", "opencode_go",
+               prompt=100000, cached=100000, output=0, billing_lane="subscription")
+    for window in ("24h", "all"):
+        summary = stats.usage_analytics(uid, range_id=window)["summary"]
+        assert summary["cache_saved"] == 44_100
+        assert (summary["cached"], summary["cost"]) == (200000, 900)
+
+
 def test_summary_counts_outcomes_cache_savings_and_sources(fresh_db):
     uid = user()
     key = api_key(uid)

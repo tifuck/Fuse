@@ -317,6 +317,22 @@ DEFAULT_ABLITERATION_PRICING: dict[str, tuple] = {
     "abliterated-model-large": (("3", "0.30", None, "5"), None),
 }
 
+# OpenCode Go (opencode.ai/inference/go/v1/models): base rates before the
+# weekday multiplier. These subscription rates are not other hosts' prices.
+DEFAULT_GO_PRICING = {
+    "deepseek-v4.1-flash": (("0.15", "0.003", None, "0.60"), None),
+    "deepseek-v4.1-flash-fast": (("0.30", "0.006", None, "1.20"), None),
+    "deepseek-v4-pro": (("0.66", "0.022", None, "1.98"), None),
+}
+
+
+def go_multiplier(model: str, at: str) -> int:
+    if model not in DEFAULT_GO_PRICING or not at:
+        return 1
+    when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    return 2 if when.weekday() < 5 and (1 <= when.hour < 4 or 6 <= when.hour < 10) else 1
+
+
 # Ollama Cloud (ollama.com/pricing), billed from plan or bought credits.
 # Names as Ollama lists them; a tagged id (gemma4:31b) falls back to its name.
 DEFAULT_OLLAMA_PRICING: dict[str, tuple] = {
@@ -395,6 +411,7 @@ _DEFAULT_PRICING = (
     ("fireworks", DEFAULT_FIREWORKS_PRICING),
     ("abliteration", DEFAULT_ABLITERATION_PRICING),
     ("ollama", DEFAULT_OLLAMA_PRICING),
+    ("opencode_go", DEFAULT_GO_PRICING),
     (CURSOR_PROVIDER, DEFAULT_CURSOR_PRICING),
 )
 
@@ -772,7 +789,7 @@ def _reference_index(rows, catalog: dict | None) -> dict[str, list[tuple[int, st
     live OpenRouter catalog record. Auto rows are never a reference."""
     index: dict[str, list[tuple[int, str, dict]]] = {}
     for row in rows:
-        if row["origin"] == AUTO_ORIGIN:
+        if row["origin"] == AUTO_ORIGIN or (row["provider"] == "opencode_go" and row["origin"] == "default"):
             continue
         values = _row_values(row)
         if values["input_rate"] == 0 and values["output_rate"] == 0:
@@ -942,8 +959,8 @@ def _with_hour_write(values: dict, catalog: dict | None) -> dict:
 
 def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None = None) -> dict | None:
     if provider == OPENROUTER_PROVIDER:
-        # OpenRouter bills each id at its own catalog rate, never another
-        # spelling's. A retired free id has left the catalog but cost nothing.
+        # The exact id's catalog rate is a fallback when no charge arrived.
+        # A retired free id has left the catalog but cost nothing.
         values = _openrouter_values(catalog, model)
         if values is None and model.endswith(":free"):
             values = {"input_rate": 0, "cached_rate": None, "output_rate": 0, "reasoning_rate": None,

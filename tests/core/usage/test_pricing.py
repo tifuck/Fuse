@@ -201,6 +201,29 @@ def test_auto_price_rates_api_key_and_openrouter_usage_but_not_local_servers(fre
     assert rollup_drift() == {}
 
 
+def test_go_deepseek_rates_reprice_history_and_respect_reported_list_cost(fresh_db):
+    uid = user()
+    model = "deepseek-v4.1-flash"
+    db.save_model_price("opencode_go", model, 300_000, 6000, 1_200_000, None, origin="auto")
+
+    def record(at, mid=model, **extra):
+        db.record_usage(uid, None, None, mid, {"prompt_tokens": 2000, "cached_tokens": 1000,
+                                             "completion_tokens": 1000, **extra}, at, provider="opencode_go")
+
+    record("2026-12-20T02:00:00Z")  # Sunday
+    record("2026-12-21T01:00:00Z")
+    record("2026-12-21T04:00:00Z", cost_micros=1234)
+    pricing.ensure_default_prices()
+    record("2026-12-21T06:00:00Z")
+    record("2026-12-21T10:00:00Z")
+    assert _costs("opencode_go", model) == [753, 1506, 1234, 1506, 753]
+    record("2026-12-21T01:00:00Z", model + "-fast")
+    assert _costs("opencode_go", model + "-fast") == [3012]
+    db.save_model_price("opencode_go", model, 100_000, 0, 0, None)
+    assert _costs("opencode_go", model) == [100] * 5
+    assert rollup_drift() == {}
+
+
 def test_openrouter_sync_reads_a_given_catalog_without_fetching(fresh_db, monkeypatch):
     async def refuse(*args, **kwargs):
         raise AssertionError("fetched")
