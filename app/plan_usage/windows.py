@@ -11,6 +11,7 @@ and the limit.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from datetime import datetime, timezone
@@ -116,8 +117,10 @@ def normalize(reading: dict) -> list[dict]:
         entry = {"k": key[:64], "span": span, "pct": round(max(0.0, min(100.0, pct)), 3),
                  "reset": epoch(win.get("resets_at") or win.get("reset_at"))}
         used, cap = num(win.get("used")), num(win.get("cap"))
-        if used is not None and cap:
-            entry.update(used=used, cap=cap)
+        if cap is not None and cap > 0:
+            entry["cap"] = cap
+            if used is not None:
+                entry["used"] = used
         out.append(entry)
 
     for win in reading.get("windows") or []:
@@ -154,6 +157,49 @@ def normalize(reading: dict) -> list[dict]:
     return out
 
 
+def observations(rows):
+    """Valid reads in time order, with the meters whose prior run ended.
+    A missing meter can be a partial reply. Require a second valid omission;
+    a reported change of capacity, on the other hand, is immediate."""
+    caps = {}
+    missing = set()
+    for row in rows:
+        try:
+            raw = json.loads(row["windows"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(raw, list):
+            continue
+        seen = {w["k"]: w for w in raw if isinstance(w, dict) and isinstance(w.get("k"), str)
+                and w["k"] and num(w.get("pct")) is not None}
+        if not seen:
+            continue  # No successful meter read (e.g. a profile only).
+        ended = missing - seen.keys()
+        for k in ended:
+            del caps[k]
+        missing = caps.keys() - seen.keys()
+        for k, win in seen.items():
+            cap = num(win.get("cap"))
+            if cap and cap > 0:
+                if caps.get(k) and caps[k] != cap:
+                    ended.add(k)
+                caps[k] = cap
+            else:
+                caps.setdefault(k, None)
+        yield row, seen, ended
+
+
+def current_keys(rows) -> dict[str, str]:
+    """First read of each still-present meter at its current capacity."""
+    starts = {}
+    for row, seen, ended in observations(rows):
+        for k in ended:
+            starts.pop(k, None)
+        for k in seen:
+            starts.setdefault(k, row["taken_at"])
+    return starts
+
+
 def detected_plan(reading: dict) -> str:
     """The plan name the provider reports, lower case. Claude names Max 5x
     and Max 20x (Ultra) only in its rate limit tier; Antigravity names both
@@ -182,11 +228,22 @@ def split_key(k: str) -> tuple[str, str]:
     return head, tail
 
 
+_ALIASES = {
+    "google ai pro": "g1-pro-tier", "google ai plus": "g1-plus-tier",
+    "pro plus": "pro_plus", "pro+": "pro_plus",
+    "supergrok lite": "lite", "supergrok plus": "super", "supergrok ultra": "ultra",
+    "supergrok heavy": "heavy", "premium": "supergrok",
+}
+
+
 def same_plan(a: str, b: str) -> bool:
     """Two reported plan names for one plan: equal, either unknown, or one a
     finer name of the other ("max" then "max_5x"). "pro" then "promax" is an
     upgrade."""
     if not a or not b or a == b:
+        return True
+    # Never infer which Ultra tier a generic Google AI Ultra name means.
+    if _ALIASES.get(a, a) == _ALIASES.get(b, b):
         return True
     # An underscore isn't evidence of a refinement (Cursor Pro vs Pro+).
     return "max" in (a, b) and bool(re.fullmatch(r"max_\d+x", b if a == "max" else a))

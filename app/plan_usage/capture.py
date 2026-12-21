@@ -102,15 +102,20 @@ def _capture(conn, row, before: dict, after: dict) -> None:
         return  # A profile alone must not replace the last successful meter read.
     busy = 1 if pool_pick.in_flight(cred_id) else 0
     invokes = int(row["pool_invokes"] or 0)
-    last = conn.execute(
-        "SELECT taken_at, plan, windows, busy, invokes FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 1",
+    recent = conn.execute(
+        "SELECT taken_at, plan, windows, busy, invokes FROM quota_readings WHERE credential_id=? ORDER BY taken_at DESC, id DESC LIMIT 2",
         (cred_id,),
-    ).fetchone()
+    ).fetchall()
+    last = recent[0] if recent else None
     if (last and not busy and not last["busy"] and last["invokes"] == invokes
             and last["plan"] == plan and _age(last["taken_at"]) < HEARTBEAT):
         try:
             if _same(json.loads(last["windows"] or "[]"), windows):
-                return
+                # Keep the second omission so a retired limit need not wait
+                # for an hour of otherwise unchanged readings.
+                prior = json.loads(recent[1]["windows"]) if len(recent) > 1 else []
+                if not {w["k"] for w in prior} - {w["k"] for w in windows}:
+                    return
         except ValueError:
             pass
     conn.execute(
