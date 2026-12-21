@@ -720,6 +720,19 @@ CREATE TABLE `model_routes` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `plan_offers` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `provider` varchar(64) NOT NULL,
+  `label` varchar(80) NOT NULL,
+  `models` varchar(255) NOT NULL DEFAULT '',
+  `starts_at` varchar(20) NOT NULL,
+  `ends_at` varchar(20) NOT NULL,
+  `factor` double NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `pool_sessions` (
   `kind` varchar(64) NOT NULL,
   `session_id` varchar(191) NOT NULL,
@@ -874,6 +887,8 @@ CREATE TABLE `quota_cycles` (
   `computed_at` varchar(20) NOT NULL,
   `start_kind` varchar(16) NOT NULL DEFAULT 'window',
   `reset_pct` double DEFAULT NULL,
+  `cost_offer` bigint(20) NOT NULL DEFAULT 0,
+  `parts` longtext NOT NULL DEFAULT '[]',
   PRIMARY KEY (`id`),
   UNIQUE KEY `quota_cycles_key` (`credential_id`,`k`,`reset_at`),
   KEY `quota_cycles_end` (`end_at`),

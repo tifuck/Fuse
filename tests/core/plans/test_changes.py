@@ -27,7 +27,7 @@ def _account(exclusive=False):
     uid, cred = account()
     catalog.ensure_seed()
     with db.tx() as conn:
-        catalog.note_plan(conn, cred, "claude", "pro", at(-7 * HALF_DAY))
+        catalog.note_plan(conn, cred, "claude", "max_5x", at(-7 * HALF_DAY))
     catalog.set_account(cred, plan_id=None, price_micros=None, period_months=None, fuse_only=exclusive)
     return uid, cred
 
@@ -102,7 +102,7 @@ def test_log_survives_rebuilds_retention_and_range_filters_and_stays_private(fre
     cycles.build(cred, full=True)
     (cut,) = changes.history(cred)
     assert cut["percent"] == -50 and cut["usd"] == [10, 5] and cut["tokens"] == [27500, 13750]
-    assert cut["samples"] == 5 and cut["requests"] == 25 and cut["plan"] == "Pro"
+    assert cut["samples"] == 5 and cut["requests"] == 25 and cut["plan"] == "Max"
     db.execute("DELETE FROM quota_readings WHERE credential_id=?", (cred,))
     db.execute("DELETE FROM quota_cycles WHERE credential_id=?", (cred,))
     outsider = user("outsider@core.test")
@@ -137,7 +137,7 @@ def test_confounds_do_not_log_a_cut(fresh_db, case):
         reading(cred, 100, [{"k": "5h", "span": 18000, "reset": epoch(300), "pct": 61}], invokes=5)
     elif case == "plan":
         with db.tx() as conn:
-            catalog.note_plan(conn, cred, "claude", "max", after)
+            catalog.note_plan(conn, cred, "claude", "max_20x", after)
     else:
         db.execute("UPDATE quota_readings SET windows=REPLACE(windows, 'pct\": 40', 'pct\": 100') WHERE credential_id=?", (cred,))
     cycles.build(cred)

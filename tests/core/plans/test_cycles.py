@@ -92,10 +92,12 @@ def test_a_first_cycle_older_than_the_rebuild_range_is_replaced_not_duplicated(f
 
 
 def test_a_rolling_window_counts_one_span_from_a_cold_start(fresh_db):
+    # Rolling is what the reset time does (it moves while in use), not who the provider is.
     uid, cred = account("zai")
     five = lambda pct, reset_minutes: [{"k": "5h", "span": 5 * 3600, "pct": pct, "reset": epoch(reset_minutes)}]
     reading(cred, 0, five(0.0, 300), invokes=0)
     event(uid, cred, 30, 2_000_000)
+    reading(cred, 40, five(20.0, 310), invokes=1)
     reading(cred, 60, five(20.0, 330), invokes=1)
     event(uid, cred, 290, 1_000_000)
     reading(cred, 299, five(30.0, 360), invokes=2)

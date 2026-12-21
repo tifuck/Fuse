@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import db
 from ..database_errors import IntegrityError
-from ..plan_usage import catalog, cycles, fetch, reports, views
+from ..plan_usage import catalog, cycles, fetch, reports, rules, views
 from ..sources import TYPES
 from .deps import _json_object, render, require_admin, require_user
 
@@ -260,3 +260,39 @@ async def admin_plans_delete(request: Request, plan_id: int = Form()):
         return redir
     await asyncio.to_thread(catalog.delete_plan, plan_id)
     return RedirectResponse("/admin/pricing#plans", status_code=303)
+
+
+def _hour(raw: str) -> str:
+    try:
+        return datetime.strptime(raw, "%Y-%m-%dT%H:%M").strftime("%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise HTTPException(400, "Start and end are UTC times") from None
+
+
+@router.post("/admin/plans/offers")
+async def admin_plan_offer_add(
+    request: Request,
+    provider: str = Form(),
+    label: str = Form(),
+    models: str = Form(""),
+    starts_at: str = Form(),
+    ends_at: str = Form(),
+    factor: float = Form(),
+):
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if redir:
+        return redir
+    start, end = _hour(starts_at), _hour(ends_at)
+    if provider not in TYPES or not label.strip() or end <= start or not 1 < factor <= 100:
+        raise HTTPException(400, "An offer needs a provider, a name, an end after its start and a factor above 1")
+    await asyncio.to_thread(rules.add, provider, label.strip()[:80], models.strip()[:255], start, end, factor)
+    return RedirectResponse("/admin/pricing#offers", status_code=303)
+
+
+@router.post("/admin/plans/offers/delete")
+async def admin_plan_offer_delete(request: Request, offer_id: int = Form()):
+    user, redir = await asyncio.to_thread(require_admin, request)
+    if redir:
+        return redir
+    await asyncio.to_thread(rules.remove, offer_id)
+    return RedirectResponse("/admin/pricing#offers", status_code=303)

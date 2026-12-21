@@ -105,7 +105,7 @@ def test_history_attributes_only_single_model_cycles_and_keeps_donors_private(fr
     for viewer, admin in [(uid, False), (other, True)]:
         (meter,) = views.history(viewer, admin, 7)["tiers"][pro]
         assert {s["model"]: s["usd"] for s in meter["series"]} == {None: 6.6667, "opus": 10, "fable": 5}
-        assert [s["cycles"] for s in meter["series"][1:]] == [1, 1]
+        assert [s["cycles"] for s in meter["series"][1:]] == [2, 2]
     with web_client() as client:
         url = "/plans/history.json"
         assert client.get(url).status_code == 401

@@ -8,22 +8,24 @@ from app.plan_usage import catalog, cycles, reports, views
 from tests.core.plans._support import account, at, epoch, event, reading
 
 
-def _window(pct, k="5h"):
-    return {"k": k, "span": 18000, "pct": pct, "reset": epoch(300)}
+def _window(pct, k="5h", reset=300):
+    return {"k": k, "span": 18000, "pct": pct, "reset": epoch(reset)}
 
 
 @pytest.mark.parametrize("new_plan,pct,kind", [("pro", 0, "reset"), ("pro", 5, "reset"), ("max", 20, "plan")])
 def test_a_rolling_meter_never_values_usage_across_an_early_reset_or_upgrade(fresh_db, new_plan, pct, kind):
     uid, cred = account("zai")
-    reading(cred, 0, [_window(0)])
+    rolling = lambda t, pct: [_window(pct, reset=t + 300)]
+    reading(cred, 0, rolling(0, 0))
     event(uid, cred, 10, 1000)
-    reading(cred, 20, [_window(20)])
+    reading(cred, 15, rolling(15, 20))
+    reading(cred, 20, rolling(20, 20))
     event(uid, cred, 30, 9000)  # straddles the reset
-    reading(cred, 40, [_window(pct)], new_plan)
+    reading(cred, 40, rolling(40, pct), new_plan)
     event(uid, cred, 50, 2000)
-    reading(cred, 60, [_window(pct + 10)], new_plan)
+    reading(cred, 60, rolling(60, pct + 10), new_plan)
     event(uid, cred, 310, 3000)
-    reading(cred, 320, [_window(pct + 20)], new_plan)
+    reading(cred, 320, rolling(320, pct + 20), new_plan)
     cycles.build(cred)
     rows = db.fetchall("SELECT * FROM quota_cycles WHERE credential_id=? ORDER BY start_at", (cred,))
     # Only a cold start earns another full span.
