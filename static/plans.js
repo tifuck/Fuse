@@ -854,26 +854,26 @@
 
   function trendSignal(series) {
     const t = series.trend?.[state.unit];
+    const notes = t?.caution ? t.caution.split("; ") : [];
+    if (notes.includes("No shared plan period")) return { signal: '<b class="pl-insufficient">Not comparable</b>', caution: notes.join(" · ") };
     const p = num(t?.percent);
-    if (p === null || num(t.before) === null || num(t.after) === null) return { signal: '<b class="pl-insufficient">Not enough data</b>', caution: t?.caution || "" };
-    const notes = t.caution ? t.caution.split("; ") : [];
+    if (p === null || num(t.before) === null || num(t.after) === null) return { signal: '<b class="pl-insufficient">Not enough data</b>', caution: notes.join(" · ") };
     if (series.confidence === "low" && !notes.includes("Limited evidence")) notes.push("Limited evidence");
     const caution = notes.join(" · ");
-    if (notes.includes("No shared plan period")) return { signal: '<b class="pl-insufficient">Not comparable</b>', caution };
-    if (Math.abs(p) < historyData.threshold * 100) {
-      return { signal: `<b class="pl-steady">Stable · ${p > 0 ? "+" : ""}${p}%</b>`, caution };
-    }
-    const direction = p > 0 ? "↑" : "↓";
-    const wording = p > 0 ? "more" : "less";
-    return { signal: `<b class="pl-shift ${p > 0 ? "pl-done" : "pl-flag"}">${direction} ${Math.abs(p)}% ${wording}</b>`, caution };
+    if (p === 0) return { signal: "<b>Stable · 0%</b>", caution };
+    const change = `${p > 0 ? "↑" : "↓"} ${Math.abs(p)}% ${p > 0 ? "more" : "less"}`;
+    if (Math.abs(p) < historyData.threshold * 100) return { signal: `<b>${change}</b>`, caution };
+    return { signal: `<b class="pl-shift ${p > 0 ? "pl-done" : "pl-flag"}">${change}</b>`, caution };
   }
 
   function trendSummary(series, label, mixed) {
     const t = series.trend?.[state.unit];
     const heading = `<div class="pl-trend-summary"><strong>${esc(series.model || "All models")}</strong><span>${esc([plural(series.points.length, "observation"), mixed].filter(Boolean).join(" · "))}</span></div>`;
     const cap = capped(series) ? `<p class="pl-note warn">100% extrapolation only · usable share capped at ${share(series.share)}.</p>` : "";
-    if (!t || num(t.before) === null || num(t.after) === null) return `${heading}${cap}<p class="pl-note">Not enough history to compare periods.</p>`;
     const { signal, caution } = trendSignal(series);
+    if (!t || num(t.before) === null || num(t.after) === null) {
+      return `${heading}${cap}<p class="pl-note">${signal}${caution ? ` · ${esc(caution)}` : ""}</p>`;
+    }
     const unit = state.unit === "usd" ? "API value" : "tokens";
     const other = num(series.trend[state.unit === "usd" ? "tokens" : "usd"]?.percent);
     const context = other === null || caution.includes("No shared plan period") ? "" : ` · ${state.unit === "usd" ? "Tokens" : "API value"} ${other > 0 ? "+" : ""}${other}%`;
@@ -981,12 +981,12 @@
       return;
     }
     const groups = planGroups(rows);
-    historyView.innerHTML = `<p class="pl-note">Recent vs earlier · ${state.unit === "usd" ? "API value" : "tokens"} per full window. Arrows mark shifts of at least ${pct(historyData.threshold * 100)}, not confirmed plan changes.</p>
+    historyView.innerHTML = `<p class="pl-note">Recent vs earlier · ${state.unit === "usd" ? "API value" : "tokens"} per full window. Arrows show observed changes, not confirmed plan changes. Color highlights shifts of at least ${pct(historyData.threshold * 100)}.</p>
       <nav class="pl-overview" aria-label="Plan trends across accounts">${groups.flatMap((g) => g.rows.map(historyShortcut)).join("")}</nav>
       <div class="pl-how"><p><i></i>Estimate <i class="open"></i>Provisional <i class="avg"></i>Average</p>
       <details><summary>Reading the chart</summary>
         ${data.accounts.length ? "<p>By account shows each plan period on the same dates and scale. Set the price paid to distinguish complimentary and paid access. List price alone never marks an account as paid.</p>" : ""}
-        <p>The overview combines accounts for the selected model and window. We compare quota-weighted rates in two calendar halves, with at least two qualifying days in each. Stable means within the threshold, not proof of unchanged limits.</p>
+        <p>The overview combines accounts for the selected model and window. We compare quota-weighted rates in two calendar halves, with at least two qualifying days in each. Neutral arrows show smaller changes. Stable means 0% measured change, not proof of unchanged limits. Without a shared plan period, the halves aren’t comparable.</p>
         <p>Each dot estimates a full window through that UTC date. Small samples can span days. Open circles can change. A faint line crosses dates without an estimate, not zero usage.</p>
         <p>Early resets aren’t extra plan value. An offer rate on a point marks actual adjustments to standard rates, not eligibility for the whole day.</p>
         <p>Shading marks ±${pct(historyData.threshold * 100)} around the average, not a confidence interval or a confirmed change. API prices, model mix, cache use and traffic outside Fuse can affect estimates.</p>
