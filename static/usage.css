@@ -43,6 +43,7 @@ html[data-chat-theme="ivory"] .uz {
 .uz .num { text-align: right; }
 .uz-sub { color: var(--uz-sub); font-size: var(--fs-sm); line-height: 1.45; }
 .uz-note { color: var(--uz-sub); font-size: var(--fs-sm); line-height: 1.5; max-width: 72ch; }
+.uz-note + .uz-table-wrap { margin-top: 0.8rem; }
 .uz-empty { color: var(--mute); font-size: var(--fs-md); padding: 0.75rem 0; }
 .uz-table td.uz-empty { text-align: center; padding: 1.75rem 0; white-space: normal; }
 .uz-quiet { color: var(--mute); }
