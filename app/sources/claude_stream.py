@@ -13,9 +13,9 @@ import time
 
 import httpx
 
-from ..proxy import UPSTREAM_STREAM_ERRORS, UpstreamProtocolError, interrupted_usage
+from ..proxy import UPSTREAM_STREAM_ERRORS, UpstreamProtocolError, _int, interrupted_usage
 from .base import ALIVE_MARK, THINKING_MARK
-from .claude_catalog import fuse_id
+from .claude_catalog import _meta_for, fuse_id, upstream_id
 
 
 def _sse(obj: dict) -> bytes:
@@ -91,6 +91,11 @@ class _Translator:
         self.output_tokens = 0
         self.cache_read = 0
         self.cache_write = 0
+        self.cache_short = 0
+        self.seen_counts: set[str] = set()
+        self.invalid_usage = False
+        self.final_output = False
+        self.served_model = ""
 
     def _chunk(self, delta: dict | None = None, finish: str | None = None, *, usage: dict | None = None) -> bytes:
         obj = {
@@ -116,26 +121,48 @@ class _Translator:
             }
         )
 
-    def _note_usage(self, raw) -> None:
+    def _note_usage(self, raw, *, delta=False) -> None:
         if not isinstance(raw, dict):
             return
 
-        def count(value, prior):
-            # A malformed count must not abort an otherwise good stream.
-            try:
-                return int(value or 0)
-            except (TypeError, ValueError, OverflowError):
-                return prior
+        def count(data, key):
+            value = data.get(key)
+            if value is None:
+                return None
+            if isinstance(value, str) and len(value) <= 16 and value.isdecimal():
+                value = int(value)
+            if type(value) is not int or value < 0 or _int(value) != value:
+                self.invalid_usage = True
+                return None
+            self.seen_counts.add(key)
+            return value
 
         # A running-total message_delta may report input as 0; like the cache
         # fields, keep the count message_start gave.
-        self.input_tokens = count(raw.get("input_tokens") or self.input_tokens, self.input_tokens)
-        if raw.get("output_tokens") is not None:
-            self.output_tokens = count(raw.get("output_tokens"), self.output_tokens)
-        self.cache_read = count(raw.get("cache_read_input_tokens") or self.cache_read, self.cache_read)
-        self.cache_write = count(raw.get("cache_creation_input_tokens") or self.cache_write, self.cache_write)
+        self.input_tokens = count(raw, "input_tokens") or self.input_tokens
+        output = count(raw, "output_tokens")
+        if output is not None:
+            self.output_tokens = output
+            self.final_output = delta
+        self.cache_read = count(raw, "cache_read_input_tokens") or self.cache_read
+        writes = count(raw, "cache_creation_input_tokens")
+        creation = raw.get("cache_creation")
+        if isinstance(creation, dict):
+            short = count(creation, "ephemeral_5m_input_tokens")
+            hour = count(creation, "ephemeral_1h_input_tokens")
+            if short is not None or hour is not None:
+                split = (short or 0) + (hour or 0)
+                if writes is not None and split != writes:
+                    self.invalid_usage = True
+                elif split or not self.cache_write:
+                    writes = split
+                    self.cache_short = short or 0
+                    self.seen_counts.add("cache_creation_input_tokens")
+        self.cache_write = writes or self.cache_write
         prompt = self.input_tokens + self.cache_read + self.cache_write
+        cache_fields = self.seen_counts.intersection(("cache_read_input_tokens", "cache_creation_input_tokens"))
         self.usage = {
+            "cache_usage_status": ("unknown", "partial", "known")[len(cache_fields)],
             "prompt_tokens": prompt,
             "completion_tokens": self.output_tokens,
             "total_tokens": prompt + self.output_tokens,
@@ -144,16 +171,30 @@ class _Translator:
             "reasoning_tokens": 0,
         }
 
+    def settlement(self, success: bool) -> dict:
+        complete = (success and self.final_output and "input_tokens" in self.seen_counts and not self.invalid_usage
+                    and self.usage["cache_usage_status"] != "partial")
+        status = "complete" if complete else "partial"
+        usage = {**self.usage, "usage_status": status if self.usage.get("total_tokens") else "unknown"}
+        if self.cache_short:
+            usage["cache_write_5m_tokens"] = self.cache_short
+        if self.served_model:
+            usage["served_model"] = self.served_model
+        return usage
+
     def _openai_usage(self) -> dict:
         u = self.usage or {}
+        details = {}
+        if "cache_read_input_tokens" in self.seen_counts:
+            details["cached_tokens"] = self.cache_read
+        if "cache_creation_input_tokens" in self.seen_counts:
+            details["cache_write_tokens"] = self.cache_write
         return {
             "prompt_tokens": u.get("prompt_tokens") or 0,
             "completion_tokens": u.get("completion_tokens") or 0,
             "total_tokens": u.get("total_tokens") or 0,
-            "prompt_tokens_details": {
-                "cached_tokens": u.get("cached_tokens") or 0,
-                "cache_write_tokens": u.get("cache_write_tokens") or 0,
-            },
+            "prompt_tokens_details": details,
+            **({"cache_usage_status": "partial"} if len(details) == 1 else {}),
             "completion_tokens_details": {"reasoning_tokens": 0},
         }
 
@@ -164,6 +205,9 @@ class _Translator:
             if message.get("id"):
                 self.message_id = str(message["id"])
                 self.completion_id = "chatcmpl-" + self.message_id
+            served = message.get("model")
+            if isinstance(served, str) and served != upstream_id(self.model) and _meta_for(served):
+                self.served_model = upstream_id(served)
             self._note_usage(message.get("usage"))
             return self._chunk({"role": "assistant", "content": ""})
         if etype == "content_block_start":
@@ -250,7 +294,7 @@ class _Translator:
             delta = event.get("delta") if isinstance(event.get("delta"), dict) else {}
             if delta.get("stop_reason"):
                 self.stop_reason = str(delta["stop_reason"])
-            self._note_usage(event.get("usage"))
+            self._note_usage(event.get("usage"), delta=True)
             return None
         if etype == "message_stop":
             return b"__FINAL__"
@@ -350,10 +394,9 @@ async def _translated_stream(resp: httpx.Response, model: str, collected: dict |
     finally:
         if collected is not None:
             collected.clear()
-            collected.update(translator.usage or {})
             collected["stream_status"] = stream_status
             if translator.usage:
-                collected["usage_status"] = "complete" if stream_status == "complete" else "partial"
+                collected.update(translator.settlement(stream_status == "complete"))
         if reply is not None and stream_status == "complete":
             reply.update(translator.reply())
             # Thinking reaches replay through the final chunk's delta. It is
@@ -399,7 +442,7 @@ async def _aggregate(resp: httpx.Response, model: str, reply: dict | None = None
     if translator.error:
         # A Messages endpoint can send an explicit refusal as its very
         # first event. After any generation event it is no longer safe to retry.
-        usage = interrupted_usage(translator.usage)
+        usage = interrupted_usage(translator.settlement(False) if translator.usage else {})
         if not started and not translator.usage and translator.error_type in (
             "authentication_error", "permission_error", "rate_limit_error", "overloaded_error",
         ):
@@ -424,7 +467,10 @@ async def _aggregate(resp: httpx.Response, model: str, reply: dict | None = None
         "choices": [{"index": 0, "message": message, "finish_reason": translator.finish_reason()}],
     }
     if translator.usage:
-        body["usage"] = {**translator.usage, "usage_status": "complete" if translator.usage["total_tokens"] else "unknown"}
+        usage = translator.settlement(True)
+        if reply is not None:
+            reply["usage"] = usage
+        body["usage"] = {**translator.usage, "usage_status": usage["usage_status"]}
     return body
 
 

@@ -949,11 +949,15 @@ def _doubled(values: dict) -> dict:
 
 
 def _with_hour_write(values: dict, catalog: dict | None) -> dict:
-    """The Claude pool marks every cache breakpoint for one hour: an
-    OpenRouter record's 1-hour write rate, not its 5-minute one."""
+    """Claude requests 1h writes. Other providers' rows often quote 5m."""
     rec = ((catalog or {}).get("by_id") or {}).get(values.get("openrouter_id") or "") or {}
-    hour = _token_rate((rec.get("pricing") or {}).get("input_cache_write_1h"))
-    return values if hour is None else {**values, "cache_write_rate": hour}
+    pricing = rec.get("pricing") if isinstance(rec.get("pricing"), dict) else {}
+    hour = _token_rate(pricing.get("input_cache_write_1h"))
+    if hour is None:
+        hour = 2 * values["input_rate"]
+    tiers = [{**t, "cache_write_rate": 2 * t["input_rate"] if t.get("input_rate") is not None else hour}
+             for t in values.get("tiers") or []]
+    return {**values, "cache_write_rate": hour, "tiers": tiers}
 
 
 def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None = None) -> dict | None:
@@ -985,8 +989,8 @@ def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None
             continue
         # Same provider first (Devin's own gpt-5.6-sol row over ChatGPT's).
         same = [ref for ref in refs if ref[1] == provider]
-        rank, _provider, values = (same or refs)[0]
-        if provider == CLAUDE_PROVIDER and rank == 2:
+        _, _, values = (same or refs)[0]
+        if provider == CLAUDE_PROVIDER and not same and key.startswith("claude-"):
             values = _with_hour_write(values, catalog)
         # A stripped fast or priority tail is Fast mode on the base model.
         if _FAST_TAILS & set(re.split(r"[-:@]", full[len(key):])):
@@ -1042,7 +1046,7 @@ def _listed_pool_models() -> set[tuple[str, str]]:
         cache = chatgpt_catalog._models_cache if mod is chatgpt else mod._models_cache
         out.update((provider, mid) for mid in (cache[1] if cache else []))
     cache = antigravity_catalog._models_cache
-    out.update((ANTIGRAVITY_PROVIDER, mid) for mid in (cache[1] if cache else []))
+    out.update((ANTIGRAVITY_PROVIDER, antigravity.upstream_id(mid)) for mid in (cache[1] if cache else []))
     cache = claude_catalog._models_cache
     # The Claude pool records the upstream slug, not the claude/ Fuse id.
     out.update((CLAUDE_PROVIDER, claude.upstream_id(mid)) for mid in (cache[1] if cache else []))
