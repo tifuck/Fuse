@@ -480,16 +480,15 @@ html[data-chat-theme="ivory"] .uz {
 .uz-price-form { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0.6rem; align-items: end; }
 .uz-price-form .uz-wide { grid-column: span 2; }
 .uz-plan { border-top: 1px solid var(--line); }
-.uz-plan > summary { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; min-height: 44px; cursor: pointer; }
+.uz-plan > summary { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; padding-block: 0.5rem; }
 .uz-plan > form { padding: 0.4rem 0 0.9rem; }
 .uz-price-form label { display: grid; gap: 0.25rem; color: var(--mute); font-size: var(--fs-xs); }
-.uz #offers .uz-note { margin-bottom: 0.8rem; }
-.uz #offers summary { overflow-wrap: anywhere; padding-block: 0.5rem; }
-.uz #offers summary::before { content: '▸'; color: var(--mute); }
-.uz #offers details[open] summary::before { content: '▾'; }
+.uz #offers .uz-note { margin-bottom: 0.8rem; overflow-wrap: anywhere; }
+.uz-plan > summary::before { content: '▸'; color: var(--mute); }
+.uz-plan[open] > summary::before { content: '▾'; }
 .uz #offers .uz-price-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
 .uz #offers .uz-price-form :is(label, input, select) { min-width: 0; width: 100%; }
-.uz #offers :is(input, select, button) { min-height: 2.4rem; }
+.uz #offers :is(input, select, button) { min-height: 44px; }
 .uz-price-form input, .uz-price-form select {
   height: 1.9rem;
   min-width: 0;
@@ -918,6 +917,9 @@ html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
   .uz-keys .btn.sm, .uz-key-create .btn.sm, .uz-key-create input { height: 2.5rem; }
   .uz-pricing-bar { flex-direction: column; }
   .uz-price-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .uz-plan :is(input:not([type="checkbox"]), select, button, .check) { min-height: 44px; }
+  .uz-plan :is(input:not([type="checkbox"]), select) { width: 100%; font-size: 1rem; }
+  .uz-plan label.check { display: flex; align-items: center; gap: 0.5rem; }
 }
 
 /* Pricing rows become labelled cards when the page box, not the viewport, is
