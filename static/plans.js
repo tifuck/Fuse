@@ -37,7 +37,7 @@
   const initialAccount = Number(params.get("account")) || 0;
   const state = {
     tab: params.get("tab") === "accounts" || initialAccount ? "accounts" : params.get("tab") === "history" ? "history" : "compare",
-    allHistory: params.get("tab") === "history" && !params.get("range") && !params.get("days"),
+    allHistory: params.get("tab") === "history" && [null, "0", "all"].includes(params.get("range") ?? params.get("days")),
     model: params.get("model") || "",
     meters: new Map(),
     models: new Map(),
@@ -561,12 +561,13 @@
     const step = !showProvider ? stepUpNote(base, t) : "";
     const range = t.selected || m === null ? "" : modelRange(t);
     const confidence = (t.selected || t).confidence;
+    const confidenceLabel = confidence ? `${capitalize(confidence)} confidence` : "Confidence unknown";
     const caveats = [
       t.historical || t.measured_through ? `Historical${t.measured_through ? " through " + trendDate(t.measured_through.slice(0, 10)) : ""}` : "",
       t.inferred ? "Inferred tier" : "",
       !t.confirmed && t.monthly_usd != null ? "Unconfirmed price" : "",
       limited(t) ? "Limited coverage" : "",
-      m === null ? "No monthly estimate" : confidence ? `${capitalize(confidence)} confidence` : "Confidence unknown",
+      m === null ? "No monthly estimate" : confidence === "high" && isRough ? "" : confidenceLabel,
       t.selected && capped(t.selected) ? `${share(t.selected.share)} weekly cap` : "",
     ].filter(Boolean);
 
@@ -744,10 +745,11 @@
       return index < 0 ? preferred.length : index;
     };
     meters.sort((a, b) => rank(a) - rank(b) || b.series.length - a.series.length || a.k.localeCompare(b.k));
+    const model = state.models.has(id) ? state.models.get(id) : state.model;
     const meter = meters.find((m) => m.k === state.meters.get(id))
-      || meters.find((m) => m.series.some((s) => s.model === state.models.get(id))) || meters[0];
+      || meters.find((m) => m.series.some((s) => s.model === model)) || meters[0];
     const series = meter.series;
-    const selected = series.find((s) => s.model === state.models.get(id)) || series[0];
+    const selected = series.find((s) => s.model === model) || series[0];
     const accounts = meter.accounts || [];
     const split = accounts.length > 0 && state.byAccount.has(id);
     const count = new Set(accounts.map((p) => p.account_id)).size;
