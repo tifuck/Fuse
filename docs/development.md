@@ -192,10 +192,12 @@ complete and pins routing with a golden table.
   Exclude a part if its `from_day` precedes the selection. Actuals and offer
   eligibility still use request times. Account audit keeps full counters.
   Range usage includes older periods and disabled accounts; current monthly
-  totals omit disabled accounts. Compare today's price and allowance to the
-  current period's pace, scaling by elapsed time capped at the range with a
-  minimum of one day. The first profile read isn't a change. Utilization
-  divides that monthly pace by projected capacity plus monthly-scaled offer
+  totals omit disabled accounts. Compare today's price and allowance only
+  to the current period's pace. Normally scale by elapsed time capped at the
+  selected range, with a one-day minimum. For an upgrade or other period
+  change after the range began, use actual time since the change (minimum
+  one second), even on the first day. The first profile read isn't a change.
+  Utilization divides monthly pace by projected capacity plus monthly offer
   savings (`cost_offer`) and reset credit at measured capacity. Neither bonus
   adds plan value. Take each bonus's largest clean non-model meter total per
   group. Offer savings count even below the projection threshold; resets
@@ -206,18 +208,29 @@ complete and pins routing with a golden table.
   spend on that model. For display, accumulate small days to 10 points; keep
   a final ≥5-point sample or merge a smaller tail into the preceding point
   through the tail's date. Gaps aren't zero; open points are provisional.
-  Earlier vs Recent uses **unmerged** days with ≥5 points. Split the calendar
-  span from first to last qualifying date in half (odd day goes to Recent);
-  compare only account/period, meter epoch and fixed/rolling combinations
-  present in both halves. If none overlap, the unfiltered comparison warns
-  “No shared plan period”. Require two qualifying days per half after filtering.
-  Positive means more API dollars or tokens per 100%, negative less. Weight
-  by quota moved, not plotted dots. Review coverage and meter changes, open
-  points, sparse samples (<3 days, <20 points or <5 requests in either half)
-  and limited evidence (including >20% uncertain movement). Warnings also
-  flag ≥20% of spend shifting between models or ≥15-point shifts in cache-read
-  token share or long-prompt spend share. Repricing can move history too.
-  The ±15% band is a guide, not a confidence interval or alert trigger.
+  Earlier vs Recent splits the calendar span from first to last positive
+  movement in half (odd day goes to Recent), before grouping dots. Compare
+  only the account, plan period, meter epoch and fixed/rolling combinations
+  present in both halves. Deleted accounts can't match. With no shared
+  period, return “No shared plan period” and no rates, percent or direction.
+  Each half needs a positive cost total and ≥2 matched days with movement.
+  Either two days each move ≥5 points or the smaller days together
+  move ≥5 points. Include **all** matched movement, even small days: divide
+  summed standard dollars or tokens by summed points and scale to 100%.
+  Don't average daily rates or plotted dots.
+  **Stable** means the change rounds to 0%. Every other measured change
+  shows an arrow and magnitude in the selected unit, neutral below 15%
+  and highlighted at or above 15% in either direction. Neither proves
+  a plan change. API value and tokens trigger a divergence warning if they
+  move in opposite directions or their changes differ by ≥15 percentage
+  points. Other cautions cover changes in coverage or meter lifecycle, open
+  points, sparse samples
+  (<3 days, <20 points or <5 requests in either half) and limited evidence
+  (including >20% uncertain movement). Moving ≥20% of spend between models
+  or shifting cache-read token share or long-prompt spend share by ≥15 points
+  flags a workload change; details require visibility into both samples.
+  Repricing can move history too. The ±15% band around the average is a
+  guide, not a confidence interval or alert trigger.
 - **Capacity changes** (`changes.py`) are a separate private log on Plans,
   not push notifications or proof of provider policy. Each disjoint sample
   needs ≥15 points and five complete priced requests on the same account,
