@@ -117,6 +117,7 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
     # alone isn't evidence that it qualified for Claude's holiday offer.
     reading(start)
     gain = rules.gain(rules.offers(), provider, credential_id=cred)
+    unknown_gain = getattr(gain, "uncertain", None)
     offsite_day = DAYS - 9 if provider == "claude" and plan == "max" else None
     for day in range(DAYS):
         for session_hour in (9, 15):
@@ -135,6 +136,9 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
                 at += timedelta(minutes=rng.randint(4, 9))
                 if at > now:
                     break
+                # Don't invent a charge or open a window if any meter's rate is unknown.
+                if unknown_gain and any(unknown_gain(used, _iso(at), tier=tier, window=k) for k in windows):
+                    continue
                 if "5h" in windows and five_start is None:
                     five_start = at.replace(minute=0)
                 prompt, cached, output = tokens if fixed_workload else (int(n * rng.uniform(0.6, 1.4)) for n in tokens)
