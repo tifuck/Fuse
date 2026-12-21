@@ -73,7 +73,7 @@
       <label class="uz-wide">Published limits <input type="text" name="published" value="{{ p.published }}"></label>
       <label class="check"><input type="checkbox" name="confirmed" value="1"{% if p.confirmed %} checked{% endif %}> Price checked</label>
       <button type="submit" class="btn sm">Save</button>
-      <button type="submit" class="btn danger sm" formaction="/admin/plans/delete" data-confirm="Delete the {{ p.label }} plan?">Delete</button>
+      <button type="submit" class="btn danger sm" formaction="/admin/plans/delete" formnovalidate data-confirm="Delete the {{ p.label }} plan?">Delete</button>
     </form>
     </details>
     {% endfor %}
@@ -100,17 +100,34 @@
       <div><h2 id="offers-title">Quota offers</h2><p class="uz-sub">For reduced usage charges only. A factor of 2 means each request uses half the normal quota.</p></div>
     </header>
     <p class="uz-note">Do not add resets or temporary limit increases. Plans reads reported limits separately; counting both would double the benefit. Changes remeasure retained readings on the next refresh. To replace a built-in rate, disable it first.</p>
-    <datalist id="offer-accounts">{% for a in plan_accounts %}<option value="{{ a.id }}">{{ provider_types.get(a.provider, a.provider) }} #{{ a.id }}</option>{% endfor %}</datalist>
-    <datalist id="offer-tiers">{% for p in sub_plans %}<option value="{{ p.tier }}">{{ provider_types.get(p.provider, p.provider) }} · {{ p.label }}</option>{% endfor %}</datalist>
+    {% macro account_name(cid) -%}
+      #{{ cid }}{% if cid in plan_accounts %} · {{ (plan_accounts[cid].label or 'Unlabelled account')|truncate(80, true) }}{% endif %}
+    {%- endmacro %}
+    <datalist id="offer-accounts">
+      {% for cid, a in plan_accounts.items() %}<option value="{{ cid }}" label="{{ provider_types.get(a.provider, a.provider) }} · {{ account_name(cid) }}"></option>{% endfor %}
+    </datalist>
+    <datalist id="offer-tiers">
+      {% for p in sub_plans %}<option value="{{ p.tier }}" label="{{ provider_types.get(p.provider, p.provider) }} · {{ p.label }} ({{ p.tier }})"></option>{% endfor %}
+    </datalist>
+    {% set day_names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] %}
     {% for o in plan_offers + [none] %}
     <details class="uz-plan">
       <summary>{% if o %}
         <strong>{{ provider_types.get(o.provider, o.provider) }} · {{ o.label }}</strong>
         <span class="badge">{{ '%g'|format(o.factor) }}×{% if o.stack %} stacked{% endif %}</span>
         {% if o.builtin %}<span class="badge">Built in · {{ 'enabled' if o.enabled else 'disabled' }}</span>{% endif %}
-        {% if o.credential_id %}<span>Account #{{ o.credential_id }}</span>{% endif %}
-        {% if o.tier %}<span>{{ o.tier }}</span>{% endif %}{% if o.window %}<span>{{ o.window }}</span>{% endif %}
+        {% if o.credential_id %}<span>Account {{ account_name(o.credential_id) }}</span>{% endif %}
+        {% if o.overrides %}<span>{{ o.overrides|length }} account override{{ 's' if o.overrides|length != 1 }}</span>{% endif %}
+        {% if o.builtin and o.provider == 'claude' %}<span>Eligible accounts · 5h and weekly limits</span>{% endif %}
+        {% if o.tier %}<span>Tier: {{ o.tier }}</span>{% endif %}
+        {% if o.window %}<span>Window: {{ o.window }}</span>{% endif %}
+        <span>{{ o.models or 'All plan models' }}</span>
         <span class="uz-sub">{{ o.starts_at[:16]|replace('T', ' ') }} until {{ o.ends_at[:16]|replace('T', ' ') }} UTC</span>
+        <span class="uz-sub">
+          {% if o.offpeak %}Outside {% endif %}
+          {% if o.weekdays|length == 7 %}Daily{% else %}{% for day in o.weekdays|sort %}{{ day_names[day|int - 1] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}
+          {{ '%02d:00–%02d:00'|format(o.start_hour, o.end_hour) }} UTC{% if o.start_hour > o.end_hour %} (overnight){% endif %}
+        </span>
       {% else %}<strong>Add an offer</strong>{% endif %}</summary>
       {% if o and o.builtin %}
       <p class="uz-note"><a href="{{ o.url }}" target="_blank" rel="noopener noreferrer">Provider terms</a> ·
@@ -122,18 +139,21 @@
         <input type="hidden" name="builtin" value="{{ o.builtin }}">
         <button class="btn sm" name="state" value="{{ 'off' if o.enabled else 'on' }}">{{ 'Disable' if o.enabled else 'Enable' }} for all accounts</button>
       </form>
-      {% if o.overrides %}<p class="uz-note">Account overrides:{% for cid, on in o.overrides %} #{{ cid }} {{ 'confirmed' if on else 'excluded' }}{{ ',' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% if o.overrides %}<p class="uz-note">Account overrides:{% for cid, on in o.overrides %} {{ account_name(cid) }}: {{ 'confirmed' if on else 'excluded' }}{{ ',' if not loop.last }}{% endfor %}</p>{% endif %}
       {% if o.enabled %}
       <form method="post" action="/admin/plans/offers/builtin" class="uz-price-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="builtin" value="{{ o.builtin }}">
-        <label>Account ID <input type="number" name="credential_id" list="offer-accounts" min="1" required></label>
-        <label>Eligibility <select name="state"><option value="auto">Use automatic rule</option><option value="on">Confirm eligible</option><option value="off">Exclude</option></select></label>
+        <label>Account <select name="credential_id" required>
+          <option value="">Choose a {{ provider_types.get(o.provider, o.provider) }} account</option>
+          {% for cid, a in plan_accounts.items() if a.provider == o.provider %}<option value="{{ cid }}">{{ account_name(cid) }}</option>{% endfor %}
+        </select></label>
+        <label>Eligibility <select name="state"><option value="auto">Use automatic rule</option>{% if o.provider == 'claude' %}<option value="on">Confirm eligible</option>{% endif %}<option value="off">Exclude</option></select></label>
         <button class="btn sm">Save for account</button>
       </form>
       {% endif %}
       {% else %}
-      <p class="uz-note">Blank scope fields mean all. Use exact model IDs separated by commas, or family:claude-opus for related versions. Names and model IDs are public. Account IDs are private.</p>
+      <p class="uz-note">Blank scope fields mean all. Choose an account and tier belonging to the selected provider. Use exact model IDs separated by commas, or family:claude-opus for related versions. Offer names and model IDs are public. Account IDs and labels are private.</p>
       <form method="post" action="/admin/plans/offers" class="uz-price-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {% if o %}<input type="hidden" name="offer_id" value="{{ o.id }}">{% endif %}
