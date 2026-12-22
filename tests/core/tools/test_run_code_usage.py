@@ -26,3 +26,15 @@ def test_usage_counts_bad_arguments_and_polls_of_a_backgrounded_run():
     c = stats["m"]
     assert (c["code_calls"], c["bad_args"], c["failed"]) == (2, 1, 1)
     assert (c["gco"], c["poll"]) == (3, 1)
+
+
+def test_usage_counts_copies_and_names_declared_before_the_window():
+    def run(code):
+        return {"name": "run_code", "id": "ts_1_0", "status": "done", "code": code}
+
+    early = _reply([run("const files = await glob('*.py');")], "2026-10-31T10:00:00Z")
+    copy = {"name": "copy_file", "id": "ts_2_0", "status": "done"}
+    stats, streaks = collections.defaultdict(collections.Counter), collections.defaultdict(int)
+    tally([early, _reply([run("files.length"), copy])], "2026-11-01", "9999", stats, streaks)
+    c = stats["m"]
+    assert (c["code_calls"], c["reuse"], c["direct"]) == (1, 1, 1)

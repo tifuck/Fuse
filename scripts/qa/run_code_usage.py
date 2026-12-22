@@ -48,7 +48,7 @@ import os
 import re
 import sys
 
-WORK = {"read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command"}
+WORK = {"read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command", "copy_file"}
 CALLS = re.compile(r"^\[Fuse: \d+ calls?: .*$", re.M)
 COUNT = re.compile(r"(\w+)×(\d+)")
 # A pass-through as tool_jobs.wrap_tip counts one: nothing done to the result (its _STRINGS and _WORKS).
@@ -92,9 +92,14 @@ def tally(messages: list, since: str, until: str, stats: dict, streaks: dict) ->
     jobs = {}  # code job id -> (reply index, step) of the run_code that moved to the background
     held: set = set()  # the top-level names the chat's earlier snippets declared
     for at, m in enumerate(messages):
-        if not isinstance(m, dict) or m.get("role") != "assistant" or not since <= str(m.get("endedAt") or "") < until:
+        if not isinstance(m, dict) or m.get("role") != "assistant":
             continue
         tools = [t for t in (m.get("tools") or []) if isinstance(t, dict)]
+        if not since <= str(m.get("endedAt") or "") < until:
+            for t in tools:
+                if t.get("name") == "run_code" and not t.get("parent") and t.get("kind") != "not_run":
+                    held |= declared(str(t.get("code") or ""))
+            continue
         model = str(m.get("model") or "?")[:40]
         made = collections.defaultdict(list)
         for t in tools:
