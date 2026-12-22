@@ -1427,6 +1427,10 @@ class _Run:
             tool_stats.count(name, "refused", kind=why, sig=sig, phase=self.phase, **self.ctx)
         self.reply(n, {"ok": False, "error": error})
 
+    def over_budget(self, n: int, name: str, host: str = "") -> None:
+        self.refuse(n, f"this run has received {RESULT_BUDGET} characters of results, its limit; return what "
+                       "you have and continue in another run_code call.", "over_result_budget", name, host=host)
+
     def on_call(self, msg: dict) -> None:
         n, name, raw, pending = msg.get("call"), msg.get("name"), msg.get("args"), msg.get("pending", [])
         if not (isinstance(n, int) and isinstance(name, str) and isinstance(raw, str) and isinstance(pending, list)):
@@ -1464,12 +1468,15 @@ class _Run:
                 self._spawn(self._answer(n, name, args, [], [], self.call, False), "workspace")
         elif probe and not raw:
             self.refuse(n, "exists() takes a path: file(path).exists().", "bad_args", "exists", "takes a path")
+        elif name == "read_result" and self.received >= RESULT_BUDGET:
+            self.over_budget(n, name)
         elif name == "read_result":
             # The model's own earlier output, already swapped: no host, no tool job.
             page = _read_kept(self.owner, raw)
             tool_stats.count("read_result", "ok" if page["ok"] else "error", phase=self.phase, **self.ctx,
                              kind="" if page["ok"] else "invalid_arguments" if "takes an id" in page["error"] else "not_found")
             self.done.append({"name": "read_result", "subject": "", "status": "done" if page["ok"] else "error"})
+            self.received += len(page.get("value") or "")
             self.reply(n, page)
         elif name == "sleep":
             self._spawn(self._sleep(n, raw), "sleep")
@@ -1513,8 +1520,7 @@ class _Run:
                 # Counted once per run in _counted (with its total) so a .catch() loop does not flood telemetry.
                 self.refuse(n, f"run_code allows at most {MAX_CALLS} tool calls per run.")
             elif self.received >= RESULT_BUDGET:
-                self.refuse(n, f"this run has received {RESULT_BUDGET} characters of results, its limit; return what "
-                               "you have and continue in another run_code call.", "over_result_budget", name)
+                self.over_budget(n, name, host)
             else:
                 self.started += 1
                 after, gate = [], []

@@ -442,3 +442,21 @@ def test_a_kernel_that_ended_gets_no_idle_check():
         return left, k.idle
 
     assert asyncio.run(go()) == (True, None)
+
+
+def test_read_result_pages_count_towards_the_result_budget_and_its_refusal_holds_back_one_host(monkeypatch):
+    monkeypatch.setattr(code_mode, "RESULT_BUDGET", 10)
+    ident = code_mode.keep((1, 1), "x" * 10)
+
+    async def go():
+        k = FakeKernel()
+        one = code_mode._Run(k, call=Recorder(), paused=lambda: False, owner=(1, 1))
+        one.on_call(msg(1, "read_result", {"id": ident}))
+        one.on_call(msg(2, "read_result", {"id": ident}))
+        one.on_call(msg(3, "write_file", {"path": "a", "content": "x", "host": "Box"}))
+        return k.replies(), one.mutated
+
+    replies, mutated = asyncio.run(go())
+    assert replies[1] == {"ok": True, "value": "x" * 10}
+    assert all("this run has received 10 characters" in replies[n]["error"] for n in (2, 3))
+    assert mutated == [(None, "box", 3)]
