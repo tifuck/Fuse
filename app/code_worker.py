@@ -511,6 +511,22 @@ const stackNow = (depth) => {
     StackError.prepareStackTrace = prepare;
   }
 };
+// A promise an earlier run left in a top-level name (or up to NESTED_DEPTH levels into its value) gets one of our own
+// in its place when a run starts, which settles with it through functions: V8 ends an async stack there. Code behind
+// it that still goes then never has the run that awaits it on its stack, and stops as its own ended run does.
+const NESTED_DEPTH = 2, apart = new WeakSet();
+const setApart = (holder, depth) => {
+  for (const key of Array.isArray(holder) ? holder.slice(0, 1000).keys() : Object.keys(holder)) {
+    try {
+      const d = Object.getOwnPropertyDescriptor(holder, key), v = d && d.value;
+      if (v === null || typeof v !== "object" || apart.has(v)) continue;
+      if (Object.getPrototypeOf(v) === Promise.prototype) {
+        holder[key] = new Promise((res, rej) => { then.call(v, (x) => res(x), (e) => rej(e)); });
+        apart.add(holder[key]);
+      } else if (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v))) setApart(v, depth + 1);
+    } catch (_) {}
+  }
+};
 const owner = (invocation = false) => {
   // A later run awaiting a promise an ended run left behind is its waiter, not its caller.
   const stack = invocation ? stackNow(200).split("\n    at async ", 1)[0] : stackNow(200);
@@ -936,7 +952,6 @@ const __fuse_held = (list) => JSON.stringify(JSON.parse(list).flatMap((n) => {
   return [[n, !("value" in d) ? "getter" : Array.isArray(v) ? "array" : v === null ? "null" : typeof v]];
 }));
 
-const NESTED_DEPTH = 2;
 const hasWork = (v, depth) => isThenable(v) || v instanceof ShellOutput || (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v)));
 const resolveNested = async (v, depth = 0) => {
   if (isThenable(v)) v = await v;
@@ -1006,6 +1021,7 @@ const fail = (e, h, run) => {
 // One run: code is its script (HEAD), a function of its helpers. The promise has a then of its own, so the worker
 // (mini_racer looks it up) hears of the outcome whatever the code made of Promise.prototype.
 const __fuse_run = (code, run, shells, budget, part) => {
+  setApart(globalThis, 0);
   const outcome = (async () => {
     const h = helpers(run, JSON.parse(shells));
     try { return await settle(await code(h), h, run, budget, part); } catch (e) { return fail(e, h, run); }

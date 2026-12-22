@@ -206,3 +206,24 @@ def test_a_run_ends_with_its_value_after_the_code_replaced_what_the_worker_uses(
     out = runs("JSON.stringify = () => '5'; JSON.parse = () => 5; Promise.prototype.then = () => 5; const Map = 5; [1]",
                "await read_file('a'); ({a: 2})", timeout=1000)
     assert [json.loads(value) for value in out] == [[1], {"a": 2}]
+
+
+def test_an_ended_runs_code_stops_even_while_the_next_run_awaits_its_promise():
+    first, second = Runner(), Runner()
+
+    async def go():
+        await code_mode.run(json.dumps({
+            "code": "const gate = new Promise((r) => { globalThis.open = r; });\n"
+                    "async function rd() { return await read_file('left') }\n"
+                    "const left = async () => { await gate; return await rd().catch((e) => e.message) };\n"
+                    "const job = left(), more = {list: [left()]};\n1",
+            "description": "Leave"}), call=first, kernel=("u", 1, ""))
+        text, _ = await code_mode.run(json.dumps({
+            "code": "open();\nconst said = [await job, ...(await Promise.all(more.list))];\n"
+                    "({said, own: await rd()})", "description": "Await"}), call=second, kernel=("u", 1, ""))
+        return text
+
+    out = json.loads(value_of(asyncio.run(go())))
+    assert len(out["said"]) == 2 and all(e.startswith("Stopped: the run_code call that made it") for e in out["said"])
+    assert out["own"] == "ok"
+    assert first.calls == [] and second.calls == [("read_file", {"path": "left"})]
