@@ -360,6 +360,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         state = ctxmod.parse_state(row["compaction"] if "compaction" in row.keys() else None)
         if replace_from is not None:
             state = ctxmod.invalidate_edited_checkpoints(state, original_messages, original_messages[:replace_from])
+            from . import chat_threads
+
+            state["undone_auto"] = chat_threads._undone_auto(
+                state.get("undone_auto") or [], original_messages, original_messages[:replace_from])
         send_model = model if model is not None else row["model"]
         # A wake turn carries on the turn that started the background work,
         # so it runs at that turn's reasoning effort. Without one it fell back
@@ -1085,7 +1089,9 @@ def _agent_message_fields(message) -> dict:
         "slim": {
             "tools": [{key: trace[key] for key in _ACTIVITY_TRACE_KEYS if key in trace} for trace in message.get("tools") or []
                       if isinstance(trace, dict) and trace.get("status") in ("running", "progress", "queued")],
-            "segments": [last] if last is not None else [],
+            # Only whether the last part has text matters: a whole segment
+            # can be megabytes, and an entry is kept per message version.
+            "segments": [{"type": last.get("type"), "text": str(last.get("text") or "").strip()[:1]}] if last is not None else [],
             "elapsedMs": message.get("elapsedMs"),
         },
         # Pixels stay in the run: the preview_url serves them.
@@ -1454,10 +1460,11 @@ def request_cancel(user_id, run_id):
             # requeueing or waking the thread, and the continuity schedules
             # bound to this thread pause instead of restarting it. The run row
             # is locked (FOR UPDATE on MariaDB), so this cannot interleave with
-            # an admission check on the same root.
+            # an admission check on the same root. A Send now still stopping
+            # becomes a Stop, which ends the background commands it kept.
             flagged = conn.execute(
-                "UPDATE chat_runs SET cancel_requested=1,cancel_requested_at=? WHERE id=? AND cancel_requested=0",
-                (ts, run_id),
+                "UPDATE chat_runs SET cancel_requested=1,cancel_requested_at=? WHERE id=? AND cancel_requested IN (0,?)",
+                (ts, run_id, KEEP_JOBS),
             ).rowcount
             conn.execute(
                 "UPDATE chat_schedules SET paused=1,updated_at=? WHERE user_id=? AND thread_id=? AND fresh_each_fire=0",

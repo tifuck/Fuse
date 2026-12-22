@@ -50,7 +50,7 @@ def oauth_tokens(raw) -> dict:
         raise ValueError("Token response contained an invalid expiry.")
     try:
         expires = int(expires)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("Token response contained an invalid expiry.") from None
     if expires <= 0 or expires > 31_536_000:
         raise ValueError("Token response contained an invalid expiry.")
@@ -66,8 +66,10 @@ TERMINAL_ERRORS = frozenset(
         "authorization_declined",
         "cancelled",
         "expired_token",
+        "invalid_client",
         "invalid_grant",
         "invalid_request",
+        "invalid_scope",
         "unauthorized_client",
         "unsupported_grant_type",
     }

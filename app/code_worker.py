@@ -57,6 +57,9 @@ REPLY_LIMIT = 64 * 1024 * 1024
 # escaped as \u pairs, a value this long still fits one MESSAGE_LIMIT line.
 RESULT_CHARS = 300_000
 LOG_CHARS = 10_000
+# Of the code's names the outcome lists (kept, used, held), how many and how long (app/code_mode.py HELD_MAX, _HELD_NAME).
+NAMES = 200
+NAME_CHARS = 64
 # The output an sh failure carries: its tail, so its message and stack fit LOG_CHARS.
 SH_TAIL = 8_000
 # What a failed run keeps of its calls' results for the next run (lastCalls), in characters.
@@ -75,6 +78,12 @@ SANDBOX_FAILED = "run_code unavailable: sandbox could not be set up"
 CODE_ROOT = "/run/fuse-code-root"
 
 PRELUDE = r"""(() => {
+// Strict: a stack trace hands the code no function of ours.
+"use strict";
+// The code may replace any of these for its whole REPL: what follows keeps the ones the context started with.
+const {Array, Boolean, Error, Map, Math, Number, Object, Promise, Set, String, Symbol, TypeError, WeakMap, WeakSet} = globalThis;
+const JSON = {parse: globalThis.JSON.parse, stringify: globalThis.JSON.stringify};
+const then = Promise.prototype.then;
 const call = globalThis.__fuse_call;
 delete globalThis.__fuse_call;
 const acorn = globalThis.acorn;
@@ -88,7 +97,6 @@ globalThis.require = (name) => {
     "Read files with `const text = await read_file(\"src/app.py\")` (and list_dir, glob, grep, write_file, search_replace, " +
     "run_terminal_command, copy_file, sh and $ the same way). %FIX%");
 };
-const hidden = (name, value) => Object.defineProperty(globalThis, name, {value, enumerable: false});
 const HELPERS = %HELPERS%;
 const LOCAL = new Set(%LOCAL%);
 const RETURN = %RETURN%;
@@ -210,37 +218,192 @@ const okExitNote = (command, code, out) => {
 class Raw { constructor(s) { this.s = String(s); } }
 // PowerShell also takes the curly quotes for its own.
 const PS_SINGLE = "'\u2018\u2019\u201A\u201B", PS_DOUBLE = '"\u201C\u201D\u201E';
-// Where a template's text leaves the shell: outside quotes (""), in '…' or in "…".
-const quoteState = (text, shell, state) => {
+// Where a template's text leaves PowerShell: outside quotes (""), in '…' or in "…".
+const quoteState = (text, state) => {
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (shell === "powershell") {
-      if (state === "'") { if (PS_SINGLE.includes(c)) { if (PS_SINGLE.includes(text[i + 1])) i++; else state = ""; } }
-      else if (state === '"') { if (c === "`") i++; else if (PS_DOUBLE.includes(c)) { if (PS_DOUBLE.includes(text[i + 1])) i++; else state = ""; } }
-      else if (c === "`") i++;
-      else if (PS_SINGLE.includes(c)) state = "'";
-      else if (PS_DOUBLE.includes(c)) state = '"';
-    } else if (state === "'") { if (c === "'") state = ""; }
-    else if (state === '"') { if (c === "\\") i++; else if (c === '"') state = ""; }
-    else if (c === "\\") i++;
-    else if (c === "'" || c === '"') state = c;
+    if (state === "'") { if (PS_SINGLE.includes(c)) { if (PS_SINGLE.includes(text[i + 1])) i++; else state = ""; } }
+    else if (state === '"') { if (c === "`") i++; else if (PS_DOUBLE.includes(c)) { if (PS_DOUBLE.includes(text[i + 1])) i++; else state = ""; } }
+    else if (c === "`") i++;
+    else if (PS_SINGLE.includes(c)) state = "'";
+    else if (PS_DOUBLE.includes(c)) state = '"';
   }
   return state;
 };
 // A value as literal text where it lands: a quoted word of its own outside quotes,
-// escaped for the quote it sits in otherwise.
+// escaped for the quote (or the unquoted heredoc, "<<") it sits in otherwise.
 const ESCAPE = {
   bash: {"": (s) => "'" + s.replace(/'/g, "'\\''") + "'", "'": (s) => s.replace(/'/g, "'\\''"),
-         '"': (s) => s.replace(/[\\"$`]/g, "\\$&")},
+         '"': (s) => s.replace(/[\\"$`]/g, "\\$&"), "$'": (s) => s.replace(/[\\']/g, "\\$&"),
+         "<<": (s) => s.replace(/[\\$`]/g, "\\$&")},
   powershell: {"": (s) => "'" + s.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'",
                "'": (s) => s.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&"),
                '"': (s) => s.replace(/[`"$\u201C\u201D\u201E]/g, "`$&")},
 };
-const quoted = (v, q) => {
-  if (v instanceof Raw) return v.s;
-  if (v === undefined) throw new TypeError("cannot interpolate undefined into $`...` shell command; define the variable or check it first.");
-  if (isThenable(v)) throw new TypeError("cannot interpolate an unawaited Promise into $`...` shell command; await it first.");
-  return Array.isArray(v) ? v.map((x) => quoted(x, q)).join(" ") : q(String(v));
+const refuse = (why) => { throw new TypeError("cannot interpolate into this $`...` shell command: " + why); };
+const powershellText = () => {
+  let state = "";
+  return {read: (text) => { state = quoteState(text, state); }, place: (s, out) => out + ESCAPE.powershell[state](s)};
+};
+// The same for bash, as a stack of what is open where the text ends, innermost last. at: "" a command (sub: up to its
+// ")", tick: up to its "`"), "'", '"' and "$'" quotes, "${" (within "…": '"${'), "((" arithmetic, "#" a comment,
+// "<<" the bodies of docs, the heredocs its line opened.
+const command = (more) => Object.assign({at: "", word: "", depth: 0, cases: 0, docs: []}, more);
+const bashText = () => {
+  const open = [command()];
+  // The text so far ends in a bare $, or in a heredoc's delimiter.
+  let dollar = false, naming = false;
+  const heredoc = (docs, text, i) => {
+    const doc = {word: "", literal: false, tabs: text[i] === "-"};
+    if (doc.tabs) i++;
+    while (text[i] === " " || text[i] === "\t") i++;
+    for (; i < text.length && !/[\s;|&()<>]/.test(text[i]); i++) {
+      const c = text[i];
+      if (c === "'" || c === '"') {
+        const at = text.indexOf(c, i + 1), end = at < 0 ? text.length : at;
+        doc.word += text.slice(i + 1, end);
+        i = end;
+      } else if (c === "\\") doc.word += text[++i] || "";
+      else { if (c !== "$" || !/['"]/.test(text[i + 1])) doc.word += c; continue; }
+      doc.literal = true;
+    }
+    naming = i >= text.length;
+    docs.push(doc);
+    return i - 1;
+  };
+  // A piece of a heredoc's body; returns its last index. Bash looks for the delimiter in the lines as they stand.
+  const body = (top, text, i, value) => {
+    const doc = top.docs[0], c = text[i];
+    // Within $(…) the delimiter also ends it with the closing ) right behind.
+    if (c === "\n" || (c === ")" && open[open.length - 2].sub)) {
+      if ((doc.tabs ? top.line.replace(/^\t+/, "") : top.line) === doc.word) {
+        if (top.mixed || value) refuse(`a line of a value is ${doc.word}, which would end the heredoc there. Use another delimiter, or write the text to a file.`);
+        top.docs.shift();
+        top.live = false;
+        if (!top.docs.length || c === ")") { open.pop(); return c === ")" ? i - 1 : i; }
+      }
+      if (c === "\n") { top.line = ""; top.mixed = false; return i; }
+    }
+    if (value) top.mixed = true;
+    if (!doc.literal && c === "\\") {
+      if (text[i + 1] !== "\n") top.line += text.slice(i, i + 2);
+      return i + 1;
+    }
+    if (!doc.literal && (c === "`" || c === "$")) {
+      if (c === "`" || /[({[]/.test(text[i + 1])) top.live = true;
+      else dollar = i + 1 === text.length;
+      top.line += c;
+      return i;
+    }
+    let end = i + 1;
+    while (end < text.length && !(doc.literal ? /[\n)]/ : /[\n)\\`$]/).test(text[end])) end++;
+    top.line += text.slice(i, end);
+    return end - 1;
+  };
+  const read = (text, value = false) => {
+    if (text) dollar = naming = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i], next = text[i + 1];
+      if (c === "`" || c === "\\") {
+        // The first bare ` ends `…`, whatever is open inside it.
+        const tick = open.findLastIndex((f) => f.tick);
+        if (tick >= 0 && c === "`") { open.length = tick; continue; }
+        if (tick >= 0 && /[$`\\]/.test(next)) { i++; continue; }
+      }
+      let top = open[open.length - 1];
+      if (top.at === "#") {
+        if (c !== "\n") continue;
+        open.pop();
+        top = open[open.length - 1];
+      }
+      const at = top.at, double = at === '"' || at === '"${';
+      if (at === "<<") { i = body(top, text, i, value); continue; }
+      if (at === "'") { if (c === "'") open.pop(); continue; }
+      const ends = at === "" && /[\s;|&()<>]/.test(c);
+      if (c === "#" && at === "" && !top.word) { open.push({at: "#"}); continue; }
+      if (at === "" && !ends) top.word += c;
+      if (c === "\\") i++;
+      else if (at === "$'") { if (c === "'") open.pop(); }
+      else if (c === "$") {
+        if (next === "$") i++;
+        else if (next === "(") {
+          const sum = text[i + 2] === "(";
+          open.push(sum ? {at: "((", depth: 0, sub: true} : command({sub: true}));
+          i += sum ? 2 : 1;
+        } else if (next === "{") { open.push({at: double ? '"${' : "${"}); i++; }
+        else if (next === "'" && !double) { open.push({at: "$'"}); i++; }
+        else dollar = next === undefined;
+      } else if (c === "`") open.push(command({tick: true}));
+      else if (c === '"') { if (at === '"') open.pop(); else open.push({at: '"'}); }
+      else if (c === "'" && !double) open.push({at: "'"});
+      else if (at === "${" || at === '"${') { if (c === "}") open.pop(); }
+      else if (at === "((") {
+        if (c === "(") top.depth++;
+        else if (c === ")" && top.depth) top.depth--;
+        else if (c === ")") {
+          open.pop();
+          if (next === ")") i++;
+          // No arithmetic but a ( … ) that starts with another: one of the two is still open.
+          else if (top.sub) open.push(command({sub: true}));
+          else open[open.length - 1].depth++;
+        }
+      } else if (ends) {
+        const word = top.word;
+        top.word = "";
+        // The ) of a case's pattern closes nothing.
+        if (word === "case") top.choosing = true;
+        else if (word === "in" && top.choosing) { top.cases++; top.choosing = false; }
+        else if (word === "esac" && top.cases) top.cases--;
+        if (/[;|&]/.test(c)) top.choosing = false;
+        if (c === "\n" && top.docs.length) { open.push({at: "<<", docs: top.docs, line: "", mixed: false, live: false}); top.docs = []; }
+        else if (c === "(" && next === "(" && !word) { open.push({at: "((", depth: 0}); i++; }
+        else if (c === "(") top.depth++;
+        else if (c === ")" && top.depth) top.depth--;
+        else if (c === ")" && top.sub && !top.cases) open.pop();
+        else if (c === "<" && next === "<") i = text[i + 2] === "<" ? i + 2 : heredoc(top.docs, text, i + 2);
+      }
+    }
+  };
+  const place = (s, out) => {
+    const top = open[open.length - 1], at = top.at;
+    if (naming) refuse("a value cannot be a heredoc's delimiter. Write the delimiter out.");
+    if (open.some((f) => f.tick) && (dollar || /[`\\"]/.test(s))) refuse("inside `…` the shell reads a value's \", \\ and ` again. Use $(…).");
+    if (open.findLast((f) => ["", "((", "<<", "#"].includes(f.at)).at === "((" && !/^\s*-?\d+\s*$/.test(s)) {
+      refuse("the shell would evaluate the value as arithmetic. Only a whole number can go there.");
+    }
+    if (at === '"${' && s.includes("'")) refuse("the shell reads a value's ' as a quote within \"${…}\". Set a variable to it first.");
+    if (at === "#" && s.includes("\n")) refuse("the value's second line would end the comment and run.");
+    if (at === "<<" && top.live) {
+      refuse("this heredoc has a $(…), ${…} or `…` before the value, so the shell may run the value. Write the text to a "
+        + "file, or quote the delimiter (<<'EOF'): that body is literal and takes a value as it is.");
+    }
+    const own = at === "((" || (at === "<<" && top.docs[0].literal) ? s
+      : ESCAPE.bash[at === '"${' ? '"' : at === "${" || at === "#" ? "" : at](s);
+    // A bare $ before the value would make it a name, a $(…) or a $'…'.
+    if (dollar) out = out.slice(0, -1) + "\\$";
+    dollar = false;
+    if (at === "") top.word += "'";
+    if (at === "<<") read(own, true);
+    return out + own;
+  };
+  return {read, place};
+};
+// A $`…` template as the command for this shell: the text as written, each value as literal text.
+const fill = (texts, values, kind) => {
+  const shell = kind === "powershell" ? powershellText() : bashText();
+  let out = "", text = "";
+  const add = (v) => {
+    if (v instanceof Raw) { text += v.s; return; }
+    if (v === undefined) throw new TypeError("cannot interpolate undefined into $`...` shell command; define the variable or check it first.");
+    if (isThenable(v)) throw new TypeError("cannot interpolate an unawaited Promise into $`...` shell command; await it first.");
+    if (Array.isArray(v)) { v.forEach((x, i) => { if (i) text += " "; add(x); }); return; }
+    shell.read(text);
+    out = shell.place(String(v), out + text);
+    text = "";
+  };
+  texts.forEach((s, i) => { text += s; if (i < values.length) add(values[i]); });
+  shell.read(text);
+  return out + text;
 };
 const shError = (command, what, out) => {
   let line = String(command).split(/\s+/).join(" ").trim();
@@ -321,15 +484,8 @@ const shell = (send, getState, track) => {
   }
   const $ = (first, ...rest) => {
     if (Array.isArray(first) && Array.isArray(first.raw)) {
-      return new ShellPromise((kind) => {
-        let state = "", out = "";
-        first.raw.forEach((s, i) => {
-          const text = s.replace(/\\`/g, "`").replace(/\\\$\{/g, "${");
-          state = quoteState(text, kind, state);
-          out += text + (i < rest.length ? quoted(rest[i], ESCAPE[kind][state]) : "");
-        });
-        return out;
-      }, {});
+      return new ShellPromise((kind) =>
+        fill(first.raw.map((s) => s.replace(/\\`/g, "`").replace(/\\\$\{/g, "${")), rest, kind), {});
     }
     const opts = typeof rest[0] === "number" ? {timeout: rest[0]} : Object.assign({}, rest[0] || {});
     return new ShellPromise(() => String(first), opts);
@@ -339,10 +495,10 @@ const shell = (send, getState, track) => {
   return $;
 };
 
-// Runs whose code has not settled, every run number already given helpers, and per-run mutable state
-// so helper functions defined in an earlier run record logs/results/failures on the calling run.
-const live = new Set(), issued = new Set(), states = new Map();
-hidden("__fuse_end", (run) => { live.delete(run); states.delete(run); });
+// Runs whose code has not settled, and per-run mutable state so helper functions defined in an earlier run
+// record logs/results/failures on the calling run.
+const live = new Set(), states = new Map();
+const __fuse_end = (run) => { live.delete(run); states.delete(run); };
 // Each run's script is its own source to V8 (run-N/%SOURCE%): the newest live run whose code is on the
 // (async) stack made this call, even through a function an earlier run defined and left behind.
 // Deferred shell work can lose that stack, so it keeps the state from invocation until dispatch.
@@ -356,6 +512,22 @@ const stackNow = (depth) => {
   } finally {
     StackError.stackTraceLimit = limit;
     StackError.prepareStackTrace = prepare;
+  }
+};
+// A promise an earlier run left in a top-level name (or up to NESTED_DEPTH levels into its value) gets one of our own
+// in its place when a run starts, which settles with it through functions: V8 ends an async stack there. Code behind
+// it that still goes then never has the run that awaits it on its stack, and stops as its own ended run does.
+const NESTED_DEPTH = 2, apart = new WeakSet();
+const setApart = (holder, depth) => {
+  for (const key of Array.isArray(holder) ? Array(Math.min(holder.length, 1000)).keys() : Object.keys(holder)) {
+    try {
+      const d = Object.getOwnPropertyDescriptor(holder, key), v = d && d.value;
+      if (v === null || typeof v !== "object" || apart.has(v)) continue;
+      if (Object.getPrototypeOf(v) === Promise.prototype) {
+        holder[key] = new Promise((res, rej) => { then.call(v, (x) => res(x), (e) => rej(e)); });
+        apart.add(holder[key]);
+      } else if (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v))) setApart(v, depth + 1);
+    } catch (_) {}
   }
 };
 const owner = (invocation = false) => {
@@ -393,10 +565,7 @@ Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() {
   if (run >= 0) coerced.add(run);
   return "[object Promise]";
 }});
-hidden("__fuse_helpers", (run, shells) => {
-  // Once per run, for its own script's head: code cannot take another run's helpers.
-  if (!Number.isInteger(run) || issued.has(run)) throw new Error("__fuse_helpers is run_code's own");
-  issued.add(run);
+const helpers = (run, shells) => {
   live.add(run);
   // A call from a run that has ended goes with the live run whose code is on its stack (a function an
   // earlier run defined, called now); with none, it is code that run left going and it stops with it,
@@ -445,7 +614,6 @@ hidden("__fuse_helpers", (run, shells) => {
   // The raw bridge, as __h.__call(name, argsJson): the parent checks every call it gets, so this reaches nothing
   // the helpers do not (the tests send malformed calls through it).
   h.__call = async (name, raw) => issue(activeState(), String(name), String(raw), "");
-  h.__run = run;
   h.workspace = async (name, args = {}) => JSON.parse(await send('workspace', {name, args}));
   // What an earlier failed run kept (lastCalls): this run clears it when it succeeds without failing itself.
   h.__prev = globalThis.lastCalls;
@@ -645,7 +813,7 @@ hidden("__fuse_helpers", (run, shells) => {
     return all.length ? {items: all.slice(0, NOTE_CAP).map((sp) => sp.preview()), total: all.length} : undefined;
   };
   return h;
-});
+};
 
 // The names a binding pattern declares.
 const names = (p, out) => {
@@ -662,7 +830,8 @@ const names = (p, out) => {
 // globals of the context (so the next run sees them), and a last expression
 // statement is the run's value. Names of the run's helpers stay local. What
 // cannot go in place goes on the wrapper's line before the code ("head").
-hidden("__fuse_transform", (code) => {
+const __fuse_transform = (source) => {
+  const code = JSON.parse(source);
   let ast;
   try {
     ast = acorn.parse(code, {ecmaVersion: "latest", sourceType: "script", allowAwaitOutsideFunction: true,
@@ -775,18 +944,17 @@ hidden("__fuse_transform", (code) => {
   // A statement first: a "use strict" the code starts with is then no directive, and its declarations can become globals.
   const head = [";", ...hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`)].join(" ");
   return JSON.stringify({ok: true, code: out, head, shift, kept, names: declared, used});
-});
+};
 
 // Of a run's top-level names, those the context holds now, each with what it holds (app/code_mode.py lists
 // them): read from the property, so a getter the code set is not run.
-hidden("__fuse_held", (list) => JSON.stringify(list.flatMap((n) => {
+const __fuse_held = (list) => JSON.stringify(JSON.parse(list).flatMap((n) => {
   const d = Object.getOwnPropertyDescriptor(globalThis, n);
   if (!d) return [];
   const v = d.value;
   return [[n, !("value" in d) ? "getter" : Array.isArray(v) ? "array" : v === null ? "null" : typeof v]];
-})));
+}));
 
-const NESTED_DEPTH = 2;
 const hasWork = (v, depth) => isThenable(v) || v instanceof ShellOutput || (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v)));
 const resolveNested = async (v, depth = 0) => {
   if (isThenable(v)) v = await v;
@@ -805,17 +973,16 @@ const resolveNested = async (v, depth = 0) => {
   return v;
 };
 
-hidden("__fuse_settle", async (v, h, budget, part) => {
+const settle = async (v, h, run, budget, part) => {
   v = await resolveNested(v, 0);
-  live.delete(h.__run);
-  states.delete(h.__run);
+  __fuse_end(run);
   if (globalThis.lastCalls !== undefined && globalThis.lastCalls === h.__prev) delete globalThis.lastCalls;
   const uh = h.__unhandled(), us = h.__unstarted();
   const notes = {
     unhandled: uh && uh.items, unhandled_total: uh && uh.total,
     unstarted_shells: us && us.items, unstarted_total: us && us.total,
   };
-  let promise_text = coerced.delete(h.__run) || undefined;
+  let promise_text = coerced.delete(run) || undefined;
   try {
     if (v === undefined) {
       const calls = h.__results();
@@ -840,11 +1007,10 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
   } catch (e) {
     return JSON.stringify(Object.assign({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text}, notes));
   }
-});
+};
 
-hidden("__fuse_fail", (e, h) => {
-  live.delete(h.__run);
-  states.delete(h.__run);
+const fail = (e, h, run) => {
+  __fuse_end(run);
   const uh = h.__unhandled(), us = h.__unstarted();
   return JSON.stringify(Object.assign(e && e.__fuse_sh
     // An sh failure: the message (with the command's output) apart from the stack lines.
@@ -852,22 +1018,33 @@ hidden("__fuse_fail", (e, h) => {
        moved: !!(e && e.__fuse_moved) || undefined, logs: h.__logs}
     : {ok: false, error: String((e && e.stack) || e) ||
        "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
-    {promise_text: coerced.delete(h.__run) || undefined, unhandled: uh && uh.items, unhandled_total: uh && uh.total,
+    {promise_text: coerced.delete(run) || undefined, unhandled: uh && uh.items, unhandled_total: uh && uh.total,
      unstarted_shells: us && us.items, unstarted_total: us && us.total, kept_calls: h.__keep()}));
-});
+};
+// One run: code is its script (HEAD), a function of its helpers. The promise has a then of its own, so the worker
+// (mini_racer looks it up) hears of the outcome whatever the code made of Promise.prototype.
+const __fuse_run = (code, run, shells, budget, part) => {
+  setApart(globalThis, 0);
+  const outcome = (async () => {
+    const h = helpers(run, JSON.parse(shells));
+    try { return await settle(await code(h), h, run, budget, part); } catch (e) { return fail(e, h, run); }
+  })();
+  return Object.defineProperty(outcome, "then", {value: then});
+};
+// Only the worker holds these: code that could call them would end, or take the place of, another run.
+return {__fuse_transform, __fuse_run, __fuse_held, __fuse_end};
 })();
 //# sourceURL=fuse-prelude.js
 """.replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%LAST_CALLS_CHARS%", str(LAST_CALLS_CHARS)).replace("%RETURN%", json.dumps(RETURN)).replace(
     "%HELPERS%", json.dumps([[name, _STRING_ARG.get(name, "")] for name in HELPERS])).replace("%LOCAL%", json.dumps(LOCAL)).replace(
     "%SOURCE_RE%", re.escape(SOURCE)).replace("%SOURCE%", SOURCE).replace("%ARG_CHARS%", str(ARG_CHARS))
 
-# One script per run, all in one line before the code: the code's line n is
-# the script's line OFFSET + n. Its helpers are its own (calls carry its
-# number); `let` so code may reassign one for itself.
-HEAD = ("(() => { const __h = __fuse_helpers(%RUN%, %SHELLS%); return (async () => { let {"
-        + ", ".join(LOCAL) + "} = __h; return await (async () => {\n")
-TAIL = ("\n})(); })().then((v) => __fuse_settle(v, __h, %BUDGET%, %PART%)).catch((e) => __fuse_fail(e, __h)); })()\n"
-        f"//# sourceURL=run-%RUN%/{SOURCE}")
+# One script per run, a function __fuse_run calls with the run's helpers, all in
+# one line before the code: the code's line n is the script's line OFFSET + n.
+# Its helpers are its own (calls carry its number); `let` so code may reassign
+# one for itself.
+HEAD = "(async (__h) => { let {" + ", ".join(LOCAL) + "} = __h; return await (async () => {\n"
+TAIL = f"\n}})(); }})\n//# sourceURL=run-%RUN%/{SOURCE}"
 OFFSET = HEAD.count("\n")
 # A run's script is run-N/code.js to V8, so a call's stack names the runs it went
 # through (PRELUDE owner); positions leave the worker as code.js.
@@ -944,6 +1121,11 @@ def _clip(outcome: dict) -> dict:
     for key in ("error", "frames"):
         if isinstance(outcome.get(key), str):
             outcome[key] = _RUN_SOURCE.sub("", outcome[key])[:LOG_CHARS]
+    for key in ("kept", "used", "held"):
+        if isinstance(outcome.get(key), list):
+            # Names the parent has a use for; an item of held is [name, what it holds].
+            outcome[key] = [item for item in outcome[key]
+                            if len(item[0] if isinstance(item, list) else item) <= NAME_CHARS][:NAMES]
     for key in ("unhandled", "unstarted_shells"):
         if isinstance(outcome.get(key), list):
             outcome[key] = [str(item)[:300] for item in outcome[key][:50]]
@@ -1044,7 +1226,8 @@ async def _main() -> None:
         async with ctx.wrap_py_function(bridge) as js_bridge:
             ctx.eval("this")["__fuse_call"] = js_bridge
             ctx.eval(acorn)
-            ctx.eval(PRELUDE)
+            prelude = ctx.eval(PRELUDE)
+            transform, launch, held, end = (prelude[f"__fuse_{name}"] for name in ("transform", "run", "held", "end"))
             _write({"ready": True})
 
             async def start(run: int, code: str, budget: int, part: int, shells: dict, assistant: bool) -> None:
@@ -1054,7 +1237,7 @@ async def _main() -> None:
                 active.add(run)
                 outcome, made = None, {}
                 try:
-                    made = json.loads(ctx.eval(f"__fuse_transform({json.dumps(code)})"))
+                    made = json.loads(transform(json.dumps(code)))
                     if made.get("reject"):
                         outcome = {"ok": False, "error": str(made["reject"]), "logs": ""}
                     else:
@@ -1062,12 +1245,11 @@ async def _main() -> None:
                         # V8's own (the hints know those), and code V8 does take still runs, only
                         # without this run's REPL forms.
                         head = HEAD.replace(", ".join(LOCAL), "workspace, log, console") if assistant else HEAD
-                        head = head.replace("%RUN%", str(run)).replace("%SHELLS%", json.dumps(shells))
                         if made.get("ok"):
                             head = head.removesuffix("\n") + " " + made["head"] + "\n"
-                        script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
+                        script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%RUN%", str(run))
                         ev = call_started[run] = asyncio.Event()
-                        settled = asyncio.ensure_future(ctx.eval(script))
+                        settled = asyncio.ensure_future(launch(ctx.eval(script), run, json.dumps(shells), budget, part))
                         # If the run starts a helper call, bridge() signals "parsed" right before the call.
                         # Otherwise let a synchronous throw or instant return finish first, so
                         # background:true returns it here instead of spawning a job for an already-settled run.
@@ -1104,13 +1286,13 @@ async def _main() -> None:
                         outcome = {"ok": False, "error": _eval_error(exc, code)}
                 except Exception as exc:  # noqa: BLE001 - the run must end with an outcome, not hang
                     outcome = {"ok": False, "error": f"the code runner failed: {exc}"}
-                if made.get("used"):
-                    outcome["used"] = made["used"]
-                if outcome.get("kind") != "memory" and made.get("names"):
-                    try:
-                        outcome["held"] = json.loads(ctx.eval(f"__fuse_held({json.dumps(made['names'])})"))
-                    except Exception:  # noqa: BLE001 - the list is a hint: the run's outcome stands without it
-                        pass
+                try:
+                    if made.get("used"):
+                        outcome["used"] = made["used"]
+                    if outcome.get("kind") != "memory" and made.get("names"):
+                        outcome["held"] = json.loads(held(json.dumps(made["names"])))
+                except Exception:  # noqa: BLE001 - these are hints: the run's outcome stands without them
+                    pass
                 call_started.pop(run, None)
                 parsed_sent.discard(run)
                 active.discard(run)
@@ -1136,7 +1318,7 @@ async def _main() -> None:
                         fut.set_result(str(msg["body"]))
                 elif "end" in msg:
                     # The parent ended the run: code it left going can no longer call as it.
-                    ctx.eval(f"__fuse_end({int(msg['end'])})")
+                    end(int(msg["end"]))
                 elif "run" in msg:
                     task = asyncio.ensure_future(start(int(msg["run"]), str(msg.get("code") or ""),
                                                        int(msg.get("budget") or RESULT_CHARS),

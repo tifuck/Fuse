@@ -51,8 +51,9 @@ release is needed and a check survives a server restart.
 The check command is approved once, on the card or in the form, and then
 runs unattended, so `permissions.check_probe_command` refuses anything that
 changes the machine, sends data, prints credentials, runs fetched or inline
-code, writes files, or reads secret paths. It runs at save time and before
-every check.
+code, writes files, or reads secret paths. The check directory is refused too
+when it is a secret path, holds control characters or is over 400 characters.
+Both are checked at save time and before every check.
 
 ## Drafts in chat
 

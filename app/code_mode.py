@@ -89,6 +89,8 @@ EVICT_IDLE_S = 300
 SLOT_WAIT_S = 30
 # How long a worker may take to say it is ready.
 START_S = 60
+# How long the server's start waits for the worker that tries the sandbox (probe).
+PROBE_S = 10
 IDLE_S = 1800
 # A finished subagent's REPL stays warm briefly so a quick follow-up/resume keeps its state,
 # while yielding its slot immediately if another chat needs one.
@@ -231,7 +233,34 @@ _no_sandbox = False
 
 
 def available() -> bool:
-    return _INSTALLED and bool(settings.code_mode) and not _no_sandbox
+    # A server that is not root has no uid to drop the worker to: every worker would refuse (code_worker _confine).
+    return _INSTALLED and bool(settings.code_mode) and not _no_sandbox and (UNCONFINED or os.getuid() == 0)
+
+
+def _sandbox_failed(failed: dict | None) -> bool:
+    """Whether a worker said it cannot set up its sandbox: run_code is off from then on."""
+    global _no_sandbox
+    if failed is None or failed.get("kind") != "unavailable":
+        return False
+    _no_sandbox = True
+    logger.warning("run_code is off until a restart: its worker could not set up its sandbox")
+    return True
+
+
+async def probe() -> None:
+    """Start one worker to learn whether its sandbox can be set up here, before
+    a prompt offers run_code (the server's start calls this). Only the worker's
+    own word turns run_code off: one that is slow, or does not start, leaves it
+    to the first run to find out."""
+    if not available():
+        return
+    kernel = _Kernel(None)
+    try:
+        _sandbox_failed(await asyncio.wait_for(kernel.start(), PROBE_S))
+    except TimeoutError:
+        logger.warning("run_code's worker was not ready within %s s; its sandbox was not checked", PROBE_S)
+    finally:
+        kernel.kill("")
 
 
 # The direct tools a code-only agent is not offered: it makes these calls from run_code. search_replace and
@@ -774,6 +803,21 @@ def _probe_args(raw: str) -> str:
     return json.dumps({"path": args["path"], "limit": 1, **({"host": args["host"]} if "host" in args else {})})
 
 
+_GONE = re.compile(r"no such file|not found|does not exist|cannot find", re.I)
+_THERE = re.compile(r"\bis a directory|binary|\bnul\b|utf-?8|not a text|text files|regular file", re.I)
+
+
+def _exists(path: str, text: str, trace: dict) -> bool | None:
+    """What a failed exists() read says about the file: missing, or there but
+    not readable as text (a folder, a picture). None when it says neither (a
+    refusal, a host that is away)."""
+    if trace.get("kind") in ("permission_denied", "denied"):
+        return None
+    # The error names the path, whose own words say nothing.
+    said = re.sub(r"\S*[/\\]\S*", " ", text.replace(path.lstrip("~"), " ") if re.search(r"\W", path) else text)
+    return False if _GONE.search(said) else True if _THERE.search(said) else None
+
+
 def _call_error(name: str, args: dict, message: str) -> str:
     """A failed helper call as the code sees it: which call, what the tool said."""
     message = message.strip()[:ERROR_CHARS] or "failed"
@@ -908,16 +952,20 @@ def _user_lines(stack: str, last: int, code: str = "", held=()) -> str:
 class _Kernel:
     """One chat's REPL: a worker process whose JavaScript context outlives its runs."""
 
-    def __init__(self, key):
+    def __init__(self, key, chat=None):
         # A run without a chat gets a kernel of its own, never reused.
         _kernels.add(self)
         self.keeps = key is not None
         self.key = key if key is not None else ("once", id(self))
+        # The chat it runs for, also when it is not kept for it: its runs share that chat's taint_scope.
+        self.chat = key if key is not None else chat
         self.proc: asyncio.subprocess.Process | None = None
         self.runs: dict[int, _Run] = {}
         self.count = 0
         self.used = _clock()
         self.ended = ""
+        # It ended, for whatever reason (_end).
+        self.gone = False
         self.killed = False
         self.stderr = bytearray()
         self._tasks: list[asyncio.Task] = []
@@ -1068,16 +1116,19 @@ class _Kernel:
             run.settle(None, kind)
 
     def _end(self, reason: str) -> None:
+        self.gone = True
         if not self.ended:
             self.ended = reason
+        if self.idle is not None:
+            self.idle.cancel()
         if _pool.get(self.key) is self:
             del _pool[self.key]
-            if self.keeps:
-                scope = taint_scope(self.key)
-                if scope:
-                    from . import permissions as permissions_mod
+            scope = taint_scope(self.chat)
+            # Another kernel of the chat (one kept, one a run had to itself) may still hold the secret.
+            if scope and not any(k.chat == self.chat for k in _pool.values()):
+                from . import permissions as permissions_mod
 
-                    permissions_mod.clear_taint(scope)
+                permissions_mod.clear_taint(scope)
             if self.keeps and self.count:
                 _lost[self.key] = (self.ended, dict(self.held))
                 while len(_lost) > 1000:
@@ -1087,8 +1138,6 @@ class _Kernel:
         """End the process; reason is what the chat's next run is told."""
         self.killed = True
         self.ended = self.ended or reason
-        if self.idle is not None:
-            self.idle.cancel()
         if self.proc is not None and self.proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 self.proc.kill()
@@ -1141,6 +1190,8 @@ def _after_run(kernel: _Kernel) -> None:
     if not kernel.keeps:
         if not kernel.active():
             kernel.kill("")
+        return
+    if kernel.gone:
         return
     if kernel.closing and SUBAGENT_IDLE_S <= 0:
         if not kernel.active():
@@ -1255,7 +1306,6 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
     for this run alone): (kernel, (why the chat's last one ended, the names it
     held) or None, None) or (None, None, why not); only: the agent is code-only
     (_instead)."""
-    global _no_sandbox
     _pool_here()
     now = _clock()
     for kernel in list(_pool.values()):
@@ -1306,14 +1356,12 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
             return None, None, {"kind": "busy", "error": (
                 f"run_code is busy: {KERNELS} REPLs are in use on this server. Try again shortly, or {_instead(only)}.")}
         await asyncio.sleep(0.2)
-    kernel = _Kernel(kept)
+    kernel = _Kernel(kept, key)
     # Taken before it starts, so a second run of the chat waits for this one.
     _pool[kernel.key] = kernel
     failed = await kernel.start()
     if failed is not None:
-        if failed.get("kind") == "unavailable":
-            _no_sandbox = True
-            logger.warning("run_code is off until a restart: its worker could not set up its sandbox")
+        if _sandbox_failed(failed):
             return None, None, {"kind": "unavailable", "error": (
                 f"run_code cannot run on this server (its sandbox could not be set up); {_instead(only)}.")}
         return None, None, {"kind": "worker", "error": (
@@ -1396,6 +1444,10 @@ class _Run:
             tool_stats.count(name, "refused", kind=why, sig=sig, phase=self.phase, **self.ctx)
         self.reply(n, {"ok": False, "error": error})
 
+    def over_budget(self, n: int, name: str, host: str = "") -> None:
+        self.refuse(n, f"this run has received {RESULT_BUDGET} characters of results, its limit; return what "
+                       "you have and continue in another run_code call.", "over_result_budget", name, host=host)
+
     def on_call(self, msg: dict) -> None:
         n, name, raw, pending = msg.get("call"), msg.get("name"), msg.get("args"), msg.get("pending", [])
         if not (isinstance(n, int) and isinstance(name, str) and isinstance(raw, str) and isinstance(pending, list)):
@@ -1433,12 +1485,15 @@ class _Run:
                 self._spawn(self._answer(n, name, args, [], [], self.call, False), "workspace")
         elif probe and not raw:
             self.refuse(n, "exists() takes a path: file(path).exists().", "bad_args", "exists", "takes a path")
+        elif name == "read_result" and self.received >= RESULT_BUDGET:
+            self.over_budget(n, name)
         elif name == "read_result":
             # The model's own earlier output, already swapped: no host, no tool job.
             page = _read_kept(self.owner, raw)
             tool_stats.count("read_result", "ok" if page["ok"] else "error", phase=self.phase, **self.ctx,
                              kind="" if page["ok"] else "invalid_arguments" if "takes an id" in page["error"] else "not_found")
             self.done.append({"name": "read_result", "subject": "", "status": "done" if page["ok"] else "error"})
+            self.received += len(page.get("value") or "")
             self.reply(n, page)
         elif name == "sleep":
             self._spawn(self._sleep(n, raw), "sleep")
@@ -1460,7 +1515,7 @@ class _Run:
                 # (only direct calls are split per host).
                 call_args["host"] = one = one[0]
             host = (one.strip().lower() if isinstance(one, str) else "") or self.bound
-            if name == "copy_file" or (oversized and call_args is None):
+            if name == "copy_file" or (oversized and call_args is None) or not isinstance(one, (str, type(None))):
                 host = ""  # multiple hosts or unknown: ordered against every host
             if name == "run_terminal_command" and isinstance(call_args, dict) and call_args.pop("nothrow", False):
                 # $`…`.nothrow() and sh(…, {nothrow}) send it; it is no argument of the tool.
@@ -1482,8 +1537,7 @@ class _Run:
                 # Counted once per run in _counted (with its total) so a .catch() loop does not flood telemetry.
                 self.refuse(n, f"run_code allows at most {MAX_CALLS} tool calls per run.")
             elif self.received >= RESULT_BUDGET:
-                self.refuse(n, f"this run has received {RESULT_BUDGET} characters of results, its limit; return what "
-                               "you have and continue in another run_code call.", "over_result_budget", name)
+                self.over_budget(n, name, host)
             else:
                 self.started += 1
                 after, gate = [], []
@@ -1557,12 +1611,8 @@ class _Run:
         self.received += len(text or "")
         if probe and trace.get("status") not in ("error", "interrupted"):
             body = {"ok": True, "value": True}
-        elif probe and re.search(r"no such file|not found|does not exist|cannot find", _unlabel(text, trace), re.I):
-            body = {"ok": True, "value": False}
-        elif probe and re.search(r"directory|binary|nul|utf-?8|not a text|text files|regular file", _unlabel(text, trace),
-                                 re.I):
-            # It is there; it just cannot be read as text (a picture refuses a one-line read).
-            body = {"ok": True, "value": True}
+        elif probe and (there := _exists(call_args["path"], _unlabel(text, trace), trace)) is not None:
+            body = {"ok": True, "value": there}
         elif trace.get("status") in ("error", "interrupted"):
             body = {"ok": False, "error": _call_error(name, call_args, _unlabel(text, trace))}
         else:

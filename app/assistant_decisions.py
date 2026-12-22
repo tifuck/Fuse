@@ -46,8 +46,7 @@ def failure(conn, uid, rid, *, from_notice=False, undo=False):
     row = conn.execute("SELECT r.thread_id,r.message_id,t.kind,t.revision FROM chat_runs r "
                        "JOIN chat_threads t ON t.id=r.thread_id AND t.user_id=r.user_id "
                        "WHERE r.id=? AND r.user_id=? AND r.parent_run_id IS NULL AND r.status IN ('failed','interrupted') "
-                       "AND NOT EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=t.id AND n.parent_run_id IS NULL "
-                       "AND n.created_at>r.created_at)", (rid, uid)).fetchone()
+                       f"AND NOT {assistant.NEWER_ROOT_SQL}", (rid, uid)).fetchone()
     if not row:
         return
     tid = row["thread_id"]

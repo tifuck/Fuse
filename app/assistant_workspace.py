@@ -138,6 +138,15 @@ def error(operation, kind, message, hint):
     return {"operation": operation, "kind": kind, "message": message, "hint": hint}
 
 
+def _change(name, args):
+    """What a checked action asks for, without the state its check read: that
+    moves on once the action ran, and a repeat must still match."""
+    out = {k: v for k, v in args.items() if v != "" and k not in ("run_id", "target", "destination")}
+    if assistant_actions.delegates(name, out):
+        out.setdefault("delivery", "detached" if out.get("mode") == "steer" else "await")
+    return out
+
+
 class Batch:
     def __init__(self, uid, thread_id, session):
         self.uid = uid
@@ -295,7 +304,7 @@ class Batch:
                 return {"state": "awaiting_confirmation", "id": proposal["id"], "summary": checked["summary"]}
             # An interrupted leg may repeat an operation after losing its tool result.
             run = self.session.get("run_id")
-            key = json.dumps([run, name, args], sort_keys=True).encode()
+            key = json.dumps([run, name, _change(name, checked["args"])], sort_keys=True).encode()
             ident = hashlib.sha256(key).hexdigest()[:32] if run else ""
             result = await assistant_actions.execute(self.uid, name, checked["args"], proposal_id=ident)
             if ident and assistant_actions.delegates(name, checked["args"]):

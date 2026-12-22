@@ -20,6 +20,7 @@ import threading
 import time
 
 from . import assistant, assistant_attention, chat_tx, db
+from .push import _redact_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -243,17 +244,22 @@ def _clip(text, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "\u2026"
 
 
+def _safe_clip(text, limit: int) -> str:
+    """Chat text for the provider: a token cut by the clip would no longer look like one."""
+    return _clip(_redact_secrets(str(text or "")), limit)
+
+
 def item_line(item: dict, *, detail: int = 80, link: bool = False) -> str:
-    title = _clip(item["title"], 60) or "Untitled"
+    title = _safe_clip(item["title"], 60) or "Untitled"
     if item.get("public_id"):
         chat = f"[{title}](fuse:chat/{item['public_id']})" if link else f"{title} [{item['public_id']}]"
     else:
         chat = title
-    project = f" (project {item['project']['id']}: {_clip(item['project']['name'], 40)})" if item.get("project") else ""
+    project = f" (project {item['project']['id']}: {_safe_clip(item['project']['name'], 40)})" if item.get("project") else ""
     ref = f" ref={item['ref']}" if item.get("ref") is not None and not link else ""
     key = item.get("ack", "")
     dismiss = f" dismiss={key}" if not link and item["kind"] in ("failed", "followup", "question", "schedule", "assistant-question", "assistant-error") else ""
-    return f"- {item['kind']}: {chat}{project}: {_clip(item['detail'], detail)}{ref}{dismiss}"
+    return f"- {item['kind']}: {chat}{project}: {_safe_clip(item['detail'], detail)}{ref}{dismiss}"
 
 
 def digest(board: dict) -> str:
@@ -385,7 +391,7 @@ def _recaps(user_id: int, settings: dict) -> list[dict]:
 
 def _brief_source(board: dict, recaps: list[dict], last_seen) -> str:
     lines = [item_line(item, detail=120, link=True) for item in board["needs"][:LIST_MAX] + board["moving"][:LIST_MAX]]
-    notes = [f"- [{_clip(r['title'], 60) or 'Untitled'}](fuse:chat/{r['public_id']}): {_clip(r['text'], 300)}"
+    notes = [f"- [{_safe_clip(r['title'], 60) or 'Untitled'}](fuse:chat/{r['public_id']}): {_safe_clip(r['text'], 300)}"
              for r in recaps]
     return (f"Last visit: {last_seen or 'never'}\n"
             f"Waiting on the user: {len(board['needs'])}. Moving: {len(board['moving'])}.\n"

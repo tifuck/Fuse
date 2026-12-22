@@ -9,8 +9,11 @@ it, a failing one clears it."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
+
+import httpx
 
 from . import accounts, db
 from .crypto import encrypt
@@ -125,6 +128,24 @@ def mark_tested(type_: str, ok: bool, *, expected=None) -> bool:
         config["tested"] = 1 if ok else 0
         conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(config), found["id"]))
     return True
+
+
+async def fetch(client: httpx.AsyncClient, method: str, url: str, *, seconds: float, limit: int,
+                **request) -> tuple[httpx.Response, bytes]:
+    """One request to a helper server: (response, its body when the status is
+    200). An httpx.HTTPError when the whole reply takes over `seconds` or is
+    over `limit` bytes; httpx's own timeouts bound only each read."""
+    body = bytearray()
+    try:
+        async with asyncio.timeout(seconds), client.stream(method, url, **request) as r:
+            if r.status_code == 200:
+                async for chunk in r.aiter_bytes():
+                    body += chunk
+                    if len(body) > limit:
+                        raise httpx.HTTPError(f"reply is over {limit // 1_000_000} MB")
+    except TimeoutError:
+        raise httpx.ReadTimeout(f"no complete reply within {seconds} s") from None
+    return r, bytes(body)
 
 
 def stale_probe(checks: list) -> dict:

@@ -240,8 +240,24 @@ def _enter_dir_sh(target: str, include: str = "") -> str:
         literal = f"if [ -f {lit} ] && [ ! -L {lit} ]; then TGT={lit}; fi; "
     return (
         f"TGT={_quote_host_path(target)}; "
-        f'if [ -d "$TGT" ]; then cd -- "$TGT" || exit 2; TGT=.; {literal}fi; '
+        # cd reads a bare - as $OLDPWD, after -- too.
+        f'if [ -d "$TGT" ]; then cd -- "${{TGT/#-/./-}}" || exit 2; TGT=.; {literal}fi; '
     )
+
+
+# How the text tools of a no-rg search take the NUL-separated names. GNU sed,
+# grep and sort read them with -z ($Z). BSD (macOS) and BusyBox lack it in some
+# of the three, so there tl and fl (else cat) turn each NUL into the line end
+# and back, with a newline inside a name parked as \002. A name that itself
+# holds \002 would come back as another file, so the walk leaves it out ($X);
+# such a byte must not become NUL either: BusyBox splits the line there, and
+# the rest of the name would reach find as an option. Not \001: bash 3.2
+# (macOS) uses that byte itself.
+_NAMES_SH = (
+    r"if printf 'a\0' | sed -z 's/^/b/' 2>/dev/null | sort -z 2>/dev/null | grep -qz '^ba$' 2>/dev/null; "
+    r"then Z=-z; X=; tl() { cat; }; fl() { cat; }; else Z=; X=$'*\002*'; "
+    r"tl() { LC_ALL=C tr '\000\n' '\n\002'; }; fl() { LC_ALL=C tr '\n\002' '\000\n'; }; fi; "
+)
 
 
 def _list_files_sh(skip_base: str, *, no_ignore: bool, size_cap: bool, include: str) -> str:
@@ -249,30 +265,45 @@ def _list_files_sh(skip_base: str, *, no_ignore: bool, size_cap: bool, include: 
     directory. Inside a git work tree `git ls-files` honors .gitignore the
     way rg does (no_ignore walks with find instead). Vendor/build dirs are
     skipped unless they are the searched directory itself; symlinks and
-    deleted-but-tracked files are dropped, like rg's walk."""
+    deleted-but-tracked files are dropped, like rg's walk. Runs after
+    _NAMES_SH, on GNU, BSD (macOS) and BusyBox: -size counts bytes because BSD
+    does not round k up, and xargs gets no -r, so what it runs must take no
+    names."""
     names = [d for d in _SEARCH_SKIP_DIRS if d != skip_base]
-    size = f" -size -{1024 + 1}k" if size_cap else ""
+    size = f" -size -{1024 * 1024 + 1}c" if size_cap else ""
     prunes = " -o ".join(f"-name {shlex.quote(d)}" for d in names)
-    find = f"find -P . \\( -type d \\( {prunes} \\) -prune \\) -o -type f{size} -print0"
+    find = f"LC_ALL=C find -P . \\( -type d \\( {prunes} \\) -prune \\) -o -type f{size} ! -path \"$X\" -print0"
     skip_re = "(^|/)(" + "|".join(re.escape(d) for d in names) + ")/"
     git = (
-        "git ls-files -z -co --exclude-standard 2>/dev/null | sed -z 's|^|./|' "
-        f"| grep -zvE {shlex.quote(skip_re)} "
-        f"| xargs -0 -r sh -c 'find -P \"$@\" -maxdepth 0 -type f{size} -print0 2>/dev/null; exit 0' _"
+        f"git ls-files -z -co --exclude-standard 2>/dev/null | tl | LC_ALL=C sed $Z 's|^|./|' "
+        f"| grep $Z -avE {shlex.quote(skip_re)} | fl "
+        f"| xargs -0 sh -c 'find -P \"$@\" -maxdepth 0 -type f{size} -print0 2>/dev/null; exit 0' _"
     )
     listing = (
         f"{{ if {'false' if no_ignore else 'git rev-parse --is-inside-work-tree >/dev/null 2>&1'}; "
         f"then {git}; else {find}; fi; }}"
     )
+    listing += " | tl"
     if include:
-        listing += f" | grep -zE {shlex.quote(_include_ere(include))}"
-    return listing + " | LC_ALL=C sort -z"
+        listing += f" | grep $Z -aE {shlex.quote(_include_ere(include))}"
+    return listing + " | LC_ALL=C sort $Z | fl"
 
 
 _XARGS_GREP = (
     'l=$((FUSE_DL - $(date +%s))); [ "$l" -gt 0 ] || exit 255; '
     'if [ -n "$FUSE_TO" ]; then timeout -k 2 "$l" grep "$@"; else grep "$@"; fi; '
     'r=$?; case $r in 0|1) exit 0;; 124) exit 255;; esac; [ "$r" -ge 128 ] && exit 0; exit "$r"'
+)
+# GNU and BusyBox xargs exit 124 after a 255 (the deadline) and 123 after any
+# other failure; BSD xargs exits 1 for both.
+_XARGS_EXIT = (
+    'r=$?; if [ "$r" -eq 1 ]; then r=123; [ "$(date +%s)" -lt "$FUSE_DL" ] || r=124; fi; exit "$r"'
+)
+# mtime and name, whichever tool the host has: GNU find, BusyBox stat, BSD stat.
+_XARGS_MTIME = (
+    '[ $# -gt 0 ] || exit 0; '
+    'if [ -n "$(find . -maxdepth 0 -printf %T@ 2>/dev/null)" ]; then find -P "$@" -maxdepth 0 -printf "%T@ %p\\n"; '
+    'elif stat -c %Y . >/dev/null 2>&1; then stat -c "%Y %n" "$@"; else stat -f "%Fm %N" "$@"; fi'
 )
 
 
@@ -327,7 +358,7 @@ def _grep_search_cmd(
     if mode == "files_with_matches":
         rg_mode, grep_mode, grep_tail = " -l", " -l", ""
     elif mode == "count":
-        rg_mode, grep_mode, grep_tail = " -c", " -c", " | grep -v ':0$'"
+        rg_mode, grep_mode, grep_tail = " -c", " -c", " | grep -av ':0$'"
     else:
         ctx = f" -C {context}" if context else ""
         rg_mode, grep_mode, grep_tail = f" -n{ctx} -m {n + 1}", f" -n{ctx}", ""
@@ -336,16 +367,19 @@ def _grep_search_cmd(
         f"--max-columns {_SEARCH_MAX_COLUMNS} "
         f'{skip}{rg_filter} -- {shlex.quote(pattern)} "$TGT"'
     )
-    grep_flags = f"-H $GF{case}{grep_mode} --binary-files=without-match -e {shlex.quote(pattern)} --"
+    grep_flags = f"-H $GF{case}{grep_mode} -I -e {shlex.quote(pattern)} --"
     one_file = f'$T grep {grep_flags} "$TGT"{grep_tail} | head -n {cap}'
     walk = (
         _list_files_sh(base, no_ignore=no_ignore, size_cap=not include, include=include)
-        + f" | xargs -0 -r sh -c {shlex.quote(_XARGS_GREP)} _ {grep_flags}{grep_tail} | head -n {cap}; "
+        # /dev/null: with no names (BSD xargs has no -r) grep still gets a file.
+        + f" | {{ xargs -0 sh -c {shlex.quote(_XARGS_GREP)} _ {grep_flags} /dev/null; {_XARGS_EXIT}; }}"
+        + f"{grep_tail} | head -n {cap}; "
         # xargs 123 = some grep batch failed (unreadable file): grep's own 2.
         'rc=$?; [ "$rc" -eq 123 ] && rc=2; exit "$rc"'
     )
     fallback = (
-        "GF=-E; if printf 'a1\\n' | grep -qP '\\d' 2>/dev/null; then GF=-P; fi; "
+        _NAMES_SH
+        + "GF=-E; if printf 'a1\\n' | grep -qP '\\d' 2>/dev/null; then GF=-P; fi; "
         f'if [ -f "$TGT" ]; then {one_file}; elif [ -e "$TGT" ]; then {walk}; '
         + _MISSING_TARGET_SH
     )
@@ -385,18 +419,18 @@ def _glob_search_cmd(
     listing = _list_files_sh(base, no_ignore=no_ignore, size_cap=False, include=pattern)
     if order == "modified":
         fallback = (
-            f"{listing} | xargs -0 -r sh -c 'find -P \"$@\" -maxdepth 0 -printf \"%T@ %p\\n\"' _ "
+            f"{listing} | xargs -0 sh -c {shlex.quote(_XARGS_MTIME)} _ "
             "| sort -rn | cut -d' ' -f2-"
         )
     else:
-        fallback = f"{listing} | tr '\\0' '\\n'"
+        fallback = f"{listing} | LC_ALL=C tr '\\0' '\\n'"
     return (
         "set -o pipefail; "
         + _remote_timeout_prefix(timeout_s)
         + f"TGT={_quote_host_path(path)}; "
-        + 'if [ -d "$TGT" ]; then cd -- "$TGT" || exit 2; TGT=.; fi; '
+        + 'if [ -d "$TGT" ]; then cd -- "${TGT/#-/./-}" || exit 2; TGT=.; fi; '
         + f"if command -v rg >/dev/null 2>&1; then {rg} | head -n {limit + 1}; "
-        f'elif [ -d "$TGT" ]; then {fallback} | head -n {limit + 1}; '
+        f'elif [ -d "$TGT" ]; then {_NAMES_SH}{fallback} | head -n {limit + 1}; '
         f'elif [ -e "$TGT" ]; then printf \'%s\\n\' "$TGT"; '
         + _MISSING_TARGET_SH
     )

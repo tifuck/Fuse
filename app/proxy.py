@@ -76,9 +76,9 @@ def _cost_micros(u: dict) -> int | None:
         if isinstance(v, bool):
             continue
         if isinstance(v, (int, float)):
-            amount = float(v)
-            if math.isfinite(amount) and 0 <= amount <= _MAX_USAGE_VALUE / 1_000_000:
-                return _half_up(Decimal(str(amount)) * 1_000_000)
+            # Compared before float(): an integer past its range raises there.
+            if 0 <= v <= _MAX_USAGE_VALUE / 1_000_000:
+                return _half_up(Decimal(str(float(v))) * 1_000_000)
             continue
         if isinstance(v, str):
             try:
@@ -97,7 +97,7 @@ def _cost_micros(u: dict) -> int | None:
         # beside the DIEM it spent.
         paid = [v.get("usd"), v.get("diem")]
         if v.get("diem") is not None and all(
-            isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and 0 <= x <= _MAX_USAGE_VALUE / 1_000_000
+            isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= _MAX_USAGE_VALUE / 1_000_000
             for x in paid
         ):
             return _half_up((Decimal(str(paid[0])) + Decimal(str(paid[1]))) * 1_000_000)
@@ -105,9 +105,7 @@ def _cost_micros(u: dict) -> int | None:
             v2 = v.get(k2)
             if isinstance(v2, bool) or not isinstance(v2, (int, float)):
                 continue
-            if not math.isfinite(float(v2)) or float(v2) < 0:
-                continue
-            if float(v2) > _MAX_USAGE_VALUE / 10_000:
+            if not 0 <= v2 <= _MAX_USAGE_VALUE / 10_000:
                 continue
             if unit in ("cent", "cents"):
                 return _half_up(Decimal(str(float(v2))) * 10_000)
@@ -514,7 +512,7 @@ async def openai_chat(
                     return
                 try:
                     obj = json.loads(data)
-                except json.JSONDecodeError as exc:
+                except (ValueError, RecursionError) as exc:
                     collected["stream_status"] = "failed"
                     raise UpstreamProtocolError("upstream sent malformed SSE JSON") from exc
                 if not isinstance(obj, dict):
@@ -587,7 +585,7 @@ async def openai_chat(
             await resp.aclose()
         try:
             obj = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             return _chat_failure(502, "upstream returned non-JSON data", "response_received")
         if not isinstance(obj, dict):
             return _chat_failure(502, "upstream returned an invalid JSON schema", "response_received")

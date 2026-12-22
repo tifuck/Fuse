@@ -452,7 +452,9 @@ each call. Other helpers take an argument object or a string (the path,
 pattern, command, query, url or id) and an
 optional options object, merged as `sh` merges them; and on top of them `$`
 (a tagged template that quotes each `${}` value for the host's shell, bash or
-PowerShell from `code_mode.shells`, or escapes it for the quotes it sits in;
+PowerShell from `code_mode.shells`, or escapes it for where it lands in bash
+(quotes, `$'…'`, `$(…)`, a heredoc's body) and refuses a place where the shell
+could run it, such as a heredoc's delimiter or a body with a `$(…)` before it;
 only `$.raw(s)` is spliced as written), `sh`, `edit`, `replaceLines`, `write`,
 `file`, `preview`, `sleep` and `log`. `grep` treats its pattern as a regex unless `literal: true`
 is set. `read_file` with a line limit follows transport pages until EOF or the requested count.
@@ -508,9 +510,10 @@ where the rest starts (`code_mode.read_direct`), since the cut notes name it.
 The worker sandboxes
 itself with its own empty network namespace and uid 65534, which needs a server
 running as root (and, in a container, CAP_SYS_ADMIN). When it cannot, it runs
-nothing: the call answers kind `unavailable` and run_code is off until a
-restart (no longer listed, the prompt without code mode, later calls answered
-`unavailable`). `CODE_MODE=false`, or a missing `mini-racer`, turns it off.
+nothing: run_code is off until a restart (not listed, the prompt without code
+mode, calls answered kind `unavailable`). A server that is not root, as in the
+Docker image, never offers it; a root server starts one worker at boot to find
+out (`code_mode.probe`), and a first call that finds out later turns it off too. `CODE_MODE=false`, or a missing `mini-racer`, turns it off.
 A chat picks its code mode from the composer's code button (Desktop: the chip
 beside the permission mode), kept in the chat's tools as web search keeps
 `web_search` (`chat_tools.code_setting`): Code only (`code_only`; run_code

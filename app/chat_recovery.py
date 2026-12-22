@@ -91,21 +91,7 @@ def _finalize_abandoned(row, status, notice=None, message=None, folded=None, *, 
         from . import chats
 
         message["error"] = str(notice)[: chats.ERROR_MAX]
-    for tool in message.get("tools") or []:
-        if not isinstance(tool, dict) or tool.get("status") not in ("running", "progress"):
-            continue
-        if tool.get("name") == "spawn_subagent" and tool.get("child_id"):
-            child = conn_child_status(row["user_id"], str(tool["child_id"]))
-            if child == "completed":
-                tool["status"] = "done"
-            elif child == "failed":
-                tool["status"] = "error"
-            else:
-                tool["status"] = "interrupted"
-            if child:
-                tool["execution_status"] = child
-        else:
-            tool["status"] = "interrupted"
+    _settle_tools(message, row["user_id"])
     try:
         finish_run(row["id"], message, status, folded, expected_stop=expected_stop)
         current = db.fetchone("SELECT status FROM chat_runs WHERE id=?", (row["id"],))
@@ -120,6 +106,25 @@ def _finalize_abandoned(row, status, notice=None, message=None, folded=None, *, 
     except Exception:
         logger.exception("finish_run failed for %s; forcing terminal status", row["id"])
     _force_terminal(row["id"], status, message, expected_stop=expected_stop)
+
+
+def _settle_tools(message, user_id, conn=None):
+    """End the calls an abandoned reply still shows as running."""
+    for tool in message.get("tools") or []:
+        if not isinstance(tool, dict) or tool.get("status") not in ("running", "progress"):
+            continue
+        if tool.get("name") == "spawn_subagent" and tool.get("child_id"):
+            child = conn_child_status(user_id, str(tool["child_id"]), conn)
+            if child == "completed":
+                tool["status"] = "done"
+            elif child == "failed":
+                tool["status"] = "error"
+            else:
+                tool["status"] = "interrupted"
+            if child:
+                tool["execution_status"] = child
+        else:
+            tool["status"] = "interrupted"
 
 
 def _force_terminal(run_id, status, message, *, expected_stop=None):
@@ -141,6 +146,7 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
         if not isinstance(message, dict):
             message = _stored_message(row)
         payload = message if isinstance(message, dict) else {}
+        _settle_tools(payload, row["user_id"], conn)
         try:
             stored = chat_views._message(payload, row["message_id"])
         except Exception:
@@ -165,6 +171,10 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
             _apply_parent_stop(request, stored)
         if not child and isinstance(request, dict):
             request.pop("messages", None)
+            try:
+                chat_views._advance_steer_display(request, stored)
+            except Exception:
+                logger.exception("Failed to place the undelivered steer of run %s", run_id)
         try:
             req_raw = chat_tx.dumps(request) if isinstance(request, dict) else row["request"]
         except Exception:
@@ -289,8 +299,9 @@ def _stored_message(row):
         return None
 
 
-def conn_child_status(user_id: int, child_id: str):
-    row = db.fetchone("SELECT status FROM chat_runs WHERE user_id=? AND id=?", (user_id, child_id))
+def conn_child_status(user_id: int, child_id: str, conn=None):
+    sql, args = "SELECT status FROM chat_runs WHERE user_id=? AND id=?", (user_id, child_id)
+    row = conn.execute(sql, args).fetchone() if conn is not None else db.fetchone(sql, args)
     return row["status"] if row else None
 
 
@@ -352,11 +363,17 @@ def _with_resume_note(messages: list[dict], run_id: str, resume_count: int, by_u
 def _check_resume_history(conn, row, thread):
     """Validate the entire displayed turn while the thread is locked. Steers
     split the reply and add user rows after the turn's original anchor."""
-    from . import chat_history, chats
+    from . import chat_history, chats, context_compact
 
     durable = chat_schema.stored_messages(thread["messages"]) if thread else None
     if not durable or durable[-1].get("id") != row["message_id"]:
         raise chats.ChatValidationError("this run is no longer the latest turn; start a new turn instead", 409)
+    checkpoint = (context_compact.parse_state(thread["compaction"])["checkpoints"] or [{}])[-1]
+    # /compact needs an idle chat, so a manual handoff through this reply was
+    # written after the run stopped. The run's transcript predates it, and the
+    # compacted view starts below this reply.
+    if checkpoint.get("trigger") == "manual" and checkpoint.get("display_through_id") == row["message_id"]:
+        raise chats.ChatValidationError("the chat was compacted after this run stopped; send a new message to continue", 409)
     original = chat_snapshots.request(row)
     projected = chat_views.display_messages(original, chat_snapshots.message(row), row["message_id"])
     if chat_history.anchors([durable[-1]]) != chat_history.anchors([projected[row["message_id"]]]):

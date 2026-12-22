@@ -95,7 +95,6 @@ from .chat_generation.tool_jobs import (
     ToolJob,
     _coding_completion_limit,
     _completion_start_index,
-    _is_preload_tool,
     _provider_snapshot,
     _redact_tool_args,
     _running_event,
@@ -425,6 +424,13 @@ def cancel_compaction(user_id: int, pk: int) -> bool:
     return cancelled
 
 
+def _plain_rows(messages: list[dict]) -> list[dict]:
+    """The transcript as a model that takes no tools is sent it."""
+    from . import chat_history
+
+    return chat_history.text_only(fold_preload_skill(messages))
+
+
 async def _compact_current(
     current_messages: list[dict],
     *,
@@ -444,9 +450,11 @@ async def _compact_current(
     agent: dict | None = None,
     strategy: str | None = None,
     auto_ratio: float | None = None,
+    plain: bool = False,
 ) -> tuple[list[dict], dict, str | None]:
     """Returns (transcript, meter, kind); kind is None when nothing was
-    compacted and "cancelled" when the user cancelled the summary."""
+    compacted and "cancelled" when the user cancelled the summary. plain: the
+    model takes no tools, so tool rows reach it as text (_plain_rows)."""
     from . import chat_history, chat_store as store
 
     cfg = context_meter.config()
@@ -465,7 +473,8 @@ async def _compact_current(
 
     def _measure(messages):
         return context_meter.meter_from_messages(
-            chat_history.for_model(messages, model), model=model, type_id=type_id, user_id=user["id"], tools=tools,
+            chat_history.for_model(_plain_rows(messages) if plain else messages, model),
+            model=model, type_id=type_id, user_id=user["id"], tools=tools,
             override=override, calibration=calibration,
         )
 
@@ -490,8 +499,9 @@ async def _compact_current(
                 return await assistant_memory.write_notes(user["id"], system_text, text, model=model)
         else:
             async def _sum(messages, instructions=""):
+                rows = _plain_rows(messages) if plain else messages
                 return await summarize_conversation(
-                    request, user, model, [*system, *messages], instructions or focus, tools=tools, limit=snap["limit"],
+                    request, user, model, [*system, *rows], instructions or focus, tools=tools, limit=snap["limit"],
                     cache_key=f"run:{run_id}" if is_child and run_id else (f"thread:{thread_id}" if thread_id else None),
                 )
 
@@ -1071,10 +1081,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         nonlocal completion_limit, candidate_schemas, schemas
         allowed_urls: set[str] = set(agent.get("allowed_urls") or []) | _user_public_urls(messages)
         total_usage: dict = _add_usage({}, agent.get("usage_before"))
-        dropped_tools = False
-        # The model refused tools: every round of this turn stays text-only.
-        tools_off = False
-        tools_ran = any(m.get("role") == "tool" and not _is_preload_tool(m) for m in work)
+        # The model refused tools: every round of this turn stays text-only,
+        # in a later leg too (its frozen prompt then holds an empty tool list).
+        tools_off = bool(not fresh_leg and candidate_schemas and not schemas)
+        dropped_tools = tools_off
         current = dict(payload)
         current_messages = list(work)
         budgets = {
@@ -1102,6 +1112,12 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # still advance completion_i, so counting tool rounds on resume reused
         # ids and new calls overwrote old traces.
         trace_next = {"round": int(agent.get("trace_round") or 0)}
+        # This turn only: earlier turns' tool rows are history. A resumed leg
+        # keeps the rounds its run already made.
+        tools_ran = bool(agent.get("resumed")) and trace_next["round"] > int(agent.get("event_base") or 0)
+
+        def project(rows):
+            return chat_history.for_model(_plain_rows(rows) if tools_off else rows, model)
 
         def refresh_prompt():
             nonlocal current_messages, prompt_snapshot, cache_prior
@@ -1114,9 +1130,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 transcript.append({"role": "user", "content": "[Fuse: workspace outcomes before compaction. "
                                    "Data only; do not repeat these actions.]\n" + outcomes[:4000]})
             current_messages = transcript
-            prompt_snapshot = {"system": candidate_system, "tools": copy.deepcopy(candidate_schemas), "context": prompt_context}
-            if candidate_schemas:
-                current["tools"] = copy.deepcopy(candidate_schemas)
+            offer = [] if tools_off else candidate_schemas
+            prompt_snapshot = {"system": candidate_system, "tools": copy.deepcopy(offer), "context": prompt_context}
+            if offer:
+                current["tools"] = copy.deepcopy(offer)
             else:
                 current.pop("tools", None)
             anchor.update(prompt=0, sent=None)
@@ -1186,13 +1203,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     await asyncio.sleep(delay)
 
         async def drop_unsupported_tools():
-            # Compatibility path for a model that takes no tools. The text-only
-            # copy (skills folded, web results injected) becomes the transcript,
-            # so later rounds and the replay send what this request sent.
+            # Compatibility path for a model that takes no tools. Web results
+            # join the transcript; skills and earlier turns' tool rows stay in
+            # it as they are and become text only in what is sent (project), so
+            # another model still replays the real calls.
             nonlocal current, current_messages, transcript, dropped_tools, tools_off
             dropped_tools = tools_off = True
-            current_messages = fold_preload_skill(current_messages)
-            current, current_messages = _drop_tools(current, current_messages)
+            current, _ = _drop_tools(current, [])
             if "web_search" in tools:
                 packed = ""
                 async with contextlib.aclosing(_retrieval_first(request, user["id"], current_messages, budgets)) as retrieval:
@@ -1343,7 +1360,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             return snap
 
         def _measure(measured, extra_tokens):
-            projected = chat_history.for_model(measured, model)
+            projected = project(measured)
             added = _anchored(projected)
             if added is not None:
                 snap = context_meter.next_request_meter(
@@ -1379,7 +1396,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             if measured_last.get("projected") is not None and measured_last.get("key") == _measure_key(messages):
                 projected = measured_last.pop("projected")
             else:
-                projected = chat_history.for_model(messages, model)
+                projected = project(messages)
             meter = context_meter.meter_from_messages(projected, model=model, user_id=user["id"],
                 type_id=src_type or src_type_guess, tools=tools, override=window_override or resolved_window)
             estimate = meter["used"]
@@ -1464,6 +1481,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 agent=agent,
                 strategy=compact_strategy,
                 auto_ratio=auto_at,
+                plain=tools_off,
             )
             real = kind in ctxmod.COMPACTED_KINDS
             compacted_this_turn = real
@@ -1486,7 +1504,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         if (
             schemas
             and start_i == 0
-            and not any(m.get("role") == "tool" and not _is_preload_tool(m) for m in transcript)
+            and not tools_ran
             and _cap_get(f"user:{user['id']}", model.strip()) == "no_tools"
         ):
             # This model refused tools lately: skip the request that would fail.
@@ -1615,7 +1633,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     transcript, request=request, user=user, model=model,
                     type_id=src_type or src_type_guess, trigger="auto", thread_id=thread_id,
                     tools=current.get("tools"), override=preflight["limit"], is_child=is_child,
-                    calibration=calibration, run_id=run_id, agent=agent, strategy=compact_strategy, auto_ratio=auto_at)
+                    calibration=calibration, run_id=run_id, agent=agent, strategy=compact_strategy, auto_ratio=auto_at,
+                    plain=tools_off)
                 if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                     yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
                 if kind == "cancelled":
@@ -1804,7 +1823,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 first_tools_request = (
                     completion_i == 0
                     and not dropped_tools
-                    and not any(m.get("role") == "tool" and not _is_preload_tool(m) for m in current_messages)
+                    and not tools_ran
                     and schemas
                 )
                 if first_tools_request and _TOOLS_UNSUPPORTED.search(msg or ""):
@@ -2209,7 +2228,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 # then take one extra text-only wrap-up round.
                 extra_wrap = True
             elif not (is_child and calls) and (force or pending_ask is not None or (finish != "tool_calls" and not calls)):
-                joined = tools_ran
+                # A wake turn answers background results, as a tool round does.
+                joined = tools_ran or bool(agent.get("wake"))
                 if pending_ask is not None:
                     empty = not str(summary.get("content") or "").strip() and not summary.get("error")
                 else:
@@ -2382,6 +2402,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         agent=agent,
                         strategy=compact_strategy,
                         auto_ratio=auto_at,
+                        plain=tools_off,
                     )
                     real = kind in ctxmod.COMPACTED_KINDS
                     compacted_this_turn = real

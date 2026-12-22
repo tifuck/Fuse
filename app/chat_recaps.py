@@ -378,12 +378,25 @@ def claim(job_id: int):
 # step the latest request did not ask for, whatever the summarized (untrusted) chat says.
 _RISKY = re.compile(r"\b(?:push\w*|deploy\w*|release\w*|publish\w*|delet\w*|drop(?:s|ped|ping)?|wipe\w*|force\w*|"
                     r"reset\w*|rollback|roll back|prod|production|migrat\w*|rm|kill\w*|restart\w*|reboot\w*|"
-                    r"destroy\w*|truncat\w*|purge\w*)\b", re.I)
+                    r"destroy\w*|truncat\w*|purge\w*|clean\w*|check(?:s|ed|ing)?[ -]?out\w*|revert\w*|restor\w*|"
+                    r"discard\w*|remov\w*|eras\w*|overwrit\w*|uninstall\w*|undo\w*|stash\w*|rebas\w*|amend\w*|"
+                    r"merg\w*|terminat\w*|shut ?down)\b", re.I)
+_NEGATED = re.compile(r"\b(?:no|not|never|nothing|none|cannot|dont|cant|wont|without|avoid\w*|skip\w*|stop\w*|"
+                      r"except|unless|until|before|instead|rather|hold off|refrain)\b|n['\u2019]t\b", re.I)
 
 
 def safe_next(items: list[str], request: str) -> list[str]:
-    asked = {word.lower() for word in _RISKY.findall(request or "")}
-    return [item for item in items if all(word.lower() in asked for word in _RISKY.findall(item))]
+    """A sentence with a negation in it permits nothing, and refuses the steps
+    it names in any inflection. When in doubt a suggestion is dropped."""
+    asked, refused = set(), set()
+    for sentence in re.split(r"[.!?;](?:\s+|$)", request or ""):
+        words = {word.lower() for word in _RISKY.findall(sentence)}
+        if _NEGATED.search(sentence):
+            refused |= {word[:4] for word in words}
+        else:
+            asked |= words
+    return [item for item in items
+            if all(word.lower() in asked and word.lower()[:4] not in refused for word in _RISKY.findall(item))]
 
 
 def finish(job: dict, result):
@@ -397,8 +410,10 @@ def finish(job: dict, result):
         if not current or current["lease_token"] != job["token"] or current["state"] != "generating":
             return
         owner = conn.execute("SELECT chat_recaps,chat_suggestions FROM users WHERE id=?", (job["user_id"],)).fetchone()
-        valid = row and row["recap_epoch"] == job["epoch"] and owner and (
-            current["manual"] or owner["chat_recaps"] or owner["chat_suggestions"])
+        # A preference turned off while the model worked drops its part.
+        recap = bool(owner and job.get("recap") and (current["manual"] or owner["chat_recaps"]))
+        suggest = bool(owner and job.get("next") and owner["chat_suggestions"])
+        valid = row and row["recap_epoch"] == job["epoch"] and (recap or suggest)
         if valid:
             valid = hashlib.sha256(chats.dump_messages(chats.parse_messages(row["messages"])).encode()).hexdigest() == job["fingerprint"]
         if not valid:
@@ -410,10 +425,10 @@ def finish(job: dict, result):
             result = ""
         if isinstance(result, dict) and result:
             # An empty list is an answer (no clear next step), not a failure.
-            text = result.get("recap", "") if job.get("recap") else ""
-            suggestions = safe_next(result.get("next") or [], job.get("request", ""))
+            text = result.get("recap", "") if recap else ""
+            suggestions = safe_next(result.get("next") or [], job.get("request", "")) if suggest else []
             # A /recap the user asked for is the job's point: no recap text is a failure, suggestions or not.
-            done = bool(text) or not (current["manual"] and job.get("recap"))
+            done = bool(text) or not (current["manual"] and recap)
         else:
             text = chats.parse_generated_recap(result if isinstance(result, str) else "")
             suggestions = []

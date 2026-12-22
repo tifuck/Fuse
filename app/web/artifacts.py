@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from urllib.parse import quote_plus
 
@@ -230,7 +231,10 @@ def artifact_meta(request: Request, public_id: str):
     if row["expired_at"]:
         raise HTTPException(410, artifacts.expired_notice())
     # Open views poll this to update in place; the tag spares them the body.
-    tag = f'W/"{row["current_version"]}-{row["shared_version"] or 0}-{row["updated_at"]}-{int(owner)}"'
+    # updated_at has whole seconds, so it takes every field the answer shows.
+    shown = [owner, *(row[key] for key in ("current_version", "shared_version", "updated_at", "title", "icon",
+                                           "visibility", "share_token", "thread_id"))]
+    tag = f'W/"{hashlib.sha256(repr(shown).encode()).hexdigest()[:32]}"'
     if request.headers.get("if-none-match") == tag:
         return Response(status_code=304, headers={"ETag": tag, "Cache-Control": "no-cache"})
     try:

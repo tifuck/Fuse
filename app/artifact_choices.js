@@ -324,7 +324,9 @@
     frame.style.height = H + "px";
     var option = spec.backdrop[Math.min(preview, spec.backdrop.length - 1)];
     var meta = '<meta http-equiv="Content-Security-Policy" content="' + BACKDROP_CSP + '">';
-    frame.srcdoc = /<head[^>]*>/i.test(option.html) ? option.html.replace(/<head[^>]*>/i, function (m) { return m + meta; }) : meta + option.html;
+    // First in the document: the parser opens <head> for it, and a srcdoc
+    // page needs no doctype to stay out of quirks mode.
+    frame.srcdoc = meta + option.html;
     screenBox.appendChild(frame);
     var fit = function () {
       var scale = Math.min(screenBox.clientWidth / W, screenBox.clientHeight / H) || 0;
