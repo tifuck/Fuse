@@ -903,11 +903,11 @@ def _pin_section(text: str, tag: str) -> str:
     return text[i + len(start): j if j >= 0 else len(text)].strip()
 
 def _parent_instruction(text: str) -> bool:
-    """A user row the parent wrote (task or follow-up), not an injected event."""
+    """A user row the parent wrote (task or follow-up), not an injected event or a read_file image row."""
     body = (text or "").lstrip()
     if not body or is_compact_preamble(body):
         return False
-    return not body.startswith("[Fuse]") or body.startswith(("[Fuse] Follow-up from the parent", "[Fuse] Message from the user"))
+    return not body.startswith(("[Fuse]", "[Fuse:")) or body.startswith(("[Fuse] Follow-up from the parent", "[Fuse] Message from the user"))
 
 def pinned_assignment(dropped: list | None, kept: list | None = None) -> str:
     """Verbatim parent assignment for a subagent handoff, or "".
