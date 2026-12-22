@@ -522,15 +522,13 @@ class Output:
                 # its own segment below it.
                 segments = msg.setdefault("segments", [])
                 text = event["text"]
-                last = segments[-1] if segments else None
-                count = sum(1 for part in segments if part.get("type") == "delivery")
-                if last is None or last.get("type") != "delivery":
-                    last = next((part for part in reversed(segments) if part.get("type") == "delivery"), None) \
-                        if count >= chat_schema.DELIVERY_SEGMENTS_MAX else None
-                if last is not None:
+                deliveries = [part for part in segments if part.get("type") == "delivery"]
+                last = deliveries[-1] if deliveries else None
+                fits = last is not None and len(last["text"]) + 1 + len(text) <= chat_schema.DELIVERY_TEXT_MAX
+                if len(deliveries) >= chat_schema.DELIVERY_SEGMENTS_MAX or (fits and last is segments[-1]):
                     # Back-to-back arrivals (or a reply already holding the
                     # cap) share one segment; whole items only, never cut.
-                    if len(last["text"]) + 1 + len(text) <= chat_schema.DELIVERY_TEXT_MAX:
+                    if fits:
                         last["text"] = last["text"] + "\n" + text
                 elif len(segments) < chats.SEGMENT_MAX - 1:
                     segments.append({"type": "delivery", "text": text[: chat_schema.DELIVERY_TEXT_MAX]})
