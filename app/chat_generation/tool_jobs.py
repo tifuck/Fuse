@@ -46,6 +46,9 @@ WEB_PAGE_RESULT_CHARS = 32_000
 # Subagent reports must reach the parent whole (chats.CONTENT_MAX plus the
 # task-envelope wrapper). Auto-compaction, not a byte cap, handles overflow.
 SUBAGENT_RESULT_CHARS = 120_000
+# A host list's results together: three hosts' output whole, and with
+# workspace.HOST_LIST_MAX hosts still 1,500 characters each (_fit_hosts).
+HOSTS_RESULT_CHARS = 48_000
 # One assistant row holds at most this many calls (api._validate_messages);
 # a longer step would make every later request of the thread fail.
 MAX_TOOL_CALLS = 100
@@ -586,6 +589,23 @@ def _code_result(group: list[ToolJob]) -> str:
                                                else " It had started no file edit or command."))
 
 
+def _fit_hosts(parts: list[str]) -> list[str]:
+    """One call's per-host results within HOSTS_RESULT_CHARS: what the short
+    ones leave goes to the longer ones. A cut result keeps both ends, its host
+    and exit status being at the start."""
+    parts = list(parts)
+    left = HOSTS_RESULT_CHARS - 2 * (len(parts) - 1)
+    order = sorted(range(len(parts)), key=lambda i: len(parts[i]))
+    for done, i in enumerate(order):
+        text, share = parts[i], left // (len(parts) - done)
+        if len(text) > share:
+            marker = f"\n[Fuse: middle cut to fit every host; {len(text)} characters total]\n"
+            head = share // 2
+            parts[i] = text[:head] + marker + text[head + len(marker) - share:]
+        left -= len(parts[i])
+    return parts
+
+
 def _call_result(group: list[ToolJob]) -> str:
     if group[0].name == "run_code" and not group[0].parent:
         return _code_result(group)
@@ -600,7 +620,7 @@ def _call_result(group: list[ToolJob]) -> str:
         if not text.startswith("From host "):
             text = f"From host {json.loads(j.arguments).get('host')}:\n{text}"
         parts.append(text)
-    return "\n\n".join(parts)
+    return "\n\n".join(_fit_hosts(parts))
 
 
 def _tool_assistant(groups: list[list[ToolJob]], content: str) -> dict:
