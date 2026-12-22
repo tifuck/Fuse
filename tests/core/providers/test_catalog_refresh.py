@@ -7,6 +7,7 @@ import json
 import time
 
 import httpx
+import pytest
 
 import app.sources as sources
 from app import context_meter, db
@@ -199,6 +200,54 @@ def test_a_restart_relearns_what_a_fetch_teaches_before_serving_the_saved_list(f
     asyncio.run(sources.get(sid).chat({"model": "qwen3-32b", "messages": []}))
     assert upstream.sent("/chat/completions")[0]["model"] == raw
     assert len(upstream.calls("/v1/models")) == 1
+
+
+@pytest.mark.parametrize("kind", ["llama", "openai"])
+def test_a_servers_window_survives_an_early_refresh_an_expiry_and_a_restart(fresh_db, upstream, monkeypatch, kind):
+    """A refresh due (by jitter) before the source's own copy expired returned
+    that copy and counted as a fetch, so the learned window ran out hours
+    before the next one: new chats showed 128K, then 8K."""
+    model = "qwen4-35b-a3b"
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    monkeypatch.setattr(context_meter, "_WINDOW_SOURCES", {})
+    listing = lambda window: httpx.Response(200, json={"data": [
+        {"id": model, "max_model_len": window, "input_modalities": ["text"]}]})
+    upstream.on("GET", "/v1/models", listing(524288), listing(1048576), httpx.Response(503))
+    upstream.on("GET", "/props", httpx.Response(404))
+    sid = source(kind, {"base_url": "https://server.test"})
+    key(sid, "sk-server-key-123")
+    start = time.time()
+
+    def refresh_at(hours):
+        monkeypatch.setattr(time, "time", lambda: start + hours * 3600)
+        db.execute("UPDATE provider_catalogs SET next_due=0 WHERE source_id=?", (sid,))
+        asyncio.run(sources.refresh_due_catalogs())
+
+    def windows():
+        prior = {"model": model, "source_type": kind, "limit": 8192}
+        return {context_meter.window_for(model), context_meter.window_for(model, kind),
+                context_meter.standing_meter([], model=model, prior=prior)["limit"]}
+
+    refresh_at(0)
+    assert windows() == {524288}
+    refresh_at(5.6)  # the server was restarted with a larger window
+    assert len(upstream.calls("/v1/models")) == 2 and windows() == {1048576}
+    refresh_at(12)  # expired, and the server is down
+    assert catalogs.get(sid)["failures"] == 1 and windows() == {1048576}
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    context_meter.forget_stored()  # restart
+    assert windows() == {1048576}
+
+
+def test_a_changed_server_stores_its_windows_again(fresh_db, upstream):
+    upstream.on("GET", "/v1/models", httpx.Response(200, json={"data": [
+        {"id": "qwen4-35b-a3b", "max_model_len": 1048576, "input_modalities": ["text"]}]}))
+    sid = source("llama", {"base_url": "https://server.test"})
+    asyncio.run(sources.refresh_due_catalogs())
+    sources.invalidate_model_cache("llama")
+    assert catalogs.load_detail(sid) is None
+    asyncio.run(sources.refresh_due_catalogs())
+    assert catalogs.load_detail(sid)[1]["windows"] == {"qwen4-35b-a3b": 1048576}
 
 
 def test_a_pool_that_lists_its_whole_lineup_drops_retired_ids_and_others_keep_them(fresh_db, monkeypatch):
