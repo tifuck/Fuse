@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import time
 import wave
 
@@ -25,6 +26,9 @@ NAME = "Speech to text"
 # One request's audio. The browser cuts longer dictation at pauses.
 MAX_SECONDS = 30
 ASR_TASK = "automatic-speech-recognition"
+# A whole reply: a transcript or the server's model list.
+REPLY_SECONDS = 60
+REPLY_BYTES = 4_000_000
 
 
 class SpeechError(Exception):
@@ -88,8 +92,9 @@ def _headers(key: str) -> dict:
 
 
 async def _post(cfg: dict, key: str, audio: bytes) -> str:
-    r = await _client(cfg, 30).post(
-        _v1(cfg["base_url"]) + "/audio/transcriptions",
+    r, body = await site_services.fetch(
+        _client(cfg, 30), "POST", _v1(cfg["base_url"]) + "/audio/transcriptions",
+        seconds=REPLY_SECONDS, limit=REPLY_BYTES,
         headers=_headers(key),
         data={"model": cfg["model"], "response_format": "json"},
         files={"file": ("audio.wav", audio, "audio/wav")},
@@ -97,7 +102,7 @@ async def _post(cfg: dict, key: str, audio: bytes) -> str:
     if r.status_code != 200:
         raise SpeechError(f"speech server returned HTTP {r.status_code}")
     try:
-        return str(r.json().get("text") or "").strip()
+        return str(json.loads(body).get("text") or "").strip()
     except (ValueError, AttributeError):
         raise SpeechError("speech server returned no JSON text") from None
 
@@ -122,8 +127,9 @@ async def probe() -> dict:
     key = site_services.snapshot_key(row)
     checks = []
     try:
-        r = await _client(cfg, 10).get(_v1(cfg["base_url"]) + "/models", headers=_headers(key))
-        data = r.json().get("data") if r.status_code == 200 else None
+        r, body = await site_services.fetch(_client(cfg, 10), "GET", _v1(cfg["base_url"]) + "/models",
+                                            seconds=REPLY_SECONDS, limit=REPLY_BYTES, headers=_headers(key))
+        data = json.loads(body).get("data") if r.status_code == 200 else None
         ids = [
             m["id"] for m in data or []
             if isinstance(m, dict) and m.get("id") and m.get("task", ASR_TASK) == ASR_TASK

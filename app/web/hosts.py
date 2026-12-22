@@ -328,6 +328,11 @@ async def hosts_trust(request: Request, host_id: int):
     return JSONResponse(item)
 
 
+def _workspace_fail(exc: hosts.HostError):
+    """app/workspace.py reports a locked vault as a plain 400."""
+    return vault_locked_json() if exc.detail == "vault locked" else _host_fail(exc)
+
+
 @router.post("/hosts/{host_id}/browse")
 async def hosts_browse(request: Request, host_id: int):
     user, err = await asyncio.to_thread(_chat_auth, request)
@@ -340,10 +345,8 @@ async def hosts_browse(request: Request, host_id: int):
     from .. import workspace
     try:
         data = await workspace.browse(user["id"], host_id, path)
-    except workspace.WorkspaceError as exc:
-        return _host_fail(exc)
     except hosts.HostError as exc:
-        return _host_fail(exc)
+        return _workspace_fail(exc)
     return JSONResponse(data)
 
 
@@ -358,8 +361,8 @@ async def hosts_mkdir(request: Request, host_id: int):
     from .. import workspace
     try:
         await workspace.make_folder(user["id"], host_id, raw.get("path"), raw.get("name"))
-    except (workspace.WorkspaceError, hosts.HostError) as exc:
-        return _host_fail(exc)
+    except hosts.HostError as exc:
+        return _workspace_fail(exc)
     return Response(status_code=204)
 
 

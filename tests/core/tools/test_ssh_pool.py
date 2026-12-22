@@ -220,3 +220,26 @@ def test_probe_failures_read_the_same_whatever_is_on_the_port(dialed):
             asyncio.run(ssh_pool.probe(1, 2))
         seen.add(exc.value.detail)
     assert seen == {"could not reach an SSH server"}
+
+
+def test_a_name_no_resolver_can_encode_reads_as_unresolved():
+    with pytest.raises(ssh_pool.SshError, match="could not be resolved"):
+        ssh_pool.resolve_public("a" * 64 + ".example.com", 22)
+
+
+def test_a_disabled_host_is_never_dialed_and_can_be_enabled_again(fresh_db, monkeypatch):
+    from app import hosts
+    from tests.core.helpers import quick_user
+    from tests.core.tools._support import make_host
+
+    monkeypatch.setattr(ssh_pool, "resolve_public", lambda *a: pytest.fail("dialed"))
+    uid = quick_user()
+    hid = make_host(uid)
+    hosts.patch_host(uid, hid, {"disabled": True})
+    for dial in (ssh_pool.probe, ssh_pool.test, ssh_pool.connection):
+        with pytest.raises(hosts.HostError, match="host is disabled"):
+            asyncio.run(dial(uid, hid))
+    assert hosts.get_host(uid, hid)["last_error"] == ""
+    hosts.patch_host(uid, hid, {"disabled": False})
+    with pytest.raises(hosts.HostError, match="vault locked"):  # past the disabled check
+        asyncio.run(ssh_pool.test(uid, hid))
