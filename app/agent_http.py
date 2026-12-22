@@ -154,6 +154,9 @@ if [ -z "$EXPECT" ] || [ "$EXPECT" != "$GOT" ]; then
   exit 1
 fi
 chmod 755 "$TMP/fuse-agent"
+# exec keeps the connector's exit code, signals and terminal, but the EXIT
+# trap never runs after it: this waits for the process and then cleans up.
+(trap '' HUP; while kill -0 $$ 2>/dev/null; do sleep 2; done; rm -rf "$TMP") >/dev/null 2>&1 &
 if [ "$FOREGROUND" = "1" ]; then
   exec "$TMP/fuse-agent" run --url "$BASE" --code "$CODE"
 fi
