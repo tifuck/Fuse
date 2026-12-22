@@ -50,7 +50,7 @@ def test_a_directory_search_skips_vendor_dirs_ignored_and_huge_files(ssh_host):
     assert "TGT=.;" in command and "-- needle" in command
     assert "--glob '!node_modules'" in command and "--glob '!.git/**'" in command
     assert "--max-filesize 1M" in command and "--no-ignore" not in command
-    assert "-size -1025k" in command  # the grep fallback keeps the same size rule
+    assert "-size -1048577c" in command  # the grep fallback keeps the same size rule
 
 
 def test_no_ignore_and_a_named_vendor_dir_are_searched(ssh_host):
@@ -62,6 +62,34 @@ def test_no_ignore_and_a_named_vendor_dir_are_searched(ssh_host):
     with_ignored, vendor = ssh_host.shell.asked
     assert "--no-ignore" in with_ignored and "if false; then git ls-files" in with_ignored
     assert "TGT=node_modules;" in vendor and "--glob '!node_modules'" not in vendor
+
+
+def test_without_rg_a_search_needs_no_gnu_only_option(ssh_host):
+    searches = [("grep", {"pattern": "x"}), ("grep", {"pattern": "x", "include": "*.py", "output_mode": "count"}),
+                ("glob", {"pattern": "*.py"}), ("glob", {"pattern": "*.py", "sort": "modified"})]
+    for name, args in searches:
+        answer(ssh_host, "")
+        call(ssh_host, name, **args)
+
+    for command in ssh_host.shell.asked:
+        # GNU's -z is used only once the host's own sed, sort and grep took it.
+        probe, use = command.split("then Z=-z;", 1)
+        assert "if printf 'a\\0' | sed -z " in probe
+        assert "tr '\\000\\n' '\\n\\001'" in use and "tr '\\n\\001' '\\000\\n'" in use
+        assert not any(gnu in use for gnu in ("sed -z", "grep -z", "sort -z", "xargs -0 -r", "--binary-files", "-size -1025k"))
+    content, _count, _paths, modified = ssh_host.shell.asked
+    assert "-- /dev/null; r=$?" in content  # BSD xargs always exits 1: tell a spent deadline from a failed file
+    assert '[ "$(date +%s)" -lt "$FUSE_DL" ] || r=124' in content
+    assert 'if [ -n "$(find . -maxdepth 0 -printf %T@ 2>/dev/null)" ]' in modified
+    assert 'stat -c "%Y %n" "$@"; else stat -f "%Fm %N" "$@"' in modified
+
+
+def test_a_folder_named_dash_is_searched_instead_of_the_previous_directory(ssh_host):
+    ssh_host.fs.makedirs(f"{ssh_host.root}/-")
+    for name in ("grep", "glob"):
+        answer(ssh_host, "")
+        call(ssh_host, name, pattern="x", path="-")
+    assert all('TGT=-; if [ -d "$TGT" ]; then cd -- "${TGT/#-/./-}" ||' in command for command in ssh_host.shell.asked)
 
 
 def test_a_last_match_that_ends_with_the_truncation_marker_is_kept(ssh_host):
@@ -83,7 +111,7 @@ def test_include_is_relative_to_path_and_lifts_the_size_cap(ssh_host):
 
     command = asked(ssh_host)
     assert "TGT=app;" in command and "--glob 'web/*.py'" in command
-    assert "--max-filesize" not in command and "-size -1025k" not in command
+    assert "--max-filesize" not in command and "-size -1048577c" not in command
     assert rows(body) == ["app/web/main.py:1:needle web"]  # re-rooted at the searched path
 
 
