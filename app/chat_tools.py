@@ -1605,8 +1605,12 @@ async def execute_tool(
             gate=gate,
             binding=(bound_host_id, bound_cwd) if (session or {}).get("project_promoted") else None,
         )
-    if name in ARTIFACT_TOOL_IDS and coding:
-        if loaded is not None and name not in loaded:
+    if name in ARTIFACT_TOOL_IDS:
+        # Before the loaded check: search_tools cannot load them while off.
+        if (session or {}).get("artifacts") is False:
+            msg = "Artifacts are turned off (Settings › Chat defaults, or by the site admin)."
+            return msg, {"name": name, "status": "error", "kind": "disabled", "error": msg}
+        if coding and loaded is not None and name not in loaded:
             return not_loaded_reply(name)
     if name == "read_result" and coding:
         from . import code_mode
@@ -1617,9 +1621,6 @@ async def execute_tool(
         return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded,
                                   code=(session or {}).get("code_mode") is not False)
     if name in ARTIFACT_TOOL_IDS:
-        if (session or {}).get("artifacts") is False:
-            msg = "Artifacts are turned off (Settings › Chat defaults, or by the site admin)."
-            return msg, {"name": name, "status": "error", "kind": "disabled", "error": msg}
         return await _artifact_tool(
             name, args, user_id=user_id, thread_id=thread_id, coding=coding,
             bound_host_id=bound_host_id, bound_cwd=bound_cwd, gate=gate,

@@ -87,6 +87,12 @@ def test_propose_skill_reads_enable_sent_as_text(uid):
         assert f"Enable after confirm: {answer}" in text, rec
 
 
+def test_artifacts_turned_off_say_so_in_a_coding_chat(uid):
+    loaded = list(agent_catalog.ALWAYS_ON_CODING)
+    _, rec = run_tool("create_artifact", {"title": "x"}, loaded=loaded, session={"artifacts": False}, uid=uid)
+    assert rec["kind"] == "disabled"
+
+
 def test_read_only_subagents_cannot_load_or_call_mutating_tools(uid):
     explore = {"subagent_type": "explore"}
     loaded = list(agent_catalog.ALWAYS_ON_CODING)
