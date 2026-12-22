@@ -23,6 +23,9 @@ LIVE_TREE_CHILDREN = 32
 # cap so finished children are not silently dropped while a long turn runs;
 # anything past this still falls back to the wake path (wake_sent stays 0).
 PENDING_CHILD_RESULTS = 64
+# A subagent's own command and monitor results have no such path, so they may
+# pass that buffer, up to this many.
+PENDING_OWN_RESULTS = 256
 PER_AGENT_PARENT = 32
 PER_AGENT_NESTED = 8
 LIVE_USER_RUNS = 128
@@ -35,6 +38,27 @@ class SpawnCapError(Exception):
     def __init__(self, detail: str):
         super().__init__(detail)
         self.detail = detail
+
+
+def _trim_results(conn, pending: list, is_child: bool) -> list:
+    """Keep the queue to PENDING_CHILD_RESULTS, dropping the oldest entries that
+    are also delivered another way: all of a root run's (wake_sent or delivered
+    stays unset), only the child reports of a subagent's."""
+    excess = len(pending) - PENDING_CHILD_RESULTS
+    if excess <= 0:
+        return pending
+    if not is_child:
+        return pending[excess:]
+    ids = [str(item.get("id") or "") if isinstance(item, dict) else "" for item in pending]
+    with db.snapshot_reads(conn):
+        reports = {row["id"] for row in conn.execute(
+            f"SELECT id FROM chat_runs WHERE id IN ({','.join('?' for _ in ids)})", ids).fetchall()}
+    # The entry just queued (the last) stays: its caller is told it is queued.
+    dropped = set([index for index, ident in enumerate(ids[:-1]) if ident in reports][:excess])
+    kept = [item for index, item in enumerate(pending) if index not in dropped]
+    if len(kept) > PENDING_OWN_RESULTS:
+        logger.warning("Dropping %d queued results: a subagent holds too many", len(kept) - PENDING_OWN_RESULTS)
+    return kept[-PENDING_OWN_RESULTS:]
 
 
 def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None = None, *, notify: bool = True) -> bool:
@@ -52,7 +76,7 @@ def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None =
     if not parent_run_id or not envelope:
         return False
     with chat_tx.transaction() as conn:
-        row = conn.execute("SELECT id,status,request FROM chat_runs WHERE id=?", (parent_run_id,)).fetchone()
+        row = conn.execute("SELECT id,status,request,parent_run_id FROM chat_runs WHERE id=?", (parent_run_id,)).fetchone()
         if row is None or row["status"] not in chat_tx.ACTIVE:
             return False
         req = _stored_request(row["request"])
@@ -73,7 +97,7 @@ def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None =
         if generation and f"<task_generation>{generation}</task_generation>" not in envelope:
             return False  # A result from a superseded execution must not be queued.
         pending.append({"id": str(child_id or ""), "text": str(envelope), "generation": generation})
-        agent["pending_child_results"] = pending[-PENDING_CHILD_RESULTS:]
+        agent["pending_child_results"] = _trim_results(conn, pending, bool(row["parent_run_id"]))
         req["agent"] = agent
         conn.execute(
             "UPDATE chat_runs SET request=?,updated_at=? WHERE id=?",

@@ -8,7 +8,7 @@ acknowledged only once the envelope is durable in the parent's transcript.
 import asyncio
 import json
 
-from app import chat_runs, chat_store, chats
+from app import chat_children, chat_runs, chat_store, chats
 from tests.core.agents._support import (
     agent_of, child, coding_user, parent_and_thread, root_runs, routed_provider, start_root, tool_result,
 )
@@ -153,6 +153,27 @@ def test_queued_result_is_acknowledged_only_when_durable_in_the_parent_transcrip
     assert agent_of(uid, bg["id"])["wake_sent"] is True
     assert chat_store.take_child_results(parent["id"]) == []
     assert chat_store.wake_candidates(uid, parent["thread_id"]) == []
+
+
+def test_a_full_queue_drops_only_results_delivered_another_way(fresh_db, monkeypatch):
+    uid = coding_user(nested=True)
+    monkeypatch.setattr(chat_children, "PENDING_CHILD_RESULTS", 2)
+    monkeypatch.setattr(chat_children, "PENDING_OWN_RESULTS", 3)
+    thread, root = parent_and_thread(uid)
+    middle = child(uid, thread, root, allow_nested_spawn=True, background=True)
+    grand = child(uid, thread, middle, allow_nested_spawn=True, background=True)
+
+    def queue(run, *ids):
+        for ident in ids:
+            assert chat_store.queue_child_result(run["id"], f"result of {ident}", child_id=ident)
+        return [text.removeprefix("result of ") for text in chat_store.take_child_results(run["id"])]
+
+    # A subagent's own commands reach nobody else; its child's report wakes the thread.
+    assert queue(middle, "job1", grand["id"], "job2") == ["job1", "job2"]
+    assert queue(middle, "job3") == ["job1", "job2", "job3"]
+    assert queue(middle, "job4") == ["job2", "job3", "job4"]  # still bounded
+    # The main agent's undelivered commands wake the thread too.
+    assert queue(root, "job1", "job2", "job3") == ["job2", "job3"]
 
 
 def test_a_finished_parent_cannot_take_a_queued_result(fresh_db):
