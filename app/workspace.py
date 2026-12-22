@@ -1804,7 +1804,7 @@ async def _shell(user_id, host_id, alias, args, root, *, windows: bool = False, 
         trace.pop("id", None)
         on_started(trace)
     if background:
-        await asyncio.to_thread(command_jobs.mark_notified, rec)
+        await command_jobs.hand_off(rec)
         return command_jobs.render(rec)
     live = asyncio.create_task(_stream_output(rec, on_output)) if on_output else None
     try:
@@ -1829,7 +1829,8 @@ async def _shell(user_id, host_id, alias, args, root, *, windows: bool = False, 
                 text = f"Sleep stopped early. {EARLY_RETURN_NOTE}\n{text}"
             return text, trace
         command_jobs.arm_background(rec)
-        await asyncio.to_thread(command_jobs.mark_notified, rec)
+        if not await command_jobs.hand_off(rec):
+            return command_jobs.render(rec)
         text, trace = command_jobs.render(rec)
         if early:
             moved = (

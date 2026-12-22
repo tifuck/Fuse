@@ -1267,6 +1267,29 @@ def mark_notified(rec: dict) -> None:
                      (int(bool(rec.get("background"))), str(rec["id"])))
 
 
+async def _withdraw_delivery(rec: dict) -> None:
+    """A terminal result is returned inline: stop its automatic delivery. Its
+    write or notification may still be in flight, so wait for that instead of
+    dropping an empty queue just before delivery."""
+    if not rec.get("notify"):
+        return
+    fut = rec.get("future")
+    if fut is not None and not fut.done():
+        await asyncio.shield(fut)
+    await asyncio.to_thread(_acknowledge, rec)
+
+
+async def hand_off(rec: dict) -> bool:
+    """mark_notified off the loop: True when the job still runs, so its result
+    is delivered on its own. False when it ended while that was written: the
+    caller returns the result inline and it is not delivered again."""
+    await asyncio.to_thread(mark_notified, rec)
+    if rec.get("status") not in TERMINAL:
+        return True
+    await _withdraw_delivery(rec)
+    return False
+
+
 def arm_background(rec: dict, limit_ms: int = BACKGROUND_DEFAULT_MS) -> None:
     """Start the background limit now. A moved command's 30 minutes count from
     the move, not from when it was launched."""
@@ -1334,13 +1357,7 @@ async def join(job_id: str, user_id: int, wait_s: float, *, thread_id=None, run_
                 asyncio.shield(fut), wait_for, run_id, ignore={str(rec["id"])}
             )
     if rec.get("status") in TERMINAL:
-        # A join can find a terminal record while its write or notification is
-        # still in flight. Don't drop an empty queue just before delivery.
-        if rec.get("notify"):
-            fut = rec.get("future")
-            if fut is not None and not fut.done():
-                await asyncio.shield(fut)
-            await asyncio.to_thread(_acknowledge, rec)
+        await _withdraw_delivery(rec)
         return render(rec, tool="get_command_output")
     text, trace = render(rec, tool="get_command_output")
     if inspect_only and wait_s > 0:
