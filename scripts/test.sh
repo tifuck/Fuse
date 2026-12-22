@@ -40,7 +40,8 @@ check_pytest_args() {  # what a caller may not hand to pytest
         flags=${arg%%=*}
         if [[ "${flags:1}" == *[pco]* ]]; then refuse "$arg"; fi ;;
       *)
-        if [[ "$arg" == /* || "$arg" == *..* ]]; then refuse "path $arg"; fi ;;
+        # @FILE: pytest reads more options from it.
+        if [[ "$arg" == /* || "$arg" == *..* || "$arg" == @* ]]; then refuse "path $arg"; fi ;;
     esac
   done
   return 0
@@ -72,8 +73,12 @@ print(" ".join(found))'
 }
 
 check_pytest_args "${extra[@]}"
-read -ra addopts <<< "${PYTEST_ADDOPTS:-}"
+# Split as pytest does (shlex), so a quoted option is checked as the option it is.
+mapfile -d '' -t addopts < <("$PYTHON" -c 'import shlex, sys
+sys.stdout.write("".join(arg + "\0" for arg in shlex.split(sys.argv[1])))' "${PYTEST_ADDOPTS:-}")
+wait "$!" || refuse "this PYTEST_ADDOPTS"
 check_pytest_args "${addopts[@]}"
+[[ "${JOBS:-0}" =~ ^([0-9]+|auto|logical)$ ]] || refuse "JOBS=$JOBS"
 for arg in "${args[@]:1}"; do
   case "${args[0]:-}" in
     changed) [[ "$arg" =~ ^[A-Za-z0-9_./-]+$ ]] || refuse "ref $arg" ;;

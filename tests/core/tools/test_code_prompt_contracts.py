@@ -121,3 +121,23 @@ def test_literal_eval_checks_real_returned_matches():
     assert grade(code) == "literal matches"
     assert grade(code + '; "discarded"') == "missing results"
     assert grade('await sh("other")') == "search failed"
+
+
+@pytest.mark.parametrize("code, verdict", [
+    ("await sh(`for f in *.log; do echo ${f}; done`)", "shell ${} in a template"),
+    ("// each file\nawait sh(`for file in *.log; do echo ${file}; done`)", "shell ${} in a template"),
+    ("const dir = '/var/log'; await sh(`ls ${dir}`)", "ok"),
+    ("await Promise.all(files.map((f) => sh(`wc -l ${f}`)))", "ok"),
+])
+def test_eval_finds_a_shell_variable_left_in_a_template(monkeypatch, code, verdict):
+    monkeypatch.setattr(tool_choice, "parses", lambda code: True)
+    calls = [{"function": {"name": "run_code", "arguments": json.dumps({"code": code})}}]
+    assert tool_choice._shell_text(calls) == verdict
+
+
+def test_eval_verdicts_fit_the_mode():
+    first_look, one_command = tool_choice.CASES["first-look"], tool_choice.CASES["one-command"]
+    assert {"direct", "batch"} <= tool_choice.good_kinds(first_look, False)
+    assert not {"direct", "batch"} & tool_choice.good_kinds(first_look, True)
+    assert {"wrap", "snippet"} <= tool_choice.good_kinds(one_command, True)
+    assert not {"wrap", "snippet"} & tool_choice.good_kinds(one_command, False)

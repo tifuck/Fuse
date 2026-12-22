@@ -46,9 +46,10 @@ os.environ.setdefault("DATABASE_POOL_SIZE", "1")
 try:
     from app import db, tool_failures
 except ModuleNotFoundError:
-    venv = ROOT / "venv" / "bin" / "python"
-    if venv.exists():
-        os.execv(str(venv), [str(venv), *sys.argv])
+    venv = ROOT / "venv"
+    python = venv / "bin" / "python"
+    if python.exists() and Path(sys.prefix).resolve() != venv.resolve():
+        os.execv(str(python), [str(python), *sys.argv])
     raise
 
 WIDTH = 100

@@ -24,17 +24,18 @@ Script: `scripts/hcloud.py` (Python 3.8+, stdlib, plus the system `ssh`/`scp`/`s
    - A server created with no SSH key (`--no-agent-key` and no `--ssh-key`) gets a root password from Hetzner. It is never printed: `root_password_file` names the 0600 file that holds it. Give the user the path, not the password.
 
 ## Use the VM
-- Foreground: `H run N -- 'apt-get update && make test'`, or `H run N --script job.sh`, or pipe with `--script -`. Scripts of any size go over stdin. Exit code and output pass through. `--timeout S` kills the remote side too and exits 124.
+- Foreground: `H run N -- 'apt-get update && make test'`, or `H run N --script job.sh`, or pipe with `--script -`. One quoted argument is a shell script; several (`H run N -- rm '/tmp/a b'`) are one command whose arguments arrive unchanged, so `&&`, `|` and `$VAR` work only in the quoted form. Scripts of any size go over stdin. Exit code and output pass through. `--timeout S` kills the remote side too and exits 124.
 - Background (survives disconnects): `H --json run N --bg --script job.sh` returns `{"job": ID}`. Then:
   - `H logs N ID [--follow | --tail 200]`: `--follow` streams output until the job ends.
   - `H wait N ID [--timeout 3600]`: blocks, then exits with the job's exit code. Exit 124 means still running, 125 means the job was lost.
   - `H jobs N` lists jobs as running, `exit=N` or lost. `H kill N ID` checks the job identity, signals its group and waits for exit. Exit 124 means termination was not confirmed; 125 means identity could not be verified.
   - For long jobs in Fuse: start the job with `--bg`, then run `H wait N ID` as a `background: true` terminal command, so you get notified when it ends. To act on log lines, `monitor` the `H logs N ID --follow` output.
 - Files: `H cp ./local N:/remote` and `H cp N:/remote ./local` (`-r` for directories).
-- Raw shell: `H ssh N -- cmd`. Repeat calls share one connection, which stays open 10 min.
+- Raw shell: `H ssh N -- cmd`. Like plain `ssh`, it joins its arguments with spaces and the server's shell splits them again. Repeat calls share one connection, which stays open 10 min.
 - Jobs live in `~/.fuse-jobs/<id>/{cmd,log,exit,pid,identity}` on the server.
 
 ## Manage
+- `N` is a server's name or id. An exact name match wins over an id.
 - `H list` shows servers this tool created (`--all` for every server). `H show N` shows one.
 - `H extend N --ttl 4h` resets the expiry to now + 4h. Extend before long work, not after.
 - `H power N on|off|shutdown|reboot|reset`.

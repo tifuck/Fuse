@@ -341,6 +341,30 @@ def test_backfill_never_commits_images_from_a_superseded_row(fresh_db, monkeypat
     assert totals["skipped"] == 1 and _images(uid, thread) == 0
 
 
+def test_backfill_keeps_the_providers_key_order(fresh_db):
+    from collections import Counter
+    from scripts import dehydrate_chat_images as backfill
+
+    uid = make_user()
+    thread = chats.create_thread(uid, model="offline")
+    tid = pk(uid, thread["id"])
+    run = _turn(uid, thread)
+    inline = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": image_url()}}]}]
+    db.execute(f"UPDATE chat_runs SET {db.set_provider_sql()} WHERE id=?", (json.dumps(inline), run["id"]))
+    db.execute("UPDATE chat_threads SET retained_history=? WHERE id=?",
+               (json.dumps({"version": 1, "messages": inline}), tid))
+    with db.tx() as conn:
+        backfill._runs(conn, True, 0, Counter())
+        backfill._threads(conn, True, 0, Counter())
+    row = db.fetchone("SELECT r.provider_messages, t.retained_history FROM chat_runs r JOIN chat_threads t ON t.id=r.thread_id "
+                      "WHERE r.id=?", (run["id"],))
+    memory = json.loads(row["retained_history"])
+    assert list(memory) == ["version", "messages"]
+    for messages in (json.loads(row["provider_messages"]), memory["messages"]):
+        assert list(messages[0]) == ["role", "content"] and list(messages[0]["content"][0]) == ["type", "image_url"]
+        assert messages[0]["content"][0]["image_url"]["url"].startswith(chat_images.PREFIX)
+
+
 def test_a_purge_cut_off_before_its_runs_were_stripped_runs_again(fresh_db, monkeypatch):
     uid = make_user()
     thread = chats.create_thread(uid, model="offline")
