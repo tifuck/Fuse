@@ -60,7 +60,7 @@ def test_late_dashboard_stop_is_not_a_delivery_receipt(fresh_db):
         command_jobs.mark_notified(rec)
         runner.release()
         await rec["future"]
-        _, trace = command_jobs.kill_thread_job(uid, tid, rec["id"])
+        _, trace = await command_jobs.kill_thread_job(uid, tid, rec["id"])
         assert trace["state"] == "completed"
 
     run_async(body())

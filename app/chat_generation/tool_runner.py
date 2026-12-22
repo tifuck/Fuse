@@ -329,7 +329,7 @@ async def run_tools(
         return oses.get(_host_key(job.arguments), "")
     jobs = jobs_from_calls(calls, completion_i)
     if not session.get("assistant"):
-        jobs = _split_host_lists(jobs, user_id)
+        jobs = await asyncio.to_thread(_split_host_lists, jobs, user_id)
     queue: asyncio.Queue = asyncio.Queue()
     cancel = asyncio.Event()
     persist_lock = asyncio.Lock()
@@ -583,7 +583,7 @@ async def run_tools(
                 else:
                     text = (text or "") + "\n[Image unavailable: invalid or oversized normalized image payload; no pixels delivered.]"
             if job.name in ("get_command_output", "kill_command"):
-                args = json.loads(job.arguments or "{}")
+                args = json.loads(raw_args or "{}")
                 trace.setdefault("child_id", str(args.get("id") or args.get("child_id") or ""))
             try:
                 if job.name in ("run_terminal_command", "get_command_output", "kill_command", "monitor") and trace.get("child_id"):
