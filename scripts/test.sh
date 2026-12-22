@@ -40,7 +40,8 @@ check_pytest_args() {  # what a caller may not hand to pytest
         flags=${arg%%=*}
         if [[ "${flags:1}" == *[pco]* ]]; then refuse "$arg"; fi ;;
       *)
-        if [[ "$arg" == /* || "$arg" == *..* ]]; then refuse "path $arg"; fi ;;
+        # @FILE: pytest reads more options from it.
+        if [[ "$arg" == /* || "$arg" == *..* || "$arg" == @* ]]; then refuse "path $arg"; fi ;;
     esac
   done
   return 0
