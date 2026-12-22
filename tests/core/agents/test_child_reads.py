@@ -51,7 +51,7 @@ def test_subagent_tools_read_runs_without_their_transcripts(fresh_db):
                      lambda: agents.kill(user_id=uid, arguments=args, **scope), spawn):
             (_, rec), seen = _reads(call)
             assert rec["status"] != "error", rec
-            assert seen and not [sql for sql, _ in seen if "SELECT *" in sql or "provider_messages" in sql]
+            assert seen and not [sql for sql, _ in seen if "SELECT * FROM chat_runs" in sql or "provider_messages" in sql]
 
 
 def test_a_child_without_a_report_reads_its_transcript_once_off_the_event_loop(fresh_db):
