@@ -148,6 +148,35 @@ def test_a_suggestion_never_names_an_irreversible_step_the_request_did_not():
     assert chat_recaps.safe_next(["Fix the dropdown", "Kill the dev server"], "Fix the UI") == ["Fix the dropdown"]
 
 
+def test_a_suggestion_the_request_ruled_out_is_dropped():
+    push = ["Push the fix"]
+    for request in ("Fix it but don't push", "Fix it but don\u2019t push", "Do not push or deploy yet", "Never push",
+                    "Do none of these:\n- push\n- deploy", "Push the docs. No pushing of the fix!"):
+        assert chat_recaps.safe_next(push, request) == []
+    assert chat_recaps.safe_next(push, "Don't touch app.py. Then push the fix.") == push
+    risky = ["Clean the work tree", "Check out main", "Checkout main", "Revert the commit"]
+    assert chat_recaps.safe_next(risky, "Fix the tests") == []
+
+
+def test_a_preference_turned_off_while_the_model_worked_drops_its_part(fresh_db):
+    uid = make_user()
+    chats.set_user_context(uid, suggestions=True)
+    answer = {"recap": "It is done.", "next": ["Run the tests"]}
+    stored = {}
+    for off in ("recaps", "suggestions"):
+        chats.set_user_context(uid, recaps=True, suggestions=True)
+        thread = _finished_chat(uid, reply="x" * (chat_recaps.MIN_CONTEXT_CHARS + 10))
+        job = chat_recaps.claim(_recaps(uid, thread["id"])[-1]["id"])
+        assert job["recap"] and job["next"]
+        chats.set_user_context(uid, **{off: False})
+        chat_recaps.finish(job, answer)
+        with db.tx() as conn:
+            view = chat_recaps.attach(conn, uid, pk(uid, thread["id"]), chats.get_thread(uid, thread["id"]))
+        stored[off] = [(r["text"], r["next"]) for r in view["recaps"]]
+
+    assert stored == {"recaps": [("", ["Run the tests"])], "suggestions": [("It is done.", [])]}
+
+
 def test_suggestions_skip_the_idle_wait_and_land_with_the_reply(fresh_db):
     uid = make_user()
     chats.set_user_context(uid, recaps=False, suggestions=True)
