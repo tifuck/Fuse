@@ -228,6 +228,19 @@ def _display_legs(run: dict) -> list[dict]:
     return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
 
 
+def _clip_trace_output(trace: dict, keep: int) -> None:
+    """Cut a trace's output as tool_runner does, with the counts the views'
+    truncation note reads."""
+    output = trace["output"]
+    tail = trace.get("output_mode") == "tail"
+    trace["output"] = output[-keep:] if tail else output[:keep]
+    if tail and trace.get("output_start") is not None:
+        trace["output_start"] += len(output) - keep
+    if trace.get("output_truncated"):
+        trace["output_chars_exact"] = False  # rebuilt from the transcript, already cut there
+    trace.update(output_chars=max(len(output), int(trace.get("output_chars") or 0)), output_retained_chars=keep, truncated=True)
+
+
 def freeze_child_display(run: dict, *, include_current: bool = True) -> list[dict]:
     """The child's display_legs with its current view frozen in: what the next
     leg's transcript can no longer rebuild (a compacted prompt and its work, an
@@ -245,7 +258,7 @@ def freeze_child_display(run: dict, *, include_current: bool = True) -> list[dic
         for index, row in enumerate(frozen):
             for trace in row.get("tools") or []:
                 if isinstance(trace, dict) and isinstance(trace.get("output"), str) and len(trace["output"]) > FROZEN_OUTPUT_MAX:
-                    trace["output"] = trace["output"][:FROZEN_OUTPUT_MAX]
+                    _clip_trace_output(trace, FROZEN_OUTPUT_MAX)
             sizes[index] = len(chat_tx.dumps(row))
         while frozen and sum(sizes) + len(sizes) + 1 > DISPLAY_LEGS_MAX_BYTES:
             frozen.pop(0)

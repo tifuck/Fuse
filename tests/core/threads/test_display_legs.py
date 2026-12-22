@@ -38,6 +38,16 @@ def test_frozen_legs_shed_tool_output_then_their_oldest_rows_past_the_cap(monkey
     assert [row["content"] for row in chat_views.freeze_child_display(nothing_new)] == ["done"]
 
 
+def test_clipped_frozen_output_says_what_was_kept(monkeypatch):
+    head = {"id": "t1", "name": "read_file", "status": "done", "output": "h" * 2000 + "x" * 3000, "output_chars": 9000, "truncated": True}
+    tail = {"id": "t2", "name": "run_terminal_command", "status": "done", "output": "x" * 3000 + "t" * 2000,
+            "output_mode": "tail", "output_chars": 8000, "output_start": 3000, "truncated": True}
+    monkeypatch.setattr(chat_views, "DISPLAY_LEGS_MAX_BYTES", 6000)
+    first, second = chat_views.freeze_child_display({**RUN, "message": {"content": "done", "tools": [head, tail]}})[1]["tools"]
+    assert (first["output"], first["output_chars"], first["output_retained_chars"], first["truncated"]) == ("h" * 2000, 9000, 2000, True)
+    assert (second["output"], second["output_chars"], second["output_start"]) == ("t" * 2000, 8000, 6000)
+
+
 def test_a_fork_rewrites_the_run_ids_inside_display_legs(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)
