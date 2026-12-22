@@ -48,6 +48,18 @@ def test_clipped_frozen_output_says_what_was_kept(monkeypatch):
     assert (second["output"], second["output_chars"], second["output_start"]) == ("t" * 2000, 8000, 6000)
 
 
+def test_a_leg_frozen_after_a_follow_up_holds_its_earlier_output_once():
+    def message(text):
+        return {"content": text, "segments": [{"type": "content", "text": text}]}
+
+    envelope = "[Fuse] Follow-up from the parent:\n\n(followup:ab12) also Y"
+    legs = chat_views.freeze_child_display({**RUN, "message": message("before after"), "request": {
+        "display_seed": [{"role": "user", "content": "task"}],
+        "agent": {"followup_marks": [{"ids": ["ab12"], "end": chat_views._display_mark(message("before "))}]},
+    }, "provider_messages": json.dumps([{"role": "user", "content": "task"}, {"role": "user", "content": envelope}])})
+    assert [row["content"] for row in legs] == ["task", "before ", "also Y", "after"]
+
+
 def test_a_fork_rewrites_the_run_ids_inside_display_legs(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)

@@ -334,6 +334,9 @@ def _child_display(run: dict, *, include_current: bool = False, include_pending:
             if mark and item in transcript:
                 leg_splits[id(item)] = _display_slice(current, live_start, mark["end"])
                 live_start = mark["end"]
+        if include_current and live_start:
+            # The split legs already hold the output before the last mark.
+            current = _display_slice(current, live_start)
     current_text = str(current.get("content") or "").strip()
     current_tools = current.get("tools") if isinstance(current.get("tools"), list) else []
     live = str(run.get("status") or "") in chat_tx.ACTIVE
