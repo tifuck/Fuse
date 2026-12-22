@@ -121,15 +121,18 @@ async def register_post(request: Request, email: str = Form(), password: str = F
 
 @router.post("/logout")
 async def logout(request: Request):
-    uid = request.session.get("uid")
-    await asyncio.to_thread(accounts.revoke_session, request.session)
-    await chat_events.close_session(uid, request.session.get("csrf"))
-    try:
-        from .. import host_events
-        await host_events.close_session(uid, request.session.get("sid"))
-    except Exception:
-        logger.exception("host events close on logout failed")
-    if uid:
+    # A cookie that no longer signs in (revoked, a changed password) must not
+    # close the account's live sessions; it is only cleared.
+    user = await asyncio.to_thread(accounts.session_user, request.session)
+    if user:
+        uid = user["id"]
+        await asyncio.to_thread(accounts.revoke_session, request.session)
+        await chat_events.close_session(uid, request.session.get("csrf"))
+        try:
+            from .. import host_events
+            await host_events.close_session(uid, request.session.get("sid"))
+        except Exception:
+            logger.exception("host events close on logout failed")
         try:
             from .. import terminal
 
