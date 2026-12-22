@@ -279,6 +279,8 @@ account with the one-time setup token (`docker compose exec fuse cat data/setup-
 - Update: `git pull && docker compose up -d --build`. The container reads the
   checkout's `.git` (read-only) to show users what changed after an update.
 - Data lives in the `db`, `data`, and `certs` volumes.
+- The container does not run as root, so `run_code`'s sandbox cannot start in it:
+  agents use their file and shell tools directly instead.
 
 <details>
 <summary><b>Without the installer</b></summary>
