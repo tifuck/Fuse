@@ -192,8 +192,9 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
             request_changed = True
         if any(s.get("type") == "marker" and s.get("kind") == "compaction" and s.get("summary") for s in message.get("segments") or []):
             # The live handoff marker owns the post-compaction projection.
-            if request.get("display_seed") != []:
+            if request.get("display_seed") != [] or request.get("display_seed_users"):
                 request["display_seed"] = []
+                request["display_seed_users"] = 0
                 request_changed = True
     folds = _pending_folds(row, request, folded)
     if folds:

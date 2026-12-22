@@ -262,6 +262,21 @@ def test_an_agents_poll_rereads_only_the_messages_that_changed(fresh_db):
     assert next(r for r in third if r["id"] == busy["id"])["current"] == "writing"
 
 
+def test_an_agents_poll_does_not_keep_the_reply_text(fresh_db):
+    from app import chat_run_state
+
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent)
+    set_running(worker["id"])
+    text = "word " * 10_000
+    chat_store.checkpoint(worker["id"], {"content": text, "segments": [{"type": "content", "text": text}], "tools": []})
+
+    assert chat_store.list_thread_agents(uid, parent["thread_id"])[0]["current"] == "writing"
+    (kept,) = [entry for (ident, _), entry in chat_run_state._agent_fields.items() if ident == worker["id"]]
+    assert len(json.dumps(kept)) < 1_000
+
+
 def test_agent_rows_list_the_childs_viewed_images_and_artifacts(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)

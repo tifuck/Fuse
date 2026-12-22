@@ -784,8 +784,7 @@ async def _wake_summary(uid):
                 wake=([], {"assistant_summary": ident}),
             )
         except chats.ChatValidationError as exc:
-            if exc.status_code == 429 or (exc.status_code == 409 and (
-                    exc.detail in _RETRY_CONFLICTS or exc.detail == "revision conflict; reload the latest state")):
+            if exc.status_code == 429 or (exc.status_code == 409 and exc.detail in _RETRY_CONFLICTS):
                 return
             await durable_call(assistant_delivery.fail_summary, uid, ident)
             return
@@ -956,13 +955,15 @@ async def _wake_parent(user_id: int, thread_id) -> None:
 
 
 # start_turn conflicts that clear on their own: a run is active, the user's
-# run cap is full, or this same command is still being applied. Any other 409
+# run cap is full, this same command is still being applied, or the thread
+# moved after its revision was read. Any other 409
 # (command id reused for another request, unreadable transcript, a lost
 # image) fails the same way on every retry.
 _RETRY_CONFLICTS = frozenset({
     "chat already has an active run",
     "maximum of 20 active runs reached",
     "this command is already being applied; retry to get its result",
+    "revision conflict; reload the latest state",
 })
 
 
