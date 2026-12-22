@@ -519,7 +519,7 @@ const stackNow = (depth) => {
 // it that still goes then never has the run that awaits it on its stack, and stops as its own ended run does.
 const NESTED_DEPTH = 2, apart = new WeakSet();
 const setApart = (holder, depth) => {
-  for (const key of Array.isArray(holder) ? holder.slice(0, 1000).keys() : Object.keys(holder)) {
+  for (const key of Array.isArray(holder) ? Array(Math.min(holder.length, 1000)).keys() : Object.keys(holder)) {
     try {
       const d = Object.getOwnPropertyDescriptor(holder, key), v = d && d.value;
       if (v === null || typeof v !== "object" || apart.has(v)) continue;

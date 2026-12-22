@@ -203,9 +203,9 @@ Error.prepareStackTrace = prepare;
 
 
 def test_a_run_ends_with_its_value_after_the_code_replaced_what_the_worker_uses():
-    out = runs("JSON.stringify = () => '5'; JSON.parse = () => 5; Promise.prototype.then = () => 5; const Map = 5; [1]",
-               "await read_file('a'); ({a: 2})", timeout=1000)
-    assert [json.loads(value) for value in out] == [[1], {"a": 2}]
+    out = runs("JSON.stringify = () => '5'; JSON.parse = () => 5; const Map = 5; [1]",
+               "await read_file('a'); ({a: 2})", "Promise.prototype.then = () => 5; [3]", timeout=1000)
+    assert [json.loads(value) for value in out] == [[1], {"a": 2}, [3]]
 
 
 def test_an_ended_runs_code_stops_even_while_the_next_run_awaits_its_promise():
