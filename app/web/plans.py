@@ -43,7 +43,9 @@ async def plans_json(request: Request):
     except ValueError:
         days = 30
     days = days if days in _DAYS else 30
-    return JSONResponse(await asyncio.to_thread(views.page, user["id"], bool(user["is_admin"]), days))
+    compare_only = request.query_params.get("view") == "compare"
+    return JSONResponse(await asyncio.to_thread(views.page, user["id"], bool(user["is_admin"]), days,
+                                                compare_only=compare_only))
 
 
 @router.get("/plans/history.json")

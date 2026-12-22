@@ -67,10 +67,14 @@ complete and pins routing with a golden table.
   in `sub_plans` (`/admin/pricing#plans`) give ratios, not measured capacity.
   Choose one model for a like-for-like comparison: the default **Observed
   mix** can differ between plans. Account details, models, model-specific
-  meters and prices paid are for owners and admins only.
+  meters and prices paid are for owners and admins only. Compare and History
+  request `/plans.json?view=compare` for tiers, catalog and visible account
+  summaries with batched change logs. Accounts loads the full `/plans.json`
+  (including the usage ledger and totals) on demand or on a direct link.
 - **Tiers and periods** (`catalog.py`): match an exact provider tier, then a
   unique alias. A shared alias needs an owner choice. ChatGPT `prolite`,
-  `pro`, `promax` map to Pro 100, 200, 500 by inference. Claude's rate tier
+  `pro`, `promax` map to Pro 100, 200, 500 per Codex's own display names.
+  Claude's rate tier
   distinguishes Max 5x from 20x; Antigravity's tier id distinguishes the two
   Google AI Ultra plans. Claude rechecks its profile on an early restart;
   Antigravity rechecks its tier after 6 h or when usage falls. Missing detail
@@ -92,7 +96,9 @@ complete and pins routing with a golden table.
   explicit cap starts a new series immediately. Neither gives reset credit.
   A returning meter starts fresh. `views._meter_epochs` caches the latest
   gauge, starts and breaks by database pool, credential, retained reading
-  count and both ends (ids and dates), so appends and pruning refresh it.
+  count and both ends (ids and dates). Ordinary appends replay the prior
+  complete gauge and new rows; pruning, backfills or a partial prior gauge
+  require a fresh scan.
   Gauges go stale on missing data, after two hours or at reset.
   Trust reported spans and billing dates over labels. A weekly-only
   ChatGPT Pro read has no 5h limit to fill in. Unknown
@@ -114,7 +120,13 @@ complete and pins routing with a golden table.
   stretches and those with >5% missing or incomplete requests. A meter stops
   at 99.5%; exclude the clipped stretch too, except a single fully observed
   request from zero. Another meter may still move as a request finishes.
-  Concurrent traffic outside Fuse can look like Fuse usage and bias estimates.
+  For confidence only, a busy interval between idle readings can settle
+  after another quiet poll on the same UTC day if invocation counts match
+  complete, priced requests and there are no gaps or resets. It still
+  cannot establish a capacity change. `accounted_missing` tracks incomplete
+  requests tied to quantified uncertain movement. Unmatched counts or
+  evidence of outside traffic remain untrusted. Concurrent traffic outside
+  Fuse can look like Fuse usage and bias estimates.
   Count uncached input, cache reads, cache writes and output once; reasoning
   is part of output. Use the served model when known (e.g. borrowed ChatGPT
   requests lose Fast). Retries consume quota without extra logical requests.
@@ -173,13 +185,18 @@ complete and pins routing with a golden table.
   not an assumed quota discount.
 - **Confidence** grades evidence, not probability. Below two samples or 20
   points is low. High requires ≥4 samples, ≥150 points and a highest rate
-  at most 1.25× the lowest; otherwise medium. History's all-model grade uses
-  this cycle check alone. Compare also requires ≥20 requests over ≥3 days for
-  high window confidence. Uncertainty, <80% clean movement or >2× spread can
-  force low. Model fits have extra error checks. The lowest token estimate
+  at most 1.25× the lowest; otherwise medium. Compare and current-format
+  History also require ≥20 requests over ≥3 days for high confidence.
+  More than 20% uncertain or less than 80% clean quota movement, or a >2×
+  spread forces low. Model fits have extra error checks. For each group
+  grade the tightest monthly limit and any weaker estimate that could bind
+  within its observed spread or uncertainty (at least 2× for low and 1.25×
+  for medium). Unknown coverage and inseparable mixes do not have a safe
+  margin. Explanations use generic reason codes, never private meter names.
+  The lowest token estimate
   needs two clean cycles of ≥20 points without unexplained or unmetered
-  usage; it isn't a floor. `≈` can also flag limited coverage, an inferred
-  tier or an older estimate. Without a current fixed week or longer, a prior
+  usage; it isn't a floor. `≈` flags uncertain or historical estimates, not
+  subscription list prices. Without a current fixed week or longer, a prior
   range of the same length (`measured_through`) stays separate from current
   short limits, account totals and History.
 - **Dates and returns** (`views.py`, `app/web/plans.py`): 7/30/90/180 whole

@@ -40,8 +40,7 @@ SEED = (
     # Go's price loads client-side on chatgpt.com: $8 is its US launch price.
     ("chatgpt", "go", "Go", ["go"], 8, {}),
     ("chatgpt", "plus", "Plus", ["plus"], 20, {}),
-    # Codex names the Pro tiers prolite, pro and promax ("Pro Standard", "Pro
-    # Extra", "Pro Max" in its TUI); which price each is, is inferred.
+    # Codex maps these wire names to Pro 100, 200 and 500 in its status display.
     ("chatgpt", "pro_100", "Pro 100", ["prolite"], 100, {}),
     ("chatgpt", "pro_200", "Pro 200", ["pro"], 200, {}),
     ("chatgpt", "pro_500", "Pro 500", ["promax"], 500, {}),

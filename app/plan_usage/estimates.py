@@ -346,7 +346,7 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
     from .views import window_label
 
     fits = {k: model_values(rows, detail=True) for k, rows in _window_parts(cycles).items()}
-    rolling = {c["k"] for c in cycles if c["rolling"]}
+    rolling = {c["k"] for c in cycles if c["rolling"] and _good(c)}
     models = {}
     for k, values in fits.items():
         if not k.startswith("m:"):
@@ -373,7 +373,8 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
             # Model limits constrain the meters that measured this model.
             targets = groups if specific else (split_key(k)[0],)
             limits.extend((group, k, cap) for group in targets)
-        usd, tokens, confidence = _monthly(limits, spans)
+        reasons = {"missing"} if incomplete else set()
+        usd, tokens, confidence = _monthly(limits, spans, reasons=reasons)
         for group, k, cap in limits:
             value = fits[k][model]
             peers = [c for g, key, c in limits if g == group and spans.get(k) and spans.get(key) == spans[k]]
@@ -383,7 +384,7 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
                           "usable_usd": round(usable["usd"], 4), "usable_tokens": round(usable["tokens"]["all"])}
         if windows:
             out.append({"model": model, "share": share, "possible_usd": _usd(usd), "possible_tokens": tokens["all"] if tokens else None,
-                        "confidence": "low" if incomplete else confidence, "windows": windows})
+                        "confidence": "low" if incomplete else confidence, "reasons": sorted(reasons), "windows": windows})
     return sorted(out, key=lambda m: -(m["possible_usd"] or 0))
 
 
