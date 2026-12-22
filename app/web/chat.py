@@ -1246,9 +1246,11 @@ async def chat_thread_title_regen(request: Request, thread_id: str):
         pk = chats.resolve_thread_pk(user["id"], thread_id)
         if pk is None:
             return None
-        row = db.fetchone("SELECT messages,title_job_until FROM chat_threads WHERE id=? AND user_id=?", (pk, user["id"]))
+        row = db.fetchone("SELECT messages,title_job_until,kind FROM chat_threads WHERE id=? AND user_id=?", (pk, user["id"]))
         if row is None:
             return None
+        if row["kind"] == "assistant":
+            raise HTTPException(409, "the assistant's thread keeps the assistant's name")
         try:
             messages = chats.parse_messages(row["messages"])
         except Exception:
