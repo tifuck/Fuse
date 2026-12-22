@@ -139,6 +139,11 @@ def test_named_tool_call_deltas_append_fragments_that_parse_alone():
     for fragment in ('{"a": ', '{"a": 1}'):
         parsing._take_calls(calls, [{"index": 0, "function": {"name": "web_search", "arguments": fragment}}])
     assert calls[0]["function"]["arguments"] == '{"a": 1}'
+    # So does one that resends arguments still being written.
+    calls = {}
+    for fragment in ('{"a": "x', '{"a": "xy', '{"a": "xyz", "b": ', '{"a": "xyz", "b": {}}'):
+        parsing._take_calls(calls, [{"index": 0, "function": {"name": "web_search", "arguments": fragment}}])
+    assert calls[0]["function"]["arguments"] == '{"a": "xyz", "b": {}}'
 
 
 def test_text_tool_call_is_held_from_its_first_unclosed_opener():
