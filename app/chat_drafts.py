@@ -88,6 +88,10 @@ def set_draft(user_id: int, key, text, origin="", *, if_empty: bool = False) -> 
             current = f"p:{row['host_id']}:{row['id']}"
             if current != key:
                 key, origin = current, ""
+        elif key and not key.startswith("stash:") and text.strip() and conn.execute(
+                "SELECT 1 FROM chat_threads WHERE user_id=? AND public_id=?", (user_id, key)).fetchone() is None:
+            # The chat was deleted; its draft went with it.
+            return
         exists = conn.execute("SELECT 1 FROM chat_drafts WHERE user_id=? AND draft_key=?", (user_id, key)).fetchone()
         if if_empty and exists:
             raise ChatValidationError("a draft already exists", 409)
