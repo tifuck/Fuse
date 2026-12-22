@@ -141,7 +141,7 @@ def test_only_the_original_held_message_can_be_released(web, monkeypatch):
     assert chat_queue.next_item(uid, tid)['text'].endswith('\nMeasure')
     assert web.post(path, json={}).status_code == 409
     chat_queue.hold(uid, tid, ident)
-    chat_queue.put(uid, tid, {'id': ident, 'text': 'Changed'})
+    db.execute("UPDATE chat_queue SET body=JSON_SET(body,'$.text','Changed') WHERE thread_id=? AND id=?", (tid, ident))
     assert web.post(path, json={}).status_code == 409
     assert not chat_queue.next_item(uid, tid)
 

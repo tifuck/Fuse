@@ -142,3 +142,13 @@ def test_a_mirror_write_racing_stop_or_send_now_never_undoes_them(fresh_db):
           lambda: chat_queue.put(uid, numeric, {"id": "b", "text": "typed after stop", "created": 20, "priority": 5}))
     chat_queue.put(uid, numeric, {"id": "c", "text": "third", "created": 30, "priority": 4})
     assert chat_queue.next_item(uid, numeric)["id"] == "b"
+
+
+def test_a_client_cannot_queue_under_the_assistants_ids(fresh_db):
+    uid = make_user()
+    numeric = pk(uid, chats.create_thread(uid, model="offline")["id"])
+
+    with pytest.raises(ChatValidationError, match="reserved") as refused:
+        chat_queue.put(uid, numeric, {"id": "as-1", "text": "hello"})
+    assert refused.value.status_code == 422
+    assert chat_queue.next_item(uid, numeric) is None

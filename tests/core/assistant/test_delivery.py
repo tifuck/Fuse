@@ -29,6 +29,12 @@ def _claim(uid, **fields):
     return ident
 
 
+def _queue(uid, tid, ident, monkeypatch, **kwargs):
+    """The assistant's own put; its admission rules are test_destination's."""
+    monkeypatch.setattr("app.assistant_actions.admit_queued", lambda *args: None)
+    chat_queue.put(uid, tid, {"id": "as-" + ident, "text": "work", "_assistant": True}, **kwargs)
+
+
 def _start(uid, tid, ident=None, **kwargs):
     command = chat_queue.command_id("as-" + ident) if ident else None
     return runs.start_turn(uid, tid, "work", None, command, **kwargs)["run"]["id"]
@@ -39,24 +45,24 @@ def _card(uid):
     return item
 
 
-def test_queue_hold_release_and_cancel_never_fall_through_to_the_active_run(chat):
+def test_queue_hold_release_and_cancel_never_fall_through_to_the_active_run(chat, monkeypatch):
     uid, tid, public = chat
     _start(uid, tid)
-    item = {"id": "as-" + _claim(uid), "text": "work"}
-    chat_queue.put(uid, tid, item)
+    ident = _claim(uid)
+    _queue(uid, tid, ident, monkeypatch)
     assert _card(uid)["status"] == "queued" and _card(uid)["chat"] == public
     chat_queue.hold(uid, tid)
     assert _card(uid)["status"] == "held"
-    chat_queue.put(uid, tid, item, release=True)
+    _queue(uid, tid, ident, monkeypatch, release=True)
     assert _card(uid)["status"] == "queued"
-    chat_queue.delete(uid, tid, item["id"])
+    chat_queue.delete(uid, tid, "as-" + ident)
     assert _card(uid)["status"] == "cancelled" and "run_id" not in _card(uid)
 
 
-def test_exact_turn_wins_over_queue_row_and_later_unrelated_turn(chat):
+def test_exact_turn_wins_over_queue_row_and_later_unrelated_turn(chat, monkeypatch):
     uid, tid, public = chat
     ident = _claim(uid, id=uuid4().hex, delivery="background")
-    chat_queue.put(uid, tid, {"id": "as-" + ident, "text": "work"})
+    _queue(uid, tid, ident, monkeypatch)
     run = _start(uid, tid, ident)
     assert _card(uid)["run_id"] == run
     runs.finish_run(run, {"content": "first"}, "completed")

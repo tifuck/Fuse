@@ -85,6 +85,11 @@ def test_project_change_after_preflight_cannot_admit_work(uid, monkeypatch, new)
     assert not db.fetchone("SELECT 1 FROM chat_queue WHERE user_id=?", (uid,))
 
 
+def _tamper(tid, item, **edits):
+    body = {key: value for key, value in {**item, **edits}.items() if key != "id"}
+    db.execute("UPDATE chat_queue SET body=? WHERE thread_id=? AND id=?", (json.dumps(body), tid, item["id"]))
+
+
 @pytest.mark.parametrize("change", ["project", "path", "reach", "objective", "origin", "options", "after_selection"])
 def test_delayed_and_held_handoff_recheck_the_original_request(uid, monkeypatch, change):
     host = make_host(uid)
@@ -106,13 +111,13 @@ def test_delayed_and_held_handoff_recheck_the_original_request(uid, monkeypatch,
 
         def replace(*args):
             selected = select(*args)
-            chat_queue.put(uid, tid, {**item, "text": "changed"})
+            _tamper(tid, item, text="changed")
             return selected
 
         monkeypatch.setattr(chat_queue, "next_item", replace)
     else:
         edits = {"objective": {"text": item["text"] + " again"}, "origin": {"text": "Other:\nCheck"}, "options": {"tools": []}}
-        chat_queue.put(uid, tid, {**item, **edits[change]})
+        _tamper(tid, item, **edits[change])
     with pytest.raises(chats.ChatValidationError):
         run_async(chat_runs.start_queued(uid, tid))
     with pytest.raises(actions.ActionError):
