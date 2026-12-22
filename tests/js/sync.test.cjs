@@ -58,7 +58,7 @@ function baseState(overrides = {}) {
     pendingTurns: new Map(), queuedTurns: [], acceptedQueueCommands: new Set(), sendNowRuns: new Set(),
     locallyStoppedRuns: new Set(), queueEl: null, queueListEl: null, historyQuery: '', searchThreads: [],
     searchArchived: [], searchActiveQuery: '', searchGen: 0, renameSaving: null, agentsRows: [], agentsOpen: false,
-    agentViewId: '', SLASH_COMMANDS: [], syncState: undefined, sendingThread: '', sendRaced: false,
+    agentViewId: '', SLASH_COMMANDS: [], syncState: undefined, sendingThread: '', sendRaced: false, serverRunning: new Map(),
   }, overrides);
   S.log = { children: S.messages.map((msg) => article(msg.id)), childElementCount: S.messages.length, appendChild: noop };
 }
@@ -686,6 +686,30 @@ test('a chat left while it works keeps its spinner, and a resumed one gets it ba
   const projects = createProjects(deps({ spinners, threads: stub({ sessionProject: () => null }), render: stub({ historyIcons: () => ({}) }) }));
   const working = (id) => projects.projectBlock({ id, host_id: 1, running: false }).row.running;
   assert.deepEqual([working(7), working(8)], [true, false]);
+});
+
+test('a reply built before a turn started or ended never overrides what the socket said', async () => {
+  baseState({ currentId: 'other', threads: [], archivedThreads: [], drafts: new Map() });
+  Object.assign(S, { titleEl: null, projectChip: null, welcomeEl: null, archiveLoaded: true, root: { classList: { toggle: noop }, querySelector: () => null } });
+  global.document = { title: '', addEventListener: noop };
+  const threads = createThreads(deps({ spinners: { currentThreadBusy: () => false }, projects: stub(), render: stub(), hostStats: stub() }));
+  const stream = makeStream({}, {}, { sidebar: stub({ threadById: threads.threadById, upsertLocal: threads.upsertLocal }) });
+  const row = (revision, running, more) => ({ id: 'a', title: 'A', revision, running, updated_at: '1', ...more });
+  const event = (id, payload) => stream.receiveEvent({ id, type: 'thread.updated', thread_id: 'a', payload });
+  const shown = () => threads.threadById('a').running;
+
+  threads.upsertLocal(row(1, false));
+  assert.equal(shown(), false, 'a chat the socket has not named takes the reply');
+  await event(1, row(2, true));
+  threads.upsertLocal(row(3, false, { title: 'Renamed', run: null }));
+  assert.equal(shown(), true, 'a rename built before the turn started');
+  assert.equal(threads.threadById('a').title, 'Renamed');
+  threads.upsertLocal(row(4, false, { pinned: true }));
+  threads.upsertLocal(row(5, false, { archived: true }));
+  assert.equal(shown(), true, 'a pin and an archive');
+  await event(2, row(5, false, { archived: true }));
+  threads.upsertLocal(row(6, true, { run: { status: 'running' } }));
+  assert.equal(shown(), false, 'a reply built before the turn ended');
 });
 
 test('a history repaint keeps the longest run of rows already in order and moves only the rest', () => {

@@ -182,6 +182,9 @@ export function createStream(ctx) {
           sidebar.queueSearch(Boolean(prior) && ["title", "archived", "pinned", "unread", "running"].every((key) => (payload[key] ?? prior[key]) === prior[key]));
         }
         if (prior && payload.title && payload.title !== prior.title) picker.releaseHint("title:" + payload.id);
+        // Even from an event whose row a newer reply already replaced.
+        S.serverRunning.set(payload.id, Boolean(payload.running));
+        if (prior && payload.id !== S.currentId) prior.running = Boolean(payload.running);
         if (!prior || payload.revision >= prior.revision) sidebar.upsertLocal(payload);
         if (event.thread_id === S.currentId) panels.syncProjectAgents();
         if (event.thread_id === S.currentId && event.id > S.viewCursor) {

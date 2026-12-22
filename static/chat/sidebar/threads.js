@@ -63,13 +63,10 @@ export function createThreads(ctx) {
     // can change the Archived counts.
     if (!prior || Boolean(prior.archived) !== Boolean(thread.archived) ||
         (thread.archived && (prior.kind === "project") !== (thread.kind === "project"))) archiveMayHaveChanged();
-    let running;
-    if (Object.prototype.hasOwnProperty.call(thread, "running")) S.serverRunning.set(thread.id, Boolean(thread.running));
-    if (thread.id === S.currentId) running = spinners.currentThreadBusy();
-    else if (thread.run && thread.run.cancel_requested) running = false;
-    else if (Object.prototype.hasOwnProperty.call(thread, "running")) running = Boolean(thread.running);
-    else if (thread.run && ["queued", "running"].includes(thread.run.status)) running = true;
-    else running = Boolean(prior && prior.running);
+    // A reply can be older than what the socket already said (a rename built
+    // as the turn started): its running flag only seeds a chat not yet named.
+    if (!S.serverRunning.has(thread.id)) S.serverRunning.set(thread.id, Boolean(thread.running));
+    const running = thread.id === S.currentId ? spinners.currentThreadBusy() : S.serverRunning.get(thread.id);
     const lite = {
       id: thread.id,
       revision: thread.revision,
