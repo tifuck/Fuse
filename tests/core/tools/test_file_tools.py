@@ -485,6 +485,14 @@ def test_a_chatty_login_profile_does_not_become_the_browsed_folder(ssh_host):
     assert [(e["name"], e["kind"]) for e in view["entries"]] == [("src", "dir"), ("README.md", "file")]
 
 
+def test_a_directory_named_agents_md_does_not_hide_claude_md(ssh_host):
+    workspace._agents_cache.clear()
+    ssh_host.fs.makedirs(f"{ssh_host.root}/AGENTS.md")
+    put(ssh_host, "CLAUDE.md", "Be kind.\n")
+    assert asyncio.run(workspace.load_project_agents(ssh_host.uid, ssh_host.host_id, ssh_host.root)) == (
+        "CLAUDE.md", "Be kind.")
+
+
 def test_windows_project_instructions_that_link_out_of_the_project_are_not_loaded(fresh_db, monkeypatch):
     import ntpath
 
