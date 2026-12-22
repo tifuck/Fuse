@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
-from ... import db, jev, speech, stats, tts
+from ... import accounts, db, jev, speech, stats, tts
 from ... import endpoints as endpoints_mod
 from ...config import settings
 from ...sources import TYPES
@@ -25,6 +25,7 @@ from ...sources import refuseless as refuseless_mod
 from ...sources import zai as zai_mod
 from ...sources import ollama_access
 from ...sources.grok import ensure_grok_source
+from ...sources.llama import custom_headers
 from ...sources.ollama import OllamaSource
 from ...sources import pool_policy
 from ..deps import _notices, render, require_admin
@@ -33,6 +34,30 @@ from .context import _source_cfg
 router = APIRouter()
 
 _OLLAMA_PAGE = 10
+# Stands for a saved header value in the local server form, which never shows one.
+HEADER_KEPT = "•" * 8
+
+
+def _local_servers() -> list[dict]:
+    """The local inference servers (type llama) as their forms show them."""
+    creds: dict[int, list] = {}
+    for cred in db.fetchall("SELECT c.* FROM credentials c JOIN sources s ON s.id=c.source_id"
+                            " WHERE s.type='llama' AND c.disabled=0 ORDER BY c.id"):
+        creds.setdefault(cred["source_id"], []).append(cred)
+    out = []
+    for row in db.fetchall("SELECT * FROM sources WHERE type='llama' ORDER BY id"):
+        cfg, own = _source_cfg(row), creds.get(row["id"], [])[:1]
+        out.append({
+            "id": row["id"], "name": row["name"], "enabled": bool(row["enabled"]),
+            "base_url": cfg.get("base_url", ""),
+            "model": cfg.get("model", "") if cfg.get("model") not in ("local", "llama") else "",
+            # Unset means verify, as the backend does (LlamaSource._verify).
+            "insecure": not bool(cfg.get("verify", 1)),
+            "key_set": bool(own and accounts.cred_secret(own[0])),
+            "headers": "\n".join(f"{name}: {HEADER_KEPT}" for name in custom_headers(own)),
+            "removable": bool(out),
+        })
+    return out
 
 
 def _ollama_key_views(source_id: int) -> list[dict]:
@@ -121,7 +146,7 @@ def _ollama_page(keys: list[dict], page: int, size: int = _OLLAMA_PAGE) -> dict:
 def _admin_sources_ctx(error: str | None = None, notice: str | None = None, ollama_page: int = 1) -> dict:
     from ...sources import ensure_llama_source, ensure_ollama_source
 
-    llama_id = ensure_llama_source()
+    ensure_llama_source()
     ollama_id = ensure_ollama_source()
     openrouter_id = openrouter_mod.ensure_openrouter_source()
     explabs_id = explabs_mod.ensure_explabs_source()
@@ -130,12 +155,9 @@ def _admin_sources_ctx(error: str | None = None, notice: str | None = None, olla
         "SELECT COUNT(*) AS n FROM credentials WHERE source_id=? AND disabled=0 AND donated_by IS NOT NULL",
         (explabs_id,),
     )
-    llama = db.fetchone("SELECT * FROM sources WHERE id=?", (llama_id,))
     ollama = db.fetchone("SELECT * FROM sources WHERE id=?", (ollama_id,))
     openrouter = db.fetchone("SELECT * FROM sources WHERE id=?", (openrouter_id,))
-    llama_cfg = _source_cfg(llama)
     ollama_cfg = _source_cfg(ollama)
-    llama_key = db.fetchone("SELECT id FROM credentials WHERE source_id=? AND disabled=0", (llama_id,))
     openrouter_user_n = db.fetchone(
         """SELECT COUNT(*) AS n FROM credentials
            WHERE source_id=? AND disabled=0 AND donated_by IS NOT NULL""",
@@ -152,11 +174,7 @@ def _admin_sources_ctx(error: str | None = None, notice: str | None = None, olla
     paged = _ollama_page(ollama_keys, ollama_page)
     return {
         "endpoints_admin": endpoints_mod.admin_page(),
-        "llama": llama,
-        "llama_cfg": llama_cfg,
-        "llama_key_set": bool(llama_key),
-        # Unset means verify, as the backend does (LlamaSource._verify).
-        "llama_insecure": not bool(llama_cfg.get("verify", 1)),
+        "local_servers": _local_servers(),
         "ollama": ollama,
         "ollama_cfg": ollama_cfg,
         "ollama_keys": paged["items"],

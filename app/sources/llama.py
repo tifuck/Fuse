@@ -37,6 +37,12 @@ def _public_model_id(model: str) -> str:
     return name.lower()
 
 
+def custom_headers(creds) -> dict[str, str]:
+    """The headers an admin added to a server's requests, kept encrypted beside its key."""
+    found = accounts.cred_extra(creds[0]).get("headers") if creds else None
+    return found if isinstance(found, dict) else {}
+
+
 class LlamaSource(OpenAICompatSource):
     type_id = "llama"
 
@@ -51,6 +57,12 @@ class LlamaSource(OpenAICompatSource):
         if not self.creds:
             return ""
         return accounts.cred_secret(self.creds[0])
+
+    def _headers(self, key: str) -> dict:
+        own = custom_headers(self.creds)
+        # A custom Authorization replaces the key's, whatever its case.
+        names = {name.lower() for name in own}
+        return {**{k: v for k, v in super()._headers(key).items() if k.lower() not in names}, **own}
 
     def _verify(self) -> bool:
         if "verify" in self.cfg:
@@ -133,7 +145,8 @@ class LlamaSource(OpenAICompatSource):
             window = n_ctx or windows.get(name) or props_ctx
             if window:
                 ctxmod.remember_window(self.type_id, name, window, source_id=self.source_id)
-                learned[name] = window
+                # The smallest any server of this type reports for the name.
+                learned[name] = ctxmod.cached_window(self.type_id, name) or window
         ctxmod.store_windows(self.type_id, learned, self.source_id)
         if names:
             _models_cache[self.source_id] = (time.time(), list(names))

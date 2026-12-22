@@ -172,8 +172,9 @@ a new chat in it with one click.
 
 <img src="docs/screenshots/models.png" alt="Models page, Locked tab: the models that linking a Grok, Claude, ChatGPT, Cursor or NanoGPT account would unlock" width="100%">
 
-- **Model sources**: a llama.cpp server, any OpenAI-compatible endpoint (with
-  key rotation), Ollama Cloud, and per-user OpenRouter and Experiential Labs
+- **Model sources**: local inference servers (llama.cpp, vLLM, Ollama; each
+  with its own address, key and custom headers), any OpenAI-compatible endpoint
+  (with key rotation), Ollama Cloud, and per-user OpenRouter and Experiential Labs
   keys.
 - **User endpoints** (optional): users add their own llama.cpp, Ollama, vLLM,
   LM Studio or other OpenAI-compatible server over https. An admin approves

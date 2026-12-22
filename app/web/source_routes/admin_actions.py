@@ -14,10 +14,12 @@ from ...security import allowed_base_url, limiter
 from ...sources import TYPES, invalidate_model_cache, refresh_catalog_now
 from ...sources import openrouter as openrouter_mod
 from ...sources import pool_policy
+from ...sources.endpoint_net import EndpointError, clean_headers
+from ...sources.llama import custom_headers
 from ...sources.ollama import DEFAULT_BASE as OLLAMA_BASE
 from ...sources.probe import probe_source
 from ..deps import _notices, current_user, render, require_admin
-from .admin_pages import _admin_sources_ctx, _admin_web_ctx
+from .admin_pages import HEADER_KEPT, _admin_sources_ctx, _admin_web_ctx
 from .context import _source_cfg
 
 router = APIRouter()
@@ -108,31 +110,69 @@ async def admin_sources_create(
     return RedirectResponse("/admin/sources", status_code=303)
 
 
+def _header_lines(text: str, stored: dict[str, str]) -> dict[str, str]:
+    """{name: value} from the form's "Name: value" lines. HEADER_KEPT as the
+    value keeps the stored one; a stored header with no line is dropped."""
+    items = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        name, colon, value = (part.strip() for part in line.partition(":"))
+        if not colon:
+            raise EndpointError("Write each header on its own line, as Name: value.")
+        if value == HEADER_KEPT:
+            value = stored.get(name, "")
+        if not value:
+            raise EndpointError(f"Enter the value of {name[:64]}.")
+        items.append({"name": name, "value": value})
+    return {h["name"]: h["value"] for h in clean_headers(items)}
+
+
 @router.post("/admin/sources/llama")
 async def admin_llama_save(
     request: Request,
+    source_id: str = Form(""),
+    name: str = Form(""),
     base_url: str = Form(""),
     api_key: str = Form(""),
+    headers: str = Form(""),
     model: str = Form(""),
     enabled: str = Form("0"),
     insecure: str = Form("0"),
 ):
+    """Save one local inference server: source_id names it, "new" adds one,
+    none is the first."""
     user, redir = await asyncio.to_thread(require_admin, request)
     if redir:
         return redir
     from ...sources import ensure_llama_source
 
-    sid = ensure_llama_source()
+    first = ensure_llama_source()
+    row = None
+    if source_id != "new":
+        wanted = int(source_id) if source_id.isdecimal() else first if not source_id else 0
+        row = db.fetchone("SELECT id, name, config FROM sources WHERE id=? AND type='llama'", (wanted,))
+        if not row:
+            raise HTTPException(404, "Not found")
+    creds = db.fetchall("SELECT * FROM credentials WHERE source_id=? ORDER BY id LIMIT 1", (row["id"],)) if row else []
     url = base_url.strip() or "http://127.0.0.1:8080/v1"
+    key = api_key.strip()
+    error = ""
+    extra: dict = {}
     if not allowed_base_url(url, allow_private=True):
-        return render(
-            request,
-            "admin_sources.html",
-            user,
-            **_admin_sources_ctx(error="Base URL must be http(s) and not a metadata host."),
-            status_code=400,
-        )
-    cfg = _source_cfg(db.fetchone("SELECT config FROM sources WHERE id=?", (sid,)))
+        error = "Base URL must be http(s) and not a metadata host."
+    elif len(key) > 4096 or any(0xD800 <= ord(char) <= 0xDFFF for char in key):
+        error = "API key must be at most 4096 valid characters."
+    else:
+        try:
+            own = _header_lines(headers, custom_headers(creds))
+            extra = {"headers": own} if own else {}
+        except EndpointError as exc:
+            error = str(exc)
+    if error:
+        return render(request, "admin_sources.html", user, **_admin_sources_ctx(error=error), status_code=400)
+    title = name.strip()[:80] or (row["name"] if row else "Local server")
+    cfg = _source_cfg(row) if row else {}
     cfg["base_url"] = url
     if model.strip():
         cfg["model"] = model.strip()[:120]
@@ -140,34 +180,32 @@ async def admin_llama_save(
         cfg.pop("model", None)
     cfg["verify"] = 0 if insecure in ("1", "on", "true") else 1
     on = 1 if enabled in ("1", "on", "true") else 0
-    key = api_key.strip()
-    if len(key) > 4096 or any(0xD800 <= ord(char) <= 0xDFFF for char in key):
-        return render(
-            request,
-            "admin_sources.html",
-            user,
-            **_admin_sources_ctx(error="API key must be at most 4096 valid characters."),
-            status_code=400,
-        )
     with db.tx() as conn:
-        conn.execute("UPDATE sources SET config=?, enabled=? WHERE id=?", (json.dumps(cfg), on, sid))
-        if key:
-            kept = conn.execute("SELECT id FROM credentials WHERE source_id=? ORDER BY id LIMIT 1", (sid,)).fetchone()
-            if kept:
-                conn.execute("DELETE FROM credentials WHERE source_id=? AND id<>?", (sid, kept["id"]))
-                conn.execute(
-                    "UPDATE credentials SET label=?, secret=?, extra=?, disabled=0 WHERE id=?",
-                    ("llama", encrypt(key), encrypt("{}"), kept["id"]),
-                )
-            else:
-                conn.execute(
-                    """INSERT INTO credentials (source_id, label, secret, extra, week_start, donated_by, created_at)
-                       VALUES (?,?,?,?,?,?,?)""",
-                    (sid, "llama", encrypt(key), encrypt("{}"), db.iso_week_start(), None, db.now()),
-                )
+        if row:
+            sid = row["id"]
+            conn.execute("UPDATE sources SET name=?, config=?, enabled=? WHERE id=?", (title, json.dumps(cfg), on, sid))
+        else:
+            conn.execute(
+                "INSERT INTO sources (type, name, enabled, config, created_at) VALUES (?,?,?,?,?)",
+                ("llama", title, on, json.dumps(cfg), db.now()),
+            )
+            sid = db.last_id(conn)
+        kept = conn.execute("SELECT id, secret FROM credentials WHERE source_id=? ORDER BY id LIMIT 1", (sid,)).fetchone()
+        if kept:
+            conn.execute("DELETE FROM credentials WHERE source_id=? AND id<>?", (sid, kept["id"]))
+            conn.execute(
+                "UPDATE credentials SET label=?, secret=?, extra=?, disabled=0 WHERE id=?",
+                ("llama", encrypt(key) if key else kept["secret"], encrypt(json.dumps(extra)), kept["id"]),
+            )
+        elif key or extra:
+            conn.execute(
+                """INSERT INTO credentials (source_id, label, secret, extra, week_start, donated_by, created_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (sid, "llama", encrypt(key), encrypt(json.dumps(extra)), db.iso_week_start(), None, db.now()),
+            )
     invalidate_model_cache("llama")
-    _notices[user["id"]] = "Local llama saved."
-    return RedirectResponse("/admin/sources", status_code=303)
+    _notices[user["id"]] = f"{title} saved."
+    return RedirectResponse("/admin/sources#llama", status_code=303)
 
 
 @router.post("/admin/sources/fetch-domains")
@@ -405,7 +443,12 @@ async def admin_delete(request: Request, source_id: int):
         return redir
     with db.tx() as conn:
         row = conn.execute("SELECT type FROM sources WHERE id=?", (source_id,)).fetchone()
-        if row and row["type"] not in _BUILTINS:
+        # The first local server is the one LLAMA_BASE_URL and LLAMA_API_KEY set up: it can only be turned off.
+        added = bool(row) and row["type"] == "llama" and conn.execute(
+            "SELECT id FROM sources WHERE type='llama' AND id<? LIMIT 1", (source_id,)).fetchone() is not None
+        if row and (row["type"] not in _BUILTINS or added):
             conn.execute("DELETE FROM model_routes WHERE source_id=?", (source_id,))
             conn.execute("DELETE FROM sources WHERE id=?", (source_id,))
-    return RedirectResponse("/admin/sources", status_code=303)
+    if added:
+        invalidate_model_cache("llama")
+    return RedirectResponse("/admin/sources#llama" if added else "/admin/sources", status_code=303)
