@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import assistant, assistant_agents as agents, assistant_management, chat_children, db
+from app import assistant, assistant_agents as agents, assistant_management, chat_children, db, secret_guard
 from app.assistant_management import ActionError
 
 CHAT = {"chat": "public-chat"}
@@ -20,7 +20,7 @@ def store(monkeypatch):
     child = dict(id=AGENT["agent"], root_run_id="root-run", parent_run_id="parent-run", agent_depth=2,
                  description="Check tests", status="running", cancel_requested=0, generation=None,
                  message="{}", message_delta=None, prompt="Inspect the suite.")
-    state = SimpleNamespace(chat=chat, child=child, rows=[child], queued=[], accepted=True,
+    state = SimpleNamespace(chat=chat, child=child, rows=[child], queued=[], accepted=True, masks=secret_guard.SecretMap([]),
                             settings={"level": "off", "projects": {"456": "suggest"}})
 
     def native(sql, params):
@@ -46,6 +46,7 @@ def store(monkeypatch):
     monkeypatch.setattr(assistant_management, "project", lambda uid, pid, start: {"target": "endpoint"})
     monkeypatch.setattr(assistant, "profile", lambda uid: {"name": "Juniper", "settings": state.settings})
     monkeypatch.setattr(chat_children, "queue_followup", queue)
+    monkeypatch.setattr(secret_guard, "map_for", lambda uid: state.masks)
     return state
 
 
@@ -70,21 +71,43 @@ def test_read_keeps_only_visible_text_and_separates_report(store):
 
 
 def test_only_completed_reports_are_returned_and_they_are_clipped(store):
-    store.child.update(status="failed", message=json.dumps({"content": "a" * 5000, "error": "private"}))
+    store.child.update(status="failed", message=json.dumps({"content": "a " * 2500, "error": "private"}))
     failed = agents.read_agent(7, store.settings, AGENT)
     assert not failed["report"] and "private" not in json.dumps(failed)
-    store.child.update(status="completed", message=json.dumps({"content": "a" * 5000}))
+    store.child.update(status="completed", message=json.dumps({"content": "a " * 2500}))
     completed = agents.read_agent(7, store.settings, AGENT)
     assert len(completed["report"]) == 4000 and completed["report"].endswith("…")
 
 
 def test_live_delta_is_bounded_and_server_notes_stay_hidden(store):
     store.child.update(prompt="[Fuse] private", message_delta=json.dumps([{}, {"segments": [
-        {"type": "content", "text": str(i) + "x" * 4000} for i in range(8)]}]))
+        {"type": "content", "text": str(i) + " x" * 2000} for i in range(8)]}]))
     result = agents.read_agent(7, store.settings, AGENT)
     assert not result["report"]
     assert [item["text"][0] for item in result["history"]] == list("4567")
     assert all(len(item["text"]) <= 800 for item in result["history"])
+
+
+def test_subagent_text_is_masked_before_it_is_clipped(store):
+    real, fake = "fictional-marmalade-value", "invented-standing-in-text"
+    store.masks = secret_guard.SecretMap([secret_guard.Item(1, "sample", real, fake, True, 0, True, True)])
+    token = "ghp_" + "a1B2" * 9
+
+    def text(limit):
+        return f"{real} " + "x " * ((limit - len(real) - 10) // 2) + token
+
+    store.child.update(description=text(120), prompt=text(1200), status="completed", message=json.dumps({"segments": [
+        {"type": "content", "text": text(800)}, {"type": "tool"}, {"type": "content", "text": text(4000)}]}))
+    listed = json.dumps(agents.list_agents(7, store.settings, CHAT))
+    store.child.update(description=text(120))
+    read = agents.read_agent(7, store.settings, AGENT)
+    assert len(read["history"]) == 2 and read["report"]
+    for out in (listed, json.dumps(read)):
+        assert fake in out and real not in out and "ghp_" not in out
+    store.masks = secret_guard.SecretMap([], broken=True)
+    for operation, args in ((agents.list_agents, CHAT), (agents.read_agent, AGENT)):
+        with pytest.raises(ActionError, match="secret protection"):
+            operation(7, store.settings, args)
 
 
 @pytest.mark.parametrize("operation,args", [(agents.list_agents, CHAT), (agents.read_agent, AGENT),

@@ -38,6 +38,12 @@ _RANK = {"ask": 0, "failed": 1, "schedule": 1, "question": 2, "followup": 3, "un
 # hides a failure or follow-up for good. Both are rows of attention_acks.
 ACK_MAX = 255
 LATER_S = 2 * 3600
+# Another root run of r's thread is newer than r. Turns can start in the same
+# second and run ids carry no order: then the transcript ends on the newest
+# one's reply (as chat_run_state.thread_root_run).
+NEWER_ROOT_SQL = """EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=r.thread_id AND n.parent_run_id IS NULL
+    AND (n.created_at > r.created_at OR (n.created_at=r.created_at AND n.id<>r.id AND n.message_id=(
+        SELECT JSON_VALUE(l.messages, '$[last].id') FROM chat_threads l WHERE l.id=n.thread_id))))"""
 # shortcut: no event fires when a Later ends; the item returns with the next
 # board change or page load. Add a timer if that proves too late.
 
@@ -337,8 +343,7 @@ def _snapshot(uid: int, *, passive: bool, workspace: bool = False) -> dict:
             f"""SELECT r.id, r.thread_id, r.status, r.updated_at{error} FROM chat_runs r
                 JOIN chat_threads t ON t.id=r.thread_id AND t.archived=0
                 WHERE r.user_id=? AND r.status IN ('failed','interrupted') AND r.parent_run_id IS NULL
-                  AND NOT EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=r.thread_id AND n.parent_run_id IS NULL
-                                  AND n.created_at > r.created_at)
+                  AND NOT {NEWER_ROOT_SQL}
                 ORDER BY r.updated_at DESC LIMIT {BOARD_MAX}""", (uid,)).fetchall()
         held = conn.execute(
             """SELECT thread_id, COUNT(*) AS n, MAX(updated_at) AS at FROM chat_queue

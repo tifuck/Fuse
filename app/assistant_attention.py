@@ -90,10 +90,12 @@ def _evidence(message: dict) -> str:
 
 
 # Cache positive and negative results, not messages. On a cold read, inspect
-# at most 16 latest root replies (not requests or thread transcripts). A new
+# at most 16 latest root replies (not requests or whole transcripts). A new
 # turn or edit changes the thread revision, so no stale answer survives it.
 _CANDIDATES = 16
 _REPLY_LIMIT = 128 * 1024
+# finish_run stamps the run, then waits for the thread's lock to stamp the thread.
+_FINISH_S = 60
 _cache: dict[tuple, str] = {}
 _lock = threading.Lock()
 
@@ -104,14 +106,19 @@ def _details(conn, uid, keys):
     missing = keys.keys() - details.keys()
     if not missing:
         return details
-    # The matching end timestamp rules out a later transcript edit.
-    rows = conn.execute(
-        f"""SELECT t.id, SUBSTRING(r.message, 1, {_REPLY_LIMIT + 1}) AS reply
+    # Matching end timestamps rule out a later transcript edit. When they differ
+    # by no more than one finish can take, read the reply from the transcript.
+    rows = conn.native(
+        f"""SELECT t.id, LEFT(CASE WHEN r.updated_at=t.updated_at THEN r.message ELSE (
+                SELECT JSON_EXTRACT(l.messages, '$[last]') FROM chat_threads l
+                WHERE l.id=t.id AND JSON_VALUE(l.messages, '$[last].id')=r.message_id) END, {_REPLY_LIMIT + 1}) AS reply
             FROM chat_threads t JOIN chat_runs r ON r.id=(
                 SELECT n.id FROM chat_runs n WHERE n.thread_id=t.id AND n.user_id=t.user_id
                   AND n.parent_run_id IS NULL ORDER BY n.created_at DESC, n.updated_at DESC LIMIT 1)
-            WHERE t.user_id=? AND t.id IN ({','.join('?' * len(missing))}) AND r.status='completed'
-              AND r.user_id=t.user_id AND r.thread_id=t.id AND r.updated_at=t.updated_at""", (uid, *missing)).fetchall()
+            WHERE t.user_id=%s AND t.id IN ({','.join(['%s'] * len(missing))}) AND r.status='completed'
+              AND r.user_id=t.user_id AND r.thread_id=t.id
+              AND TIMESTAMPDIFF(SECOND, LEFT(r.updated_at,19), LEFT(t.updated_at,19)) BETWEEN 0 AND {_FINISH_S}""",
+        (uid, *missing)).fetchall()
     for row in rows:
         raw = row["reply"] or ""
         if len(raw) > _REPLY_LIMIT:

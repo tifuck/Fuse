@@ -2,6 +2,8 @@
 import json
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app import assistant, assistant_actions, assistant_workspace, chats, code_mode, db
 from tests.core.assistant._brain import chat, quiet_board, set_settings, user_texts  # noqa: F401
 from tests.core.tools.conftest import _unprivileged_run_code  # noqa: F401
@@ -112,6 +114,26 @@ def test_invalid_arguments_abort_staged_action_with_recovery_hint(adb, monkeypat
     assert "invalid_arguments" in text and "unexpected field: count" in text and "last_n" in text
     execute.assert_not_awaited()
     assert not user_texts(pk)
+
+
+def test_the_same_change_written_differently_runs_once_in_a_run(adb, monkeypatch):
+    uid = quick_user()
+    set_settings(uid, level="act")
+    _, public = chat(uid)
+    execute = AsyncMock(return_value="Sent.")
+    monkeypatch.setattr(assistant_actions, "_execute", execute)
+    batch = assistant_workspace.Batch(uid, assistant.ensure_thread(uid), {"run_id": "run-1"})
+
+    def send(**args):
+        batch.pending = ("send_to_chat", {"chat": public, **args})
+        return run_async(batch.commit())["state"]
+
+    assert send(text="Run the tests") == "dispatched"
+    for same in ({}, {"mode": "queue"}, {"delivery": "await"}, {"project": "standalone"}):
+        with pytest.raises(assistant_actions.ActionError, match="already requested"):
+            send(text=" Run the tests\n", **same)
+    assert send(text="Run the linter") == send(text="Run the tests", delivery="background") == "dispatched"
+    assert execute.await_count == 3
 
 
 def test_mid_turn_compaction_preserves_signed_pending_outcome_and_workspace(adb, monkeypatch):
