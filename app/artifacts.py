@@ -1119,6 +1119,8 @@ def edit(
                 f"edit {i} of {total}: old_string matches {hits} places; add surrounding text to make it unique, "
                 "or set replace_all"
             )
+        if len(text) + hits * (len(new) - len(old)) > HTML_MAX:
+            raise ArtifactError(f"edit {i} of {total} makes the content too large (max {HTML_MAX} bytes)", 413)
         text = text.replace(old, new) if item.get("replace_all") else text.replace(old, new, 1)
     return update(
         user_id,

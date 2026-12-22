@@ -99,6 +99,18 @@ def test_edits_are_exact_replacements_published_as_one_version(fresh_db):
     assert artifacts.get_owned(uid, ident)["current_version"] == 2
 
 
+def test_an_edit_that_would_pass_the_size_limit_is_refused_before_it_is_applied(fresh_db):
+    uid = quick_user()
+    ident = artifacts.create(uid, title="T", html="a" * 20_000)["identifier"]
+    # The last edit would make it small again: each edit counts, not the result.
+    with pytest.raises(ArtifactError, match="edit 2 of 3") as big:
+        artifacts.edit(uid, ident, [{"old_string": "a", "new_string": "b", "replace_all": True},
+                                    {"old_string": "b", "new_string": "c" * 100, "replace_all": True},
+                                    {"old_string": "c", "new_string": "", "replace_all": True}])
+    assert big.value.status_code == 413
+    assert artifacts.get_owned(uid, ident)["current_version"] == 1
+
+
 def test_pruning_keeps_the_shared_version_and_revert_republishes(fresh_db):
     uid = quick_user()
     ident = make(uid)["identifier"]
