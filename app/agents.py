@@ -228,15 +228,11 @@ def _pack_model_search(query: str, hits: list[dict], *, providers: list[dict] | 
             "Then pass an exact returned id as spawn_subagent model."
         )
     text = json.dumps(payload, ensure_ascii=False)
-    if len(text) <= _MODEL_RESULT_CHARS:
-        return text
-    payload["models"] = hits[:48]
-    payload["note"] = "truncated; refine the query"
-    text = json.dumps(payload, ensure_ascii=False)
-    if len(text) <= _MODEL_RESULT_CHARS:
-        return text
-    payload["models"] = hits[:24]
-    return json.dumps(payload, ensure_ascii=False)[:_MODEL_RESULT_CHARS]
+    while len(text) > _MODEL_RESULT_CHARS and payload["models"]:
+        payload["models"] = payload["models"][:-1]
+        payload["note"] = "truncated; refine the query"
+        text = json.dumps(payload, ensure_ascii=False)
+    return text
 
 
 async def search_models(*, user_id: int, arguments: str) -> tuple[str, dict]:
