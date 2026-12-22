@@ -389,7 +389,8 @@ async def _hand_off(user_id: int, parent_run_id: str, child_id: str, description
     await durable_call(chat_store.mark_child_background, child_id)
     row = await asyncio.to_thread(chat_store.get_run, user_id, child_id, transcript=False)
     if row is not None and row.get("status") in chat_store.TERMINAL:
-        await _queue_receipt(parent_run_id, _envelope(row, description=description), child_id)
+        envelope = await asyncio.to_thread(_envelope, row, description=description)
+        await _queue_receipt(parent_run_id, envelope, child_id)
 
 
 def _child_error(row: dict | None) -> str:
@@ -404,14 +405,18 @@ def _child_error(row: dict | None) -> str:
 
 
 def _child_summary(row: dict) -> str:
-    """Completed report or status-only notification from the shared delivery policy."""
+    """Completed report or status-only notification from the shared delivery policy.
+    Call it off the event loop: without a written report it reads and parses
+    the stored transcript."""
     text = chat_store.child_writeup(row)
     if text:
         return text
     return "Subagent finished without a report."
 
 
-def _envelope(row: dict | None, *, fallback_id: str = "", description: str = "", running: bool = False) -> str:
+def _envelope(row: dict | None, *, fallback_id: str = "", description: str = "", running: bool = False,
+              summary: str | None = None) -> str:
+    """summary: the finished child's _child_summary when the caller already has it."""
     if running:
         return chat_store.render_task_output(
             child_id=fallback_id,
@@ -434,7 +439,7 @@ def _envelope(row: dict | None, *, fallback_id: str = "", description: str = "",
             text=BACKGROUND_STARTED,
             description=description or str(((row.get("request") or {}).get("agent") or {}).get("description") or ""),
         )
-    text = _child_summary(row)
+    text = _child_summary(row) if summary is None else summary
     state = "completed" if status == "completed" else ("interrupted" if status in ("cancelled", "interrupted") else "error")
     desc = description
     if not desc:
@@ -786,7 +791,7 @@ async def spawn(
             err = str(exc)[:400]
             return err, _spawn_rec(status="error", error=err, preview=err[:800])
     done = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"], transcript=False)
-    summary = _child_summary(done) if done else ""
+    summary = await asyncio.to_thread(_child_summary, done) if done else ""
     status = "error"
     if done:
         status = "done" if done.get("status") == "completed" else "error"
@@ -801,8 +806,9 @@ async def spawn(
             # Returning a tool result is not durable delivery. Keep a receipt
             # pending until save_turn_progress saves this exact envelope.
             await durable_call(chat_store.mark_child_background, child["id"])
-            await _queue_receipt(parent_run_id, _envelope(done, description=description), child["id"], notify=False)
-    text = lead + _envelope(done, fallback_id=child["id"], description=description) + tail
+            await _queue_receipt(parent_run_id, _envelope(done, description=description, summary=summary),
+                                 child["id"], notify=False)
+    text = lead + _envelope(done, fallback_id=child["id"], description=description, summary=summary) + tail
     work = {"agent_work_ms": _work_ms(done)} if done and done.get("status") in chat_store.TERMINAL else {}
     return text, _spawn_rec(
         status=status,
@@ -892,8 +898,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
         misses = 0
         child_id = row["id"]
         if row["status"] not in chat_store.ACTIVE:
-            summary = _child_summary(row)
-            text = _envelope(row)
+            summary = await asyncio.to_thread(_child_summary, row)
+            text = _envelope(row, summary=summary)
             if parent_run_id:
                 await durable_call(chat_store.mark_child_background, child_id)
                 await _queue_receipt(str(parent_run_id), text, child_id, notify=False)

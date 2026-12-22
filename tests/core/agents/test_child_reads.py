@@ -52,3 +52,28 @@ def test_subagent_tools_read_runs_without_their_transcripts(fresh_db):
             (_, rec), seen = _reads(call)
             assert rec["status"] != "error", rec
             assert seen and not [sql for sql, _ in seen if "SELECT *" in sql or "provider_messages" in sql]
+
+
+def test_a_child_without_a_report_reads_its_transcript_once_off_the_event_loop(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    quiet = _finished(uid, thread, parent, content="")
+
+    async def finishes_at_once(_request, _user, row):
+        chat_store.save_turn_progress(row["id"], [{"role": "user", "content": "go"}, {"role": "assistant", "content": "FROM TRANSCRIPT"}])
+        chat_store.finish_run(row["id"], {"content": "", "tools": []}, "completed")
+
+    def join():
+        return agents.get_output(user_id=uid, arguments=json.dumps({"id": quiet["id"]}), thread_id=thread["id"],
+                                 parent_run_id=parent["id"])
+
+    def spawn():
+        return agents.spawn(user={"id": uid}, request=None, parent_run_id=parent["id"], thread_id=thread["id"],
+                            arguments=json.dumps({"prompt": "go", "description": "new"}))
+
+    with patch.object(chat_runs, "start", side_effect=finishes_at_once):
+        for call in (join, spawn):
+            (text, rec), seen = _reads(call)
+            assert "FROM TRANSCRIPT" in text and rec["summary"] == "FROM TRANSCRIPT"
+            on_loop = [loop for sql, loop in seen if sql.startswith("SELECT provider_messages")]
+            assert on_loop == [False]
