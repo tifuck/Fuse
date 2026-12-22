@@ -79,6 +79,14 @@ def test_an_interactive_turn_loads_the_tasks_pack_and_no_other_session_can(uid):
     assert rec["status"] == "error" and rec["kind"] == "refused" and "disabled" in text
 
 
+def test_propose_skill_reads_enable_sent_as_text(uid):
+    draft = {"name": "tidy", "description": "Tidy up.", "body": "Tidy the folder."}
+    _, tid = new_thread(uid)
+    for enable, answer in (({}, "yes"), ({"enable": "false"}, "no")):
+        text, rec = run_tool("propose_skill", {**draft, **enable}, session={"allow_skill_author": True}, uid=uid, thread_id=tid)
+        assert f"Enable after confirm: {answer}" in text, rec
+
+
 def test_read_only_subagents_cannot_load_or_call_mutating_tools(uid):
     explore = {"subagent_type": "explore"}
     loaded = list(agent_catalog.ALWAYS_ON_CODING)

@@ -1366,11 +1366,10 @@ async def execute_tool(
             from . import skill_proposals
             from .async_work import durable_call
             from .skill_parse import SkillError
+            from .workspace_ops.common import _as_bool
 
             files_arg = args.get("files") if isinstance(args.get("files"), dict) else None
-            enable = args.get("enable")
-            if enable is None:
-                enable = True
+            enable = _as_bool(args.get("enable"), default=True)
             try:
                 item = await durable_call(
                     skill_proposals.create,
@@ -1381,7 +1380,7 @@ async def execute_tool(
                     description=str(args.get("description") or ""),
                     body=str(args.get("body") or ""),
                     files=files_arg,
-                    enable=bool(enable),
+                    enable=enable,
                     argument_hint=str(args.get("argument_hint") or ""),
                 )
             except SkillError as exc:
