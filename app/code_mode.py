@@ -947,6 +947,8 @@ class _Kernel:
         self.count = 0
         self.used = _clock()
         self.ended = ""
+        # It ended, for whatever reason (_end).
+        self.gone = False
         self.killed = False
         self.stderr = bytearray()
         self._tasks: list[asyncio.Task] = []
@@ -1097,8 +1099,11 @@ class _Kernel:
             run.settle(None, kind)
 
     def _end(self, reason: str) -> None:
+        self.gone = True
         if not self.ended:
             self.ended = reason
+        if self.idle is not None:
+            self.idle.cancel()
         if _pool.get(self.key) is self:
             del _pool[self.key]
             if self.keeps:
@@ -1116,8 +1121,6 @@ class _Kernel:
         """End the process; reason is what the chat's next run is told."""
         self.killed = True
         self.ended = self.ended or reason
-        if self.idle is not None:
-            self.idle.cancel()
         if self.proc is not None and self.proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 self.proc.kill()
@@ -1170,6 +1173,8 @@ def _after_run(kernel: _Kernel) -> None:
     if not kernel.keeps:
         if not kernel.active():
             kernel.kill("")
+        return
+    if kernel.gone:
         return
     if kernel.closing and SUBAGENT_IDLE_S <= 0:
         if not kernel.active():

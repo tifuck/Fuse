@@ -429,3 +429,16 @@ def test_run_code_is_registered_always_and_offered_only_while_available(monkeypa
     assert "run_code" not in names and "search_tools" in names
     monkeypatch.setattr(code_mode, "available", lambda: True)
     assert "run_code" in {t["function"]["name"] for t in chat_tools.openai_tools([], coding=True)}
+
+
+def test_a_kernel_that_ended_gets_no_idle_check():
+    async def go():
+        k = code_mode._Kernel(("u", 1, ""))
+        code_mode._after_run(k)
+        k._end("it stopped unexpectedly")
+        left = k.idle.cancelled()
+        k.idle = None
+        code_mode._after_run(k)
+        return left, k.idle
+
+    assert asyncio.run(go()) == (True, None)
