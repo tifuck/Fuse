@@ -370,3 +370,12 @@ def test_a_saved_trace_without_its_child_id_keeps_the_child(fresh_db):
     # The page sends its settled view of the trace; the server's copy has the child.
     clipped = [{k: v for k, v in t.items() if k != "child_id"} for t in view["messages"][-1]["tools"]]
     assert _save_reply_tools(uid, view, clipped) == tree
+
+
+def test_a_role_or_tool_name_that_is_not_text_is_refused_not_a_crash():
+    for bad in ([], {}):
+        for message in ({"role": bad, "content": "x"}, {"role": "assistant", "content": "x", "tools": [{"name": bad}]}):
+            with pytest.raises(ChatValidationError, match="invalid"):
+                chats.parse_messages([message], strict=True)
+        assert chats.parse_messages([{"role": bad, "content": "x"}]) == []
+        assert "tools" not in chats.parse_messages([{"role": "assistant", "content": "x", "tools": [{"name": bad}]}])[0]

@@ -544,7 +544,7 @@ def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
             if strict:
                 raise ChatValidationError(f"messages[{index}].attachments are only allowed on user messages")
             attachments = []
-        if role not in _ROLES or not isinstance(content, str):
+        if not isinstance(role, str) or role not in _ROLES or not isinstance(content, str):
             if strict:
                 raise ChatValidationError(f"messages[{index}] has an invalid role or content")
             continue
@@ -1070,7 +1070,9 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "question", "options", "ends_turn",
         }:
             raise ChatValidationError(f"{field}[{index}] contains unsupported fields")
-        name = _RENAMED.get(item.get("name"), item.get("name"))
+        name = item.get("name")
+        if isinstance(name, str):
+            name = _RENAMED.get(name, name)
         if name not in (
             "web_search",
             "fetch_url",
