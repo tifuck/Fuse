@@ -21,7 +21,17 @@
   const MIXED_BILLING = ["nanogpt", "opencode_go", "lyber"];
   const PRICE_POINTS = [5, 10, 20, 50, 100, 200, 300, 500];
   const TOKEN_KEYS = ["input", "cache_read", "cache_write", "output"];
-  const ROUGH = "Approximate: limited or variable quota measurements";
+  const REASONS = {
+    ledger: "some usage could not be attributed",
+    mixed: "paid and included usage may overlap",
+    missing: "not all limits measured",
+    coverage: "gaps in quota measurements",
+    uncertain: "some quota use is unexplained",
+    sparse: "too few reliable samples",
+    variable: "usage varies across cycles",
+    near: "another limit may apply",
+    mix: "model rates are hard to separate",
+  };
   const METRICS = [["requests", "Requests"], ["input", "Input"], ["prompt", "Prompt"], ["cache_read", "Cache read"], ["cache_write", "Cache write"], ["output", "Output"], ["tokens", "Tokens"], ["cost_usd", "Cost"]];
   const USAGE_COLUMNS = ["Requests", "Input", "Cache read", "Cache write", "Output", "API value"];
   const PERIODS = [[1, "Monthly"], [3, "Every 3 months"], [6, "Every 6 months"], [12, "Yearly"]];
@@ -279,7 +289,7 @@
       if (!id) {
         // Its provider named no plan Fuse knows: the owner picks it under Accounts.
         if (NO_PLAN.has(a.plan.detected) || !(data.catalog || []).some((c) => c.provider === a.provider)) return;
-        out.push({ plan_id: `account-${a.id}`, provider: a.provider, provider_label: a.provider_label, label: "plan not set", monthly_usd: a.plan.monthly_usd, confirmed: true, waiting: true, unset: true });
+        out.push({ plan_id: `account-${a.id}`, provider: a.provider, provider_label: a.provider_label, label: "plan not set", monthly_usd: null, confirmed: true, waiting: true, unset: true });
         return;
       }
       if (measured.has(id) || out.some((t) => t.plan_id === id)) return;
@@ -325,12 +335,19 @@
     if (state.unit === "tokens") return compact(v);
     return what === "per1" ? ratioText(v) : dollars(v);
   }
-  function limited(t) {
-    return t.limited || MIXED_BILLING.includes(t.provider) || Object.values(t.windows || {}).some((w) => w.limited);
-  }
   function rough(t, what, model = t.selected) {
-    const confidence = what === "month" ? (model || t).confidence : (model?.windows || t.by_window)?.[what]?.confidence;
-    return confidence !== "high" || limited(t) || t.inferred || t.historical || t.measured_through;
+    if (t.historical || t.measured_through || MIXED_BILLING.includes(t.provider)) return true;
+    if (what === "month") return t.limited || (model || t).confidence !== "high";
+    const w = (model?.windows || t.by_window)?.[what];
+    return w?.confidence !== "high" || w.limited || w.rolling;
+  }
+  function estimateStatus(t) {
+    const grade = (t.selected || t).confidence;
+    const reasons = t.selected ? (t.selected.reasons || []) : (t.reasons || []);
+    const reason = Object.keys(REASONS).find((key) => reasons.includes(key)
+      || (["mixed", "missing", "coverage"].includes(key) && t.reasons?.includes(key)));
+    const label = grade === "high" && reason ? "Partial estimate" : `${capitalize(grade)} confidence`;
+    return reason ? `${label}: ${REASONS[reason]}` : label;
   }
   function groupScaleTop(rows) {
     const values = rows.map((t) => measure(t, "month") || 0);
@@ -468,7 +485,7 @@
     if (total && w.tokens.cache_read != null) bits.push(`${share(w.tokens.cache_read / total)} of tokens read from cache`);
     if (w.long_share != null) bits.push(`${share(w.long_share)} of API value from prompts ≥272k`);
     if (admin && w.pct_measured != null) bits.push(`${w.pct_measured}% quota sampled`);
-    if (w.limited) bits.push("limited coverage");
+    if (w.confidence === "low") bits.push("low confidence");
     return bits.length > 1 ? `<span>${esc(bits.join(" · "))}</span>` : "";
   }
 
@@ -498,8 +515,8 @@
     if (lows.length) extra.push(`<span>Lowest estimate per full window: <b>${esc(lows.join(" · "))}</b> (not guaranteed).</span>`);
     if (MIXED_BILLING.includes(t.provider)) extra.push("<span>Paid and included traffic can overlap here. Estimates may include both; change detection is off.</span>");
     if (t.measured_through) extra.push(`<span>Historical estimate through ${esc(trendDate(t.measured_through.slice(0, 10)))}. No current estimate for this selection.</span>`);
-    if (t.inferred) extra.push("<span>Price tier inferred from the provider’s plan code.</span>");
-    if (rough(t, "month")) extra.push(`<span>${ROUGH}.</span>`);
+    const reasons = ((t.selected || t).reasons || []).filter((code) => code !== "mixed").map((code) => REASONS[code]).filter(Boolean);
+    if (reasons.length) extra.push(`<span>Monthly estimate: ${esc(reasons.join("; "))}.</span>`);
     if (t.peak_factor) extra.push(`<span>Off-peak figures. At peak hours the same work uses ${esc(t.peak_factor)}× the quota.</span>`);
     if (!t.confirmed && num(t.monthly_usd) !== null) extra.push("<span>List price not checked by an admin yet.</span>");
 
@@ -564,18 +581,15 @@
       .filter(Boolean);
     const step = !showProvider ? stepUpNote(base, t) : "";
     const range = t.selected || m === null ? "" : modelRange(t);
-    const confidence = (t.selected || t).confidence;
-    const confidenceLabel = confidence ? `${capitalize(confidence)} confidence` : "Confidence unknown";
+    const status = m === null ? "No current monthly estimate" : estimateStatus(t);
     const prior = t.fallback;
     const priorModel = prior && t.selected && prior.models?.find((model) => model.model === t.selected.model);
     const previous = !prior?.measured_through || m !== null ? null : t.selected
       ? (priorModel ? modelMonth(priorModel) : null) : measure(prior, "month");
     const caveats = [
       t.historical || t.measured_through ? `Historical${t.measured_through ? " through " + trendDate(t.measured_through.slice(0, 10)) : ""}` : "",
-      t.inferred ? "Inferred tier" : "",
       !t.confirmed && t.monthly_usd != null ? "Unconfirmed price" : "",
-      limited(t) ? "Limited coverage" : "",
-      m === null ? "No current monthly estimate" : confidence === "high" && isRough ? "" : confidenceLabel,
+      status,
       previous === null ? "" : `Historical ≈${measureText(previous, "month")}/mo through ${trendDate(prior.measured_through.slice(0, 10))}`,
       t.selected && capped(t.selected) ? `${share(t.selected.share)} weekly cap` : "",
     ].filter(Boolean);
@@ -599,7 +613,7 @@
           <span class="pl-item-title">
             ${showProvider ? `<i class="uz-dot" style="background:${providerColor(t.provider)}"></i>` : ""}
             <b>${esc(showProvider ? planName(t) : t.label)}</b>
-            <span class="pl-item-price">${t.inferred ? "≈" : ""}${perMonth(t.monthly_usd)}</span>
+            <span class="pl-item-price">${perMonth(t.monthly_usd)}</span>
           </span>
           <span class="pl-item-sub${showProvider ? " has-dot" : ""}">
             ${winChips.join("")}
@@ -609,7 +623,7 @@
           </span>
         </div>
         <div class="pl-item-bar">${barHtml(t, m, top)}</div>
-        <div class="pl-item-val" title="${isRough ? ROUGH : ""}">${primaryVal}</div>
+        <div class="pl-item-val" title="${esc(status)}">${primaryVal}</div>
         <div class="pl-item-mult">${badge}</div>
         <svg class="pl-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
@@ -701,7 +715,7 @@
     if (state.unit === "usd") notes.push('<span class="pl-key"><i class="pl-key-tick"></i>Monthly list price</span>');
     if (tiers.some((t) => rough(t, "month"))) notes.push('<span class="pl-key"><i class="pl-key-rough"></i>≈ Limited or variable data</span>');
     notes.push("<span>Tokens include cache reads and writes. Estimates exclude bonus resets and offer boosts. Open a plan for workload and coverage.</span>");
-    if (tiers.some((t) => t.inferred)) notes.push("<span>≈ before a price means the tier was inferred.</span>");
+    notes.push("<span>Confidence refers to estimated usage, not the subscription price.</span>");
     if (tiers.some((t) => t.historical || t.measured_through || t.fallback)) notes.push("<span>Historical figures use earlier measurements, not current evidence.</span>");
     if (rows.some((t) => !t.confirmed)) notes.push("<span>Some list prices are unconfirmed (editable in Admin › Pricing).</span>");
 
@@ -796,7 +810,7 @@
       </button>`;
     });
     return `<article class="pl-trend" data-pl-history="${id}" style="--series:${providerColor(t.provider)}" tabindex="-1">
-      <header class="pl-block-head"><h3><i class="uz-dot"></i>${esc(planName(t))} <small>${t.inferred ? "≈" : ""}${perMonth(t.monthly_usd)} list</small></h3>
+      <header class="pl-block-head"><h3><i class="uz-dot"></i>${esc(planName(t))} <small>${perMonth(t.monthly_usd)} list</small></h3>
         <div class="pl-actions">
           ${accounts.length ? `<button type="button" class="btn sm ghost pl-split" data-pl-split aria-pressed="${split}">${split ? "Combined view" : splitLabel}</button>` : ""}
           <div class="uz-seg uz-seg-sm" role="group" aria-label="Quota window">${windows.join("")}</div>
@@ -1109,7 +1123,9 @@
     const notes = [];
     if (num(a.offsite_share) > 0) notes.push(`<p class="pl-note warn">${share(a.offsite_share)} of measured quota movement was unexplained. Usage outside Fuse can distort estimates.</p>`);
     if (MIXED_BILLING.includes(a.provider)) notes.push('<p class="pl-note warn">Paid and included traffic may overlap. Value and utilization are uncertain.</p>');
-    if (m.limited || a.windows.some((w) => w.capacity?.limited)) notes.push('<p class="pl-note warn">Limited measurement coverage. Capacity and utilization may be unreliable.</p>');
+    if (m.possible_usd != null && (m.limited || m.confidence === "low") && !MIXED_BILLING.includes(a.provider)) {
+      notes.push(`<p class="pl-note warn">Monthly usage estimate: ${esc(estimateStatus(m))}.</p>`);
+    }
     if (m.unpriced) notes.push(`<p class="pl-note warn">Partial API value: ${plural(m.unpriced, "usage record")} without a price.</p>`);
     if (num(a.unmetered_share) > 0) notes.push(`<p class="pl-note">${share(a.unmetered_share)} of requests lacked token counts.</p>`);
     if (m.bonus_resets && m.bonus_usd > 0) notes.push(`<p class="pl-note">${plural(m.bonus_resets, "early reset")} gave back about ${money(m.bonus_usd)} of quota in ${data.days}d. It counts as bonus use, not plan value.</p>`);
@@ -1873,6 +1889,10 @@
     historyData = null;
     historyController?.abort();
     const loading = showHistory();
+    if (!data.totals) {
+      if (state.account) closeDetail();
+      return loading;
+    }
     renderAccounts();
     const box = $("[data-pl-detail]");
     if (state.account && !editable(accountById(state.account))) {
@@ -1908,8 +1928,13 @@
     if (controller) controller.abort();
     const own = (controller = new AbortController());
     root.classList.add("is-loading");
+    const accounts = state.tab === "accounts";
+    if (accounts && !data?.totals) {
+      $(".pl-accounts").hidden = true;
+      $("[data-pl-accounts]").innerHTML = '<p class="uz-caption" role="status">Loading accounts…</p>';
+    }
     try {
-      const r = await fetch(`/plans.json?days=${state.days}`, { signal: own.signal });
+      const r = await fetch(`/plans.json?days=${state.days}${accounts ? "" : "&view=compare"}`, { signal: own.signal });
       if (r.status === 401) {
         location.assign("/login");
         return;
@@ -1917,10 +1942,14 @@
       if (!r.ok) throw new Error("plans");
       const fresh = await r.json();
       if (own !== controller) return;
+      if (!accounts && state.tab === "accounts") return load();
       data = fresh;
       await paint();
     } catch (err) {
-      if (err.name !== "AbortError") fail();
+      if (own !== controller || err.name === "AbortError") return;
+      if (accounts && data && !data.totals) {
+        $("[data-pl-accounts]").innerHTML = '<p class="uz-panel uz-empty">Could not load accounts. <button type="button" class="btn sm" data-pl-reload>Try again</button></p>';
+      } else fail();
     } finally {
       if (own === controller) root.classList.remove("is-loading");
     }
@@ -1963,13 +1992,18 @@
       if (ds.plTab && $(".pl-bar").getBoundingClientRect().top > root.getBoundingClientRect().top + 1) {
         root.scrollIntoView({ block: "start" });
       }
+      if (state.tab === "accounts" && !data?.totals) {
+        load();
+        return;
+      }
       showHistory(Number(ds.plTrend));
       if (state.tab === "accounts" && data && state.account && editable(accountById(state.account)) && $("[data-pl-detail]").hidden) openDetail(state.account, false);
       if (state.tab === "accounts" && detail) {
         drawQuota();
         drawDaily();
       }
-    } else if ("plRetry" in ds) showHistory();
+    } else if ("plReload" in ds) load();
+    else if ("plRetry" in ds) showHistory();
     else if (ds.plJump) {
       const row = historyView.querySelector(`[data-pl-history="${Number(ds.plJump)}"]`);
       row.focus({ preventScroll: true });
@@ -2008,7 +2042,7 @@
       state.allCycles = false;
       historyData = null;
       historyController?.abort();
-      if (state.account) loadDetail();
+      if (state.account && state.tab === "accounts") loadDetail();
       load();
     } else if (ds.plGroup) {
       if (ds.plGroup === state.group || !data) return;

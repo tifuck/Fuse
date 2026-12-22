@@ -102,11 +102,22 @@ def detect(samples: list, *, exclusive: bool, now: float, since: int = 0) -> dic
     return None
 
 
-def history(cred_id: int, conn=None) -> list[dict]:
-    sql = "SELECT value FROM schema_meta WHERE key LIKE ? ORDER BY key DESC"
-    args = (f"plan-change:{cred_id}:%",)
+def histories(ids, conn=None) -> dict[int, list[dict]]:
+    result = {cid: [] for cid in ids}
+    if not result:
+        return result
+    where = " OR ".join("key LIKE ?" for _ in result)
+    sql = f"SELECT key, value FROM schema_meta WHERE {where} ORDER BY key DESC"
+    args = tuple(f"plan-change:{cid}:%" for cid in result)
     rows = conn.execute(sql, args).fetchall() if conn else db.fetchall(sql, args)
-    return [json.loads(row["value"]) for row in rows]
+    for row in rows:
+        cid = int(row["key"].split(":", 2)[1])
+        result[cid].append(json.loads(row["value"]))
+    return result
+
+
+def history(cred_id: int, conn=None) -> list[dict]:
+    return histories([cred_id], conn)[cred_id]
 
 
 def record(conn, cred_id: int, period, series: dict, now: float) -> None:
