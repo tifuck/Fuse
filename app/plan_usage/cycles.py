@@ -607,7 +607,7 @@ def build_due() -> int:
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = f"v8:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
+    prices_at = f"v9:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
     now = time.time()
