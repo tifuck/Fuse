@@ -216,85 +216,33 @@ SCHEMAS = {
         "function": {
             "name": "create_artifact",
             "description": (
-                "Publish an artifact: one chart or visual drawn in full inside your reply (display inline, the "
-                "default for chart), options the user applies to a Fuse setting with one click (choices, below), "
-                "or a self-contained page beside the chat the user can open, come back to and "
-                "share (display panel). Create one only when the user asks for an artifact or page, "
-                "explicitly asks for something to look at (a chart, a diagram, a mockup, visual samples or "
-                "options to compare, a dashboard, an interactive tool), or asks to change, rename or pick a new "
-                "backdrop, project logo, folder color, project name, chat title or assistant look: then always send choices, "
-                "never a list in your reply, which the user cannot apply. Do not create one on your own initiative "
-                "because a visual might be nicer or the answer is long: without such a request the answer goes "
-                "in the reply as markdown, and so do audits, reviews, reports, findings, plans and summaries "
-                "unless the user asks for a page. When unsure, answer in the chat. Not for short answers or code "
-                "the user only wants to copy. "
-                "display 'inline' draws the artifact in full inside your reply, across the chat's width, with "
-                "nothing to open. Use it when the user asks for one specific visual: a chart or graph, a few key "
-                "numbers, a small table, a diagram or an image (e.g. 'chart my logins for the last 30 days'). Use "
-                "panel for pages, documents, dashboards and tools. For data, pass chart, not html: Fuse's kit draws "
-                "it cleanly in the user's theme, inline unless you pass display 'panel'. chart is {type, x, y, data}: data is a list of row "
-                "objects, x the label field, y a value field or a list of up to 4, e.g. {\"type\": \"bar\", \"x\": "
-                "\"day\", \"y\": \"signups\", \"data\": [{\"day\": \"Mon\", \"signups\": 12}, {\"day\": \"Tue\", "
-                "\"signups\": 18}]}. Pick the type by the question: "
-                "line or area for change over time, bar to compare categories (sorted, horizontal), column for a "
-                "value per period (several y fields stack), stat for 1-8 key numbers (rows {label, value, delta, "
-                "good}), table for up to 20 rows (columns from the row keys, or columns [{key, label, kind: "
-                "text|number|bar|spark|status}]; a list of numbers draws a sparkline), heatmap for an x-by-y grid "
-                "(value names the field). Optional: unit ('%', ' ms'), prefix ('$'), headline {value, label, delta, "
-                "good}. Aggregate first and keep labels short. Write inline html only when the kit cannot show it: "
-                "no title and no page background (the chat shows the title; leave the page transparent), text in "
-                "var(--fuse-font), content sized to the column (360-1000 px wide, at most about 400 px tall, never "
-                "scrolling), images as inline SVG. "
-                "Design a panel page mobile-first: the chat pane is a tall, narrow viewport (about 360-600 px wide, full window "
-                "height), and the same page also opens wide and full-window. Use one column that stacks, fluid "
-                "widths (%, auto-fit/minmax grids) instead of fixed pixel widths or many side-by-side columns, "
-                "charts sized to their container, and wide tables inside their own overflow-x box; never make the "
-                "page scroll sideways. Cap the content width (about 960 px) so it still reads well when wide. "
-                "Design it like a careful designer, not a template: ground the look in the subject and open with "
-                "what the reader came for (the answer, the key number, the chart), not a generic hero. A panel page "
-                "starts on Fuse's base stylesheet, which already styles plain HTML (headings, text, lists, tables, "
-                "code, details, buttons, inputs) in the viewer's theme in a capped reading column: write semantic "
-                "HTML and add CSS only for what the page needs beyond that. Every page "
-                "gets the viewer's Fuse theme as CSS variables, always defined and following their theme: "
-                "--fuse-bg, --fuse-surface, --fuse-raise, --fuse-text, --fuse-muted, --fuse-line, --fuse-accent, "
-                "--fuse-on-accent, --fuse-ok, --fuse-error, --fuse-code (hex colors) and --fuse-scheme (dark or "
-                "light). Use them as the default palette, background and text included, so the page matches the "
-                "chat; for charts read them with getComputedStyle. Choose your own colors only when the user or "
-                "the subject calls for it. Plan one or two typefaces with a clear type scale and one spacing "
-                "scale. Body text at least 16 px, lines under about 75 characters, tap targets at least "
-                "44 px. Build hierarchy from size, weight and space; borders, numbering and labels must carry "
-                "meaning, not decorate. Spend boldness on one element and keep the rest quiet. Avoid the tells of "
-                "a generated page: identical rounded cards for everything, all-caps labels over every heading, "
-                "gradient washes, one accented word in a headline, entrance animations on every section. Keep "
-                "motion for user actions, respect prefers-reduced-motion and keep keyboard focus visible. Write "
-                "short, plain, sentence-case copy from the reader's side. Before publishing, check the CSS at "
-                "360 px: nothing clipped, overlapping or scrolling sideways. "
-                "Send html (a complete HTML document) or markdown (a document; rendered with highlighted code). "
-                "One page, no backend: inline the CSS and JS; load libraries only from cdn.jsdelivr.net, "
-                "cdnjs.cloudflare.com, unpkg.com, cdn.tailwindcss.com or code.jquery.com and fonts from Google "
-                "Fonts. External images and other hosts are blocked: draw with inline SVG or CSS, or embed data: "
-                "URIs. Use #anchors for sections; relative links do not resolve. Storage lasts one page view. "
-                "window.fuse.sendToChat(text) puts text in the user's message box, for a 'send this back' button. "
-                "Send choices instead of html for these Fuse settings: backdrop "
-                "(the animated picture behind the chat), project_logo (the image shown in place of a project's "
-                "folder icon; a project 'icon' or 'logo' means this), folder_color (the color of a project's folder "
-                "icon), project_name, chat_title (this chat's title), avatar (the look of the user's assistant: its avatar, "
-                "mascot or character). Fuse draws the options inline, each with its "
-                "own Use this button, and asks the user to confirm before anything changes. Offer only the fields "
-                "the user named or clearly meant ('rename the project' is project_name; 'rename this chat' is "
-                "chat_title; 'a new look for the project' is project_logo and folder_color), never unasked or "
-                "alongside other work, and never anything else (machine, folder, permissions, model). Shape: "
-                "{project (the project's name; omit for this chat's project), backdrop: [{name, scheme, html}], "
-                "project_logo: [{name, svg}], folder_color: [{name, color: '#RRGGBB'}], project_name: [text], "
-                "chat_title: [text], avatar: [{name, spec}]}, 1-4 options per field (2-4 to compare). For a logo, backdrop or "
-                "assistant look, load the customize-fuse skill "
-                "first: it says what each must look like. "
-                "A design system in the project instructions overrides these defaults. It starts private and only the user can share it. Never put secrets, "
-                "API keys, credentials, or other users' data in it. Encode content as a valid JSON string. "
-                "After this returns, say in a sentence or two what you made (one short sentence for inline): the chat "
-                "shows a panel artifact as a card under your reply and an inline one in full, so do not link it or "
-                "paste its source. "
-                "Change it later with edit_artifact or update_artifact instead of creating another."
+                "Create only when the user asks for an artifact, a page, something to see, use or play in chat, "
+                "or a supported Fuse setting change (always send choices, never a list). Requests to edit a repo, "
+                "supply code or discuss an idea are not preview requests. Keep audits, reviews, reports, plans "
+                "and summaries in chat unless a page is requested. When unsure, answer in chat.\n"
+                "Send one source: chart for a supported data visual, markdown for a reading document, choices "
+                "for Fuse settings, html for anything custom. Use inline for one visual; panel for a page or "
+                "interactive experience. Design for what the user will do first. Follow their brief and project "
+                "design system. Choose composition, type, color and motion to suit the subject, not a stock "
+                "hero, grid of cards or decorative badges. Give one thing visual priority. For a music mixer, "
+                "open on playable tracks and faders, not a description of the mixer.\n"
+                "For HTML, choose the layout that fits (not a tool argument):\n"
+                "- Reading: lead with the answer or illustration. Use semantic HTML; Fuse already styles panel "
+                "prose, tables, code and controls in a themed reading column. Cap prose at about 75 characters per line.\n"
+                "- App, dashboard or prototype: give the main task or comparison the most space. Put controls "
+                "beside what they change. Start with useful content, label sample data and wire every visible "
+                "action. Show results, empty states and recovery where relevant.\n"
+                "- Visual or presentation: compose around the subject. Use scalable SVG for diagrams. For slides, "
+                "give each idea a frame, progress and keyboard/touch navigation.\n"
+                "- Game, simulation or 3D scene: let the stage fill the panel. Show the goal and controls in "
+                "context, not a page of instructions. Make input change the scene visibly. Support touch "
+                "and keyboard, pause and reset; games need feedback and a way to play again.\n"
+                "Review at 360px and wide: reflow controls, keep values with units, confine wide tables to their "
+                "own scroller. Check contrast, visible focus, 44px touch targets and reduced motion. Trace the "
+                "main action and its result. Don't claim a browser check unless you ran one.\n"
+                "New artifacts are private; only the user shares them. Never include secrets, API keys, "
+                "credentials or other users' data. Fuse shows the artifact or its card: respond briefly without "
+                "linking or repeating the source. Revise it with edit_artifact or update_artifact."
             ),
             "parameters": {
                 "type": "object",
@@ -302,18 +250,59 @@ SCHEMAS = {
                     "title": {"type": "string", "description": "Short title, max 80 characters."},
                     "html": {
                         "type": "string",
-                        "description": "Complete HTML document (doctype, html, head, body).",
+                        "description": (
+                            "Complete HTML document (doctype, html, head, body; viewport meta). Inline CSS and JS. "
+                            "Override panel defaults with body{margin:0} for full width. Use Fuse colors for native "
+                            "UI or your own palette and typography for a distinct identity. Variables: --fuse-font, "
+                            "--fuse-scheme (light/dark), --fuse-bg, --fuse-surface, --fuse-raise, --fuse-text, "
+                            "--fuse-muted, --fuse-line, --fuse-accent, --fuse-on-accent, --fuse-ok, --fuse-error, --fuse-code.\n"
+                            "Use Canvas for 2D or Three.js for 3D. In a module script: const THREE = await "
+                            "import('https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js'); "
+                            "Handle failed imports or missing WebGL2 with a 2D fallback or useful message. Resize to "
+                            "the container, update camera aspect, cap pixel ratio and pause animation when hidden.\n"
+                            "Sandbox: one page, no backend, arbitrary APIs or persistent storage. Pin libraries from "
+                            "cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com, cdn.tailwindcss.com or code.jquery.com; "
+                            "Google Fonts allowed. No external images, media or relative assets: draw, generate or "
+                            "embed as data URIs. Use #anchors. In chat, a button can call window.fuse.sendToChat(text) "
+                            "to fill the composer, not send. Escape quotes and newlines in JSON."
+                        ),
                     },
                     "markdown": {"type": "string", "description": "A Markdown document, instead of html."},
-                    "chart": {"type": "object", "description": "A chart for Fuse's kit, instead of html: {type, x, y, data, ...}."},
+                    "chart": {
+                        "type": "object",
+                        "description": (
+                            "Themed chart with nonempty row objects. Example: {\"type\":\"bar\",\"x\":\"day\",\"y\":\"signups\","
+                            "\"data\":[{\"day\":\"Mon\",\"signups\":12},{\"day\":\"Tue\",\"signups\":18}]}. Use actual field names: "
+                            "x labels, y one value key or up to four series. Use line/area for trends, bar for ranked "
+                            "categories, column for periods (series stack), heatmap for a grid (x, y, value keys). "
+                            "stat: 1-8 rows {label,value,delta,good}. table: up to 20 rows, optional columns "
+                            "[{key,label,kind: text|number|bar|spark|status}], numeric arrays for sparklines. "
+                            "Optional unit, prefix, headline {value,label,delta,good}. Aggregate first; keep labels short."
+                        ),
+                    },
                     "choices": {
                         "type": "object",
-                        "description": "Options the user applies to Fuse with one click, instead of html: {project, backdrop, project_logo, folder_color, project_name, chat_title, avatar}.",
+                        "description": (
+                            "Only for requested Fuse settings, never alongside unrelated work. Offer 1-4 options per "
+                            "requested field (2-4 to compare). Fuse shows Use this inline and asks for confirmation; "
+                            "nothing has changed yet. For a backdrop, logo or assistant look load customize-fuse first "
+                            "when available. Shape: {project (name; omit for this chat's project), backdrop: "
+                            "[{name,scheme,html}], project_logo: [{name,svg}], folder_color: [{name,color:'#RRGGBB'}], "
+                            "project_name: [text], chat_title: [text], avatar: [{name,spec}]}. A project icon means "
+                            "project_logo; a new project look means project_logo and folder_color. Backdrop is the "
+                            "chat background; avatar is the assistant's look. Never offer machine, folder, permission "
+                            "or model changes."
+                        ),
                     },
                     "display": {
                         "type": "string",
                         "enum": ["inline", "panel"],
-                        "description": "inline (the default for chart and choices): drawn in full inside the reply; use it for any one chart, set of numbers or small table the user asked to see. panel (the default for html and markdown): a card that opens a full page beside the chat.",
+                        "description": (
+                            "inline (default for chart and choices) appears in the reply. Use inline HTML only for "
+                            "a visual the kit cannot draw: transparent, no repeated title, var(--fuse-font), 360-1000px "
+                            "wide, about 400px tall at most, no scrolling. panel (default for html and markdown) opens "
+                            "beside chat or full-window; size to the available space, not a fixed desktop width."
+                        ),
                     },
                     "icon": {"type": "string", "description": "One emoji for the tab and lists, e.g. \U0001f4ca."},
                     "note": {"type": "string", "description": "Optional one-line summary of this version."},
@@ -332,7 +321,8 @@ SCHEMAS = {
         "function": {
             "name": "update_artifact",
             "description": (
-                "Replace an artifact's whole page with a new version, or change only its title or icon. "
+                "Replace an artifact's content or change its title, icon or display. Preserve its design and "
+                "working interactions unless asked to change them. Follow create_artifact's format guidance. "
                 "Prefer edit_artifact for targeted changes. Pass identifier from create_artifact or this chat's "
                 "artifact list (an /a/<id> link works too) and base_version, the version you last read or "
                 "published: if the artifact changed since, the call is refused so you can read it and reapply. "
