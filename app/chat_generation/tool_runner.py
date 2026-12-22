@@ -329,7 +329,7 @@ async def run_tools(
         return oses.get(_host_key(job.arguments), "")
     jobs = jobs_from_calls(calls, completion_i)
     if not session.get("assistant"):
-        jobs = _split_host_lists(jobs, user_id)
+        jobs = await asyncio.to_thread(_split_host_lists, jobs, user_id)
     queue: asyncio.Queue = asyncio.Queue()
     cancel = asyncio.Event()
     persist_lock = asyncio.Lock()

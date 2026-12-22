@@ -483,12 +483,16 @@ def host_list(user_id: int, raw) -> list[str]:
             or not all(isinstance(a, str) and a.strip() for a in raw)):
         raise WorkspaceError(f"host must be a list of 1-{HOST_LIST_MAX} host aliases")
     aliases = list(dict.fromkeys(a.strip().lower() for a in raw))
-    rows = {}
+    from . import db
+
+    rows = {row["alias"]: row for row in db.fetchall(
+        "SELECT alias,agent_os FROM user_hosts WHERE user_id=? AND disabled=0"
+        f" AND alias IN ({','.join('?' for _ in aliases)})", (user_id, *aliases),
+    )}
     for alias in aliases:
-        try:
-            rows[alias] = resolve_host_row(user_id, alias, None)
-        except WorkspaceError as exc:
-            raise WorkspaceError(f"{alias}: {exc.detail}; nothing ran") from None
+        if alias in RESERVED or alias not in rows:
+            why = "host alias is not allowed" if alias in RESERVED else "unknown host alias"
+            raise WorkspaceError(f"{alias}: {why}; nothing ran")
     windows = [a for a in aliases if _is_windows_row(rows[a])]
     if windows and len(windows) < len(aliases):
         other = [a for a in aliases if a not in windows]
