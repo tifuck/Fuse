@@ -38,9 +38,9 @@ def test_subagent_tools_read_runs_without_their_transcripts(fresh_db):
     uid = coding_user(nested=True)
     thread, parent = parent_and_thread(uid)
     lead = child(uid, thread, parent, prompt="lead", allow_nested_spawn=True)
-    worker = _finished(uid, thread, lead, allow_nested_spawn=True, description="worker")
+    _finished(uid, thread, lead, allow_nested_spawn=True, description="scout")
     scope = {"thread_id": thread["id"], "scope_run_id": parent["id"]}
-    args = json.dumps({"id": "worker"})
+    args = json.dumps({"id": "scout"})
 
     def spawn():
         return agents.spawn(user={"id": uid}, request=None, parent_run_id=parent["id"], thread_id=thread["id"],
