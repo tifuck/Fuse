@@ -227,3 +227,9 @@ def test_an_ended_runs_code_stops_even_while_the_next_run_awaits_its_promise():
     assert len(out["said"]) == 2 and all(e.startswith("Stopped: the run_code call that made it") for e in out["said"])
     assert out["own"] == "ok"
     assert first.calls == [] and second.calls == [("read_file", {"path": "left"})]
+
+
+def test_the_names_an_outcome_lists_are_bounded():
+    names = ["n" * 65, *(f"n{i}" for i in range(5000))]
+    out = code_worker._clip({"ok": True, "kept": names, "used": names, "held": [[n, "undefined"] for n in names]})
+    assert out["kept"] == out["used"] == [n for n, _ in out["held"]] == [f"n{i}" for i in range(code_worker.NAMES)]

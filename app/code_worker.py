@@ -57,6 +57,9 @@ REPLY_LIMIT = 64 * 1024 * 1024
 # escaped as \u pairs, a value this long still fits one MESSAGE_LIMIT line.
 RESULT_CHARS = 300_000
 LOG_CHARS = 10_000
+# Of the code's names the outcome lists (kept, used, held), how many and how long (app/code_mode.py HELD_MAX, _HELD_NAME).
+NAMES = 200
+NAME_CHARS = 64
 # The output an sh failure carries: its tail, so its message and stack fit LOG_CHARS.
 SH_TAIL = 8_000
 # What a failed run keeps of its calls' results for the next run (lastCalls), in characters.
@@ -1118,6 +1121,11 @@ def _clip(outcome: dict) -> dict:
     for key in ("error", "frames"):
         if isinstance(outcome.get(key), str):
             outcome[key] = _RUN_SOURCE.sub("", outcome[key])[:LOG_CHARS]
+    for key in ("kept", "used", "held"):
+        if isinstance(outcome.get(key), list):
+            # Names the parent has a use for; an item of held is [name, what it holds].
+            outcome[key] = [item for item in outcome[key]
+                            if len(item[0] if isinstance(item, list) else item) <= NAME_CHARS][:NAMES]
     for key in ("unhandled", "unstarted_shells"):
         if isinstance(outcome.get(key), list):
             outcome[key] = [str(item)[:300] for item in outcome[key][:50]]
