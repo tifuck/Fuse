@@ -14,6 +14,7 @@ import pytest
 from app import artifacts, chat_store, chats, db, permissions
 from app.artifacts import ArtifactError
 from app.chat_tools import execute_tool
+from tests.core.auth._support import sign_in, web_client
 from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, text_frames, tool_call_frames, wait_until
 
 from ._support import make_host, make_project, waiting_on
@@ -115,6 +116,25 @@ def test_titles_and_notes_lose_control_and_bidi_characters(fresh_db):
     art = make(quick_user(), title="Q3\u202e  fdp.\x07exe\u200b", note="a\u2066b\nc")
     assert (art["title"], art["history"][0]["note"]) == ("Q3 fdp.exe", "ab c")
     assert make(quick_user("other@core.test"), title="\u202e")["title"] == "Artifact"
+
+
+def test_the_meta_tag_changes_with_every_field_even_in_one_second(fresh_db):
+    uid = quick_user()
+    ident = make(uid)["identifier"]
+    now = artifacts.get_owned(uid, ident)["updated_at"]
+    with web_client() as web, patch.object(artifacts.db, "now", lambda: now):
+        sign_in(web, uid)
+        url = f"/a/{ident}/meta"
+        tag = web.get(url).headers["etag"]
+        assert web.get(url, headers={"if-none-match": tag}).status_code == 304
+        for change in (lambda: artifacts.set_title(uid, ident, "Renamed \u00e9"),
+                       lambda: artifacts.update(uid, ident, icon="\U0001f4ca"),
+                       lambda: artifacts.set_visibility(uid, ident, "public"),
+                       lambda: artifacts.rotate_share(uid, ident)):
+            change()
+            got = web.get(url, headers={"if-none-match": tag})
+            assert got.status_code == 200 and got.headers["etag"] != tag
+            tag = got.headers["etag"]
 
 
 def test_pruning_keeps_the_shared_version_and_revert_republishes(fresh_db):
