@@ -364,11 +364,17 @@ def _with_resume_note(messages: list[dict], run_id: str, resume_count: int, by_u
 def _check_resume_history(conn, row, thread):
     """Validate the entire displayed turn while the thread is locked. Steers
     split the reply and add user rows after the turn's original anchor."""
-    from . import chat_history, chats
+    from . import chat_history, chats, context_compact
 
     durable = chat_schema.stored_messages(thread["messages"]) if thread else None
     if not durable or durable[-1].get("id") != row["message_id"]:
         raise chats.ChatValidationError("this run is no longer the latest turn; start a new turn instead", 409)
+    checkpoint = (context_compact.parse_state(thread["compaction"])["checkpoints"] or [{}])[-1]
+    # /compact needs an idle chat, so a manual handoff through this reply was
+    # written after the run stopped. The run's transcript predates it, and the
+    # compacted view starts below this reply.
+    if checkpoint.get("trigger") == "manual" and checkpoint.get("display_through_id") == row["message_id"]:
+        raise chats.ChatValidationError("the chat was compacted after this run stopped; send a new message to continue", 409)
     original = chat_snapshots.request(row)
     projected = chat_views.display_messages(original, chat_snapshots.message(row), row["message_id"])
     if chat_history.anchors([durable[-1]]) != chat_history.anchors([projected[row["message_id"]]]):
