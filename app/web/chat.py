@@ -1363,15 +1363,18 @@ async def chat_compact(request: Request, thread_id: str):
     messages = prepared["history"]
     prompt_snapshot = (prepared.get("history_info") or {}).pop("prompt_snapshot", None)
 
-    def _not_enough():
-        chat_store.remember_compact(user["id"], _chat_command(raw), prepared["fingerprint"], thread, compacted=False)
+    def _not_compacted(reason):
+        try:
+            chat_store.remember_compact(user["id"], _chat_command(raw), prepared["fingerprint"], thread, compacted=False)
+        except chats.ChatValidationError as exc:
+            raise _chat_validation_error(exc) from None
         return _json(
-            {"thread": _chat_public_thread(thread, user, pk=pk), "compacted": False, "reason": "not_enough"},
+            {"thread": _chat_public_thread(thread, user, pk=pk), "compacted": False, "reason": reason},
             headers={"Cache-Control": "no-store"},
         )
 
     if not ctxmod.compactable_transcript(messages, keep_tail=(thread.get("compaction") or {}).get("keep_tail")):
-        return await asyncio.to_thread(_not_enough)
+        return await asyncio.to_thread(_not_compacted, "not_enough")
 
     limit = ((thread.get("compaction") or {}).get("meter") or {}).get("limit")
 
@@ -1395,19 +1398,14 @@ async def chat_compact(request: Request, thread_id: str):
             provider=True,
         ))
     except chat_runtime.CompactionCancelled:
-        def _cancelled():
-            chat_store.remember_compact(user["id"], _chat_command(raw), prepared["fingerprint"], thread, compacted=False)
-            return _json({"thread": _chat_public_thread(thread, user, pk=pk), "compacted": False, "reason": "cancelled"},
-                         headers={"Cache-Control": "no-store"})
-
-        return await asyncio.to_thread(_cancelled)
+        return await asyncio.to_thread(_not_compacted, "cancelled")
     if checkpoint and ctxmod.summary_fell_back(strategy, checkpoint.get("strategy")):
         # A manual compact asked for a summary; silently keeping a clipped
         # handoff instead would lose detail the user never agreed to drop.
         raise HTTPException(502, "The model could not write a summary, so nothing was compacted. "
                                  "Try again, or pick another model and compact again.")
     if not checkpoint:
-        return await asyncio.to_thread(_not_enough)
+        return await asyncio.to_thread(_not_compacted, "not_enough")
     if checkpoint.get("strategy") != "rolling":
         # The names the chat's run_code REPL holds outlive the transcript the summary replaces.
         held = code_mode.held_line(user["id"], pk)
