@@ -1,5 +1,7 @@
 """Fork, delete, archive and pin semantics, and per-account isolation of
 threads, on real store functions and real runs (provider faked)."""
+import json
+
 import pytest
 
 from app import chat_recaps, chat_store, chats, command_jobs, db, hosts
@@ -309,10 +311,13 @@ def test_search_matches_every_word_in_any_order_titles_first_and_only_what_messa
     chats.create_thread(uid, model="offline", title="Old notes", messages=[{"role": "user", "content": "fix the sidebar search please"}])
     chats.create_thread(uid, model="offline", title="Sidebar search fix")
     chats.create_thread(uid, model="offline", title="Sidebar only")
-    chats.create_thread(uid, model="offline", title="Tools", messages=[
+    tools = chats.create_thread(uid, model="offline", title="Tools", messages=[
         {"role": "assistant", "content": "done", "tools": [{"name": "web_search", "query": "the sidebar"}]},
-        {"role": "user", "content": "the sidebar result", "auto": True},
+        {"role": "user", "content": "the sidebar result"},
     ])
+    # Only the server marks a turn automatic, so the mark goes on the stored row.
+    rows = [tools["messages"][0], {**tools["messages"][1], "auto": True}]
+    db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (json.dumps(rows), pk(uid, tools["id"])))
     assert "web_search" in db.fetchone("SELECT messages FROM chat_threads WHERE user_id=? AND title='Tools'", (uid,))["messages"]
 
     assert [t["title"] for t in chats.search_threads(uid, "SEARCH  sidebar")] == ["Sidebar search fix", "Old notes"]
