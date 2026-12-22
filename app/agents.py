@@ -943,7 +943,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
     }
 
 
-async def kill(*, user_id: int, arguments: str, thread_id=None, scope_run_id: str | None = None) -> tuple[str, dict]:
+async def kill(*, user_id: int, arguments: str, thread_id=None, parent_run_id: str | None = None,
+               scope_run_id: str | None = None) -> tuple[str, dict]:
     try:
         args = json.loads(arguments or "{}")
         if not isinstance(args, dict):
@@ -951,7 +952,7 @@ async def kill(*, user_id: int, arguments: str, thread_id=None, scope_run_id: st
     except json.JSONDecodeError:
         args = {}
     child_id = str(args.get("id") or args.get("child_id") or "")
-    row = await asyncio.to_thread(chat_store.resolve_child_run, user_id, child_id, thread_id=thread_id)
+    row = await asyncio.to_thread(chat_store.resolve_child_run, user_id, child_id, thread_id=thread_id, parent_run_id=parent_run_id)
     if row is not None and scope_run_id and not await asyncio.to_thread(_descends_from, user_id, row, scope_run_id):
         row = None
     if row is None:

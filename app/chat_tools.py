@@ -1573,7 +1573,8 @@ async def execute_tool(
         if name == "list_subagents":
             return await agents.list_agents(user_id=user_id, thread_id=thread_id, scope_run_id=scope_run_id)
         if name == "kill_subagent":
-            return await agents.kill(user_id=user_id, arguments=arguments, thread_id=thread_id, scope_run_id=scope_run_id)
+            return await agents.kill(user_id=user_id, arguments=arguments, thread_id=thread_id,
+                                     parent_run_id=parent_run_id, scope_run_id=scope_run_id)
         if name == "get_subagent_output":
             return await agents.get_output(
                 user_id=user_id,
