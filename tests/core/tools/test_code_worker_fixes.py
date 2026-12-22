@@ -190,3 +190,19 @@ def test_a_function_an_earlier_run_defined_calls_as_the_run_that_calls_it():
 
     assert value_of(asyncio.run(go())) == "listed"
     assert first.calls == [] and [name for name, _ in second.calls] == ["run_terminal_command", "read_file", "grep"]
+
+
+def test_code_cannot_end_another_run_or_take_the_helpers_of_a_later_one():
+    assert runs("""
+const names = Object.getOwnPropertyNames(globalThis).filter((n) => n.startsWith('__fuse'));
+const prepare = Error.prepareStackTrace;
+Error.prepareStackTrace = (e, sites) => sites.map((s) => s.getFunction()).filter((f) => f && !String(f).includes('names'));
+const reached = new Error().stack.length;
+Error.prepareStackTrace = prepare;
+[names.length, reached].join()""", "1 + 1") == ["0,0", "2"]
+
+
+def test_a_run_ends_with_its_value_after_the_code_replaced_what_the_worker_uses():
+    out = runs("JSON.stringify = () => '5'; JSON.parse = () => 5; Promise.prototype.then = () => 5; const Map = 5; [1]",
+               "await read_file('a'); ({a: 2})", timeout=1000)
+    assert [json.loads(value) for value in out] == [[1], {"a": 2}]

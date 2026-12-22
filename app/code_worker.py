@@ -75,6 +75,12 @@ SANDBOX_FAILED = "run_code unavailable: sandbox could not be set up"
 CODE_ROOT = "/run/fuse-code-root"
 
 PRELUDE = r"""(() => {
+// Strict: a stack trace hands the code no function of ours.
+"use strict";
+// The code may replace any of these for its whole REPL: what follows keeps the ones the context started with.
+const {Array, Boolean, Error, Map, Math, Number, Object, Promise, Set, String, Symbol, TypeError, WeakMap, WeakSet} = globalThis;
+const JSON = {parse: globalThis.JSON.parse, stringify: globalThis.JSON.stringify};
+const then = Promise.prototype.then;
 const call = globalThis.__fuse_call;
 delete globalThis.__fuse_call;
 const acorn = globalThis.acorn;
@@ -88,7 +94,6 @@ globalThis.require = (name) => {
     "Read files with `const text = await read_file(\"src/app.py\")` (and list_dir, glob, grep, write_file, search_replace, " +
     "run_terminal_command, copy_file, sh and $ the same way). %FIX%");
 };
-const hidden = (name, value) => Object.defineProperty(globalThis, name, {value, enumerable: false});
 const HELPERS = %HELPERS%;
 const LOCAL = new Set(%LOCAL%);
 const RETURN = %RETURN%;
@@ -487,10 +492,10 @@ const shell = (send, getState, track) => {
   return $;
 };
 
-// Runs whose code has not settled, every run number already given helpers, and per-run mutable state
-// so helper functions defined in an earlier run record logs/results/failures on the calling run.
-const live = new Set(), issued = new Set(), states = new Map();
-hidden("__fuse_end", (run) => { live.delete(run); states.delete(run); });
+// Runs whose code has not settled, and per-run mutable state so helper functions defined in an earlier run
+// record logs/results/failures on the calling run.
+const live = new Set(), states = new Map();
+const __fuse_end = (run) => { live.delete(run); states.delete(run); };
 // Each run's script is its own source to V8 (run-N/%SOURCE%): the newest live run whose code is on the
 // (async) stack made this call, even through a function an earlier run defined and left behind.
 // Deferred shell work can lose that stack, so it keeps the state from invocation until dispatch.
@@ -541,10 +546,7 @@ Object.defineProperty(Promise.prototype, Symbol.toPrimitive, {value() {
   if (run >= 0) coerced.add(run);
   return "[object Promise]";
 }});
-hidden("__fuse_helpers", (run, shells) => {
-  // Once per run, for its own script's head: code cannot take another run's helpers.
-  if (!Number.isInteger(run) || issued.has(run)) throw new Error("__fuse_helpers is run_code's own");
-  issued.add(run);
+const helpers = (run, shells) => {
   live.add(run);
   // A call from a run that has ended goes with the live run whose code is on its stack (a function an
   // earlier run defined, called now); with none, it is code that run left going and it stops with it,
@@ -593,7 +595,6 @@ hidden("__fuse_helpers", (run, shells) => {
   // The raw bridge, as __h.__call(name, argsJson): the parent checks every call it gets, so this reaches nothing
   // the helpers do not (the tests send malformed calls through it).
   h.__call = async (name, raw) => issue(activeState(), String(name), String(raw), "");
-  h.__run = run;
   h.workspace = async (name, args = {}) => JSON.parse(await send('workspace', {name, args}));
   // What an earlier failed run kept (lastCalls): this run clears it when it succeeds without failing itself.
   h.__prev = globalThis.lastCalls;
@@ -793,7 +794,7 @@ hidden("__fuse_helpers", (run, shells) => {
     return all.length ? {items: all.slice(0, NOTE_CAP).map((sp) => sp.preview()), total: all.length} : undefined;
   };
   return h;
-});
+};
 
 // The names a binding pattern declares.
 const names = (p, out) => {
@@ -810,7 +811,8 @@ const names = (p, out) => {
 // globals of the context (so the next run sees them), and a last expression
 // statement is the run's value. Names of the run's helpers stay local. What
 // cannot go in place goes on the wrapper's line before the code ("head").
-hidden("__fuse_transform", (code) => {
+const __fuse_transform = (source) => {
+  const code = JSON.parse(source);
   let ast;
   try {
     ast = acorn.parse(code, {ecmaVersion: "latest", sourceType: "script", allowAwaitOutsideFunction: true,
@@ -923,16 +925,16 @@ hidden("__fuse_transform", (code) => {
   // A statement first: a "use strict" the code starts with is then no directive, and its declarations can become globals.
   const head = [";", ...hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`)].join(" ");
   return JSON.stringify({ok: true, code: out, head, shift, kept, names: declared, used});
-});
+};
 
 // Of a run's top-level names, those the context holds now, each with what it holds (app/code_mode.py lists
 // them): read from the property, so a getter the code set is not run.
-hidden("__fuse_held", (list) => JSON.stringify(list.flatMap((n) => {
+const __fuse_held = (list) => JSON.stringify(JSON.parse(list).flatMap((n) => {
   const d = Object.getOwnPropertyDescriptor(globalThis, n);
   if (!d) return [];
   const v = d.value;
   return [[n, !("value" in d) ? "getter" : Array.isArray(v) ? "array" : v === null ? "null" : typeof v]];
-})));
+}));
 
 const NESTED_DEPTH = 2;
 const hasWork = (v, depth) => isThenable(v) || v instanceof ShellOutput || (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v)));
@@ -953,17 +955,16 @@ const resolveNested = async (v, depth = 0) => {
   return v;
 };
 
-hidden("__fuse_settle", async (v, h, budget, part) => {
+const settle = async (v, h, run, budget, part) => {
   v = await resolveNested(v, 0);
-  live.delete(h.__run);
-  states.delete(h.__run);
+  __fuse_end(run);
   if (globalThis.lastCalls !== undefined && globalThis.lastCalls === h.__prev) delete globalThis.lastCalls;
   const uh = h.__unhandled(), us = h.__unstarted();
   const notes = {
     unhandled: uh && uh.items, unhandled_total: uh && uh.total,
     unstarted_shells: us && us.items, unstarted_total: us && us.total,
   };
-  let promise_text = coerced.delete(h.__run) || undefined;
+  let promise_text = coerced.delete(run) || undefined;
   try {
     if (v === undefined) {
       const calls = h.__results();
@@ -988,11 +989,10 @@ hidden("__fuse_settle", async (v, h, budget, part) => {
   } catch (e) {
     return JSON.stringify(Object.assign({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text}, notes));
   }
-});
+};
 
-hidden("__fuse_fail", (e, h) => {
-  live.delete(h.__run);
-  states.delete(h.__run);
+const fail = (e, h, run) => {
+  __fuse_end(run);
   const uh = h.__unhandled(), us = h.__unstarted();
   return JSON.stringify(Object.assign(e && e.__fuse_sh
     // An sh failure: the message (with the command's output) apart from the stack lines.
@@ -1000,22 +1000,32 @@ hidden("__fuse_fail", (e, h) => {
        moved: !!(e && e.__fuse_moved) || undefined, logs: h.__logs}
     : {ok: false, error: String((e && e.stack) || e) ||
        "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
-    {promise_text: coerced.delete(h.__run) || undefined, unhandled: uh && uh.items, unhandled_total: uh && uh.total,
+    {promise_text: coerced.delete(run) || undefined, unhandled: uh && uh.items, unhandled_total: uh && uh.total,
      unstarted_shells: us && us.items, unstarted_total: us && us.total, kept_calls: h.__keep()}));
-});
+};
+// One run: code is its script (HEAD), a function of its helpers. The promise has a then of its own, so the worker
+// (mini_racer looks it up) hears of the outcome whatever the code made of Promise.prototype.
+const __fuse_run = (code, run, shells, budget, part) => {
+  const outcome = (async () => {
+    const h = helpers(run, JSON.parse(shells));
+    try { return await settle(await code(h), h, run, budget, part); } catch (e) { return fail(e, h, run); }
+  })();
+  return Object.defineProperty(outcome, "then", {value: then});
+};
+// Only the worker holds these: code that could call them would end, or take the place of, another run.
+return {__fuse_transform, __fuse_run, __fuse_held, __fuse_end};
 })();
 //# sourceURL=fuse-prelude.js
 """.replace("%FIX%", _FIX).replace("%SH_TAIL%", str(SH_TAIL)).replace("%LAST_CALLS_CHARS%", str(LAST_CALLS_CHARS)).replace("%RETURN%", json.dumps(RETURN)).replace(
     "%HELPERS%", json.dumps([[name, _STRING_ARG.get(name, "")] for name in HELPERS])).replace("%LOCAL%", json.dumps(LOCAL)).replace(
     "%SOURCE_RE%", re.escape(SOURCE)).replace("%SOURCE%", SOURCE).replace("%ARG_CHARS%", str(ARG_CHARS))
 
-# One script per run, all in one line before the code: the code's line n is
-# the script's line OFFSET + n. Its helpers are its own (calls carry its
-# number); `let` so code may reassign one for itself.
-HEAD = ("(() => { const __h = __fuse_helpers(%RUN%, %SHELLS%); return (async () => { let {"
-        + ", ".join(LOCAL) + "} = __h; return await (async () => {\n")
-TAIL = ("\n})(); })().then((v) => __fuse_settle(v, __h, %BUDGET%, %PART%)).catch((e) => __fuse_fail(e, __h)); })()\n"
-        f"//# sourceURL=run-%RUN%/{SOURCE}")
+# One script per run, a function __fuse_run calls with the run's helpers, all in
+# one line before the code: the code's line n is the script's line OFFSET + n.
+# Its helpers are its own (calls carry its number); `let` so code may reassign
+# one for itself.
+HEAD = "(async (__h) => { let {" + ", ".join(LOCAL) + "} = __h; return await (async () => {\n"
+TAIL = f"\n}})(); }})\n//# sourceURL=run-%RUN%/{SOURCE}"
 OFFSET = HEAD.count("\n")
 # A run's script is run-N/code.js to V8, so a call's stack names the runs it went
 # through (PRELUDE owner); positions leave the worker as code.js.
@@ -1192,7 +1202,8 @@ async def _main() -> None:
         async with ctx.wrap_py_function(bridge) as js_bridge:
             ctx.eval("this")["__fuse_call"] = js_bridge
             ctx.eval(acorn)
-            ctx.eval(PRELUDE)
+            prelude = ctx.eval(PRELUDE)
+            transform, launch, held, end = (prelude[f"__fuse_{name}"] for name in ("transform", "run", "held", "end"))
             _write({"ready": True})
 
             async def start(run: int, code: str, budget: int, part: int, shells: dict, assistant: bool) -> None:
@@ -1202,7 +1213,7 @@ async def _main() -> None:
                 active.add(run)
                 outcome, made = None, {}
                 try:
-                    made = json.loads(ctx.eval(f"__fuse_transform({json.dumps(code)})"))
+                    made = json.loads(transform(json.dumps(code)))
                     if made.get("reject"):
                         outcome = {"ok": False, "error": str(made["reject"]), "logs": ""}
                     else:
@@ -1210,12 +1221,11 @@ async def _main() -> None:
                         # V8's own (the hints know those), and code V8 does take still runs, only
                         # without this run's REPL forms.
                         head = HEAD.replace(", ".join(LOCAL), "workspace, log, console") if assistant else HEAD
-                        head = head.replace("%RUN%", str(run)).replace("%SHELLS%", json.dumps(shells))
                         if made.get("ok"):
                             head = head.removesuffix("\n") + " " + made["head"] + "\n"
-                        script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%BUDGET%", str(int(budget))).replace("%PART%", str(int(part))).replace("%RUN%", str(run))
+                        script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%RUN%", str(run))
                         ev = call_started[run] = asyncio.Event()
-                        settled = asyncio.ensure_future(ctx.eval(script))
+                        settled = asyncio.ensure_future(launch(ctx.eval(script), run, json.dumps(shells), budget, part))
                         # If the run starts a helper call, bridge() signals "parsed" right before the call.
                         # Otherwise let a synchronous throw or instant return finish first, so
                         # background:true returns it here instead of spawning a job for an already-settled run.
@@ -1252,13 +1262,13 @@ async def _main() -> None:
                         outcome = {"ok": False, "error": _eval_error(exc, code)}
                 except Exception as exc:  # noqa: BLE001 - the run must end with an outcome, not hang
                     outcome = {"ok": False, "error": f"the code runner failed: {exc}"}
-                if made.get("used"):
-                    outcome["used"] = made["used"]
-                if outcome.get("kind") != "memory" and made.get("names"):
-                    try:
-                        outcome["held"] = json.loads(ctx.eval(f"__fuse_held({json.dumps(made['names'])})"))
-                    except Exception:  # noqa: BLE001 - the list is a hint: the run's outcome stands without it
-                        pass
+                try:
+                    if made.get("used"):
+                        outcome["used"] = made["used"]
+                    if outcome.get("kind") != "memory" and made.get("names"):
+                        outcome["held"] = json.loads(held(json.dumps(made["names"])))
+                except Exception:  # noqa: BLE001 - these are hints: the run's outcome stands without them
+                    pass
                 call_started.pop(run, None)
                 parsed_sent.discard(run)
                 active.discard(run)
@@ -1284,7 +1294,7 @@ async def _main() -> None:
                         fut.set_result(str(msg["body"]))
                 elif "end" in msg:
                     # The parent ended the run: code it left going can no longer call as it.
-                    ctx.eval(f"__fuse_end({int(msg['end'])})")
+                    end(int(msg["end"]))
                 elif "run" in msg:
                     task = asyncio.ensure_future(start(int(msg["run"]), str(msg.get("code") or ""),
                                                        int(msg.get("budget") or RESULT_CHARS),
