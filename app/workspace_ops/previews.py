@@ -321,6 +321,10 @@ def _edit_first_line(text: str, old: str, new: str) -> int | None:
     return None if at < 0 else text.count("\n", 0, at) + 1
 
 
+# Edited text this long is hardly ever in the file twice.
+_UNIQUE_EDIT_CHARS = 40
+
+
 def _post_edit_snippet(text: str, new: str) -> tuple[str, int | None]:
     """Numbered edited region from post-edit file text (the connector path
     never sees the pre-edit bytes). Returns (snippet, first line of the edit)."""
@@ -328,7 +332,7 @@ def _post_edit_snippet(text: str, new: str) -> tuple[str, int | None]:
 
     if not new:
         return "", None  # a deletion leaves no anchor in the edited file
-    if text.count("\n") >= _READ_MAX_LINES:
+    if len(new.strip()) < _UNIQUE_EDIT_CHARS and text.count("\n") >= _READ_MAX_LINES:
         return "", None  # a full first page: the edit may be past it, and this an older identical text
     used = new
     at = text.find(used)

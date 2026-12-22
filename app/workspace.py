@@ -3747,7 +3747,7 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
                 if snip and not snippet:
                     snippet = snip
             diff = "\n".join(
-                _replace_preview(path, *reversed(_whole_lines(fresh, n, o)), 1, start=s)
+                _replace_preview(path, *reversed(_whole_lines(fresh if s is not None else "", n, o)), 1, start=s)
                 for (o, n, _a), s in zip(edits, starts)
             )
             preview = diff[:800]
@@ -3843,19 +3843,20 @@ async def _probe_instruction_names(user_id, host_id, root, windows):
             info = await _agent_probe_file(user_id, host_id, path, windows=windows)
             if not info:
                 raise WorkspaceError("could not verify project instructions")
-            if info["kind"] != "missing":
+            if info["kind"] not in ("missing", "dir"):
                 return name
     else:
         async with await _sftp(user_id, host_id) as sftp:
             folder = await _sftp_expand_home(sftp, root or "~", int(host_id))
             for name in AGENTS_FILENAMES:
                 try:
-                    await sftp.lstat(posixpath.join(folder, name))
+                    attrs = await sftp.lstat(posixpath.join(folder, name))
                 except Exception as exc:
                     if not _sftp_missing(exc):
                         raise
                 else:
-                    return name
+                    if not stat.S_ISDIR(getattr(attrs, "permissions", 0) or 0):
+                        return name
     return ""
 
 
