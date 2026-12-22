@@ -143,6 +143,13 @@ export function createSpinners(ctx) {
     }
   }
 
+    // A row follows its chat's own view only while that chat is open. Left, it
+    // takes the server's word again: clearing the view stopped its spinner.
+    function releaseRow(id) {
+    const row = threads.threadById(id);
+    if (row && S.serverRunning.has(id)) row.running = S.serverRunning.get(id);
+  }
+
     function anyRunningOfKind(kind) {
     const match = (item) => threadIsRunning(item) && (kind === "project" ? item.kind === "project" : item.kind !== "project");
     if (S.threads.some(match) || S.archivedThreads.some(match)) return true;
@@ -224,6 +231,7 @@ export function createSpinners(ctx) {
     currentThreadBusy,
     noteServerRunning,
     pickRandomSpin,
+    releaseRow,
     startAgeClock,
     syncCurrentThreadBusy,
     syncRunSpinners,

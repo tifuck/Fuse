@@ -14,6 +14,8 @@ const { createRender, longestRun } = require('../../static/chat/sidebar/render.j
 const { runIsActive } = require('../../static/chat/traces/semantics.js');
 const { readQueue, writeQueueItem, pendingQueueDeletes } = require('../../static/chat/turns/queue-store.js');
 const { createThreads } = require('../../static/chat/sidebar/threads.js');
+const { createSpinners } = require('../../static/chat/sidebar/spinners.js');
+const { createProjects } = require('../../static/chat/sidebar/projects.js');
 const { changeRows } = require('../../static/chat/sync/notices.js');
 const { createNet } = require('../../static/chat/net.js');
 const { createSnapshotCache } = require('../../static/chat/snapshots.js');
@@ -612,7 +614,7 @@ test('opening a chat restores context and tools before mirroring its queue', asy
   const panels = stub({ codeModeOf: (tools) => tools[0].slice(5), enabledTools: () => [...(S.searchOn ? ['web_search'] : []), 'code_' + S.codeMode] });
   const picker = stub({ currentEffort: () => S.threadEffort?.value });
   const turns = createQueue(deps({ net, panels, picker, sync: stub() }));
-  const threads = createThreads(deps({ net, panels, picker, turns, sync: stub(), undo: stub(), render: stub(), drawer: stub() }));
+  const threads = createThreads(deps({ net, panels, picker, turns, sync: stub(), undo: stub(), render: stub(), drawer: stub(), spinners: stub() }));
   const previous = window.matchMedia;
   window.matchMedia = () => ({ matches: false });
   try { await threads.openThread('b'); await turns.mirrorsSettled(); }
@@ -657,6 +659,33 @@ test('a failed retry puts its text and files back in the empty composer', async 
   assert.equal(await send.completeTurn('old', files.slice(), { undoSnap: [], truncatedTo: 0 }), false);
   assert.equal(S.input.value, 'old');
   assert.deepEqual(S.pendingAttachments, files);
+});
+
+test('a chat left while it works keeps its spinner, and a resumed one gets it back', async () => {
+  const row = (id, running) => ({ id, running, kind: 'project', host_id: 1, project_id: id === 'c' ? 8 : 7 });
+  baseState({ currentId: 'a', activeRun: { id: 'r', message_id: 'm', status: 'running' }, agentsLoadedFor: 'a', jobsRows: [],
+    threads: [row('a', true), row('b', false), row('c', false)], archivedThreads: [], serverRunning: new Map([['a', true], ['b', false]]) });
+  global.document = { addEventListener: noop, body: { classList: { toggle: noop } } };
+  const byId = (id) => S.threads.find((item) => item.id === id);
+  const spinners = createSpinners(deps({ threads: { threadById: byId } }));
+  const status = createStatus(deps({ sidebar: stub({ threadById: byId, currentThreadBusy: spinners.currentThreadBusy }), picker: stub({ heldHints: () => [] }) }));
+  // New chat clears the view's run before it leaves the chat (chat.js clearChatState).
+  S.activeRun = null;
+  status.setRunning();
+  assert.equal(byId('a').running, false);
+  S.currentId = null;
+  spinners.releaseRow('a');
+  assert.equal(byId('a').running, true);
+
+  const stream = makeStream({}, {}, { sidebar: stub({ threadById: byId }) });
+  await stream.receiveEvent({ id: 5, type: 'run.resumed', thread_id: 'b', payload: { run_id: 'r2', message_id: 'm2' } });
+  assert.equal(byId('b').running, true);
+  assert.equal(S.serverRunning.get('b'), true);
+
+  // A project's own row works while any of its sessions does.
+  const projects = createProjects(deps({ spinners, threads: stub({ sessionProject: () => null }), render: stub({ historyIcons: () => ({}) }) }));
+  const working = (id) => projects.projectBlock({ id, host_id: 1, running: false }).row.running;
+  assert.deepEqual([working(7), working(8)], [true, false]);
 });
 
 test('a history repaint keeps the longest run of rows already in order and moves only the rest', () => {

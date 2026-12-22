@@ -2223,10 +2223,13 @@ def _publish_waiting(user_id: int, thread_id: int | None) -> None:
     (the sidebar marks its row; chat_threads.list_threads seeds it)."""
     if not thread_id:
         return
-    from . import chat_tx
+    from . import chat_drafts, chat_tx
 
     try:
         with chat_tx.transaction() as conn:
+            # The user's event lock before the count: two cards' publishers
+            # must not commit in the reverse order of what they counted.
+            chat_drafts.lock_drafts(conn, user_id)
             n = conn.execute(
                 "SELECT COUNT(*) FROM chat_permission_asks WHERE thread_id=? AND status='pending' AND expires_at > ?",
                 (thread_id, db.now()),

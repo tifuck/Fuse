@@ -1146,7 +1146,9 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.threadRecaps = [];
     S.suggestionHidden = "";
     sidebar.resetHistoryStacks();
+    const left = S.currentId;
     S.currentId = null;
+    sidebar.releaseRow(left);
     S.threadEffort = null;
     S.serverRevision = 0;
     S.viewCursor = 0;

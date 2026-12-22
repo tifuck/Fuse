@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app import chat_history, chat_store, chat_tx, chats, db, retention
+from app import chat_checkpoint, chat_history, chat_store, chat_tx, chats, db, permissions, retention
 from tests.core.features._support import make_host, make_project
 from tests.core.helpers import make_user, wait_until
 
@@ -230,6 +230,46 @@ def test_a_thread_event_after_a_concurrent_delete_publishes_nothing(fresh_db):
         assert chat_tx.thread_event(conn, uid, numeric) is None
 
     assert [e["type"] for e in chat_store.events_after(uid, cursor)] == ["thread.deleted"]
+
+
+@pytest.mark.parametrize("write", [
+    lambda uid, tid: chats.update_thread(uid, tid, title="Renamed"),
+    lambda uid, tid: chats.mark_thread_read(uid, tid),
+    lambda uid, tid: chat_store.apply_generated_title(uid, tid, "A fine title", "hello"),
+    lambda uid, tid: chat_checkpoint.save_pool(uid, tid, lambda prior: {"id": 1}),
+], ids=["rename", "read", "title", "pool"])
+def test_a_write_overlapping_a_turn_start_does_not_call_the_chat_idle(fresh_db, write):
+    """The write read its snapshot before the turn committed and publishes
+    after it: its thread.updated is the last word on the sidebar's spinner."""
+    uid = make_user()
+    thread = chats.create_thread(uid, model="offline")
+    db.execute("UPDATE chat_threads SET unread=1 WHERE public_id=?", (thread["id"],))
+    cursor = chat_store.cursor(uid)
+
+    _race(lambda: chat_store.start_turn(uid, thread["id"], "hello", thread["revision"], None), (chat_tx, "thread_event"),
+          lambda: write(uid, thread["id"]))
+
+    published = [e["payload"]["running"] for e in chat_store.events_after(uid, cursor) if e["type"] == "thread.updated"]
+    assert published == [True, True]
+
+
+def test_the_last_waiting_mark_is_the_last_card_count(fresh_db):
+    """One card's publisher counted before another card was asked, and
+    publishes after that card's own publisher started."""
+    uid = make_user()
+    thread = chats.create_thread(uid, model="offline")
+    numeric = chats.resolve_thread_pk(uid, thread["id"])
+    cursor = chat_store.cursor(uid)
+
+    def ask():
+        db.execute("INSERT INTO chat_permission_asks(id,user_id,thread_id,run_id,status,kind,tool,created_at,expires_at) "
+                   "VALUES(?,?,?,?,?,?,?,?,?)",
+                   ("ask", uid, numeric, "run", "pending", "exec", "run_terminal_command", db.now(), "2999-01-01T00:00:00Z"))
+        permissions._publish_waiting(uid, numeric)
+
+    _race(lambda: permissions._publish_waiting(uid, numeric), (chat_tx, "event"), ask)
+
+    assert [e["payload"]["waiting"] for e in chat_store.events_after(uid, cursor)] == [False, True]
 
 
 def test_a_session_event_does_not_lock_its_project(fresh_db):

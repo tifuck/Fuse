@@ -382,7 +382,9 @@ export function createThreads(ctx) {
     // them); another chat's must not stay answerable here.
     const switched = S.currentId !== data.id;
     if (switched) S.permCards.clear();
+    const left = S.currentId;
     S.currentId = data.id;
+    if (switched) spinners.releaseRow(left);
     S.sessionId = "thread-" + data.id;
     const listed = resolveListedModel(data.model);
     // Saved for the chat's own model: another model keeps its own effort.

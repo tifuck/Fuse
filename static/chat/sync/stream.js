@@ -220,10 +220,10 @@ export function createStream(ctx) {
     } else if (event.type === "title.failed") {
       if (event.thread_id === S.currentId) picker.setHint("Title generation failed. Try /title again.", true);
     } else if (event.type.startsWith("run.") && event.thread_id && event.thread_id !== S.currentId &&
-               (event.type === "run.started" || ["run.completed", "run.cancelled", "run.failed", "run.interrupted"].includes(event.type))) {
+               (["run.started", "run.resumed", "run.completed", "run.cancelled", "run.failed", "run.interrupted"].includes(event.type))) {
       const item = sidebar.threadById(event.thread_id);
       if (item) {
-        const started = event.type === "run.started";
+        const started = event.type === "run.started" || event.type === "run.resumed";
         // A finished root turn can leave subagents working. Its thread.updated
         // follows in the same commit and carries the authoritative flag, so
         // only clear here when no thread row (and so no such event) exists.
