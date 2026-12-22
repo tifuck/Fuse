@@ -91,21 +91,7 @@ def _finalize_abandoned(row, status, notice=None, message=None, folded=None, *, 
         from . import chats
 
         message["error"] = str(notice)[: chats.ERROR_MAX]
-    for tool in message.get("tools") or []:
-        if not isinstance(tool, dict) or tool.get("status") not in ("running", "progress"):
-            continue
-        if tool.get("name") == "spawn_subagent" and tool.get("child_id"):
-            child = conn_child_status(row["user_id"], str(tool["child_id"]))
-            if child == "completed":
-                tool["status"] = "done"
-            elif child == "failed":
-                tool["status"] = "error"
-            else:
-                tool["status"] = "interrupted"
-            if child:
-                tool["execution_status"] = child
-        else:
-            tool["status"] = "interrupted"
+    _settle_tools(message, row["user_id"])
     try:
         finish_run(row["id"], message, status, folded, expected_stop=expected_stop)
         current = db.fetchone("SELECT status FROM chat_runs WHERE id=?", (row["id"],))
@@ -120,6 +106,25 @@ def _finalize_abandoned(row, status, notice=None, message=None, folded=None, *, 
     except Exception:
         logger.exception("finish_run failed for %s; forcing terminal status", row["id"])
     _force_terminal(row["id"], status, message, expected_stop=expected_stop)
+
+
+def _settle_tools(message, user_id, conn=None):
+    """End the calls an abandoned reply still shows as running."""
+    for tool in message.get("tools") or []:
+        if not isinstance(tool, dict) or tool.get("status") not in ("running", "progress"):
+            continue
+        if tool.get("name") == "spawn_subagent" and tool.get("child_id"):
+            child = conn_child_status(user_id, str(tool["child_id"]), conn)
+            if child == "completed":
+                tool["status"] = "done"
+            elif child == "failed":
+                tool["status"] = "error"
+            else:
+                tool["status"] = "interrupted"
+            if child:
+                tool["execution_status"] = child
+        else:
+            tool["status"] = "interrupted"
 
 
 def _force_terminal(run_id, status, message, *, expected_stop=None):
@@ -155,6 +160,7 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
         from .skill_proposals import settle_cards
 
         settle_cards(conn, row["user_id"], row["thread_id"], [stored])
+        _settle_tools(stored, row["user_id"], conn)
         stored["stopped"] = True
         child = bool(row["parent_run_id"] if "parent_run_id" in row.keys() else None)
         try:
@@ -174,6 +180,7 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
         except Exception:
             try:
                 stored = {**chat_views._message(_stored_message(row), row["message_id"]), "stopped": True}
+                _settle_tools(stored, row["user_id"], conn)
                 msg_raw = chat_tx.dumps(stored)
             except Exception:
                 stored = {
@@ -289,8 +296,9 @@ def _stored_message(row):
         return None
 
 
-def conn_child_status(user_id: int, child_id: str):
-    row = db.fetchone("SELECT status FROM chat_runs WHERE user_id=? AND id=?", (user_id, child_id))
+def conn_child_status(user_id: int, child_id: str, conn=None):
+    sql, args = "SELECT status FROM chat_runs WHERE user_id=? AND id=?", (user_id, child_id)
+    row = conn.execute(sql, args).fetchone() if conn is not None else db.fetchone(sql, args)
     return row["status"] if row else None
 
 
