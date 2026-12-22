@@ -16,8 +16,8 @@ from app.workspace_ops import copy as copy_ops
 from tests.core.helpers import quick_user
 from app import db
 from tests.core.helpers import wait_until_async
-from tests.core.tools._support import (CardUser, FakeConn, FakeConnector, FakeFS, FakeShell, Reply, make_host, make_project,
-                                        new_thread)
+from tests.core.tools._support import (CardUser, FakeConn, FakeConnector, FakeFS, FakeShell, Reply, _Handle, make_host,
+                                        make_project, new_thread)
 
 ROOT = "/srv/app"
 
@@ -491,6 +491,24 @@ def test_a_stopped_copy_aborts_its_part_files(lab):
     asyncio.run(go())
     assert [a["action"] for op, a in lab.pc.connector.calls if op == "write_binary"][-1] == "abort"
     assert not parts(lab.pc.fs)
+
+
+def test_a_part_file_goes_even_when_its_ssh_handle_never_closes(lab, monkeypatch):
+    lab.pc.fs.write(f"{ROOT}/a.bin", b"data")
+
+    async def full(self, data, offset=None):
+        raise OSError("disk full")
+
+    async def hang(self):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(_Handle, "write", full)
+    monkeypatch.setattr(_Handle, "close", hang)
+    monkeypatch.setattr(copy_ops, "ABORT_S", 0.2)
+
+    _, rec = copy(lab, lab.pc, path="a.bin", to_host="box")
+
+    assert rec["status"] == "error" and not parts(lab.box.fs)
 
 
 def test_to_host_must_be_one_to_eight_aliases(lab):

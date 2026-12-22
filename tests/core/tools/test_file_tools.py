@@ -485,6 +485,34 @@ def test_a_chatty_login_profile_does_not_become_the_browsed_folder(ssh_host):
     assert [(e["name"], e["kind"]) for e in view["entries"]] == [("src", "dir"), ("README.md", "file")]
 
 
+def test_a_connector_edit_shows_its_lines_only_when_their_place_is_proven(agent_host):
+    put(agent_host, "short.txt", "a\nold\nb\n")
+    body, _ = call(agent_host, "search_replace", path="short.txt", old_string="old", new_string="new")
+    assert "2: new" in body
+
+    # Only the first page is read back: line 2 already said "new", the edit was at line 2502.
+    path = put(agent_host, "long.txt", "a\nnew\n" + "x\n" * 2499 + "old\n")
+    body, rec = call(agent_host, "search_replace", path="long.txt", old_string="old", new_string="new")
+    assert rec["status"] == "done" and agent_host.fs.read(path).endswith(b"x\nnew\n")
+    assert "2: new" not in body and "@@" not in body and "+new" in body
+
+    # Text this long is not in the file twice: a long file still shows its line.
+    long = "a line of code that nobody writes twice in one file"
+    put(agent_host, "big.txt", "a\nold\n" + "x\n" * 2500)
+    body, _ = call(agent_host, "search_replace", path="big.txt", old_string="old", new_string=long)
+    assert f"2: {long}" in body
+
+
+def test_a_directory_named_agents_md_does_not_hide_claude_md(ssh_host):
+    workspace._agents_cache.clear()
+    ssh_host.fs.makedirs(f"{ssh_host.root}/AGENTS.md")
+    put(ssh_host, "CLAUDE.md", "Be kind.\n")
+    assert asyncio.run(workspace.load_project_agents(ssh_host.uid, ssh_host.host_id, ssh_host.root)) == (
+        "CLAUDE.md", "Be kind.")
+    # Nor when the listing is cut and the names are probed one by one.
+    assert asyncio.run(workspace._probe_instruction_names(ssh_host.uid, ssh_host.host_id, ssh_host.root, False)) == "CLAUDE.md"
+
+
 def test_windows_project_instructions_that_link_out_of_the_project_are_not_loaded(fresh_db, monkeypatch):
     import ntpath
 

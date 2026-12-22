@@ -464,7 +464,8 @@ class _SshDest:
         try:
             if self.handle is not None:
                 with contextlib.suppress(Exception):
-                    await self.handle.close()
+                    async with asyncio.timeout(ABORT_S):
+                        await self.handle.close()
                 self.handle = None
             if self.tmp and self.sftp is not None:
                 with contextlib.suppress(Exception):
