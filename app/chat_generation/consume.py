@@ -16,6 +16,7 @@ from ..proxy import UPSTREAM_STREAM_ERRORS, completion_error, usage_from_obj
 from ..sources.base import THINKING_MARK
 
 from .parsing import (
+    SpecialTokenStream,
     _finalize_assistant_payload,
     _take_calls,
     _take_reasoning_details,
@@ -193,7 +194,7 @@ def _with_content(obj: dict, text: str) -> dict:
     choice = dict(choices[0])
     for key in ("delta", "message"):
         part = choice.get(key)
-        if isinstance(part, dict) and part.get("content"):
+        if isinstance(part, dict) and part.get("content") is not None:
             choice[key] = {**part, "content": text}
             break
     return {**obj, "choices": [choice, *choices[1:]]}
@@ -295,6 +296,7 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
     xml_at = -1
     xml_scan = 0
     held_out: list[dict] = []
+    tokens = SpecialTokenStream()
     clock = GenClock(_now())
     try:
         async for kind, payload in _paced_chunks(
@@ -371,8 +373,9 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                     if choice.get("finish_reason"):
                         finish = choice.get("finish_reason")
                 safe = _client_obj(obj, hide_tool_calls=False)
-                if safe and restorer is not None and spoken:
-                    safe = _with_content(safe, restorer.push(spoken))
+                if safe and spoken:
+                    shown = tokens.push(spoken)
+                    safe = _with_content(safe, restorer.push(shown) if restorer is not None else shown)
                 if safe:
                     # Decide on the whole sentence, not just one delta: an
                     # overload notice can arrive a token at a time.
@@ -449,7 +452,8 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
     content, reasoning, native, finish = _finalize_assistant_payload(
         content, reasoning, [calls[i] for i in sorted(calls)], finish, coding=coding
     )
-    if not native and _provider_error_content(content):
+    # A sentence the failure cut short was held back too: it is no reply text.
+    if not native and _provider_error_content(content, partial=bool(error)):
         error = error or _error_obj(503, {"error": {"message": content.strip()}})
         content = ""
         held_out.clear()
@@ -457,10 +461,11 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
         for pending in held_out:
             yield ("out", pending)
         held_out.clear()
+    held = tokens.flush()
     if restorer is not None:
-        held = restorer.flush()
-        if held and content:
-            yield ("out", {"choices": [{"index": 0, "delta": {"content": held}}]})
+        held = restorer.push(held) + restorer.flush()
         content = secret_guard.restore_text(secrets, content)
+    if held and content:
+        yield ("out", {"choices": [{"index": 0, "delta": {"content": held}}]})
     yield ("done", {"calls": [] if error else native, "finish": finish, "content": content, "reasoning": reasoning, "thinking": thinking, "usage": usage, "error": error,
                     "gen": None if error else clock.result(usage)})

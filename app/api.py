@@ -431,7 +431,7 @@ async def _tap(
             return line
         try:
             obj = json.loads(data)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             request_status = "failed"
             return line
         if not isinstance(obj, dict):
@@ -856,11 +856,12 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
                 await asyncio.to_thread(_record_attempts, result, user, src, upstream, requested)
             except BaseException:
                 # A failover winner may already hold an upstream response and
-                # pool slot. No tap owns them until invoke_chat returns.
-                if result.stream is not None:
-                    await _settle_tap(result.stream, {}, "cancelled", user["id"], src.source_id,
-                                      result.credential_id, upstream, key_id=user.get("key_id"),
-                                      provider=src.type_id, requested_model=requested, source_name=getattr(src, "name", ""))
+                # pool slot. No tap owns them until invoke_chat returns, and
+                # no caller records a finished result's usage.
+                await _settle_tap(result.stream, dict(result.usage or {}) if result.stream is None else {},
+                                  "cancelled" if result.status == 200 else "failed", user["id"], src.source_id,
+                                  result.credential_id, upstream, key_id=user.get("key_id"),
+                                  provider=src.type_id, requested_model=requested, source_name=getattr(src, "name", ""))
                 raise
         if result.status == 200 or not model_caps.image_refusal(result.status, _error_message(result.body)):
             break

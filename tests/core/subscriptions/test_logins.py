@@ -7,6 +7,8 @@ import asyncio
 import time
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from app import db
 from app.providers import auth_flows, logins
 from app.sources import kimi
@@ -44,11 +46,16 @@ def test_device_code_answers(fresh_db):
     assert (status, body["retry_after"]) == (200, 10) and logins.get(uid, "kimi")["interval"] == 10  # saved
     assert auth_flows.device_step(uid, "kimi", "Kimi", pending, {"error": "nope"})[0] == 502
     assert logins.get(uid, "kimi") is not None  # unknown errors keep polling
-    for terminal in ("expired_token", "access_denied"):
+    for terminal in ("expired_token", "access_denied", "invalid_client", "invalid_scope"):
         pending = logins.put(uid, "kimi", pending)
         assert auth_flows.device_step(uid, "kimi", "Kimi", pending, {"error": terminal}) == (
             400, {"error": "Kimi sign-in was denied or expired. Start again."})
         assert logins.get(uid, "kimi") is None
+
+
+def test_an_endless_token_expiry_is_an_invalid_one():
+    with pytest.raises(ValueError, match="invalid expiry"):
+        auth_flows.oauth_tokens({"access_token": "t", "expires_in": float("inf")})
 
 
 def test_a_callback_matches_only_its_own_state(fresh_db):

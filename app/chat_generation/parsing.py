@@ -12,6 +12,8 @@ import json
 import math
 import re
 
+import regex
+
 from ..providers.reasoning import replay_family
 from ..proxy import failed_finish
 
@@ -27,6 +29,7 @@ _SPECIAL_TOKENS = re.compile(
     re.I,
 )
 _SPECIAL_TOKEN_MAX = len("<|end_of_text|>")  # the longest text it matches
+_SPECIAL_TOKEN_PART = regex.compile(_SPECIAL_TOKENS.pattern, regex.I)  # re has no partial matching
 # A parameter value may quote a closing tag (an edit to this file, echo
 # '</function>'), so each element ends at the first closing tag that sits on a
 # structural boundary, without crossing the next opener of its kind. Only when
@@ -210,6 +213,24 @@ def strip_special_tokens(text: str, clean: int = 0) -> str:
     if not cut:
         return _SPECIAL_TOKENS.sub("", text)
     return text[:cut] + _SPECIAL_TOKENS.sub("", text[cut:])
+
+
+class SpecialTokenStream:
+    """strip_special_tokens for a reply as it streams: a tail that could still
+    grow into a token is held until the next piece (or flush) settles it."""
+
+    def __init__(self):
+        self.held = ""
+
+    def push(self, text: str) -> str:
+        text = strip_special_tokens(self.held + text)
+        at = text.rfind("<", -_SPECIAL_TOKEN_MAX)
+        self.held = text[at:] if at >= 0 and _SPECIAL_TOKEN_PART.fullmatch(text[at:], partial=True) else ""
+        return text[: len(text) - len(self.held)]
+
+    def flush(self) -> str:
+        held, self.held = self.held, ""
+        return held
 
 
 def special_token_free(stripped: str, clean: int = 0) -> int:
@@ -708,14 +729,6 @@ def round_signature(calls: list) -> tuple:
     return tuple(sorted(sig))
 
 
-def _complete_json_object(raw: str):
-    try:
-        parsed = json.loads(raw)
-    except (json.JSONDecodeError, ValueError, RecursionError):
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
 def _bounded_arguments(raw: str) -> str:
     # Never execute a clipped prefix, even when that prefix happens to be JSON.
     return raw if len(raw) <= _ARG_LIMIT_FILE else _ARG_OVERFLOW
@@ -765,12 +778,9 @@ def _take_calls(bucket: dict, raw) -> None:
             held_args = rec["function"]["arguments"]
             # A named delta may resend the whole arguments so far; one that only
             # carries the next fragment ('{}' after '{"a": ') still appends.
-            if fn.get("name") and (not held_args or args.startswith(held_args)):
-                parsed = _complete_json_object(args)
-                if parsed is not None:
-                    rec["function"]["arguments"] = _bounded_arguments(args)
-                    continue
-            rec["function"]["arguments"] = _bounded_arguments(rec["function"]["arguments"] + args)
+            if fn.get("name") and args.startswith(held_args):
+                held_args = ""
+            rec["function"]["arguments"] = _bounded_arguments(held_args + args)
 
 
 def _claude_position(block: dict) -> dict:

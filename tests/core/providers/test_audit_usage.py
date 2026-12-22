@@ -86,3 +86,9 @@ def test_backfill_prices_historical_models_without_active_keys(fresh_db, upstrea
     monkeypatch.setattr(sys, "argv", ["backfill_usage_costs", "--apply"])
     backfill_usage_costs.main()
     assert [row["estimated_cost_micros"] for row in events()] == [2000, 4000]
+
+
+@pytest.mark.parametrize("cost", [10**400, {"total": 10**400}, {"usd": 10**400, "diem": 1}, float("inf"), float("nan")])
+def test_a_cost_past_any_number_is_unknown_and_keeps_the_tokens(cost):
+    usage = proxy.usage_from_obj({"usage": {"prompt_tokens": 5, "completion_tokens": 2, "cost": cost}})
+    assert (usage["cost_micros"], usage["total_tokens"]) == (None, 7)
