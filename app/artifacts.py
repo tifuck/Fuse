@@ -257,9 +257,10 @@ class ArtifactError(ValueError):
 
 def _plain(raw) -> str:
     """One line without control or format characters (bidi overrides,
-    zero-width), as backdrops._name cleans a name."""
+    zero-width), as backdrops._name cleans a name. The joiner stays: it holds
+    emoji such as families and flags together."""
     text = re.sub(r"\s+", " ", str(raw or ""))
-    return "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cf")).strip()
+    return "".join(ch for ch in text if ch == "\u200d" or unicodedata.category(ch) not in ("Cc", "Cf")).strip()
 
 
 def _title(raw) -> str:

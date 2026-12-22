@@ -116,6 +116,7 @@ def test_titles_and_notes_lose_control_and_bidi_characters(fresh_db):
     art = make(quick_user(), title="Q3\u202e  fdp.\x07exe\u200b", note="a\u2066b\nc")
     assert (art["title"], art["history"][0]["note"]) == ("Q3 fdp.exe", "ab c")
     assert make(quick_user("other@core.test"), title="\u202e")["title"] == "Artifact"
+    assert make(quick_user("emoji@core.test"), title="\U0001f469\u200d\U0001f4bb plan")["title"] == "\U0001f469\u200d\U0001f4bb plan"
 
 
 def test_the_meta_tag_changes_with_every_field_even_in_one_second(fresh_db):
