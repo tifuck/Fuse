@@ -1,8 +1,8 @@
 """The assistant may inspect a chat's delegation tree and relay to a live child."""
 from __future__ import annotations
 
-from . import assistant, assistant_actions, assistant_brain, assistant_management
-from . import chat_children, chat_snapshots, chat_tx, chat_views, db
+from . import assistant, assistant_actions, assistant_brain, assistant_management, assistant_search
+from . import chat_children, chat_snapshots, chat_tx, chat_views, db, secret_guard
 from .assistant_management import ActionError
 from .async_work import durable_call
 
@@ -24,7 +24,15 @@ def _scope(uid, settings, args, fields, need="read"):
     return chat, level
 
 
+def _masks(uid):
+    masks = secret_guard.map_for(uid)
+    if masks.broken:
+        raise ActionError("secret protection unavailable")
+    return masks
+
+
 def _rows(uid, chat, *, agent=None, history=False):
+    masks = _masks(uid)
     # Bound the candidates before reading any JSON. Walk upwards: a background
     # child can outlive its root turn, but every ancestor must belong to this chat.
     where = "ORDER BY c.status IN ('queued','running') DESC, c.updated_at DESC, c.id DESC LIMIT %s"
@@ -37,11 +45,11 @@ def _rows(uid, chat, *, agent=None, history=False):
         # transcript, frozen prompt, or a tree's worth of messages.
         extra = """, r.message, r.message_delta,
                     CASE WHEN JSON_VALUE(r.request, '$.display_seed[0].role')='user' THEN
-                        LEFT(JSON_VALUE(r.request, '$.display_seed[0].content'), 1201) END AS prompt"""
+                        JSON_VALUE(r.request, '$.display_seed[0].content') END AS prompt"""
     elif agent is not None:
         extra = ", JSON_VALUE(r.request, '$.agent.delivery_generation') AS generation"
     with db.tx() as conn:
-        return conn.native(f"""WITH RECURSIVE candidates AS (
+        rows = conn.native(f"""WITH RECURSIVE candidates AS (
                 SELECT c.id, c.parent_run_id, c.root_run_id, c.agent_depth FROM chat_runs c
                 JOIN chat_threads t ON t.id=c.thread_id AND t.user_id=c.user_id
                 LEFT JOIN user_projects j ON j.id=t.project_id AND j.user_id=t.user_id
@@ -57,11 +65,14 @@ def _rows(uid, chat, *, agent=None, history=False):
                   AND p.agent_depth=l.agent_depth-1 AND p.agent_depth>=0
             )
             SELECT r.id, r.parent_run_id, r.root_run_id, r.agent_depth, r.status, r.cancel_requested,
-                   LEFT(JSON_VALUE(r.request, '$.agent.description'), 120) AS description {extra}
+                   JSON_VALUE(r.request, '$.agent.description') AS description {extra}
             FROM lineage l JOIN chat_runs r ON r.id=l.child
             WHERE l.id=l.root_run_id AND l.parent_run_id IS NULL AND l.agent_depth=0
             ORDER BY r.status IN ('queued','running') DESC, r.updated_at DESC, r.id DESC""",
                            (uid, chat["id"], chat["project_id"], value, uid, chat["id"])).fetchall()
+    for row in rows:
+        row["description"] = " ".join(assistant_search.safe(masks, row["description"]).split())[:120]
+    return rows
 
 
 def _one(uid, chat, agent, *, history=False):
@@ -76,7 +87,7 @@ def _one(uid, chat, agent, *, history=False):
 def _info(row):
     return {"agent": row["id"], "parent": row["parent_run_id"], "depth": row["agent_depth"],
             "status": "stopping" if row["cancel_requested"] and row["status"] in chat_tx.ACTIVE else row["status"],
-            "description": " ".join((row["description"] or "").split())}
+            "description": row["description"]}
 
 
 def list_agents(uid, settings, args) -> dict:
@@ -85,21 +96,22 @@ def list_agents(uid, settings, args) -> dict:
     return {"agents": [_info(row) for row in rows[:_LIMIT]], "limited": len(rows) > _LIMIT}
 
 
-def _clip(text, limit):
-    text = text.strip()
+def _clip(masks, text, limit):
+    text = assistant_search.safe(masks, text)
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def read_agent(uid, settings, args) -> dict:
     chat, _ = _scope(uid, settings, args, {"chat", "agent"})
     row = _one(uid, chat, args.get("agent"), history=True)
+    masks = _masks(uid)
     message = chat_snapshots.message(row)
     history = []
     # Use the panel's projection to strip server context and follow-up framing.
     seed = {"messages": [{"role": "user", "content": row["prompt"] or ""}]}
     for item in chat_views.child_display_messages({"request": seed}):
         if item["role"] == "user" and not item.get("auto"):
-            history.append({"role": "user", "text": _clip(item["content"], 1200)})
+            history.append({"role": "user", "text": _clip(masks, item["content"], 1200)})
     report = ""
     parts = message.get("segments") or []
     if row["status"] == "completed" and not message.get("error"):
@@ -111,8 +123,8 @@ def read_agent(uid, settings, args) -> dict:
     texts = [p["text"] for p in parts if p.get("type") == "content" and p.get("text")]
     if not report and not parts and message.get("content"):
         texts.append(message["content"])
-    history.extend({"role": "assistant", "text": _clip(text, 800)} for text in texts[-4:])
-    return {**_info(row), "history": history, "report": _clip(report, 4000)}
+    history.extend({"role": "assistant", "text": _clip(masks, text, 800)} for text in texts[-4:])
+    return {**_info(row), "history": history, "report": _clip(masks, report, 4000)}
 
 
 def check_send(uid, settings, args) -> dict:
