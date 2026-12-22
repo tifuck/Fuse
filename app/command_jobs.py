@@ -1264,8 +1264,8 @@ def mark_notified(rec: dict) -> None:
     ensure_schema()
     with db.tx() as conn:
         # Also saves a move to the background (arm_background, on the loop).
-        conn.execute("UPDATE command_jobs SET notify=1, background=? WHERE id=?",
-                     (int(bool(rec.get("background"))), str(rec["id"])))
+        conn.execute("UPDATE command_jobs SET notify=1, background=?, timeout_ms=? WHERE id=?",
+                     (int(bool(rec.get("background"))), int(rec["timeout_ms"]), str(rec["id"])))
 
 
 async def _withdraw_delivery(rec: dict) -> None:
@@ -1293,8 +1293,10 @@ async def hand_off(rec: dict) -> bool:
 
 def arm_background(rec: dict, limit_ms: int = BACKGROUND_DEFAULT_MS) -> None:
     """Start the background limit now. A moved command's 30 minutes count from
-    the move, not from when it was launched."""
+    the move, not from when it was launched; timeout_ms, which reads next to
+    the time since launch, becomes that limit."""
     rec["background"] = True
+    rec["timeout_ms"] = min(int(rec["timeout_ms"]), elapsed_ms(rec) + max(1, int(limit_ms)))
     rec["background_deadline"] = time.monotonic() + max(1, int(limit_ms)) / 1000
     deadline = rec.get("_deadline")
     if deadline is not None:
