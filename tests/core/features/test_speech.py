@@ -100,3 +100,22 @@ def test_upstream_errors_and_a_switched_off_service_raise(fresh_db, monkeypatch,
     with pytest.raises(speech.SpeechError):
         asyncio.run(speech.transcribe(speech.silence_wav()))
     assert "authorization" not in seen[0].headers  # no key, no header
+
+
+def test_an_oversized_or_stalled_reply_is_cut(fresh_db, monkeypatch, server):
+    monkeypatch.setattr(speech.settings, "speech_enabled", True)
+    _, state = server
+    speech.save(base_url="https://stt.test", model="m", api_key="", verify=True, enabled=True)
+    monkeypatch.setattr(speech, "REPLY_BYTES", 1000)
+    state["reply"] = lambda request: httpx.Response(200, json={"text": "x" * 1000})
+    with pytest.raises(httpx.HTTPError, match="reply is over"):
+        asyncio.run(speech.transcribe(speech.silence_wav()))
+
+    async def stalled():
+        yield b"{"
+        await asyncio.Event().wait()
+
+    state["reply"] = lambda request: httpx.Response(200, content=stalled())
+    monkeypatch.setattr(speech, "REPLY_SECONDS", 0.05)
+    with pytest.raises(httpx.ReadTimeout, match="no complete reply"):
+        asyncio.run(speech.transcribe(speech.silence_wav()))
