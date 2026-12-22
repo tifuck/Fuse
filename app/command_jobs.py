@@ -784,7 +784,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
             conn.execute(
                 "UPDATE command_jobs SET status=?, exit_code=?, error=?, `out`=?, out_bytes=?,"
                 " duration_ms=?, finished_at=?, out_chars=?, output_incomplete=?, termination_confirmed=?,"
-                " event_count=?, max_events=?, background=?, description=?"
+                " event_count=?, max_events=?, background=?, description=?, notify=(notify OR ?)"
                 " WHERE id=? AND status IN ('running','cancelling','cancelled')",
                 (
                     status,
@@ -801,6 +801,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
                     int(rec.get("max_events") or 1),
                     int(bool(rec.get("background"))),
                     monitor_mod.stored_description(rec),
+                    int(bool(rec.get("notify"))),
                     rec["id"],
                 ),
             )
@@ -1383,6 +1384,10 @@ def kill(job_id: str, user_id: int, *, thread_id=None) -> tuple[str, dict]:
     if rec.get("status") in TERMINAL:
         _acknowledge(rec)
         return render(rec, tool="kill_command")
+    return _kill(rec)
+
+
+def _kill(rec: dict) -> tuple[str, dict]:
     if rec.get("status") == "cancelling":
         return render(rec, tool="kill_command")
     task = rec.get("task")
@@ -1546,9 +1551,10 @@ def recent_terminal_jobs(user_id: int, thread_id: int, window_s: int = 300, *, d
     return result
 
 
-def kill_thread_job(user_id: int, thread_id: int, job_id: str) -> tuple[str, dict] | None:
-    """Stop only a background job belonging to this account and thread."""
-    rec = _get(job_id, user_id)
+async def kill_thread_job(user_id: int, thread_id: int, job_id: str) -> tuple[str, dict] | None:
+    """Stop only a background job belonging to this account and thread. Runs on
+    the loop that owns the job's task; its database work is on worker threads."""
+    rec = await asyncio.to_thread(_get, job_id, user_id)
     if rec is None or rec.get("thread_id") != thread_id or not rec.get("background"):
         return None
     if rec.get("status") in TERMINAL:
@@ -1556,8 +1562,8 @@ def kill_thread_job(user_id: int, thread_id: int, job_id: str) -> tuple[str, dic
         return render(rec, tool="kill_command")
     if rec.get("status") != "cancelling":
         rec["user_cancelled"] = True
-        mark_notified(rec)
-    return kill(job_id, user_id)
+        rec["notify"] = True  # saved with the terminal state (_persist_finish)
+    return _kill(rec)
 
 
 def job_status(user_id: int, job_id: str) -> str | None:

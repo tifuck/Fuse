@@ -1046,7 +1046,7 @@ async def chat_thread_job_kill(request: Request, thread_id: str, job_id: str):
     from .. import command_jobs
 
     # On the loop: kill cancels the job's asyncio task, which is not thread-safe.
-    result = command_jobs.kill_thread_job(user["id"], pk, str(job_id))
+    result = await command_jobs.kill_thread_job(user["id"], pk, str(job_id))
     if result is None:
         raise HTTPException(404, "Job not found")
     _text, trace = result
