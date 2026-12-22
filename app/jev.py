@@ -608,7 +608,7 @@ async def probe() -> dict:
     with _verdicts_lock:
         _verdicts.clear()
     checks.append(site_services.check("Auto mode", ok, "local judge for every user" if ok and found["enabled"] else
-                                      ("tested; tick Enabled to use it" if ok else "stays on Jev (OpenRouter keys) until a Test passes")))
+                                      ("tested, but off; tick Enabled, save, then Test again" if ok else "stays on Jev (OpenRouter keys) until a Test passes")))
     return {"ok": ok, "ms": round((time.monotonic() - started) * 1000), "checks": checks}
 
 

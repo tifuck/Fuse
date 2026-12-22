@@ -1340,7 +1340,7 @@ def _edit_text(args: dict) -> str:
 
 
 def _judge_text(user_id: int, text: str) -> str:
-    """The start of a file's text, for the judge. Protected values are masked
+    """The start of a text, for the judge. Protected values are masked
     before the cut: a cut value is no longer recognised."""
     from . import secret_guard
 
@@ -2379,8 +2379,8 @@ async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResul
         "grant_kind": "",
         "grant_value": "",
     }
-    jev_action = {"tool": tool, "host": "", "path": target if tool == "web_search" else target[:2000], "cwd": "",
-                  "command": "", "reasons": [_EGRESS_REASON]}
+    shown = target if tool == "web_search" else await asyncio.to_thread(_judge_text, gate.user_id, target)
+    jev_action = {"tool": tool, "host": "", "path": shown, "cwd": "", "command": "", "reasons": [_EGRESS_REASON]}
 
     async def auto_judge():
         return await _auto_verdict(gate, tool, jev_action, [])

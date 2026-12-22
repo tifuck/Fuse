@@ -126,6 +126,7 @@ def test_a_full_batch_says_whether_more_is_due(fresh_db, due, more):
 @pytest.mark.parametrize("key", ["sk-" + "abc123", "sk-" + "proj-aB3_x-9Z", "sk-" + "ant-api03-aB3_x-9Z"])
 def test_a_whole_api_key_is_redacted_from_an_error(key):
     assert schedules.sanitize_schedule_error(f"bad key {key}, try again") == "bad key [redacted], try again"
+    assert schedules.sanitize_schedule_error("task-list-item failed") == "task-list-item failed"
 
 
 def test_a_slot_whose_fire_already_started_is_never_fired_again(fresh_db):

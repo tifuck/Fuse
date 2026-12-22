@@ -671,6 +671,15 @@ def test_the_judge_reads_exactly_the_queries_that_are_sent(chat, judged):
         assert asyncio.run(permissions.review_egress(gate, "web_search", args)).allowed
         assert judged.actions[-1]["path"] == "; ".join(chat_tools.merge_queries(args)) != ""
 
+    from app import secret_guard
+    from tests.core.secrets._values import PEM
+
+    # A prompt's cut masks first too: a cut value is no longer recognised.
+    secret_guard.add_manual(chat.uid, "SIGNING_KEY", PEM)
+    asyncio.run(permissions.review_egress(gate, "spawn_subagent", {"prompt": "#" * 1900 + PEM}))
+    path = judged.actions[-1]["path"]
+    assert "PRIVATE KEY" in path and PEM.splitlines()[1][:40] not in path
+
 
 def test_repl_taint_persists_across_turns_until_cleared(chat, judged):
     judged.answer = None

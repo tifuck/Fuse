@@ -53,7 +53,7 @@ _BANNED_SUFFIX = ("_secret", "_password", "_token", "_key", "_dek", "_cookie", "
 _VAR_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _VAR_TOKEN = re.compile(r"\{\{([a-z][a-z0-9_]{0,31})\}\}")
 _SECRET_RE = re.compile(
-    r"(?i)(sk-[a-z0-9_-]+|bearer\s+\S+|-----BEGIN [A-Z ]+-----[\s\S]+?-----END [A-Z ]+-----|fuse_vault=\S+)"
+    r"(?i)((?<![a-z0-9])sk-[a-z0-9_-]+|bearer\s+\S+|-----BEGIN [A-Z ]+-----[\s\S]+?-----END [A-Z ]+-----|fuse_vault=\S+)"
 )
 _BUILTINS = frozenset({
     "date", "time", "iso", "weekday", "timezone", "schedule_name",
