@@ -454,3 +454,27 @@ def test_restoring_a_session_of_an_archived_project_announces_the_project_back(u
     chats.update_thread(uid, thread["id"], archived=False)
 
     assert [[p["archived"] for p in projects] for projects in _announced(uid, cursor)] == [[False]]
+
+
+@pytest.mark.parametrize("way", ["fork", "promote", "restore", "turn"])
+def test_an_open_chat_brings_its_archived_project_back_with_its_sessions(uid, way):
+    host = make_host(uid)
+    project = hosts.add_project(uid, host, {"name": "api", "remote_path": "/srv/api"})
+    first, sibling, alone = (session(uid, host, project) for _ in range(3))
+    chats.update_thread(uid, alone["id"], archived=True)
+    plain = chats.create_thread(uid, model="offline")
+    hosts.patch_project(uid, host, project["id"], {"archived": True})
+
+    if way == "fork":
+        assert not chats.fork_thread(uid, first["id"])["archived"]
+    elif way == "promote":
+        chats.promote_working_session(uid, plain["id"], host_id=host, cwd="/srv/api", tool="write_file")
+    elif way == "restore":
+        chats.update_thread(uid, first["id"], archived=False)
+    else:
+        chat_store.start_turn(uid, first["id"], "back again", None, None)
+
+    assert [p["archived"] for p in chats.list_sidebar_projects(uid)] == [False]
+    assert [chats.get_thread(uid, t["id"])["archived"] for t in (first, sibling)] == [False, False]
+    # Archived on its own before the project was: it stays put.
+    assert chats.get_thread(uid, alone["id"])["archived"] is True

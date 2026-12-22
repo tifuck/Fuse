@@ -1070,15 +1070,27 @@ def mark_thread_read(user_id: int, thread_id) -> bool:
             if attempt == _MARK_READ_ATTEMPTS or not is_lock_conflict(exc):
                 raise
             logger.warning("Marking thread %s read hit lock contention; retrying (attempt %d)", pk, attempt)
+def _restore_project(conn, user_id: int, project_id: int) -> bool:
+    """Bring an archived project back with the sessions archived along with
+    it, as Unarchive does. Call it holding the run and thread rows this
+    transaction writes: the project is locked after them."""
+    from . import hosts
+
+    proj = conn.execute("SELECT archived FROM user_projects WHERE id=? AND user_id=?" + db.for_update(conn),
+                        (project_id, user_id)).fetchone()
+    if proj is None or not int(proj["archived"] or 0):
+        return False
+    hosts.set_project_archived(conn, user_id, project_id, False)
+    return True
+
+
 def unarchive_on_activity(conn, row, ts):
     """A new message or transcript edit brings an archived chat (and its project) back."""
     if not int(row["archived"] or 0):
         return
     conn.execute("UPDATE chat_threads SET archived=0, archived_at='', archived_by_project=0, active_at=? WHERE id=?", (ts, row["id"]))
     if (row["kind"] if "kind" in row.keys() else "") == "project" and row["project_id"] is not None:
-        cur = conn.execute("UPDATE user_projects SET archived=0, archived_at='' WHERE id=? AND user_id=? AND archived=1",
-                           (row["project_id"], row["user_id"]))
-        if cur.rowcount:
+        if _restore_project(conn, row["user_id"], row["project_id"]):
             from . import hosts
 
             hosts.projects_changed(conn, row["user_id"])
@@ -1315,11 +1327,7 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
             # Restoring counts as activity, so auto-archive does not take it straight back.
             conn.execute("UPDATE chat_threads SET archived_at='', archived_by_project=0, active_at=? WHERE id=?", (now, row["id"]))
             if (row["kind"] if "kind" in row.keys() else "") == "project" and row["project_id"] is not None:
-                cur = conn.execute(
-                    "UPDATE user_projects SET archived=0, archived_at='' WHERE id=? AND user_id=? AND archived=1",
-                    (row["project_id"], row["user_id"]),
-                )
-                if cur.rowcount:
+                if _restore_project(conn, row["user_id"], row["project_id"]):
                     from . import hosts
 
                     hosts.projects_changed(conn, row["user_id"])
@@ -1684,6 +1692,9 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
         new_anchors = chat_history.anchors(chat_history._retained_display(parse_messages(new_messages_json)))
         retained = _fork_retained(col("retained_history", "{}"), rewrite, old_anchors, new_anchors)
 
+        # The fork is an open session: an archived project comes back with it.
+        if col("kind") == "project" and col("project_id") is not None:
+            _restore_project(conn, user_id, col("project_id"))
         conn.execute(
             """INSERT INTO chat_threads (id, user_id, title, title_state, model, archived, messages, context, tools,
                created_at, updated_at, active_at, kind, host_id, project_id, public_id, compaction, loaded_tools,
@@ -1973,6 +1984,7 @@ def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str =
         # A new project, or one more session in an existing one.
         from . import hosts
 
+        _restore_project(conn, user_id, int(proj["id"]))
         hosts.projects_changed(conn, user_id)
         return store.publish_thread_view(conn, user_id, pk)
 def move_thread_to_project(user_id: int, thread_id, host_id, project_id, *, expected_revision=None, command_id=None) -> dict | None:

@@ -510,15 +510,20 @@ def estimate_content(content) -> int:
 
 
 def _reasoning_text(msg: dict) -> str:
-    """Replayed reasoning: text fields, or Claude's signed thinking blocks."""
-    reasoning = msg.get("reasoning_content") or msg.get("reasoning")
-    if isinstance(reasoning, str) and reasoning:
-        return reasoning
-    blocks = msg.get("claude_thinking")
-    if not isinstance(blocks, list):
-        return ""
-    return "\n".join(str(block.get("thinking") or block.get("text") or "")
-                     for block in blocks if isinstance(block, dict))
+    """Replayed reasoning: its text once (the text fields, else the thinking or
+    reasoning_details blocks), then the encrypted blocks. Those are base64, so
+    three quarters of their length estimates the reasoning inside."""
+    blocks = [block for key in ("claude_thinking", "reasoning_details") if isinstance(msg.get(key), list)
+              for block in msg[key] if isinstance(block, dict)]
+    text = msg.get("reasoning_content") or msg.get("reasoning")
+    if not isinstance(text, str) or not text:
+        text = "\n".join(str(block.get("thinking") or block.get("text") or block.get("summary") or "") for block in blocks)
+    for block in blocks:
+        item = block.get("openai_reasoning")
+        sealed = str(block.get("redacted_thinking") or block.get("data")
+                     or (item.get("encrypted_content") if isinstance(item, dict) else "") or "")
+        text += sealed[:len(sealed) * 3 // 4]
+    return text
 
 
 def estimate_messages(messages: list | None) -> int:
