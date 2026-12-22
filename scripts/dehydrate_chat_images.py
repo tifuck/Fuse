@@ -73,7 +73,7 @@ def _runs(conn, apply, pause, totals):
             swapped, found = chat_images.canonical(provider)
             if found:
                 images.update(found)
-                new_provider = chat_tx.dumps(swapped)
+                new_provider = chat_tx.dumps(swapped, sort_keys=False)
         new_request = _request(_load(row["request"]), images)
         if not images:
             conn.commit()
@@ -115,7 +115,7 @@ def _threads(conn, apply, pause, totals):
         if not images:
             conn.commit()
             continue
-        raw = chat_history._json({**memory, "messages": swapped})
+        raw = chat_history._json({**memory, "messages": swapped}, sort_keys=False)
         totals["threads"] += 1
         totals["images"] += len(images)
         totals["before"] += len(row["retained_history"])

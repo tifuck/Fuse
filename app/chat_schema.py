@@ -491,9 +491,9 @@ UNREADABLE_TRANSCRIPT = "this chat's stored transcript is unreadable; it was lef
 
 def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
     """auto_ids: for messages a client sent, the ids of the rows the server
-    itself wrote as automatic turns. Only those get an automatic turn's
-    larger content cap. None trusts every row (server-built turns and stored
-    transcripts)."""
+    itself wrote as automatic turns. Only those keep the auto mark and get
+    an automatic turn's larger content cap. None trusts every row
+    (server-built turns and stored transcripts)."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -544,7 +544,7 @@ def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
             if strict:
                 raise ChatValidationError(f"messages[{index}].attachments are only allowed on user messages")
             attachments = []
-        if role not in _ROLES or not isinstance(content, str):
+        if not isinstance(role, str) or role not in _ROLES or not isinstance(content, str):
             if strict:
                 raise ChatValidationError(f"messages[{index}] has an invalid role or content")
             continue
@@ -601,7 +601,8 @@ def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
                 raise ChatValidationError(f"messages[{index}].stopped must be a boolean")
         auto = item.get("auto")
         if role == "user" and auto is True:
-            msg["auto"] = True
+            if server_auto:
+                msg["auto"] = True
         elif strict and auto is not None and auto is not False:
             raise ChatValidationError(f"messages[{index}].auto must be a boolean")
         usage = item.get("usage")
@@ -1070,7 +1071,9 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "question", "options", "ends_turn",
         }:
             raise ChatValidationError(f"{field}[{index}] contains unsupported fields")
-        name = _RENAMED.get(item.get("name"), item.get("name"))
+        name = item.get("name")
+        if isinstance(name, str):
+            name = _RENAMED.get(name, name)
         if name not in (
             "web_search",
             "fetch_url",

@@ -784,7 +784,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
             conn.execute(
                 "UPDATE command_jobs SET status=?, exit_code=?, error=?, `out`=?, out_bytes=?,"
                 " duration_ms=?, finished_at=?, out_chars=?, output_incomplete=?, termination_confirmed=?,"
-                " event_count=?, max_events=?, background=?, description=?"
+                " event_count=?, max_events=?, background=?, description=?, notify=(notify OR ?)"
                 " WHERE id=? AND status IN ('running','cancelling','cancelled')",
                 (
                     status,
@@ -801,6 +801,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
                     int(rec.get("max_events") or 1),
                     int(bool(rec.get("background"))),
                     monitor_mod.stored_description(rec),
+                    int(bool(rec.get("notify"))),
                     rec["id"],
                 ),
             )
@@ -1100,9 +1101,35 @@ def notification(rec: dict) -> str:
     return "\n".join(lines)
 
 
+def _settle_ended_subagents() -> None:
+    """Settle results queued into a live subagent whose run then ended without
+    reading them (or was cut off by a restart). Nothing delivers them any more,
+    as when a job outlives its subagent (_deliver), and an undelivered row
+    keeps its chat's work "waiting" (assistant_delivery)."""
+    ensure_schema()
+    rows = db.fetchall(
+        "SELECT j.id,j.user_id FROM command_jobs j JOIN chat_runs r ON r.id=j.run_id"
+        " WHERE j.notify=1 AND j.delivered=0"
+        " AND j.status IN ('completed','timed_out','cancelled','interrupted','lost')"
+        " AND r.parent_run_id IS NOT NULL AND r.status NOT IN ('queued','running')"
+    )
+    if not rows:
+        return
+    from . import chat_tx
+
+    _mark_delivered([row["id"] for row in rows])
+    for user_id in {row["user_id"] for row in rows}:
+        chat_tx._board_changed(user_id)
+
+
 def cancel_orphans() -> None:
     """Stop live jobs whose thread is gone: retries a thread delete's
-    cancel_thread that failed or never ran (bounded by the live caps)."""
+    cancel_thread that failed or never ran (bounded by the live caps).
+    Called by the maintenance loop, so it settles ended subagents' results too."""
+    try:
+        _settle_ended_subagents()
+    except Exception:
+        logger.exception("Failed to settle command results of ended subagents")
     live = [rec for rec in list(_live.values())
             if rec.get("thread_id") and rec.get("status") not in TERMINAL and rec.get("status") != "cancelling"]
     ids = sorted({int(rec["thread_id"]) for rec in live})
@@ -1237,14 +1264,39 @@ def mark_notified(rec: dict) -> None:
     ensure_schema()
     with db.tx() as conn:
         # Also saves a move to the background (arm_background, on the loop).
-        conn.execute("UPDATE command_jobs SET notify=1, background=? WHERE id=?",
-                     (int(bool(rec.get("background"))), str(rec["id"])))
+        conn.execute("UPDATE command_jobs SET notify=1, background=?, timeout_ms=? WHERE id=?",
+                     (int(bool(rec.get("background"))), int(rec["timeout_ms"]), str(rec["id"])))
+
+
+async def _withdraw_delivery(rec: dict) -> None:
+    """A terminal result is returned inline: stop its automatic delivery. Its
+    write or notification may still be in flight, so wait for that instead of
+    dropping an empty queue just before delivery."""
+    if not rec.get("notify"):
+        return
+    fut = rec.get("future")
+    if fut is not None and not fut.done():
+        await asyncio.shield(fut)
+    await asyncio.to_thread(_acknowledge, rec)
+
+
+async def hand_off(rec: dict) -> bool:
+    """mark_notified off the loop: True when the job still runs, so its result
+    is delivered on its own. False when it ended while that was written: the
+    caller returns the result inline and it is not delivered again."""
+    await asyncio.to_thread(mark_notified, rec)
+    if rec.get("status") not in TERMINAL:
+        return True
+    await _withdraw_delivery(rec)
+    return False
 
 
 def arm_background(rec: dict, limit_ms: int = BACKGROUND_DEFAULT_MS) -> None:
     """Start the background limit now. A moved command's 30 minutes count from
-    the move, not from when it was launched."""
+    the move, not from when it was launched; timeout_ms, which reads next to
+    the time since launch, becomes that limit."""
     rec["background"] = True
+    rec["timeout_ms"] = min(int(rec["timeout_ms"]), elapsed_ms(rec) + max(1, int(limit_ms)))
     rec["background_deadline"] = time.monotonic() + max(1, int(limit_ms)) / 1000
     deadline = rec.get("_deadline")
     if deadline is not None:
@@ -1308,13 +1360,7 @@ async def join(job_id: str, user_id: int, wait_s: float, *, thread_id=None, run_
                 asyncio.shield(fut), wait_for, run_id, ignore={str(rec["id"])}
             )
     if rec.get("status") in TERMINAL:
-        # A join can find a terminal record while its write or notification is
-        # still in flight. Don't drop an empty queue just before delivery.
-        if rec.get("notify"):
-            fut = rec.get("future")
-            if fut is not None and not fut.done():
-                await asyncio.shield(fut)
-            await asyncio.to_thread(_acknowledge, rec)
+        await _withdraw_delivery(rec)
         return render(rec, tool="get_command_output")
     text, trace = render(rec, tool="get_command_output")
     if inspect_only and wait_s > 0:
@@ -1340,6 +1386,10 @@ def kill(job_id: str, user_id: int, *, thread_id=None) -> tuple[str, dict]:
     if rec.get("status") in TERMINAL:
         _acknowledge(rec)
         return render(rec, tool="kill_command")
+    return _kill(rec)
+
+
+def _kill(rec: dict) -> tuple[str, dict]:
     if rec.get("status") == "cancelling":
         return render(rec, tool="kill_command")
     task = rec.get("task")
@@ -1503,9 +1553,10 @@ def recent_terminal_jobs(user_id: int, thread_id: int, window_s: int = 300, *, d
     return result
 
 
-def kill_thread_job(user_id: int, thread_id: int, job_id: str) -> tuple[str, dict] | None:
-    """Stop only a background job belonging to this account and thread."""
-    rec = _get(job_id, user_id)
+async def kill_thread_job(user_id: int, thread_id: int, job_id: str) -> tuple[str, dict] | None:
+    """Stop only a background job belonging to this account and thread. Runs on
+    the loop that owns the job's task; its database work is on worker threads."""
+    rec = await asyncio.to_thread(_get, job_id, user_id)
     if rec is None or rec.get("thread_id") != thread_id or not rec.get("background"):
         return None
     if rec.get("status") in TERMINAL:
@@ -1513,8 +1564,8 @@ def kill_thread_job(user_id: int, thread_id: int, job_id: str) -> tuple[str, dic
         return render(rec, tool="kill_command")
     if rec.get("status") != "cancelling":
         rec["user_cancelled"] = True
-        mark_notified(rec)
-    return kill(job_id, user_id)
+        rec["notify"] = True  # saved with the terminal state (_persist_finish)
+    return _kill(rec)
 
 
 def job_status(user_id: int, job_id: str) -> str | None:

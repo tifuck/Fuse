@@ -1,5 +1,7 @@
 """Fork, delete, archive and pin semantics, and per-account isolation of
 threads, on real store functions and real runs (provider faked)."""
+import json
+
 import pytest
 
 from app import chat_recaps, chat_store, chats, command_jobs, db, hosts
@@ -309,10 +311,13 @@ def test_search_matches_every_word_in_any_order_titles_first_and_only_what_messa
     chats.create_thread(uid, model="offline", title="Old notes", messages=[{"role": "user", "content": "fix the sidebar search please"}])
     chats.create_thread(uid, model="offline", title="Sidebar search fix")
     chats.create_thread(uid, model="offline", title="Sidebar only")
-    chats.create_thread(uid, model="offline", title="Tools", messages=[
+    tools = chats.create_thread(uid, model="offline", title="Tools", messages=[
         {"role": "assistant", "content": "done", "tools": [{"name": "web_search", "query": "the sidebar"}]},
-        {"role": "user", "content": "the sidebar result", "auto": True},
+        {"role": "user", "content": "the sidebar result"},
     ])
+    # Only the server marks a turn automatic, so the mark goes on the stored row.
+    rows = [tools["messages"][0], {**tools["messages"][1], "auto": True}]
+    db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (json.dumps(rows), pk(uid, tools["id"])))
     assert "web_search" in db.fetchone("SELECT messages FROM chat_threads WHERE user_id=? AND title='Tools'", (uid,))["messages"]
 
     assert [t["title"] for t in chats.search_threads(uid, "SEARCH  sidebar")] == ["Sidebar search fix", "Old notes"]
@@ -370,3 +375,12 @@ def test_a_saved_trace_without_its_child_id_keeps_the_child(fresh_db):
     # The page sends its settled view of the trace; the server's copy has the child.
     clipped = [{k: v for k, v in t.items() if k != "child_id"} for t in view["messages"][-1]["tools"]]
     assert _save_reply_tools(uid, view, clipped) == tree
+
+
+def test_a_role_or_tool_name_that_is_not_text_is_refused_not_a_crash():
+    for bad in ([], {}):
+        for message in ({"role": bad, "content": "x"}, {"role": "assistant", "content": "x", "tools": [{"name": bad}]}):
+            with pytest.raises(ChatValidationError, match="invalid"):
+                chats.parse_messages([message], strict=True)
+        assert chats.parse_messages([{"role": bad, "content": "x"}]) == []
+        assert "tools" not in chats.parse_messages([{"role": "assistant", "content": "x", "tools": [{"name": bad}]}])[0]

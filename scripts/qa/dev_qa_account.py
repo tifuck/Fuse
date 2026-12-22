@@ -1605,13 +1605,27 @@ def _seed(uid: int) -> list[str]:
             titles.append(title)
             continue
         elif build is planning_thread:
-            messages = build(skill_proposals.create(uid, thread_id=pk, name="release-checklist", body=SKILL_BODY,
-                                                    description="Steps to cut a release of the demo project.",
-                                                    files={"references/versioning.md": "Versions are MAJOR.MINOR.PATCH."})["id"])
+            made = chat_threads.create_thread(uid, model=MODEL, title=title)
+            pk = chat_threads.resolve_thread_pk(uid, made["id"])
+            chat_threads.update_thread(uid, made["id"], messages=build(
+                skill_proposals.create(uid, thread_id=pk, name="release-checklist", body=SKILL_BODY,
+                                       description="Steps to cut a release of the demo project.",
+                                       files={"references/versioning.md": "Versions are MAJOR.MINOR.PATCH."})["id"]))
+            titles.append(title)
+            continue
         else:
             messages = build()
         made = chat_threads.create_thread(uid, model=MODEL, title=title, messages=messages)
         pk = chat_threads.resolve_thread_pk(uid, made["id"])
+        if any(message.get("auto") for message in messages):
+            # Saved through the client path, which drops the mark of an automatic turn.
+            from app import chats as chats_mod
+
+            stored = chats_mod.parse_messages(db.fetchone("SELECT messages FROM chat_threads WHERE id=?", (pk,))["messages"])
+            for row, message in zip(stored, messages, strict=True):
+                if message.get("auto"):
+                    row["auto"] = True
+            db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (chats_mod.dump_messages(stored), pk))
         if build is question_thread:
             from app import chat_questions
 

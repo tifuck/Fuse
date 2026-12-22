@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app import assistant, assistant_attention, assistant_search, assistant_tools, assistant_workspace, db, secret_guard
+from app import assistant, assistant_attention, assistant_search, assistant_tools, assistant_workspace, chats, db, secret_guard
 from tests.core.assistant._brain import chat, quiet_board, set_settings  # noqa: F401
 from tests.core.features._support import make_host, make_project
 from tests.core.helpers import quick_user, run_async
@@ -19,9 +19,9 @@ def test_history_and_read_use_actual_requests_and_final_answers_only(adb):
     uid = quick_user()
     settings = assistant.default_settings()
     at = "2024-03-02T12:00:00Z"
-    _, public = chat(uid, "TitleOnly", messages=[
+    tid, public = chat(uid, "TitleOnly", messages=[
         {"id": "ask", "role": "user", "content": "Review the lantern design"},
-        {"id": "auto", "role": "user", "content": "lantern wake", "auto": True},
+        {"id": "auto", "role": "user", "content": "lantern wake"},
         {"id": "relay", "role": "user", "content": "From Pip, your assistant:\nlantern handoff"},
         {"id": "reply", "role": "assistant", "content": "lantern progress. Lantern approved.", "endedAt": at,
          "tools": [{"id": "one", "name": "read_file", "output": "lantern logs"}], "reasoning": "lantern thought",
@@ -29,6 +29,10 @@ def test_history_and_read_use_actual_requests_and_final_answers_only(adb):
                       {"type": "reasoning", "text": "lantern thought"}, {"type": "content", "text": "Lantern approved."}]},
         {"id": "partial", "role": "assistant", "content": "lantern partial", "stopped": True},
     ])
+    # Only the server marks a turn automatic, so the mark goes on the stored row.
+    rows = chats.get_thread(uid, public)["messages"]
+    rows[1]["auto"] = True
+    db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (json.dumps(rows), tid))
     hits = assistant_search.search(uid, settings, {"query": "LANTERN"})["matches"]
     assert [(h["message_id"], h["role"]) for h in hits] == [("reply", "assistant"), ("ask", "user")]
     assert hits[0]["text"] == "Lantern approved." and hits[0]["at"] == at

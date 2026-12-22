@@ -699,7 +699,10 @@ async def chat_threads_pin_order(request: Request):
     ids = raw.get("ids")
     if not isinstance(ids, list) or not ids or len(ids) > 500 or not all(isinstance(item, str) for item in ids):
         raise HTTPException(422, "ids must be a non-empty list of chat ids")
-    data = await asyncio.to_thread(chats.set_pin_order, user["id"], ids, command_id=_chat_command(raw))
+    try:
+        data = await asyncio.to_thread(chats.set_pin_order, user["id"], ids, command_id=_chat_command(raw))
+    except chats.ChatValidationError as exc:
+        raise _chat_validation_error(exc) from None
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
@@ -748,12 +751,10 @@ async def chat_thread_get(request: Request, thread_id: str):
             chats.mark_thread_read(user["id"], thread_id)
             thread["unread"] = False
         public = {**_chat_public_thread(thread, user, pack, pk=pk), "compacting": compacting}
-        return public if stream else _json(public, headers={"Cache-Control": "no-store"})
+        # Serialized here too: even the last messages can be megabytes.
+        return _thread_stream(public, split) if stream else _json(public, headers={"Cache-Control": "no-store"})
 
-    public = await asyncio.to_thread(_load)
-    if isinstance(public, Response):
-        return public
-    return _thread_stream(public, split)
+    return await asyncio.to_thread(_load)
 
 
 # Messages in the first line of a streamed thread snapshot. Enough to fill the
@@ -793,8 +794,10 @@ def _thread_stream(public, split=False):
     else:
         rest = public
 
+    first = _json_line(head)
+
     async def body():
-        yield _json_line(head)
+        yield first
         # Serializing a multi-megabyte transcript must not stall the loop.
         yield await asyncio.to_thread(_json_line, rest)
 
@@ -968,7 +971,7 @@ def _held_jobs(request: Request) -> tuple[set, dict]:
     known = {}
     for part in request.query_params.get("known", "").split(",")[:200]:
         ident, _, chars = part.partition(":")
-        if ident and chars.isdigit():
+        if ident and chars.isdecimal() and len(chars) <= 16:
             known[ident] = int(chars)
     return done, known
 
@@ -1046,7 +1049,7 @@ async def chat_thread_job_kill(request: Request, thread_id: str, job_id: str):
     from .. import command_jobs
 
     # On the loop: kill cancels the job's asyncio task, which is not thread-safe.
-    result = command_jobs.kill_thread_job(user["id"], pk, str(job_id))
+    result = await command_jobs.kill_thread_job(user["id"], pk, str(job_id))
     if result is None:
         raise HTTPException(404, "Job not found")
     _text, trace = result
@@ -1243,9 +1246,11 @@ async def chat_thread_title_regen(request: Request, thread_id: str):
         pk = chats.resolve_thread_pk(user["id"], thread_id)
         if pk is None:
             return None
-        row = db.fetchone("SELECT messages,title_job_until FROM chat_threads WHERE id=? AND user_id=?", (pk, user["id"]))
+        row = db.fetchone("SELECT messages,title_job_until,kind FROM chat_threads WHERE id=? AND user_id=?", (pk, user["id"]))
         if row is None:
             return None
+        if row["kind"] == "assistant":
+            raise HTTPException(409, "the assistant's thread keeps the assistant's name")
         try:
             messages = chats.parse_messages(row["messages"])
         except Exception:
@@ -1360,15 +1365,18 @@ async def chat_compact(request: Request, thread_id: str):
     messages = prepared["history"]
     prompt_snapshot = (prepared.get("history_info") or {}).pop("prompt_snapshot", None)
 
-    def _not_enough():
-        chat_store.remember_compact(user["id"], _chat_command(raw), prepared["fingerprint"], thread, compacted=False)
+    def _not_compacted(reason):
+        try:
+            chat_store.remember_compact(user["id"], _chat_command(raw), prepared["fingerprint"], thread, compacted=False)
+        except chats.ChatValidationError as exc:
+            raise _chat_validation_error(exc) from None
         return _json(
-            {"thread": _chat_public_thread(thread, user, pk=pk), "compacted": False, "reason": "not_enough"},
+            {"thread": _chat_public_thread(thread, user, pk=pk), "compacted": False, "reason": reason},
             headers={"Cache-Control": "no-store"},
         )
 
     if not ctxmod.compactable_transcript(messages, keep_tail=(thread.get("compaction") or {}).get("keep_tail")):
-        return await asyncio.to_thread(_not_enough)
+        return await asyncio.to_thread(_not_compacted, "not_enough")
 
     limit = ((thread.get("compaction") or {}).get("meter") or {}).get("limit")
 
@@ -1392,19 +1400,14 @@ async def chat_compact(request: Request, thread_id: str):
             provider=True,
         ))
     except chat_runtime.CompactionCancelled:
-        def _cancelled():
-            chat_store.remember_compact(user["id"], _chat_command(raw), prepared["fingerprint"], thread, compacted=False)
-            return _json({"thread": _chat_public_thread(thread, user, pk=pk), "compacted": False, "reason": "cancelled"},
-                         headers={"Cache-Control": "no-store"})
-
-        return await asyncio.to_thread(_cancelled)
+        return await asyncio.to_thread(_not_compacted, "cancelled")
     if checkpoint and ctxmod.summary_fell_back(strategy, checkpoint.get("strategy")):
         # A manual compact asked for a summary; silently keeping a clipped
         # handoff instead would lose detail the user never agreed to drop.
         raise HTTPException(502, "The model could not write a summary, so nothing was compacted. "
                                  "Try again, or pick another model and compact again.")
     if not checkpoint:
-        return await asyncio.to_thread(_not_enough)
+        return await asyncio.to_thread(_not_compacted, "not_enough")
     if checkpoint.get("strategy") != "rolling":
         # The names the chat's run_code REPL holds outlive the transcript the summary replaces.
         held = code_mode.held_line(user["id"], pk)

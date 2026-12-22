@@ -14,6 +14,7 @@ import pytest
 from app import artifacts, chat_store, chats, db, permissions
 from app.artifacts import ArtifactError
 from app.chat_tools import execute_tool
+from tests.core.auth._support import sign_in, web_client
 from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, text_frames, tool_call_frames, wait_until
 
 from ._support import make_host, make_project, waiting_on
@@ -97,6 +98,44 @@ def test_edits_are_exact_replacements_published_as_one_version(fresh_db):
         artifacts.edit(uid, ident, [{"old_string": "<h1>T</h1>", "new_string": "<h1>X</h1>"},
                                     {"old_string": "missing", "new_string": "y"}])
     assert artifacts.get_owned(uid, ident)["current_version"] == 2
+
+
+def test_an_edit_that_would_pass_the_size_limit_is_refused_before_it_is_applied(fresh_db):
+    uid = quick_user()
+    ident = artifacts.create(uid, title="T", html="a" * 20_000)["identifier"]
+    # The last edit would make it small again: each edit counts, not the result.
+    with pytest.raises(ArtifactError, match="edit 2 of 3") as big:
+        artifacts.edit(uid, ident, [{"old_string": "a", "new_string": "b", "replace_all": True},
+                                    {"old_string": "b", "new_string": "c" * 100, "replace_all": True},
+                                    {"old_string": "c", "new_string": "", "replace_all": True}])
+    assert big.value.status_code == 413
+    assert artifacts.get_owned(uid, ident)["current_version"] == 1
+
+
+def test_titles_and_notes_lose_control_and_bidi_characters(fresh_db):
+    art = make(quick_user(), title="Q3\u202e  fdp.\x07exe\u200b", note="a\u2066b\nc")
+    assert (art["title"], art["history"][0]["note"]) == ("Q3 fdp.exe", "ab c")
+    assert make(quick_user("other@core.test"), title="\u202e")["title"] == "Artifact"
+    assert make(quick_user("emoji@core.test"), title="\U0001f469\u200d\U0001f4bb plan")["title"] == "\U0001f469\u200d\U0001f4bb plan"
+
+
+def test_the_meta_tag_changes_with_every_field_even_in_one_second(fresh_db):
+    uid = quick_user()
+    ident = make(uid)["identifier"]
+    now = artifacts.get_owned(uid, ident)["updated_at"]
+    with web_client() as web, patch.object(artifacts.db, "now", lambda: now):
+        sign_in(web, uid)
+        url = f"/a/{ident}/meta"
+        tag = web.get(url).headers["etag"]
+        assert web.get(url, headers={"if-none-match": tag}).status_code == 304
+        for change in (lambda: artifacts.set_title(uid, ident, "Renamed \u00e9"),
+                       lambda: artifacts.update(uid, ident, icon="\U0001f4ca"),
+                       lambda: artifacts.set_visibility(uid, ident, "public"),
+                       lambda: artifacts.rotate_share(uid, ident)):
+            change()
+            got = web.get(url, headers={"if-none-match": tag})
+            assert got.status_code == 200 and got.headers["etag"] != tag
+            tag = got.headers["etag"]
 
 
 def test_pruning_keeps_the_shared_version_and_revert_republishes(fresh_db):
@@ -438,6 +477,35 @@ def test_charts_written_by_columns_are_stored_as_rows():
         stored = json.loads(artifacts._chart_text(json.dumps(spec)))
         assert (stored["x"], stored["y"]) == ("label", ["Signups"])
         assert stored["data"] == [{"label": "Mon", "Signups": 12}, {"label": "Tue", "Signups": 18}]
+
+
+def test_chart_columns_keep_every_series_and_the_labels():
+    def stored(names):
+        spec = {"type": "table", "x": ["Mon"], "y": [{"label": name, "values": [i]} for i, name in enumerate(names)]}
+        return json.loads(artifacts._chart_text(json.dumps(spec)))
+
+    clash = stored(["label", "Sales"])
+    assert (clash["x"], clash["y"]) == ("x label", ["label", "Sales"])
+    assert clash["data"] == [{"x label": "Mon", "label": 0, "Sales": 1}]
+    twins = stored(["Sales", "Sales", "Sales (2)", "Sales"])
+    assert twins["y"] == ["Sales", "Sales (3)", "Sales (2)", "Sales (4)"]
+    assert twins["data"] == [{"label": "Mon", "Sales": 0, "Sales (3)": 1, "Sales (2)": 2, "Sales (4)": 3}]
+
+
+def test_chart_columns_and_stored_specs_are_bounded():
+    def columns(rows, series, name="n"):
+        return json.dumps({"type": "line", "x": list(range(rows)),
+                           "y": [{"label": f"{name}{i}", "values": []} for i in range(series)]})
+
+    for spec, problem in ((columns(artifacts.CHART_ROWS + 1, 1), "aggregate"), (columns(2000, 40, "n" * 60), "too large as rows")):
+        with pytest.raises(ArtifactError, match=problem):
+            artifacts._chart_text(spec)
+    # Only the indentation passes the limit: kept, on one line.
+    data = [{f"k{i}": n for i in range(20)} for n in range(4000)]
+    text = artifacts._chart_text(json.dumps({"type": "table", "data": data}, separators=(",", ":")))
+    assert "\n" not in text and len(text) <= artifacts.HTML_MAX and json.loads(text)["data"] == data
+    with pytest.raises(ArtifactError, match="nested"):
+        artifacts._chart_text('{"type": "table", "data": [{"a": ' + "[" * 3000 + "]" * 3000 + "}]}")
 
 
 LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#46A758"/></svg>'
