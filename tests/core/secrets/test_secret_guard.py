@@ -175,6 +175,36 @@ def test_a_clipped_key_is_still_masked_but_never_restored(owner):
     assert secret_guard.mask_text(m, f"id {HEX[:20]} x") == f"id {HEX[:20]} x"
 
 
+def test_a_clipped_key_is_masked_in_its_encoded_forms_too(owner):
+    _uid, m = owner
+    fake = fake_of(m, OPENAI)
+    encoders = (lambda v: base64.b64encode(v.encode()).decode(), lambda v: base64.b64encode(v.encode()).decode().rstrip("="),
+                lambda v: v.encode().hex(), lambda v: v.encode().hex().upper())
+    for encode in encoders:
+        real, stand_in = encode(OPENAI), encode(fake)
+        assert secret_guard.mask_text(m, f"auth: {real[:50]}\n...{real[-30:]} end") == f"auth: {stand_in[:50]}\n...{stand_in[-30:]} end"
+        # What every key of this kind starts with is ordinary text.
+        plain = f"auth: {encode('sk-proj-')} {encode('sk-proj-example-of-a-key')}"
+        assert secret_guard.mask_text(m, plain) == plain
+
+
+def test_a_map_read_before_a_change_is_not_kept(fresh_db, monkeypatch):
+    uid = quick_user()
+    secret_guard.add_manual(uid, "A", OPENAI)
+    real, raced = db.fetchall, []
+
+    def fetchall(*args, **kwargs):
+        rows = real(*args, **kwargs)
+        if not raced:
+            raced.append(True)
+            secret_guard.add_manual(uid, "B", GITHUB)   # commits after the rows were read
+        return rows
+
+    monkeypatch.setattr(db, "fetchall", fetchall)
+    secret_guard.map_for(uid)
+    assert raced and {it.real for it in secret_guard.map_for(uid).items} == {OPENAI, GITHUB}
+
+
 def test_a_long_masked_text_is_not_kept_in_the_cache(owner, monkeypatch):
     _uid, m = owner
     monkeypatch.setattr(secret_guard, "_cache", OrderedDict())

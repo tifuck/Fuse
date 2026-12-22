@@ -264,7 +264,7 @@ async def ensure(user_id: int, host_id: int, root: str, *, force: bool = False) 
             return 0
         found = await asyncio.to_thread(_find_all, files)
         try:
-            new = await asyncio.to_thread(secret_guard.offer, user_id, host_id, alias, found[:MAX_PER_SCAN], key[2])
+            new = await asyncio.to_thread(secret_guard.offer, user_id, host_id, alias, found, key[2], MAX_PER_SCAN)
         except Exception:
             # Nothing of this scan was kept: the next round lists the folder again.
             logger.warning("Secret scan of host %s could not be kept", host_id, exc_info=True)

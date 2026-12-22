@@ -57,6 +57,19 @@ def _host(user_id: int, host_id, conn=None):
     return conn.execute(q, (host_id, user_id)).fetchone() if conn is not None else db.fetchone(q, (host_id, user_id))
 
 
+def _cwd_refused(cwd: str) -> str:
+    """Why a check may not run in this directory, else ""."""
+    from . import permissions
+
+    if len(cwd) > CWD_MAX:
+        return "it is too long"
+    if any(ord(c) < 32 for c in cwd):
+        return "it contains control characters"
+    if permissions.is_secret_path(cwd) or permissions.is_secret_dir(cwd):
+        return "it is a secret-named file or credential directory"
+    return ""
+
+
 def normalize(user_id: int, raw, *, min_cooldown: int, existing: dict | None = None, conn=None) -> dict:
     """Validate a watch spec (API shape), falling back per field to existing."""
     from . import monitor, permissions, workspace
@@ -83,10 +96,14 @@ def normalize(user_id: int, raw, *, min_cooldown: int, existing: dict | None = N
         raise _error("check command is required")
     if len(command) > COMMAND_MAX:
         raise _error("check command is too long")
-    why = permissions.check_probe_command(command, windows=windows)
+    cwd = str(get("cwd") or "~").strip() or "~"
+    # A stored one is refused at its next check (_check), so its task can still be paused or renamed.
+    why = _cwd_refused(cwd) if "cwd" in raw else ""
+    if why:
+        raise _error(f"check directory refused: {why}")
+    why = permissions.check_probe_command(command, windows=windows, cwd=cwd)
     if why:
         raise _error(f"check command refused: {why}")
-    cwd = str(get("cwd") or "~").strip()[:CWD_MAX] or "~"
     every = _int(get("every_seconds", 300), "check interval")
     if not EVERY_MIN <= every <= EVERY_MAX:
         raise _error("check interval must be between 1 minute and 1 day")
@@ -332,11 +349,13 @@ async def _check(item, fire):
     elif host["auth_type"] != "agent":
         error = "watch host is not a connector"
     else:
-        why = permissions.check_probe_command(watch.get("command") or "", windows=workspace._is_windows_row(host))
-        if why:
+        cwd = watch.get("cwd") or "~"
+        if why := _cwd_refused(cwd):
+            error = f"check directory refused: {why}"
+        elif why := permissions.check_probe_command(watch.get("command") or "", windows=workspace._is_windows_row(host), cwd=cwd):
             error = f"check command refused: {why}"
         else:
-            result = await probe(user_id, int(host["id"]), watch["command"], watch.get("cwd") or "~")
+            result = await probe(user_id, int(host["id"]), watch["command"], cwd)
             error = result["error"]
     mode = item.get("_assistant")
     mask = None

@@ -2,6 +2,7 @@
 the key or the value's own format says so. What the removed feature took for
 secrets (code, paths, identifiers) must never be one."""
 import asyncio
+import hashlib
 import weakref
 from types import SimpleNamespace
 
@@ -126,6 +127,18 @@ def test_a_folder_is_listed_once_then_only_its_env_files_are_read_again(fresh_db
     run_async(body())
     assert [(o["key"], o["file"]) for o in secret_guard.offers(uid)] == [
         ("OPENAI_API_KEY", ".env"), ("GH_TOKEN", ".env"), ("API_TOKEN", "api/.env.local")]
+
+
+def test_candidates_past_one_scans_limit_are_offered_by_the_next(fresh_db, monkeypatch):
+    uid = quick_user()
+    values = [hashlib.sha256(str(n).encode()).hexdigest()[:40] for n in range(secret_scan.MAX_PER_SCAN + 5)]
+    scanned_from(monkeypatch, {".env": "".join(f"API_TOKEN_{n}={value}\n" for n, value in enumerate(values))})
+
+    async def body():
+        return [await secret_scan.ensure(uid, 5, "/srv/app", force=True) for _ in range(3)]
+
+    assert run_async(body()) == [secret_scan.MAX_PER_SCAN, 5, 0]
+    assert [o["value"] for o in secret_guard.offers(uid)] == values
 
 
 def test_a_slow_host_does_not_hold_the_turn_and_its_scan_still_lands(fresh_db, monkeypatch):
