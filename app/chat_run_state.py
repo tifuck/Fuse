@@ -360,6 +360,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         state = ctxmod.parse_state(row["compaction"] if "compaction" in row.keys() else None)
         if replace_from is not None:
             state = ctxmod.invalidate_edited_checkpoints(state, original_messages, original_messages[:replace_from])
+            from . import chat_threads
+
+            state["undone_auto"] = chat_threads._undone_auto(
+                state.get("undone_auto") or [], original_messages, original_messages[:replace_from])
         send_model = model if model is not None else row["model"]
         # A wake turn carries on the turn that started the background work,
         # so it runs at that turn's reasoning effort. Without one it fell back
