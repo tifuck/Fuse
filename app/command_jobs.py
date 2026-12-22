@@ -1100,9 +1100,35 @@ def notification(rec: dict) -> str:
     return "\n".join(lines)
 
 
+def _settle_ended_subagents() -> None:
+    """Settle results queued into a live subagent whose run then ended without
+    reading them (or was cut off by a restart). Nothing delivers them any more,
+    as when a job outlives its subagent (_deliver), and an undelivered row
+    keeps its chat's work "waiting" (assistant_delivery)."""
+    ensure_schema()
+    rows = db.fetchall(
+        "SELECT j.id,j.user_id FROM command_jobs j JOIN chat_runs r ON r.id=j.run_id"
+        " WHERE j.notify=1 AND j.delivered=0"
+        " AND j.status IN ('completed','timed_out','cancelled','interrupted','lost')"
+        " AND r.parent_run_id IS NOT NULL AND r.status NOT IN ('queued','running')"
+    )
+    if not rows:
+        return
+    from . import chat_tx
+
+    _mark_delivered([row["id"] for row in rows])
+    for user_id in {row["user_id"] for row in rows}:
+        chat_tx._board_changed(user_id)
+
+
 def cancel_orphans() -> None:
     """Stop live jobs whose thread is gone: retries a thread delete's
-    cancel_thread that failed or never ran (bounded by the live caps)."""
+    cancel_thread that failed or never ran (bounded by the live caps).
+    Called by the maintenance loop, so it settles ended subagents' results too."""
+    try:
+        _settle_ended_subagents()
+    except Exception:
+        logger.exception("Failed to settle command results of ended subagents")
     live = [rec for rec in list(_live.values())
             if rec.get("thread_id") and rec.get("status") not in TERMINAL and rec.get("status") != "cancelling"]
     ids = sorted({int(rec["thread_id"]) for rec in live})
