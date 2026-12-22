@@ -396,6 +396,10 @@ def test_a_wake_turn_that_fails_to_start_spends_an_attempt_unless_it_raced_a_run
     with patch.object(chat_store, "start_turn", side_effect=busy):
         run_async(chat_runs._wake_parent(uid, pk))
     assert int(agent_of(uid, bg["id"]).get("wake_attempts") or 0) == 0
+    # The thread moved between the wake's revision read and its turn.
+    with patch.object(chat_store, "thread_revision", return_value=chat_store.thread_revision(uid, pk) + 1):
+        run_async(chat_runs._wake_parent(uid, pk))
+    assert int(agent_of(uid, bg["id"]).get("wake_attempts") or 0) == 0
     with patch.object(chat_store, "start_turn", side_effect=RuntimeError("database gone")):
         run_async(chat_runs._wake_parent(uid, pk))
     assert agent_of(uid, bg["id"])["wake_attempts"] == 1
