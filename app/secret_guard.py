@@ -33,6 +33,7 @@ import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
+from os.path import commonprefix
 from urllib.parse import quote
 
 from . import db, secret_fakes
@@ -146,11 +147,18 @@ class SecretMap:
         self.broken = broken
         self.token = object()   # identity of this version, for caches
         masks, restores = [], []
+        self.cuts = []   # (real form, stand-in form, head, tail): how much of each end to match, see _mask_cut
         for it in items:
             for a, b, encoded in _forms(it.real, it.fake, it.strong):
                 loose = it.anywhere or encoded
                 if it.masked:
                     masks.append((a, b, it, loose))
+                    head = (len(commonprefix((a, b))) if encoded else it.prefix_len) + _FRAGMENT
+                    tail = _FRAGMENT
+                    while encoded and tail < len(a) and a[-tail:].isdigit():
+                        tail += 1   # hex digits alone read the same in both cases
+                    if it.strong and it.prefix_len and it.random and len(a) >= head + 8:
+                        self.cuts.append((a, b, head, tail))
                 restores.append((b, a, it, a == it.real, loose))
         self.masks = sorted(masks, key=lambda p: -len(p[0]))
         self.restores = sorted(restores, key=lambda p: -len(p[0]))
@@ -163,10 +171,13 @@ class SecretMap:
 _EMPTY = SecretMap([])
 _maps: dict[int, SecretMap] = {}
 _maps_lock = threading.Lock()
+_changes = 0   # registry changes of any user: a map read across one is not kept
 
 
 def _changed(user_id: int) -> None:
+    global _changes
     with _maps_lock:
+        _changes += 1
         _maps.pop(int(user_id), None)
 
 
@@ -177,6 +188,7 @@ def map_for(user_id) -> SecretMap:
     user_id = int(user_id)
     with _maps_lock:
         hit = _maps.get(user_id)
+        seen = _changes
     if hit is not None:
         return hit
     on = _switches(user_id)[0]
@@ -198,7 +210,8 @@ def map_for(user_id) -> SecretMap:
         logger.error("Secret protection: saved values of user %s cannot be decrypted", user_id)
     built = SecretMap(items, broken) if rows else _EMPTY
     with _maps_lock:
-        _maps[user_id] = built
+        if _changes == seen:
+            _maps[user_id] = built
     return built
 
 
@@ -219,15 +232,12 @@ def _swap(text: str, old: str, new: str, anywhere: bool) -> str:
     return re.sub(_WORD_EDGE % re.escape(old), lambda _m: new, text)
 
 
-def _mask_cut(text: str, it: Item) -> str:
-    """A strong value cut by a clip: its head or tail run is still masked.
-    Only for provider formats, whose text after the prefix is random: a
-    word-like start of any other value could be ordinary text."""
-    real, fake = it.real, it.fake
-    head = it.prefix_len + _FRAGMENT
-    if not it.prefix_len or not it.random or len(real) < head + 8:
-        return text
-    for anchor, forward in ((real[:head], True), (real[-_FRAGMENT:], False)):
+def _mask_cut(text: str, real: str, fake: str, head: int, tail: int) -> str:
+    """A strong value (or an encoded form of it) cut by a clip: its head or
+    tail run is still masked. Only for provider formats, whose text after the
+    prefix is random: a word-like start of any other value could be ordinary
+    text (SecretMap.cuts)."""
+    for anchor, forward in ((real[:head], True), (real[-tail:], False)):
         at = text.find(anchor)
         while at >= 0:
             if forward:
@@ -249,9 +259,8 @@ def _mask(m: SecretMap, text: str) -> str:
     for old, new, _it, loose in m.masks:
         if old in text:
             text = _swap(text, old, new, loose)
-    for it in m.items:
-        if it.masked and it.strong:
-            text = _mask_cut(text, it)
+    for cut in m.cuts:
+        text = _mask_cut(text, *cut)
     return text
 
 
@@ -542,25 +551,27 @@ def take_notes(user_id: int) -> list[str]:
     return _notes.pop(int(user_id), [])
 
 
-def offer(user_id: int, host_id: int, alias: str, found: list, root: str = "") -> int:
+def offer(user_id: int, host_id: int, alias: str, found: list, root: str = "", limit: int | None = None) -> int:
     """Keep what a scan of the folder root found. The owner is asked once per
     value: one already decided (or already offered) only gains this place as
     a source. A new value under a name the owner protects in this file is
     protected at once, unasked (a rotated key never leaves in clear). Any
     other new value is offered, also under a name declined before: that
-    decision was about another value. Returns how many were offered."""
+    decision was about another value. At most limit are offered: a later scan
+    offers the rest. Returns how many were offered."""
     user_id, new, renewed = int(user_id), 0, []
     if not found:
         return 0
     with db.tx() as conn:
-        count = conn.execute("SELECT COUNT(*) FROM user_secrets WHERE user_id=?", (user_id,)).fetchone()[0]
+        known = {r["real_hmac"] for r in conn.execute("SELECT real_hmac FROM user_secrets WHERE user_id=?", (user_id,)).fetchall()}
+        count = len(known)
         taken = places = None
         for one in found:
             if not (MIN_LEN <= len(one.value) <= MAX_LEN):
                 continue
             digest = _digest(user_id, one.value)
             row = conn.execute("SELECT id, status, sources FROM user_secrets WHERE user_id=? AND real_hmac=?",
-                               (user_id, digest)).fetchone()
+                               (user_id, digest)).fetchone() if digest in known else None
             src = _source(host_id, alias, one, root)
             if row is not None:
                 _add_place(conn, row, src)
@@ -570,6 +581,8 @@ def offer(user_id: int, host_id: int, alias: str, found: list, root: str = "") -
             if places is None:
                 places = _decided(conn, user_id)
             before, old_id = places.get(_place(src), (None, None)) if one.key else (None, None)
+            if before != "protected" and limit is not None and new >= limit:
+                continue
             if before == "ignored":
                 # The value declined here is gone from this place. Its
                 # fingerprint goes with its last place, so a value that keeps
@@ -601,6 +614,7 @@ def offer(user_id: int, host_id: int, alias: str, found: list, root: str = "") -
                     (user_id, digest)).fetchone(), src)
             if made:
                 count += 1
+                known.add(digest)
                 if status == "protected":
                     renewed.append(f"{one.key} changed in {one.path}: Fuse protects its new value too.")
                 else:
