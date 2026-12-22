@@ -171,6 +171,10 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
             _apply_parent_stop(request, stored)
         if not child and isinstance(request, dict):
             request.pop("messages", None)
+            try:
+                chat_views._advance_steer_display(request, stored)
+            except Exception:
+                logger.exception("Failed to place the undelivered steer of run %s", run_id)
         try:
             req_raw = chat_tx.dumps(request) if isinstance(request, dict) else row["request"]
         except Exception:
