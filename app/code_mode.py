@@ -89,6 +89,8 @@ EVICT_IDLE_S = 300
 SLOT_WAIT_S = 30
 # How long a worker may take to say it is ready.
 START_S = 60
+# How long the server's start waits for the worker that tries the sandbox (probe).
+PROBE_S = 10
 IDLE_S = 1800
 # A finished subagent's REPL stays warm briefly so a quick follow-up/resume keeps its state,
 # while yielding its slot immediately if another chat needs one.
@@ -231,7 +233,34 @@ _no_sandbox = False
 
 
 def available() -> bool:
-    return _INSTALLED and bool(settings.code_mode) and not _no_sandbox
+    # A server that is not root has no uid to drop the worker to: every worker would refuse (code_worker _confine).
+    return _INSTALLED and bool(settings.code_mode) and not _no_sandbox and (UNCONFINED or os.getuid() == 0)
+
+
+def _sandbox_failed(failed: dict | None) -> bool:
+    """Whether a worker said it cannot set up its sandbox: run_code is off from then on."""
+    global _no_sandbox
+    if failed is None or failed.get("kind") != "unavailable":
+        return False
+    _no_sandbox = True
+    logger.warning("run_code is off until a restart: its worker could not set up its sandbox")
+    return True
+
+
+async def probe() -> None:
+    """Start one worker to learn whether its sandbox can be set up here, before
+    a prompt offers run_code (the server's start calls this). Only the worker's
+    own word turns run_code off: one that is slow, or does not start, leaves it
+    to the first run to find out."""
+    if not available():
+        return
+    kernel = _Kernel(None)
+    try:
+        _sandbox_failed(await asyncio.wait_for(kernel.start(), PROBE_S))
+    except TimeoutError:
+        logger.warning("run_code's worker was not ready within %s s; its sandbox was not checked", PROBE_S)
+    finally:
+        kernel.kill("")
 
 
 # The direct tools a code-only agent is not offered: it makes these calls from run_code. search_replace and
@@ -1255,7 +1284,6 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
     for this run alone): (kernel, (why the chat's last one ended, the names it
     held) or None, None) or (None, None, why not); only: the agent is code-only
     (_instead)."""
-    global _no_sandbox
     _pool_here()
     now = _clock()
     for kernel in list(_pool.values()):
@@ -1311,9 +1339,7 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
     _pool[kernel.key] = kernel
     failed = await kernel.start()
     if failed is not None:
-        if failed.get("kind") == "unavailable":
-            _no_sandbox = True
-            logger.warning("run_code is off until a restart: its worker could not set up its sandbox")
+        if _sandbox_failed(failed):
             return None, None, {"kind": "unavailable", "error": (
                 f"run_code cannot run on this server (its sandbox could not be set up); {_instead(only)}.")}
         return None, None, {"kind": "worker", "error": (

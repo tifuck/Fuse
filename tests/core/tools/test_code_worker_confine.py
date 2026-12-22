@@ -138,9 +138,10 @@ def test_an_unprivileged_server_refuses_unless_the_parent_allows_it(worker_os, m
 
 
 def test_run_code_says_it_is_unavailable_and_stays_off_when_the_sandbox_cannot_be_set_up(monkeypatch):
-    """The real worker, unprivileged as the suite is, without the parent's allowance."""
+    """The real worker, unprivileged as the suite is, without the parent's allowance, on a server that takes itself for root."""
     monkeypatch.setattr(code_mode, "UNCONFINED", False)
     monkeypatch.setattr(code_mode, "_no_sandbox", False)
+    monkeypatch.setattr(code_mode.os, "getuid", lambda: 0)
 
     async def runner(name, args):
         raise AssertionError("no call may run")
@@ -156,3 +157,34 @@ def test_run_code_says_it_is_unavailable_and_stays_off_when_the_sandbox_cannot_b
     assert not code_mode.available()
     text, trace = run()
     assert trace["kind"] == "unavailable" and text.startswith("run_code is not available on this server")
+
+
+def test_a_server_that_is_not_root_never_has_run_code(monkeypatch):
+    monkeypatch.setattr(code_mode, "UNCONFINED", False)
+    monkeypatch.setattr(code_mode, "_no_sandbox", False)
+    monkeypatch.setattr(code_mode.os, "getuid", lambda: 10001)
+    assert not code_mode.available()
+    monkeypatch.setattr(code_mode.os, "getuid", lambda: 0)
+    assert code_mode.available()
+
+
+@pytest.mark.parametrize("first, offered", [
+    (None, True),
+    ({"ok": False, "error": "the code runner did not start"}, True),
+    ("slow", True),
+    ({"ok": False, "error": code_worker.SANDBOX_FAILED, "logs": "", "kind": "unavailable"}, False),
+])
+def test_the_probe_turns_run_code_off_only_when_a_worker_says_its_sandbox_failed(monkeypatch, first, offered):
+    monkeypatch.setattr(code_mode, "_no_sandbox", False)
+    monkeypatch.setattr(code_mode, "PROBE_S", 0.01)
+    killed = []
+
+    async def start(self):
+        if first == "slow":
+            await asyncio.Event().wait()
+        return first
+
+    monkeypatch.setattr(code_mode._Kernel, "start", start)
+    monkeypatch.setattr(code_mode._Kernel, "kill", lambda self, reason: killed.append(self))
+    asyncio.run(code_mode.probe())
+    assert code_mode.available() is offered and len(killed) == 1
