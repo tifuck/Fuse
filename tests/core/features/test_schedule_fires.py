@@ -113,6 +113,21 @@ def test_one_failing_fire_does_not_hold_back_the_rest_of_the_batch(fresh_db):
     assert stored(first["id"])["firing_at"] is None and stored(second["id"])["firing_at"] is None
 
 
+@pytest.mark.parametrize("due, more", [(8, False), (9, True)])
+def test_a_full_batch_says_whether_more_is_due(fresh_db, due, more):
+    uid = quick_user()
+    for n in range(due):
+        hourly(uid, name=f"task {n}")
+    with clock("2030-03-04T07:00:05Z"):
+        claimed, backlog, *_ = schedules._claim_due()
+    assert len(claimed) == 8 and backlog is more
+
+
+@pytest.mark.parametrize("key", ["sk-" + "abc123", "sk-" + "proj-aB3_x-9Z", "sk-" + "ant-api03-aB3_x-9Z"])
+def test_a_whole_api_key_is_redacted_from_an_error(key):
+    assert schedules.sanitize_schedule_error(f"bad key {key}, try again") == "bad key [redacted], try again"
+
+
 def test_a_slot_whose_fire_already_started_is_never_fired_again(fresh_db):
     # A crash after the fire claimed 'running' (its run may exist and resume):
     # the next tick must move past the slot, not start a second run.

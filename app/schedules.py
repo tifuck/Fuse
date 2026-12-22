@@ -53,7 +53,7 @@ _BANNED_SUFFIX = ("_secret", "_password", "_token", "_key", "_dek", "_cookie", "
 _VAR_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _VAR_TOKEN = re.compile(r"\{\{([a-z][a-z0-9_]{0,31})\}\}")
 _SECRET_RE = re.compile(
-    r"(?i)(sk-[a-z0-9]+|bearer\s+\S+|-----BEGIN [A-Z ]+-----[\s\S]+?-----END [A-Z ]+-----|fuse_vault=\S+)"
+    r"(?i)(sk-[a-z0-9_-]+|bearer\s+\S+|-----BEGIN [A-Z ]+-----[\s\S]+?-----END [A-Z ]+-----|fuse_vault=\S+)"
 )
 _BUILTINS = frozenset({
     "date", "time", "iso", "weekday", "timezone", "schedule_name",
@@ -1520,7 +1520,8 @@ def _claim_due():
                  AND (next_fire_at IS NULL OR next_fire_at > ends_at)""",
             (changed_at, iso_utc(now)),
         ).rowcount
-        while len(claimed) < 8:
+        # A full batch reads on: whatever is still due after it is backlog.
+        while len(claimed) < 8 or not backlog:
             rows = conn.execute(
                 """SELECT * FROM chat_schedules
                    WHERE enabled=1 AND paused=0 AND firing_at IS NULL
