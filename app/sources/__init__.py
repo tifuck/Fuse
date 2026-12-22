@@ -853,7 +853,7 @@ def pool_denial(model: str, user_id: int, access: Access) -> str | None:
 
 
 def _ensure_typed_source(type_id: str, name: str, config: dict, enabled: bool = True) -> int:
-    row = db.fetchone_memo("SELECT id FROM sources WHERE type=?", (type_id,))
+    row = db.fetchone_memo("SELECT id FROM sources WHERE type=? ORDER BY id LIMIT 1", (type_id,))
     if row:
         return row["id"]
     with db.tx() as conn:
@@ -887,6 +887,7 @@ def ensure_chatgpt_source_row() -> int:
 async def models_by_source(*, user_id: int | None = None, access: Access | None = None) -> list[dict]:
     sources = await _listed(access or Access(user_id))
     results = await _user_models(sources, user_id)
+    several_local = sum(s.type_id == "llama" for s in sources) > 1
     groups = [
         {
             "type": s.type_id,
@@ -894,6 +895,7 @@ async def models_by_source(*, user_id: int | None = None, access: Access | None 
             "label": PROVIDER_LABELS.get(s.type_id, s.name),
             "models": names,
             **(s.listing(user_id) if s.type_id == custom_endpoint.TYPE else {}),
+            **({"title": s.name} if several_local and s.type_id == "llama" else {}),
         }
         for s, names in zip(sources, results)
     ]

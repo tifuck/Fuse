@@ -12,6 +12,7 @@ import json
 import httpx
 import pytest
 
+import app.sources as sources
 from app import accounts, context_meter, db, model_caps
 from app.sources import ensure_llama_source, llama, ollama
 from tests.core.auth._support import sign_in, web_client
@@ -104,6 +105,62 @@ def test_a_new_llama_key_updates_its_credential_in_place(fresh_db):
     [row] = db.fetchall("SELECT * FROM credentials WHERE source_id=?", (sid,))
     assert (row["id"], row["disabled"], row["pool_invokes"]) == (first["id"], 0, 7)
     assert accounts.cred_secret(row) == "llama-key-2"
+
+
+def test_an_admin_adds_a_second_local_server_with_its_own_key_and_headers(fresh_db_fk, upstream):
+    listing = lambda name: httpx.Response(200, json={"data": [
+        {"id": name, "max_model_len": 262144, "input_modalities": ["text"]}]})
+    upstream.on("GET", "first.test/v1/models", listing("qwen-a"))
+    upstream.on("GET", "10.0.0.9:11434/v1/models", listing("qwen-b"))
+    upstream.on("GET", "openrouter.ai", httpx.Response(503))  # its row appears with the admin page
+    upstream.on("POST", "10.0.0.9:11434/v1/chat/completions", httpx.Response(200, json=completion()))
+    admin = quick_user("admin@core.test", admin=True)
+    first = ensure_llama_source()
+    form = {"source_id": "new", "name": "Ghost", "base_url": "http://10.0.0.9:11434/v1", "enabled": "1",
+            "api_key": "ghost-key-1", "headers": "X-Team: red\r\nCF-Access: s3cret-value"}
+
+    def save(web, **changes):
+        return web.post("/admin/sources/llama", data={**form, **changes}, follow_redirects=False).status_code
+
+    def second():
+        return db.fetchone("SELECT * FROM sources WHERE type='llama' AND id<>?", (first,))
+
+    def sent():
+        asyncio.run(sources.get(second()["id"]).chat({"model": "qwen-b", "messages": []}))
+        return upstream.headers("/chat/completions")[-1]
+
+    with web_client() as web:
+        sign_in(web, admin)
+        assert save(web, source_id="", name="", base_url="https://first.test/v1", api_key="", headers="") == 303
+        assert save(web) == 303
+        ghost = str(second()["id"])
+        assert "s3cret-value" not in second()["config"]
+        page = web.get("/admin/sources").text
+        assert "CF-Access: ••••••••" in page and "s3cret-value" not in page and "ghost-key-1" not in page
+
+        groups = {g["title"]: g["models"] for g in asyncio.run(sources.models_by_source(user_id=admin))
+                  if g["type"] == "llama"}
+        assert groups == {"Local llama": ["qwen-a"], "Ghost": ["qwen-b"]}
+        src, upstream_id = asyncio.run(sources.pick("qwen-b", user_id=admin))
+        assert (str(src.source_id), upstream_id) == (ghost, "qwen-b")
+        headers = sent()
+        assert (headers["authorization"], headers["x-team"], headers["cf-access"]) == ("Bearer ghost-key-1", "red", "s3cret-value")
+
+        # A blank key and a dotted value keep what is saved; a deleted line removes its header.
+        assert save(web, source_id=ghost, api_key="", headers="CF-Access: ••••••••") == 303
+        headers = sent()
+        assert (headers["authorization"], headers["cf-access"]) == ("Bearer ghost-key-1", "s3cret-value") and "x-team" not in headers
+        # A custom Authorization replaces the key's.
+        assert save(web, source_id=ghost, api_key="", headers="authorization: Token abc") == 303
+        assert sent().get_list("authorization") == ["Token abc"]
+        for bad in ("no colon", "X-New: ••••••••", "Host: evil.test"):
+            assert save(web, source_id=ghost, headers=bad) == 400
+        assert save(web, source_id=str(source("openai"))) == 404
+
+        # Only an added server can be deleted.
+        for sid in (first, ghost):
+            web.post(f"/admin/sources/{sid}/delete", follow_redirects=False)
+    assert [r["id"] for r in db.fetchall("SELECT id FROM sources WHERE type='llama'")] == [first]
 
 
 # -- Ollama ------------------------------------------------------------------------

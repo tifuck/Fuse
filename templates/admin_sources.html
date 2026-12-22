@@ -8,7 +8,7 @@
 <div class="stack-y">
 <nav class="settings-jump" aria-label="On this page">
   <a href="#providers">All sources</a>
-  <a href="#llama">Local llama</a>
+  <a href="#llama">Local inference</a>
   <a href="#ollama">Ollama Cloud</a>
   <a href="#openrouter">OpenRouter</a>
   <a href="#explabs">Experiential Labs</a>
@@ -66,40 +66,87 @@
   </div>
 </section>
 
+{% macro local_server_form(s=None) %}
+<form method="post" action="/admin/sources/llama" class="stack">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="source_id" value="{{ s.id if s else 'new' }}">
+  <label>Name
+    <input name="name" value="{{ s.name if s else '' }}" maxlength="80" placeholder="GPU box" required>
+  </label>
+  <label>Base URL
+    <input name="base_url" value="{{ s.base_url if s else '' }}" placeholder="http://192.168.1.20:8080/v1" required>
+  </label>
+  <label>API key
+    <input name="api_key" type="password" autocomplete="off" placeholder="{% if s and s.key_set %}Key is set — enter a new one to replace it{% else %}Optional{% endif %}">
+  </label>
+  <label>Custom headers (one per line)
+    <textarea name="headers" rows="2" autocomplete="off" spellcheck="false" placeholder="Optional, e.g. X-Api-Key: secret">{{ s.headers if s else '' }}</textarea>
+  </label>
+  {% if s and s.headers %}<p class="usage-sub">Dots stand for a saved value. Delete a line to remove that header.</p>{% endif %}
+  <label>Default model
+    <input name="model" value="{{ s.model if s else '' }}" placeholder="Optional; discovered automatically">
+  </label>
+  <label class="check">
+    <input type="checkbox" name="insecure" value="1"{% if s and s.insecure %} checked{% endif %}>
+    Skip TLS verify (self-signed / curl -k)
+  </label>
+  <label class="check">
+    <input type="checkbox" name="enabled" value="1"{% if not s or s.enabled %} checked{% endif %}>
+    Enabled — list and route its models for every user
+  </label>
+  <button type="submit" class="btn">{{ 'Save' if s else 'Add server' }}</button>
+</form>
+{% endmacro %}
 <section class="panel" id="llama">
   <div class="account-head">
     <div>
-      <p class="eyebrow">llama.cpp</p>
-      <h2>Local llama</h2>
-    </div>
-    <div class="head-actions">
-      {% if llama and llama['enabled'] %}<span class="badge on">On</span>{% else %}<span class="badge off">Off</span>{% endif %}
-      {% if llama %}<button type="button" class="btn ghost sm probe" data-source="{{ llama['id'] }}">Test</button>{% endif %}
+      <p class="eyebrow">llama.cpp, vLLM, Ollama</p>
+      <h2>Local inference</h2>
     </div>
   </div>
-  <div class="probe-out hidden" {% if llama %}id="probe-{{ llama['id'] }}"{% endif %}></div>
-  <p class="aside">A llama.cpp or local Ollama <code>/v1</code>. Use the box's LAN address; tick skip-verify for a self-signed certificate.</p>
-  <form method="post" action="/admin/sources/llama" class="stack">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Base URL
-      <input name="base_url" value="{{ llama_cfg.get('base_url', '') }}" placeholder="https://llama.example.com:8080/v1">
-    </label>
-    <label>API key
-      <input name="api_key" type="password" autocomplete="off" placeholder="{% if llama_key_set %}Key is set — enter a new one to replace it{% else %}Optional{% endif %}">
-    </label>
-    <label>Default model
-      <input name="model" value="{{ llama_cfg.get('model', '') if llama_cfg.get('model') not in ('local', 'llama') else '' }}" placeholder="Optional; discovered automatically">
-    </label>
-    <label class="check">
-      <input type="checkbox" name="insecure" value="1"{% if llama_insecure %} checked{% endif %}>
-      Skip TLS verify (self-signed / curl -k)
-    </label>
-    <label class="check">
-      <input type="checkbox" name="enabled" value="1"{% if llama and llama['enabled'] %} checked{% endif %}>
-      Enabled — list and route llama models for every user
-    </label>
-    <button type="submit" class="btn">Save llama</button>
-  </form>
+  <p class="aside">Servers on your network that speak OpenAI's <code>/v1</code>. Use the box's LAN address; tick skip-verify for a self-signed certificate. When two list the same model, the first one serves it.</p>
+  <div class="table-wrap">
+    <table class="log keyed-admin">
+      <thead><tr><th>Server</th><th>Address</th><th class="tight">On</th><th class="tight"></th></tr></thead>
+      <tbody>
+      {% for s in local_servers %}
+      <tr>
+        <td data-label="Server">{{ s.name }}</td>
+        <td data-label="Address" class="mono">{{ s.base_url }}</td>
+        <td data-label="On" class="tight">{% if s.enabled %}<span class="badge on">On</span>{% else %}<span class="badge off">Off</span>{% endif %}</td>
+        <td data-label="Actions" class="tight">
+          <div class="row-actions">
+            <button type="button" class="btn ghost sm probe" data-source="{{ s.id }}">Test</button>
+            {% if s.removable %}
+            <form method="post" action="/admin/sources/{{ s.id }}/delete" data-confirm="Delete {{ s.name }}?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="btn danger sm" type="submit">Delete</button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      <tr class="probe-row hidden" id="probe-{{ s.id }}"><td colspan="4"></td></tr>
+      <tr class="keyed-admin-keys">
+        <td colspan="4">
+          <details>
+            <summary>Settings</summary>
+            {{ local_server_form(s) }}
+          </details>
+        </td>
+      </tr>
+      {% endfor %}
+      <tr class="keyed-admin-keys">
+        <td colspan="4">
+          <details>
+            <summary>Add a server</summary>
+            {{ local_server_form() }}
+          </details>
+        </td>
+      </tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 
 {% if speech %}

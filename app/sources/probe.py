@@ -817,7 +817,7 @@ async def _probe_chat_source(src) -> list[dict]:
         return checks
 
     if src.type_id == "llama":
-        checks.append(_check("Key", True, "Set" if creds else "Open (no upstream key)"))
+        checks.append(_check("Key", True, "Set" if src._key() else "Open (no upstream key)"))
     elif not creds:
         label = "Ollama Cloud keys" if src.type_id == "ollama" else "Upstream keys"
         checks.append(_check("Keys", False, f"No {label} configured"))

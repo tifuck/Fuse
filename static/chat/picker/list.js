@@ -151,20 +151,21 @@ export function createList(ctx) {
       const fav = S.favorites.has(model.id);
       const type = fav ? "favorites" : model.type;
       let group = groups[groups.length - 1];
-      if (!group || group.type !== type) {
-        group = { type, fav, title: fav ? "Favorites" : model.title, items: [] };
+      const title = fav ? "Favorites" : model.title;
+      if (!group || group.type !== type || group.title !== title) {
+        group = { type, fav, title, items: [] };
         groups.push(group);
       }
       group.items.push({ model, index });
     });
     menu.innerHTML = groups
       .map(
-        (group) =>
+        (group, at) =>
           // The provider mark sits once on the group label; rows carry the
           // name and context window only, so the list stays dense.
           // Favorites mix providers, so there each row names its provider
           // under the model name.
-          `<div class="chat-picker-group${group.fav ? " is-favorites" : ""}" role="group" aria-labelledby="chat-pg-${escapeHtml(group.type)}"><p id="chat-pg-${escapeHtml(group.type)}">${group.fav ? starIcon(true) : sidebar.providerLogo(group.type)}<span>${escapeHtml(group.title)}</span></p>${group.items
+          `<div class="chat-picker-group${group.fav ? " is-favorites" : ""}" role="group" aria-labelledby="chat-pg-${at}"><p id="chat-pg-${at}">${group.fav ? starIcon(true) : sidebar.providerLogo(group.type)}<span>${escapeHtml(group.title)}</span></p>${group.items
             .map(({ model, index }) => {
               const selected = model.id === S.modelId;
               const ctx = model.contextWindow ? formatTokens(model.contextWindow) : "";
