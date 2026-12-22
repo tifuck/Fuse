@@ -484,3 +484,20 @@ def test_a_chats_taint_is_cleared_once_its_last_kernel_ends(monkeypatch):
         return [*seen, list(cleared)]
 
     assert asyncio.run(go()) == [[], ["repl:u:1:"], ["repl:u:1:", "repl:u:1:", "repl:u:2:"]]
+
+
+def test_a_change_with_a_host_list_is_ordered_against_every_host():
+    async def go(host):
+        k = FakeKernel()
+        runner = Recorder(hold=("a",))
+        one = code_mode._Run(k, call=runner, paused=lambda: False, owner=(), bound="box")
+        one.on_call(msg(1, "write_file", {"path": "a", "content": "x", "host": host}))
+        one.on_call(msg(2, "write_file", {"path": "b", "content": "x", "host": "other"}))
+        await asyncio.sleep(0)  # each call runs up to its tool call or its wait for an earlier change
+        started = list(runner.started)
+        runner.hold["a"].set()
+        await settle(one)
+        return started
+
+    for host, started in ((["box", "other"], ["a"]), ({"alias": "other"}, ["a"]), (["box"], ["a", "b"]), (None, ["a", "b"])):
+        assert asyncio.run(go(host)) == started, host

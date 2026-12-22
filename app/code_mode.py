@@ -1500,7 +1500,7 @@ class _Run:
                 # (only direct calls are split per host).
                 call_args["host"] = one = one[0]
             host = (one.strip().lower() if isinstance(one, str) else "") or self.bound
-            if name == "copy_file" or (oversized and call_args is None):
+            if name == "copy_file" or (oversized and call_args is None) or not isinstance(one, (str, type(None))):
                 host = ""  # multiple hosts or unknown: ordered against every host
             if name == "run_terminal_command" and isinstance(call_args, dict) and call_args.pop("nothrow", False):
                 # $`…`.nothrow() and sh(…, {nothrow}) send it; it is no argument of the tool.
