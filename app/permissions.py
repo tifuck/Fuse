@@ -528,7 +528,7 @@ def _destructive_command(command: str) -> bool:
     return bool(_DESTRUCTIVE_SHELL.search(text))
 
 
-def check_probe_command(command: str, *, windows: bool = False) -> str | None:
+def check_probe_command(command: str, *, windows: bool = False, cwd: str = "~") -> str | None:
     """Why a watch task's check command may not run unattended, else None.
     One approval lets it run on its own every interval, so anything that
     changes the machine, sends data, prints credentials, runs fetched or
@@ -563,7 +563,7 @@ def check_probe_command(command: str, *, windows: bool = False) -> str | None:
         return "it sends data from this machine over the network"
     if re.search(r">", re.sub(r"\d*>>?\s*/dev/null(?=\s|$)|\d*>&\d", " ", text)):
         return "it writes files (a check must only read)"
-    paths = extract_shell_paths(text, "~", windows)
+    paths = extract_shell_paths(text, cwd, windows)
     if paths is None or _computes_arguments(text, windows) or _has_shell_glob(text, windows):
         return "its arguments cannot be checked"
     verbs = {"cp", "install", "touch", "mkdir", "tee", "copy-item", "move-item", "new-item",
@@ -1339,11 +1339,15 @@ def _edit_text(args: dict) -> str:
     return "\n".join(str(e.get("new_string") or "") for e in edits if isinstance(e, dict))
 
 
-def _remember_write(thread_id: int, host_id: int, path: str, tool: str, args: dict) -> None:
-    if tool == "write_file":
-        text = str(args.get("content") or "")[:_WRITTEN_CLIP]
-    else:
-        text = ("edited in this chat: " + _edit_text(args))[:_WRITTEN_CLIP]
+def _judge_text(user_id: int, text: str) -> str:
+    """The start of a file's text, for the judge. Protected values are masked
+    before the cut: a cut value is no longer recognised."""
+    from . import secret_guard
+
+    return secret_guard.mask_text(secret_guard.map_for(user_id), text)[:_WRITTEN_CLIP]
+
+
+def _remember_write(thread_id: int, host_id: int, path: str, tool: str, text: str) -> None:
     files = _WRITTEN.pop(int(thread_id), None) or OrderedDict()
     _WRITTEN[int(thread_id)] = files
     while len(_WRITTEN) > _WRITTEN_THREADS_MAX:
@@ -2346,8 +2350,9 @@ async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResul
     if gate is None or not _tainted(gate):
         return ReviewResult(allowed=True)
     if tool == "web_search":
-        queries = args.get("queries") if isinstance(args.get("queries"), list) else []
-        target = "; ".join(str(q) for q in [*queries, args.get("query")] if q)
+        from .chat_tools import merge_queries
+
+        target = "; ".join(merge_queries(args))
     elif tool == "spawn_subagent":
         target = str(args.get("prompt") or args.get("description") or "")
     else:
@@ -2374,7 +2379,8 @@ async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResul
         "grant_kind": "",
         "grant_value": "",
     }
-    jev_action = {"tool": tool, "host": "", "path": target[:2000], "cwd": "", "command": "", "reasons": [_EGRESS_REASON]}
+    jev_action = {"tool": tool, "host": "", "path": target if tool == "web_search" else target[:2000], "cwd": "",
+                  "command": "", "reasons": [_EGRESS_REASON]}
 
     async def auto_judge():
         return await _auto_verdict(gate, tool, jev_action, [])
@@ -2585,7 +2591,10 @@ async def review(*, tool: str, args: dict, user_id: int,
                             realpath=realpath, masked_command=masked_command, notes=notes)
     if verdict.allowed and gate is not None and gate.thread_id:
         if _as_file_tool(tool, args) in _WRITE_TOOLS and verdict.resolved:
-            _remember_write(gate.thread_id, host_id, _norm(verdict.resolved, windows), _as_file_tool(tool, args), args)
+            as_tool = _as_file_tool(tool, args)
+            text = str(args.get("content") or "") if as_tool == "write_file" else "edited in this chat: " + _edit_text(args)
+            text = await asyncio.to_thread(_judge_text, gate.user_id, text)
+            _remember_write(gate.thread_id, host_id, _norm(verdict.resolved, windows), as_tool, text)
         if gate.scope and notes.get("secret"):
             _taint(gate)
     return verdict
@@ -2953,7 +2962,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     elif tool in _WRITE_TOOLS:
         # What a write puts there is what the judge weighs (~/.bashrc gaining `curl | sh`, a hook that runs the tests).
         written = args.get("content") if tool == "write_file" else "edited in: " + _edit_text(args)
-        jev_action["script"] = str(written or "")[:2000]
+        jev_action["script"] = await asyncio.to_thread(_judge_text, gate.user_id, str(written or ""))
 
     async def auto_judge():
         return await _auto_verdict(gate, tool, jev_action, roots)

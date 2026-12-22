@@ -255,12 +255,16 @@ def clip_thread_state(user_id: int, thread_id: int, action: dict, *, roots: list
     command) go in, never the agent's prose or tool output. A prompt injection
     in fetched or read content cannot argue its own case to the gate.
     """
-    act = dict(action or {})
+    from . import secret_guard
+
+    # Masked before anything is cut: a cut value is no longer recognised.
+    secrets = secret_guard.map_for(user_id)
+    act = dict(secret_guard.mask_value(secrets, action or {}))
     for field in ("command", "script"):
         text = str(act.get(field) or "")
         if text:
             act[field] = text[:ACTION_CLIP]
-    user_request, recent = _thread_context(int(user_id), int(thread_id))
+    user_request, recent = _thread_context(int(user_id), int(thread_id), secrets)
     return {
         "user_request": user_request,
         "recent": [dict(rec) for rec in recent],
@@ -269,18 +273,23 @@ def clip_thread_state(user_id: int, thread_id: int, action: dict, *, roots: list
     }
 
 
-# (user_request, recent) per (user, thread, revision): every judgement of a
-# turn reads the same transcript, which can be megabytes.
+# (user_request, recent) per (user, thread, revision, secret map version):
+# every judgement of a turn reads the same transcript, which can be megabytes.
 _CONTEXT_MAX = 64
-_contexts: dict[tuple[int, int, int], tuple[str, list[dict]]] = {}
+_contexts: dict[tuple[int, int, int, object], tuple[str, list[dict]]] = {}
 _contexts_lock = threading.Lock()
 
 
-def _thread_context(user_id: int, thread_id: int) -> tuple[str, list[dict]]:
+def _thread_context(user_id: int, thread_id: int, secrets) -> tuple[str, list[dict]]:
+    from . import secret_guard
+
+    def masked(value) -> str:
+        return secret_guard.mask_text(secrets, str(value or "")).strip()
+
     row = db.fetchone("SELECT revision FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id))
     if row is None:
         return "", []
-    key = (user_id, thread_id, int(row["revision"]))
+    key = (user_id, thread_id, int(row["revision"]), secrets.token)
     with _contexts_lock:
         cached = _contexts.get(key)
     if cached is not None:
@@ -288,18 +297,18 @@ def _thread_context(user_id: int, thread_id: int) -> tuple[str, list[dict]]:
     row = db.fetchone("SELECT revision, messages FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id))
     if row is None:
         return "", []
-    key = (user_id, thread_id, int(row["revision"]))
+    key = (user_id, thread_id, int(row["revision"]), secrets.token)
     messages = chats.parse_messages(row["messages"])
     user_request = ""
     for msg in reversed(messages):
         if msg.get("role") == "user":
-            user_request = str(msg.get("content") or "").strip()[:USER_CLIP]
+            user_request = masked(msg.get("content"))[:USER_CLIP]
             break
     recent: list[dict] = []
     for msg in messages[-8:]:
         role = msg.get("role")
         if role == "user":
-            text = str(msg.get("content") or "").strip()
+            text = masked(msg.get("content"))
             if text:
                 recent.append({"role": "user", "text": text[:RECENT_TEXT]})
         elif role == "assistant":
@@ -311,10 +320,10 @@ def _thread_context(user_id: int, thread_id: int) -> tuple[str, list[dict]]:
                     "name": str(tool.get("name") or "")[:40],
                     "ok": tool.get("status") not in ("error", "interrupted"),
                 }
-                path = str(tool.get("path") or "").strip()
+                path = masked(tool.get("path"))
                 if path:
                     rec["path"] = path[:400]
-                command = str(tool.get("command") or "").strip()
+                command = masked(tool.get("command"))
                 if command:
                     rec["command"] = command[:COMMAND_CLIP]
                 recent.append(rec)
@@ -596,6 +605,8 @@ async def probe() -> dict:
     ok = all(c["ok"] for c in checks)
     if not await asyncio.to_thread(site_services.mark_tested, TYPE, ok, expected=found):
         return site_services.stale_probe(checks)
+    with _verdicts_lock:
+        _verdicts.clear()
     checks.append(site_services.check("Auto mode", ok, "local judge for every user" if ok and found["enabled"] else
                                       ("tested; tick Enabled to use it" if ok else "stays on Jev (OpenRouter keys) until a Test passes")))
     return {"ok": ok, "ms": round((time.monotonic() - started) * 1000), "checks": checks}

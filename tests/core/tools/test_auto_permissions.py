@@ -13,7 +13,7 @@ import pytest
 from app import chats, db, jev, permissions, secret_guard
 from app.sources import openrouter
 from tests.core.helpers import quick_user, wait_until_async
-from tests.core.secrets._values import OPENAI
+from tests.core.secrets._values import OPENAI, PEM
 from tests.core.tools._support import CardUser, make_host, new_thread
 
 ROOT = "/srv/app"
@@ -163,6 +163,31 @@ def test_unreadable_secrets_never_reach_jev(chat, decisions):
     decisions.reply = verdict_for(0.1)
 
     assert judge(chat) is None and decisions.requests == []
+
+
+def test_a_protected_value_cut_by_a_clip_never_reaches_jev(chat, decisions):
+    # Cut first, the value was no longer the protected one and its first lines left in clear.
+    thread = chats.create_thread(chat.uid, model="offline", messages=[
+        {"role": "user", "content": "x" * (jev.RECENT_TEXT - 100) + PEM},
+        {"role": "assistant", "content": "", "tools": [
+            {"name": "run_terminal_command", "status": "done", "command": "echo " + "x" * (jev.COMMAND_CLIP - 105) + PEM}]},
+        {"role": "user", "content": "x" * (jev.USER_CLIP - 100) + PEM},
+    ])
+    tid = chats.resolve_thread_pk(chat.uid, thread["id"])
+    decisions.reply = verdict_for(0.1)
+    body = PEM.splitlines()[1][:40]
+
+    def sent():
+        asyncio.run(jev.judge(chat.uid, tid, {"tool": "run_terminal_command", "command": "ls"}))
+        state = decisions.requests[-1]["state"]
+        return [state["user_request"], state["recent"][0]["text"], state["recent"][1]["command"]]
+
+    assert all(body in text for text in sent())
+    # Protected now, in a transcript already read at this revision.
+    secret_guard.add_manual(chat.uid, "SIGNING_KEY", PEM)
+    texts = sent()
+    assert all("PRIVATE KEY" in text and body not in text for text in texts)
+    assert [len(text) for text in texts] == [jev.USER_CLIP, jev.RECENT_TEXT, jev.COMMAND_CLIP]
 
 
 # -- the gate in Auto mode ----------------------------------------------------
