@@ -210,37 +210,192 @@ const okExitNote = (command, code, out) => {
 class Raw { constructor(s) { this.s = String(s); } }
 // PowerShell also takes the curly quotes for its own.
 const PS_SINGLE = "'\u2018\u2019\u201A\u201B", PS_DOUBLE = '"\u201C\u201D\u201E';
-// Where a template's text leaves the shell: outside quotes (""), in '…' or in "…".
-const quoteState = (text, shell, state) => {
+// Where a template's text leaves PowerShell: outside quotes (""), in '…' or in "…".
+const quoteState = (text, state) => {
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (shell === "powershell") {
-      if (state === "'") { if (PS_SINGLE.includes(c)) { if (PS_SINGLE.includes(text[i + 1])) i++; else state = ""; } }
-      else if (state === '"') { if (c === "`") i++; else if (PS_DOUBLE.includes(c)) { if (PS_DOUBLE.includes(text[i + 1])) i++; else state = ""; } }
-      else if (c === "`") i++;
-      else if (PS_SINGLE.includes(c)) state = "'";
-      else if (PS_DOUBLE.includes(c)) state = '"';
-    } else if (state === "'") { if (c === "'") state = ""; }
-    else if (state === '"') { if (c === "\\") i++; else if (c === '"') state = ""; }
-    else if (c === "\\") i++;
-    else if (c === "'" || c === '"') state = c;
+    if (state === "'") { if (PS_SINGLE.includes(c)) { if (PS_SINGLE.includes(text[i + 1])) i++; else state = ""; } }
+    else if (state === '"') { if (c === "`") i++; else if (PS_DOUBLE.includes(c)) { if (PS_DOUBLE.includes(text[i + 1])) i++; else state = ""; } }
+    else if (c === "`") i++;
+    else if (PS_SINGLE.includes(c)) state = "'";
+    else if (PS_DOUBLE.includes(c)) state = '"';
   }
   return state;
 };
 // A value as literal text where it lands: a quoted word of its own outside quotes,
-// escaped for the quote it sits in otherwise.
+// escaped for the quote (or the unquoted heredoc, "<<") it sits in otherwise.
 const ESCAPE = {
   bash: {"": (s) => "'" + s.replace(/'/g, "'\\''") + "'", "'": (s) => s.replace(/'/g, "'\\''"),
-         '"': (s) => s.replace(/[\\"$`]/g, "\\$&")},
+         '"': (s) => s.replace(/[\\"$`]/g, "\\$&"), "$'": (s) => s.replace(/[\\']/g, "\\$&"),
+         "<<": (s) => s.replace(/[\\$`]/g, "\\$&")},
   powershell: {"": (s) => "'" + s.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'",
                "'": (s) => s.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&"),
                '"': (s) => s.replace(/[`"$\u201C\u201D\u201E]/g, "`$&")},
 };
-const quoted = (v, q) => {
-  if (v instanceof Raw) return v.s;
-  if (v === undefined) throw new TypeError("cannot interpolate undefined into $`...` shell command; define the variable or check it first.");
-  if (isThenable(v)) throw new TypeError("cannot interpolate an unawaited Promise into $`...` shell command; await it first.");
-  return Array.isArray(v) ? v.map((x) => quoted(x, q)).join(" ") : q(String(v));
+const refuse = (why) => { throw new TypeError("cannot interpolate into this $`...` shell command: " + why); };
+const powershellText = () => {
+  let state = "";
+  return {read: (text) => { state = quoteState(text, state); }, place: (s, out) => out + ESCAPE.powershell[state](s)};
+};
+// The same for bash, as a stack of what is open where the text ends, innermost last. at: "" a command (sub: up to its
+// ")", tick: up to its "`"), "'", '"' and "$'" quotes, "${" (within "…": '"${'), "((" arithmetic, "#" a comment,
+// "<<" the bodies of docs, the heredocs its line opened.
+const command = (more) => Object.assign({at: "", word: "", depth: 0, cases: 0, docs: []}, more);
+const bashText = () => {
+  const open = [command()];
+  // The text so far ends in a bare $, or in a heredoc's delimiter.
+  let dollar = false, naming = false;
+  const heredoc = (docs, text, i) => {
+    const doc = {word: "", literal: false, tabs: text[i] === "-"};
+    if (doc.tabs) i++;
+    while (text[i] === " " || text[i] === "\t") i++;
+    for (; i < text.length && !/[\s;|&()<>]/.test(text[i]); i++) {
+      const c = text[i];
+      if (c === "'" || c === '"') {
+        const at = text.indexOf(c, i + 1), end = at < 0 ? text.length : at;
+        doc.word += text.slice(i + 1, end);
+        i = end;
+      } else if (c === "\\") doc.word += text[++i] || "";
+      else { if (c !== "$" || !/['"]/.test(text[i + 1])) doc.word += c; continue; }
+      doc.literal = true;
+    }
+    naming = i >= text.length;
+    docs.push(doc);
+    return i - 1;
+  };
+  // A piece of a heredoc's body; returns its last index. Bash looks for the delimiter in the lines as they stand.
+  const body = (top, text, i, value) => {
+    const doc = top.docs[0], c = text[i];
+    // Within $(…) the delimiter also ends it with the closing ) right behind.
+    if (c === "\n" || (c === ")" && open[open.length - 2].sub)) {
+      if ((doc.tabs ? top.line.replace(/^\t+/, "") : top.line) === doc.word) {
+        if (top.mixed || value) refuse(`a line of a value is ${doc.word}, which would end the heredoc there. Use another delimiter, or write the text to a file.`);
+        top.docs.shift();
+        top.live = false;
+        if (!top.docs.length || c === ")") { open.pop(); return c === ")" ? i - 1 : i; }
+      }
+      if (c === "\n") { top.line = ""; top.mixed = false; return i; }
+    }
+    if (value) top.mixed = true;
+    if (!doc.literal && c === "\\") {
+      if (text[i + 1] !== "\n") top.line += text.slice(i, i + 2);
+      return i + 1;
+    }
+    if (!doc.literal && (c === "`" || c === "$")) {
+      if (c === "`" || /[({[]/.test(text[i + 1])) top.live = true;
+      else dollar = i + 1 === text.length;
+      top.line += c;
+      return i;
+    }
+    let end = i + 1;
+    while (end < text.length && !(doc.literal ? /[\n)]/ : /[\n)\\`$]/).test(text[end])) end++;
+    top.line += text.slice(i, end);
+    return end - 1;
+  };
+  const read = (text, value = false) => {
+    if (text) dollar = naming = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i], next = text[i + 1];
+      if (c === "`" || c === "\\") {
+        // The first bare ` ends `…`, whatever is open inside it.
+        const tick = open.findLastIndex((f) => f.tick);
+        if (tick >= 0 && c === "`") { open.length = tick; continue; }
+        if (tick >= 0 && /[$`\\]/.test(next)) { i++; continue; }
+      }
+      let top = open[open.length - 1];
+      if (top.at === "#") {
+        if (c !== "\n") continue;
+        open.pop();
+        top = open[open.length - 1];
+      }
+      const at = top.at, double = at === '"' || at === '"${';
+      if (at === "<<") { i = body(top, text, i, value); continue; }
+      if (at === "'") { if (c === "'") open.pop(); continue; }
+      const ends = at === "" && /[\s;|&()<>]/.test(c);
+      if (c === "#" && at === "" && !top.word) { open.push({at: "#"}); continue; }
+      if (at === "" && !ends) top.word += c;
+      if (c === "\\") i++;
+      else if (at === "$'") { if (c === "'") open.pop(); }
+      else if (c === "$") {
+        if (next === "$") i++;
+        else if (next === "(") {
+          const sum = text[i + 2] === "(";
+          open.push(sum ? {at: "((", depth: 0, sub: true} : command({sub: true}));
+          i += sum ? 2 : 1;
+        } else if (next === "{") { open.push({at: double ? '"${' : "${"}); i++; }
+        else if (next === "'" && !double) { open.push({at: "$'"}); i++; }
+        else dollar = next === undefined;
+      } else if (c === "`") open.push(command({tick: true}));
+      else if (c === '"') { if (at === '"') open.pop(); else open.push({at: '"'}); }
+      else if (c === "'" && !double) open.push({at: "'"});
+      else if (at === "${" || at === '"${') { if (c === "}") open.pop(); }
+      else if (at === "((") {
+        if (c === "(") top.depth++;
+        else if (c === ")" && top.depth) top.depth--;
+        else if (c === ")") {
+          open.pop();
+          if (next === ")") i++;
+          // No arithmetic but a ( … ) that starts with another: one of the two is still open.
+          else if (top.sub) open.push(command({sub: true}));
+          else open[open.length - 1].depth++;
+        }
+      } else if (ends) {
+        const word = top.word;
+        top.word = "";
+        // The ) of a case's pattern closes nothing.
+        if (word === "case") top.choosing = true;
+        else if (word === "in" && top.choosing) { top.cases++; top.choosing = false; }
+        else if (word === "esac" && top.cases) top.cases--;
+        if (/[;|&]/.test(c)) top.choosing = false;
+        if (c === "\n" && top.docs.length) { open.push({at: "<<", docs: top.docs, line: "", mixed: false, live: false}); top.docs = []; }
+        else if (c === "(" && next === "(" && !word) { open.push({at: "((", depth: 0}); i++; }
+        else if (c === "(") top.depth++;
+        else if (c === ")" && top.depth) top.depth--;
+        else if (c === ")" && top.sub && !top.cases) open.pop();
+        else if (c === "<" && next === "<") i = text[i + 2] === "<" ? i + 2 : heredoc(top.docs, text, i + 2);
+      }
+    }
+  };
+  const place = (s, out) => {
+    const top = open[open.length - 1], at = top.at;
+    if (naming) refuse("a value cannot be a heredoc's delimiter. Write the delimiter out.");
+    if (open.some((f) => f.tick) && (dollar || /[`\\"]/.test(s))) refuse("inside `…` the shell reads a value's \", \\ and ` again. Use $(…).");
+    if (open.findLast((f) => ["", "((", "<<", "#"].includes(f.at)).at === "((" && !/^\s*-?\d+\s*$/.test(s)) {
+      refuse("the shell would evaluate the value as arithmetic. Only a whole number can go there.");
+    }
+    if (at === '"${' && s.includes("'")) refuse("the shell reads a value's ' as a quote within \"${…}\". Set a variable to it first.");
+    if (at === "#" && s.includes("\n")) refuse("the value's second line would end the comment and run.");
+    if (at === "<<" && top.live) {
+      refuse("this heredoc has a $(…), ${…} or `…` before the value, so the shell may run the value. Write the text to a "
+        + "file, or quote the delimiter (<<'EOF'): that body is literal and takes a value as it is.");
+    }
+    const own = at === "((" || (at === "<<" && top.docs[0].literal) ? s
+      : ESCAPE.bash[at === '"${' ? '"' : at === "${" || at === "#" ? "" : at](s);
+    // A bare $ before the value would make it a name, a $(…) or a $'…'.
+    if (dollar) out = out.slice(0, -1) + "\\$";
+    dollar = false;
+    if (at === "") top.word += "'";
+    if (at === "<<") read(own, true);
+    return out + own;
+  };
+  return {read, place};
+};
+// A $`…` template as the command for this shell: the text as written, each value as literal text.
+const fill = (texts, values, kind) => {
+  const shell = kind === "powershell" ? powershellText() : bashText();
+  let out = "", text = "";
+  const add = (v) => {
+    if (v instanceof Raw) { text += v.s; return; }
+    if (v === undefined) throw new TypeError("cannot interpolate undefined into $`...` shell command; define the variable or check it first.");
+    if (isThenable(v)) throw new TypeError("cannot interpolate an unawaited Promise into $`...` shell command; await it first.");
+    if (Array.isArray(v)) { v.forEach((x, i) => { if (i) text += " "; add(x); }); return; }
+    shell.read(text);
+    out = shell.place(String(v), out + text);
+    text = "";
+  };
+  texts.forEach((s, i) => { text += s; if (i < values.length) add(values[i]); });
+  shell.read(text);
+  return out + text;
 };
 const shError = (command, what, out) => {
   let line = String(command).split(/\s+/).join(" ").trim();
@@ -321,15 +476,8 @@ const shell = (send, getState, track) => {
   }
   const $ = (first, ...rest) => {
     if (Array.isArray(first) && Array.isArray(first.raw)) {
-      return new ShellPromise((kind) => {
-        let state = "", out = "";
-        first.raw.forEach((s, i) => {
-          const text = s.replace(/\\`/g, "`").replace(/\\\$\{/g, "${");
-          state = quoteState(text, kind, state);
-          out += text + (i < rest.length ? quoted(rest[i], ESCAPE[kind][state]) : "");
-        });
-        return out;
-      }, {});
+      return new ShellPromise((kind) =>
+        fill(first.raw.map((s) => s.replace(/\\`/g, "`").replace(/\\\$\{/g, "${")), rest, kind), {});
     }
     const opts = typeof rest[0] === "number" ? {timeout: rest[0]} : Object.assign({}, rest[0] || {});
     return new ShellPromise(() => String(first), opts);
