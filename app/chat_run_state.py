@@ -1454,10 +1454,11 @@ def request_cancel(user_id, run_id):
             # requeueing or waking the thread, and the continuity schedules
             # bound to this thread pause instead of restarting it. The run row
             # is locked (FOR UPDATE on MariaDB), so this cannot interleave with
-            # an admission check on the same root.
+            # an admission check on the same root. A Send now still stopping
+            # becomes a Stop, which ends the background commands it kept.
             flagged = conn.execute(
-                "UPDATE chat_runs SET cancel_requested=1,cancel_requested_at=? WHERE id=? AND cancel_requested=0",
-                (ts, run_id),
+                "UPDATE chat_runs SET cancel_requested=1,cancel_requested_at=? WHERE id=? AND cancel_requested IN (0,?)",
+                (ts, run_id, KEEP_JOBS),
             ).rowcount
             conn.execute(
                 "UPDATE chat_schedules SET paused=1,updated_at=? WHERE user_id=? AND thread_id=? AND fresh_each_fire=0",
