@@ -115,6 +115,15 @@ def jobs_from_calls(calls: list[dict], completion_i: int) -> list[ToolJob]:
     return jobs
 
 
+def _redact_edit(item):
+    if isinstance(item, str):
+        return f"[stored, {len(item)} chars]"
+    if not isinstance(item, dict):
+        return item
+    return {k: f"[stored, {len(v)} chars]" if k in ("old_string", "new_string") and isinstance(v, str) and v else v
+            for k, v in item.items()}
+
+
 def _redact_tool_args(name: str, arguments: str) -> str:
     if name not in ARTIFACT_TOOL_IDS:
         return arguments
@@ -135,6 +144,11 @@ def _redact_tool_args(name: str, arguments: str) -> str:
             parsed[key] = f"[stored, {len(value)} chars]"
         elif isinstance(value, list):
             parsed[key] = f"[stored, {sum(len(str(item)) for item in value)} chars]"
+    # edit_artifact: a list of edits, or one edit as the call's own fields.
+    edits = parsed.get("edits")
+    if edits:
+        parsed["edits"] = [_redact_edit(item) for item in edits] if isinstance(edits, list) else _redact_edit(edits)
+    parsed = _redact_edit(parsed)
     return json.dumps(parsed, ensure_ascii=False)
 
 
