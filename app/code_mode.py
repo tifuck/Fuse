@@ -814,7 +814,7 @@ def _exists(path: str, text: str, trace: dict) -> bool | None:
     if trace.get("kind") in ("permission_denied", "denied"):
         return None
     # The error names the path, whose own words say nothing.
-    said = re.sub(r"\S*[/\\]\S*", " ", text.replace(path, " ") if re.search(r"\W", path) else text)
+    said = re.sub(r"\S*[/\\]\S*", " ", text.replace(path.lstrip("~"), " ") if re.search(r"\W", path) else text)
     return False if _GONE.search(said) else True if _THERE.search(said) else None
 
 
