@@ -501,3 +501,16 @@ def test_a_change_with_a_host_list_is_ordered_against_every_host():
 
     for host, started in ((["box", "other"], ["a"]), ({"alias": "other"}, ["a"]), (["box"], ["a", "b"]), (None, ["a", "b"])):
         assert asyncio.run(go(host)) == started, host
+
+
+def test_exists_does_not_read_the_words_of_the_path():
+    def said(path, text, kind=""):
+        return code_mode._exists(path, text, {"status": "error", "kind": kind})
+
+    assert said("binary/directory.txt", "permission denied: /srv/binary/directory.txt (read)") is None
+    assert said("~/my binary dir/x", "permission denied: /home/dev/my binary dir/x (read)") is None
+    assert said("a not found.txt", "permission denied: a not found.txt (read)") is None
+    assert said("a.txt", "that folder is a directory outside the project", "permission_denied") is None
+    assert said("binary/x", "/srv/binary/x: no such file or directory. Check the path with glob or list_dir") is False
+    assert said("src", "path is a directory; use list_dir to list it") is True
+    assert said("a.bin", "file is binary (not UTF-8 text; contains NUL bytes) and not a supported image") is True

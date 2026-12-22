@@ -803,6 +803,21 @@ def _probe_args(raw: str) -> str:
     return json.dumps({"path": args["path"], "limit": 1, **({"host": args["host"]} if "host" in args else {})})
 
 
+_GONE = re.compile(r"no such file|not found|does not exist|cannot find", re.I)
+_THERE = re.compile(r"\bis a directory|binary|\bnul\b|utf-?8|not a text|text files|regular file", re.I)
+
+
+def _exists(path: str, text: str, trace: dict) -> bool | None:
+    """What a failed exists() read says about the file: missing, or there but
+    not readable as text (a folder, a picture). None when it says neither (a
+    refusal, a host that is away)."""
+    if trace.get("kind") in ("permission_denied", "denied"):
+        return None
+    # The error names the path, whose own words say nothing.
+    said = re.sub(r"\S*[/\\]\S*", " ", text.replace(path, " ") if re.search(r"\W", path) else text)
+    return False if _GONE.search(said) else True if _THERE.search(said) else None
+
+
 def _call_error(name: str, args: dict, message: str) -> str:
     """A failed helper call as the code sees it: which call, what the tool said."""
     message = message.strip()[:ERROR_CHARS] or "failed"
@@ -1596,12 +1611,8 @@ class _Run:
         self.received += len(text or "")
         if probe and trace.get("status") not in ("error", "interrupted"):
             body = {"ok": True, "value": True}
-        elif probe and re.search(r"no such file|not found|does not exist|cannot find", _unlabel(text, trace), re.I):
-            body = {"ok": True, "value": False}
-        elif probe and re.search(r"directory|binary|nul|utf-?8|not a text|text files|regular file", _unlabel(text, trace),
-                                 re.I):
-            # It is there; it just cannot be read as text (a picture refuses a one-line read).
-            body = {"ok": True, "value": True}
+        elif probe and (there := _exists(call_args["path"], _unlabel(text, trace), trace)) is not None:
+            body = {"ok": True, "value": there}
         elif trace.get("status") in ("error", "interrupted"):
             body = {"ok": False, "error": _call_error(name, call_args, _unlabel(text, trace))}
         else:
