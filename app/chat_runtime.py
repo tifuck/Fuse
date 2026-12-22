@@ -2228,7 +2228,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 # then take one extra text-only wrap-up round.
                 extra_wrap = True
             elif not (is_child and calls) and (force or pending_ask is not None or (finish != "tool_calls" and not calls)):
-                joined = tools_ran
+                # A wake turn answers background results, as a tool round does.
+                joined = tools_ran or bool(agent.get("wake"))
                 if pending_ask is not None:
                     empty = not str(summary.get("content") or "").strip() and not summary.get("error")
                 else:

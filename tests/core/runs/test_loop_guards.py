@@ -6,9 +6,9 @@ number of times."""
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from app import chat_runtime, chats
+from app import chat_runs, chat_runtime, chat_store, chats
 from app.chat_output import Output
-from tests.core.helpers import fake_provider, frame, quick_user, run_async, run_turn, text_frames, tool_call_frames
+from tests.core.helpers import fake_provider, frame, quick_user, run_async, run_turn, text_frames, tool_call_frames, wait_run
 
 from ._support import fake_tools, provider_messages, split_frames, status_provider, tool_thread
 
@@ -173,6 +173,21 @@ def test_empty_replies_after_tools_are_retried_a_bounded_number_of_times(fresh_d
     # The retries are spent: the turn ends on its tool round, without another call.
     assert run["status"] == "completed"
     assert chats.get_thread(uid, thread_id)["messages"][-1]["content"] == ""
+
+
+def test_an_empty_reply_to_background_results_is_retried(fresh_db):
+    uid = quick_user()
+    thread = tool_thread(uid)
+
+    async def wake():
+        run = chat_store.start_turn(uid, thread["id"], "report", None, "wake-1", auto=True, wake=([], {}))["run"]
+        await wait_run(await chat_runs.start(chat_runs.internal_request(uid), {"id": uid}, run), 30)
+
+    with fake_provider(text_frames(""), text_frames("Both jobs passed.")) as provider:
+        run_async(wake())
+
+    assert len(provider.bodies) == 2
+    assert chats.get_thread(uid, thread["id"])["messages"][-1]["content"] == "Both jobs passed."
 
 
 def test_an_empty_reply_is_not_retried_for_an_earlier_turns_tools(fresh_db):
