@@ -64,6 +64,19 @@ def test_no_ignore_and_a_named_vendor_dir_are_searched(ssh_host):
     assert "TGT=node_modules;" in vendor and "--glob '!node_modules'" not in vendor
 
 
+def test_a_last_match_that_ends_with_the_truncation_marker_is_kept(ssh_host):
+    from app.workspace_ops.search_render import _strip_connector_clip
+
+    mark = "[fuse-agent: output truncated]"
+    answer(ssh_host, f"./a.py:1:x\n./b.c:9:mark = {mark}\n")
+    assert rows(call(ssh_host, "grep", pattern="x"))[-1] == f"b.c:9:mark = {mark}"
+
+    # On its own line (as the connector writes it), or flagged by the connector, it is one.
+    assert _strip_connector_clip(f"a\npart\n{mark}\n", False) == ("a", True)
+    assert _strip_connector_clip(f"\n{mark}\n", False) == ("", True)
+    assert _strip_connector_clip(f"a\npart {mark}", True) == ("a", True)
+
+
 def test_include_is_relative_to_path_and_lifts_the_size_cap(ssh_host):
     answer(ssh_host, "./web/main.py:1:needle web\n")
     body = call(ssh_host, "grep", pattern="needle", path="app", include="app/web/*.py")

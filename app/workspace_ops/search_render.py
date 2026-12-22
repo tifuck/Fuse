@@ -121,10 +121,10 @@ def _strip_connector_clip(out: str, clipped: bool) -> tuple[str, bool]:
     """Drop a connector's truncation marker and the partial line before it.
 
     The marker is not a result: left in place it reads as a match line. The
-    connector only ever appends it, so the same text inside a matched line
-    (a file that mentions it) is content, not a clip."""
+    connector only ever appends it on its own line, so the same text inside a
+    matched line (a file that mentions it) is content, not a clip."""
     text = (out or "").rstrip("\n")
-    if text.endswith(_CONNECTOR_CLIP):
+    if ("\n" + text).endswith("\n" + _CONNECTOR_CLIP):
         text = text[: -len(_CONNECTOR_CLIP)]
     elif not clipped:
         return out or "", False
