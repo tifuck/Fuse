@@ -255,9 +255,15 @@ class ArtifactError(ValueError):
         self.status_code = status_code
 
 
+def _plain(raw) -> str:
+    """One line without control or format characters (bidi overrides,
+    zero-width), as backdrops._name cleans a name."""
+    text = re.sub(r"\s+", " ", str(raw or ""))
+    return "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cf")).strip()
+
+
 def _title(raw) -> str:
-    text = re.sub(r"\s+", " ", str(raw or "")).strip()
-    return (text or "Artifact")[:TITLE_MAX]
+    return (_plain(raw) or "Artifact")[:TITLE_MAX]
 
 
 def _visibility(raw) -> str:
@@ -274,7 +280,7 @@ def _icon(raw) -> str:
 
 
 def _note(raw) -> str:
-    return re.sub(r"\s+", " ", str(raw or "")).strip()[:NOTE_MAX]
+    return _plain(raw)[:NOTE_MAX]
 
 
 def _format(raw) -> str:
