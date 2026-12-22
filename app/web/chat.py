@@ -971,7 +971,7 @@ def _held_jobs(request: Request) -> tuple[set, dict]:
     known = {}
     for part in request.query_params.get("known", "").split(",")[:200]:
         ident, _, chars = part.partition(":")
-        if ident and chars.isdigit():
+        if ident and chars.isdecimal() and len(chars) <= 16:
             known[ident] = int(chars)
     return done, known
 
