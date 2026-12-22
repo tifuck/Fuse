@@ -699,7 +699,10 @@ async def chat_threads_pin_order(request: Request):
     ids = raw.get("ids")
     if not isinstance(ids, list) or not ids or len(ids) > 500 or not all(isinstance(item, str) for item in ids):
         raise HTTPException(422, "ids must be a non-empty list of chat ids")
-    data = await asyncio.to_thread(chats.set_pin_order, user["id"], ids, command_id=_chat_command(raw))
+    try:
+        data = await asyncio.to_thread(chats.set_pin_order, user["id"], ids, command_id=_chat_command(raw))
+    except chats.ChatValidationError as exc:
+        raise _chat_validation_error(exc) from None
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
