@@ -387,7 +387,7 @@ async def _hand_off(user_id: int, parent_run_id: str, child_id: str, description
     background=False and queued nothing, so deliver its report here.
     """
     await durable_call(chat_store.mark_child_background, child_id)
-    row = await asyncio.to_thread(chat_store.get_run, user_id, child_id)
+    row = await asyncio.to_thread(chat_store.get_run, user_id, child_id, transcript=False)
     if row is not None and row.get("status") in chat_store.TERMINAL:
         await _queue_receipt(parent_run_id, _envelope(row, description=description), child_id)
 
@@ -489,7 +489,7 @@ async def spawn(
     if "subagent_type" in args and args["subagent_type"] not in agent_catalog.SUBAGENT_TYPES:
         return invalid("subagent_type must be one of: " + ", ".join(agent_catalog.SUBAGENT_TYPES))
     requested_model = args.get("model", "").strip()
-    parent = await asyncio.to_thread(chat_store.get_run, user["id"], parent_run_id)
+    parent = await asyncio.to_thread(chat_store.get_run, user["id"], parent_run_id, transcript=False)
     if parent is None:
         return "parent run is not active", {"name": "spawn_subagent", "status": "error", "error": "parent run is not active"}
     pagent = (parent.get("request") or {}).get("agent") if isinstance(parent.get("request"), dict) else {}
@@ -750,7 +750,7 @@ async def spawn(
         if not resume_from:  # a resume never counted against spawns_used
             await durable_call(chat_store.refund_spawn, parent_run_id)
         return err, _spawn_rec(status="error", error=err, preview=err[:800])
-    current = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"]) if task is None else child
+    current = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"], transcript=False) if task is None else child
     if task is None and current is not None and current.get("status") not in chat_store.ACTIVE and not resume_from:
         await durable_call(chat_store.refund_spawn, parent_run_id)
     if background and current and current.get("status") in chat_store.ACTIVE:
@@ -785,7 +785,7 @@ async def spawn(
         if exc is not None:
             err = str(exc)[:400]
             return err, _spawn_rec(status="error", error=err, preview=err[:800])
-    done = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"])
+    done = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"], transcript=False)
     summary = _child_summary(done) if done else ""
     status = "error"
     if done:
@@ -848,7 +848,7 @@ def _descends_from(user_id: int, row: dict | None, ancestor_id: str) -> bool:
             return False
         if parent == str(ancestor_id):
             return True
-        current = chat_store.get_run(user_id, parent)
+        current = chat_store.get_run(user_id, parent, transcript=False)
     return False
 
 

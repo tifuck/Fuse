@@ -1028,12 +1028,13 @@ def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages):
 
 
 def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str | None = None):
-    """Resolve a subagent id from a uuid, prefix, description, or spawn tool-call id."""
+    """Resolve a subagent id from a uuid, prefix, description, or spawn tool-call id.
+    The run comes without its provider transcript."""
     raw = str(token or "").strip()
     if not raw:
         return None
     if thread_id is None and parent_run_id:
-        parent = chat_views.get_run(user_id, parent_run_id)
+        parent = chat_views.get_run(user_id, parent_run_id, transcript=False)
         if parent:
             thread_id = parent.get("thread_id")
     pk = thread_id
@@ -1046,7 +1047,7 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
                 pk = resolved
         except Exception:
             pass
-    hit = chat_views.get_run(user_id, raw)
+    hit = chat_views.get_run(user_id, raw, transcript=False)
     if hit and hit.get("parent_run_id"):
         if pk is None or int(hit.get("thread_id") or 0) == int(pk):
             return hit
@@ -1064,7 +1065,7 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
         # Prefix ids must be uuid-like: a 1-2 character token would resolve to
         # whichever recent child happens to sort first.
         if len(raw) >= 8 and str(row["id"]).startswith(raw):
-            return chat_views.get_run(user_id, row["id"])
+            return chat_views.get_run(user_id, row["id"], transcript=False)
     # Description fallback must be an exact, unique match: substring matching
     # resolves vague tokens (kill/get_output) to an arbitrary recent child.
     exact = []
@@ -1073,9 +1074,9 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
         if desc and desc == needle:
             exact.append(row)
     if len(exact) == 1:
-        return chat_views.get_run(user_id, exact[0]["id"])
+        return chat_views.get_run(user_id, exact[0]["id"], transcript=False)
     if parent_run_id:
-        parent = chat_views.get_run(user_id, parent_run_id)
+        parent = chat_views.get_run(user_id, parent_run_id, transcript=False)
         tools = ((parent or {}).get("message") or {}).get("tools") if parent else None
         for tool in tools or []:
             if not isinstance(tool, dict) or tool.get("name") != "spawn_subagent":
@@ -1084,7 +1085,7 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
                 continue
             cid = str(tool.get("child_id") or "")
             if cid:
-                hit = chat_views.get_run(user_id, cid)
+                hit = chat_views.get_run(user_id, cid, transcript=False)
                 if hit:
                     return hit
     return None
