@@ -751,12 +751,10 @@ async def chat_thread_get(request: Request, thread_id: str):
             chats.mark_thread_read(user["id"], thread_id)
             thread["unread"] = False
         public = {**_chat_public_thread(thread, user, pack, pk=pk), "compacting": compacting}
-        return public if stream else _json(public, headers={"Cache-Control": "no-store"})
+        # Serialized here too: even the last messages can be megabytes.
+        return _thread_stream(public, split) if stream else _json(public, headers={"Cache-Control": "no-store"})
 
-    public = await asyncio.to_thread(_load)
-    if isinstance(public, Response):
-        return public
-    return _thread_stream(public, split)
+    return await asyncio.to_thread(_load)
 
 
 # Messages in the first line of a streamed thread snapshot. Enough to fill the
@@ -796,8 +794,10 @@ def _thread_stream(public, split=False):
     else:
         rest = public
 
+    first = _json_line(head)
+
     async def body():
-        yield _json_line(head)
+        yield first
         # Serializing a multi-megabyte transcript must not stall the loop.
         yield await asyncio.to_thread(_json_line, rest)
 
