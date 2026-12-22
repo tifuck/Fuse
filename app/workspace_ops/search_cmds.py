@@ -248,14 +248,15 @@ def _enter_dir_sh(target: str, include: str = "") -> str:
 # How the text tools of a no-rg search take the NUL-separated names. GNU sed,
 # grep and sort read them with -z ($Z). BSD (macOS) and BusyBox lack it in some
 # of the three, so there tl and fl (else cat) turn each NUL into the line end
-# and back, with a newline inside a name parked as \001. A name that itself
-# holds \001 would come back as another file, so the walk leaves it out ($X);
+# and back, with a newline inside a name parked as \002. A name that itself
+# holds \002 would come back as another file, so the walk leaves it out ($X);
 # such a byte must not become NUL either: BusyBox splits the line there, and
-# the rest of the name would reach find as an option.
+# the rest of the name would reach find as an option. Not \001: bash 3.2
+# (macOS) uses that byte itself.
 _NAMES_SH = (
     r"if printf 'a\0' | sed -z 's/^/b/' 2>/dev/null | sort -z 2>/dev/null | grep -qz '^ba$' 2>/dev/null; "
-    r"then Z=-z; X=; tl() { cat; }; fl() { cat; }; else Z=; X=$'*\001*'; "
-    r"tl() { LC_ALL=C tr '\000\n' '\n\001'; }; fl() { LC_ALL=C tr '\n\001' '\000\n'; }; fi; "
+    r"then Z=-z; X=; tl() { cat; }; fl() { cat; }; else Z=; X=$'*\002*'; "
+    r"tl() { LC_ALL=C tr '\000\n' '\n\002'; }; fl() { LC_ALL=C tr '\n\002' '\000\n'; }; fi; "
 )
 
 

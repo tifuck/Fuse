@@ -75,7 +75,7 @@ def test_without_rg_a_search_needs_no_gnu_only_option(ssh_host):
         # GNU's -z is used only once the host's own sed, sort and grep took it.
         probe, use = command.split("then Z=-z;", 1)
         assert "if printf 'a\\0' | sed -z " in probe
-        assert "tr '\\000\\n' '\\n\\001'" in use and "tr '\\n\\001' '\\000\\n'" in use
+        assert "tr '\\000\\n' '\\n\\002'" in use and "tr '\\n\\002' '\\000\\n'" in use
         assert not any(gnu in use for gnu in ("sed -z", "grep -z", "sort -z", "xargs -0 -r", "--binary-files", "-size -1025k"))
     content, _count, _paths, modified = ssh_host.shell.asked
     assert "-- /dev/null; r=$?" in content  # BSD xargs always exits 1: tell a spent deadline from a failed file
