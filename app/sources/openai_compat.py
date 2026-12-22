@@ -110,10 +110,14 @@ class OpenAICompatSource:
                 continue
             data = r.json()
             names = [m.get("id") for m in data.get("data", []) if m.get("id")]
+            windows: dict[str, int] = {}
             for row in data.get("data", []):
                 window = catalog_facts(row)[1] if row.get("id") else None
                 if window:
                     ctxmod.remember_window(self.type_id, row["id"], window, source_id=self.source_id)
+                    # The smallest any server of this type reports for the name.
+                    windows[row["id"]] = ctxmod.cached_window(self.type_id, row["id"]) or window
+            ctxmod.store_windows(self.type_id, windows, self.source_id)
             if names:
                 _models_cache[self.source_id] = (time.time(), names)
             return names

@@ -126,12 +126,15 @@ class LlamaSource(OpenAICompatSource):
                 pass
         from .. import context_meter as ctxmod, model_caps
 
+        learned: dict[str, int] = {}
         for name in names:
             if name in vision:
                 model_caps.remember(self.type_id, name, vision[name])
             window = n_ctx or windows.get(name) or props_ctx
             if window:
                 ctxmod.remember_window(self.type_id, name, window, source_id=self.source_id)
+                learned[name] = window
+        ctxmod.store_windows(self.type_id, learned, self.source_id)
         if names:
             _models_cache[self.source_id] = (time.time(), list(names))
         return names

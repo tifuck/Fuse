@@ -13,9 +13,9 @@ from typing import Callable, Literal
 # Seconds between reads of one provider's model list (and the prices it
 # carries): four times a day.
 CATALOG_TTL = 21600.0
-# True in a catalog fetch an admin asked for (app.sources.refresh_catalog_now):
-# a source's own copy of its upstream list is read again even when younger
-# than CATALOG_TTL.
+# True in a catalog fetch an admin asked for (app.sources.refresh_catalog_now)
+# and in every shared fetch of llama and OpenAI-compatible servers: a source's
+# own copy of its upstream list is read again even when younger than CATALOG_TTL.
 catalog_forced: ContextVar[bool] = ContextVar("catalog_forced", default=False)
 
 

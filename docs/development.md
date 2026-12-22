@@ -54,7 +54,9 @@ complete and pins routing with a golden table.
   (`spec.catalog_ttl`, at most four times a day for every provider
   (`spec.CATALOG_TTL`), two fetches at a time, backoff on failure, ETag for
   API-key providers). `spec.catalog_state` sources (llama, Ollama, pools)
-  learn per-model facts while listing and are fetched at every boot;
+  learn per-model facts while listing and are fetched at every boot; context
+  windows are also saved in the row's detail (`context_meter.store_windows`),
+  so an expiry, a failed fetch or a restart never drops one to a default;
   `spec.user_catalog` lists per user (per-key presets, Ollama personal keys).
 - Usage cost (`app/pricing.py`): every billing provider is priced, OpenRouter
   included (its reported cost wins). `registry.billing` says whether a

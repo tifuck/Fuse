@@ -228,7 +228,13 @@ async def _refresh_source_models(s: Source, user_id: int | None) -> list[str]:
     gen, started = _gen(s.source_id), time.time()
     try:
         async with _fetch_slot():
-            m = await s.models()
+            # These two have no refresh job of their own: their copy of the list,
+            # not yet expired, would count as a fetch and teach no windows.
+            forced = catalog_forced.set(catalog_forced.get() or s.type_id in ("llama", "openai"))
+            try:
+                m = await s.models()
+            finally:
+                catalog_forced.reset(forced)
         stale_only = False
         # Without a site key, Ollama's shared catalog is intentionally empty.
         # Personal keys have their own catalogs.
@@ -523,6 +529,7 @@ def invalidate_model_cache(source_type: str | None = None) -> None:
     for key in [k for k in _model_cache if k[0] in sids]:
         _model_cache.pop(key, None)
         _live.discard(key)
+    context_meter.forget_stored()
     _forget_stored(sids)
 
 

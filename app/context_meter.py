@@ -191,12 +191,9 @@ def cached_window(type_id: str, model: str, *, user_id: int | None = None) -> in
         window = cached_facts(model, user_id)[1]
         return _clamp_window(window, MIN_WINDOW) if window else None
     row = _WINDOW_CACHE.get((str(type_id), str(model)))
-    if not row:
-        return None
-    seen, window = row
-    if time.time() - seen > _WINDOW_TTL:
-        return None
-    return window
+    if not row or time.time() - row[0] > _WINDOW_TTL:
+        return stored_window(type_id, model)
+    return row[1]
 
 
 # type id -> {model: window} as that provider's catalogs last stated them,
@@ -232,7 +229,7 @@ def stored_window(type_id: str, model: str) -> int | None:
 
 def store_windows(type_id: str, windows: dict, source_id: int | None = None) -> None:
     """Keep a catalog's windows (model -> tokens) past a restart and the
-    learned cache's expiry; window_for falls back to them. Saved beside the
+    learned cache's expiry; cached_window falls back to them. Saved beside the
     source's catalog row (the type's first source when none is given).
 
     shortcut: one window set per type; two sources of one type stating
@@ -266,7 +263,8 @@ def learned_window(model: str) -> int | None:
     A fresh thread on a local/generic model id (e.g. a llama.cpp name) has no
     type prefix to resolve a window from, so its view would show the configured
     default until the first run persists a meter. If some source already
-    served this exact model name and reported its window, use that.
+    served this exact model name and reported its window, use that; once it
+    has expired, the smallest window stored for the name.
     """
     now = time.time()
     best: tuple[float, int] | None = None
@@ -275,7 +273,10 @@ def learned_window(model: str) -> int | None:
         if cmodel == model and now - seen <= _WINDOW_TTL:
             if best is None or seen > best[0]:
                 best = (seen, window)
-    return best[1] if best else None
+    if best:
+        return best[1]
+    # The types whose model ids carry no prefix to tell them by.
+    return min((w for kind in ("llama", "openai", "ollama") if (w := stored_window(kind, model))), default=None)
 
 def type_id_for_model(model: str) -> str | None:
     """The provider a model id looks like by name alone (spec.guess; the
@@ -362,7 +363,7 @@ def model_window(model: str, type_id: str | None = None, *, catalog: dict | None
         got = _provider_window(kind, mid)
         if got:
             return _clamp_window(got, MIN_WINDOW)
-        cached = cached_window(kind, mid) or stored_window(kind, mid)
+        cached = cached_window(kind, mid)
         if cached:
             return cached
     elif learned := learned_window(mid):
