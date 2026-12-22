@@ -1085,7 +1085,9 @@ def _agent_message_fields(message) -> dict:
         "slim": {
             "tools": [{key: trace[key] for key in _ACTIVITY_TRACE_KEYS if key in trace} for trace in message.get("tools") or []
                       if isinstance(trace, dict) and trace.get("status") in ("running", "progress", "queued")],
-            "segments": [last] if last is not None else [],
+            # Only whether the last part has text matters: a whole segment
+            # can be megabytes, and an entry is kept per message version.
+            "segments": [{"type": last.get("type"), "text": str(last.get("text") or "").strip()[:1]}] if last is not None else [],
             "elapsedMs": message.get("elapsedMs"),
         },
         # Pixels stay in the run: the preview_url serves them.
