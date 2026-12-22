@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from app import chat_output, chat_runtime, chats
+from app import chat_output, chat_runtime, chat_schema, chats
 from app.chat_generation import parsing, stream
 from tests.core.helpers import fake_provider, frame, quick_user, run_async, run_turn, text_frames, tool_call_frames
 
@@ -162,6 +162,16 @@ def test_a_held_tool_call_past_the_cap_is_shown_as_written(monkeypatch):
     assert out.stored(light=True)["content"].startswith(text[:1_000])
     out.apply({"choices": [{"delta": {"content": "</tool_call> done"}}]})
     assert out.stored(light=True)["content"] == text + "</tool_call> done"
+
+
+def test_a_delivery_the_last_segment_cannot_hold_starts_another(monkeypatch):
+    monkeypatch.setattr(chat_schema, "DELIVERY_TEXT_MAX", 10)
+    monkeypatch.setattr(chat_schema, "DELIVERY_SEGMENTS_MAX", 2)
+    out = chat_output.Output({})
+    for text in ("aaaa", "bbbb", "cccc", "dddd", "eeee"):
+        out.apply({"fuse": {"event": "delivery", "text": text}})
+    # Past the segment cap a result that does not fit is still left out.
+    assert [part["text"] for part in out.message["segments"]] == ["aaaa\nbbbb", "cccc\ndddd"]
 
 
 def cpu_cost(work):

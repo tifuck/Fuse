@@ -6,7 +6,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
-from app import agents, chat_children, chat_runs, chat_store, chats, db, mysql_compat
+from app import agents, chat_children, chat_runs, chat_store, chat_tools, chats, db, mysql_compat
 from app.chat_store import SpawnCapError
 from tests.core.agents._support import (
     agent_of, child, children, coding_user, parent_and_thread, root_runs, routed_provider, set_running, start_root,
@@ -113,6 +113,20 @@ def test_kill_cancels_the_child_and_its_descendants_but_not_siblings(fresh_db):
     assert text == "subagent already finished" and rec["preview"] == "already completed"
     _, rec = run_async(agents.kill(user_id=uid + 1, arguments=json.dumps({"id": grand["id"]}), thread_id=thread["id"]))
     assert rec["status"] == "error"
+
+
+def test_kill_takes_the_spawn_call_id(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent, background=True)
+    message = {"tools": [{"id": "call_1", "name": "spawn_subagent", "child_id": worker["id"]}]}
+    db.execute("UPDATE chat_runs SET message=? WHERE id=?", (json.dumps(message), parent["id"]))
+
+    with patch.object(chat_runs, "cancel"):
+        text, rec = run_async(chat_tools.execute_tool(
+            "kill_subagent", json.dumps({"id": "call_1"}), user_id=uid, allowed_urls=set(), coding=True,
+            thread_id=parent["thread_id"], parent_run_id=parent["id"]))
+    assert text == "cancelled" and rec["child_id"] == worker["id"]
 
 
 def test_main_stop_ends_the_turn_and_foreground_children_but_not_background_ones(fresh_db):

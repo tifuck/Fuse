@@ -228,15 +228,11 @@ def _pack_model_search(query: str, hits: list[dict], *, providers: list[dict] | 
             "Then pass an exact returned id as spawn_subagent model."
         )
     text = json.dumps(payload, ensure_ascii=False)
-    if len(text) <= _MODEL_RESULT_CHARS:
-        return text
-    payload["models"] = hits[:48]
-    payload["note"] = "truncated; refine the query"
-    text = json.dumps(payload, ensure_ascii=False)
-    if len(text) <= _MODEL_RESULT_CHARS:
-        return text
-    payload["models"] = hits[:24]
-    return json.dumps(payload, ensure_ascii=False)[:_MODEL_RESULT_CHARS]
+    while len(text) > _MODEL_RESULT_CHARS and payload["models"]:
+        payload["models"] = payload["models"][:-1]
+        payload["note"] = "truncated; refine the query"
+        text = json.dumps(payload, ensure_ascii=False)
+    return text
 
 
 async def search_models(*, user_id: int, arguments: str) -> tuple[str, dict]:
@@ -387,9 +383,10 @@ async def _hand_off(user_id: int, parent_run_id: str, child_id: str, description
     background=False and queued nothing, so deliver its report here.
     """
     await durable_call(chat_store.mark_child_background, child_id)
-    row = await asyncio.to_thread(chat_store.get_run, user_id, child_id)
+    row = await asyncio.to_thread(chat_store.get_run, user_id, child_id, transcript=False)
     if row is not None and row.get("status") in chat_store.TERMINAL:
-        await _queue_receipt(parent_run_id, _envelope(row, description=description), child_id)
+        envelope = await asyncio.to_thread(_envelope, row, description=description)
+        await _queue_receipt(parent_run_id, envelope, child_id)
 
 
 def _child_error(row: dict | None) -> str:
@@ -404,14 +401,18 @@ def _child_error(row: dict | None) -> str:
 
 
 def _child_summary(row: dict) -> str:
-    """Completed report or status-only notification from the shared delivery policy."""
+    """Completed report or status-only notification from the shared delivery policy.
+    Call it off the event loop: without a written report it reads and parses
+    the stored transcript."""
     text = chat_store.child_writeup(row)
     if text:
         return text
     return "Subagent finished without a report."
 
 
-def _envelope(row: dict | None, *, fallback_id: str = "", description: str = "", running: bool = False) -> str:
+def _envelope(row: dict | None, *, fallback_id: str = "", description: str = "", running: bool = False,
+              summary: str | None = None) -> str:
+    """summary: the finished child's _child_summary when the caller already has it."""
     if running:
         return chat_store.render_task_output(
             child_id=fallback_id,
@@ -434,7 +435,7 @@ def _envelope(row: dict | None, *, fallback_id: str = "", description: str = "",
             text=BACKGROUND_STARTED,
             description=description or str(((row.get("request") or {}).get("agent") or {}).get("description") or ""),
         )
-    text = _child_summary(row)
+    text = _child_summary(row) if summary is None else summary
     state = "completed" if status == "completed" else ("interrupted" if status in ("cancelled", "interrupted") else "error")
     desc = description
     if not desc:
@@ -489,7 +490,7 @@ async def spawn(
     if "subagent_type" in args and args["subagent_type"] not in agent_catalog.SUBAGENT_TYPES:
         return invalid("subagent_type must be one of: " + ", ".join(agent_catalog.SUBAGENT_TYPES))
     requested_model = args.get("model", "").strip()
-    parent = await asyncio.to_thread(chat_store.get_run, user["id"], parent_run_id)
+    parent = await asyncio.to_thread(chat_store.get_run, user["id"], parent_run_id, transcript=False)
     if parent is None:
         return "parent run is not active", {"name": "spawn_subagent", "status": "error", "error": "parent run is not active"}
     pagent = (parent.get("request") or {}).get("agent") if isinstance(parent.get("request"), dict) else {}
@@ -750,7 +751,7 @@ async def spawn(
         if not resume_from:  # a resume never counted against spawns_used
             await durable_call(chat_store.refund_spawn, parent_run_id)
         return err, _spawn_rec(status="error", error=err, preview=err[:800])
-    current = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"]) if task is None else child
+    current = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"], transcript=False) if task is None else child
     if task is None and current is not None and current.get("status") not in chat_store.ACTIVE and not resume_from:
         await durable_call(chat_store.refund_spawn, parent_run_id)
     if background and current and current.get("status") in chat_store.ACTIVE:
@@ -785,8 +786,8 @@ async def spawn(
         if exc is not None:
             err = str(exc)[:400]
             return err, _spawn_rec(status="error", error=err, preview=err[:800])
-    done = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"])
-    summary = _child_summary(done) if done else ""
+    done = await asyncio.to_thread(chat_store.get_run, user["id"], child["id"], transcript=False)
+    summary = await asyncio.to_thread(_child_summary, done) if done else ""
     status = "error"
     if done:
         status = "done" if done.get("status") == "completed" else "error"
@@ -801,8 +802,9 @@ async def spawn(
             # Returning a tool result is not durable delivery. Keep a receipt
             # pending until save_turn_progress saves this exact envelope.
             await durable_call(chat_store.mark_child_background, child["id"])
-            await _queue_receipt(parent_run_id, _envelope(done, description=description), child["id"], notify=False)
-    text = lead + _envelope(done, fallback_id=child["id"], description=description) + tail
+            await _queue_receipt(parent_run_id, _envelope(done, description=description, summary=summary),
+                                 child["id"], notify=False)
+    text = lead + _envelope(done, fallback_id=child["id"], description=description, summary=summary) + tail
     work = {"agent_work_ms": _work_ms(done)} if done and done.get("status") in chat_store.TERMINAL else {}
     return text, _spawn_rec(
         status=status,
@@ -848,7 +850,7 @@ def _descends_from(user_id: int, row: dict | None, ancestor_id: str) -> bool:
             return False
         if parent == str(ancestor_id):
             return True
-        current = chat_store.get_run(user_id, parent)
+        current = chat_store.get_run(user_id, parent, transcript=False)
     return False
 
 
@@ -892,8 +894,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
         misses = 0
         child_id = row["id"]
         if row["status"] not in chat_store.ACTIVE:
-            summary = _child_summary(row)
-            text = _envelope(row)
+            summary = await asyncio.to_thread(_child_summary, row)
+            text = _envelope(row, summary=summary)
             if parent_run_id:
                 await durable_call(chat_store.mark_child_background, child_id)
                 await _queue_receipt(str(parent_run_id), text, child_id, notify=False)
@@ -937,7 +939,8 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
     }
 
 
-async def kill(*, user_id: int, arguments: str, thread_id=None, scope_run_id: str | None = None) -> tuple[str, dict]:
+async def kill(*, user_id: int, arguments: str, thread_id=None, parent_run_id: str | None = None,
+               scope_run_id: str | None = None) -> tuple[str, dict]:
     try:
         args = json.loads(arguments or "{}")
         if not isinstance(args, dict):
@@ -945,7 +948,7 @@ async def kill(*, user_id: int, arguments: str, thread_id=None, scope_run_id: st
     except json.JSONDecodeError:
         args = {}
     child_id = str(args.get("id") or args.get("child_id") or "")
-    row = await asyncio.to_thread(chat_store.resolve_child_run, user_id, child_id, thread_id=thread_id)
+    row = await asyncio.to_thread(chat_store.resolve_child_run, user_id, child_id, thread_id=thread_id, parent_run_id=parent_run_id)
     if row is not None and scope_run_id and not await asyncio.to_thread(_descends_from, user_id, row, scope_run_id):
         row = None
     if row is None:

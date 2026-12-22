@@ -1366,11 +1366,10 @@ async def execute_tool(
             from . import skill_proposals
             from .async_work import durable_call
             from .skill_parse import SkillError
+            from .workspace_ops.common import _as_bool
 
             files_arg = args.get("files") if isinstance(args.get("files"), dict) else None
-            enable = args.get("enable")
-            if enable is None:
-                enable = True
+            enable = _as_bool(args.get("enable"), default=True)
             try:
                 item = await durable_call(
                     skill_proposals.create,
@@ -1381,7 +1380,7 @@ async def execute_tool(
                     description=str(args.get("description") or ""),
                     body=str(args.get("body") or ""),
                     files=files_arg,
-                    enable=bool(enable),
+                    enable=enable,
                     argument_hint=str(args.get("argument_hint") or ""),
                 )
             except SkillError as exc:
@@ -1573,7 +1572,8 @@ async def execute_tool(
         if name == "list_subagents":
             return await agents.list_agents(user_id=user_id, thread_id=thread_id, scope_run_id=scope_run_id)
         if name == "kill_subagent":
-            return await agents.kill(user_id=user_id, arguments=arguments, thread_id=thread_id, scope_run_id=scope_run_id)
+            return await agents.kill(user_id=user_id, arguments=arguments, thread_id=thread_id,
+                                     parent_run_id=parent_run_id, scope_run_id=scope_run_id)
         if name == "get_subagent_output":
             return await agents.get_output(
                 user_id=user_id,
@@ -1605,8 +1605,12 @@ async def execute_tool(
             gate=gate,
             binding=(bound_host_id, bound_cwd) if (session or {}).get("project_promoted") else None,
         )
-    if name in ARTIFACT_TOOL_IDS and coding:
-        if loaded is not None and name not in loaded:
+    if name in ARTIFACT_TOOL_IDS:
+        # Before the loaded check: search_tools cannot load them while off.
+        if (session or {}).get("artifacts") is False:
+            msg = "Artifacts are turned off (Settings › Chat defaults, or by the site admin)."
+            return msg, {"name": name, "status": "error", "kind": "disabled", "error": msg}
+        if coding and loaded is not None and name not in loaded:
             return not_loaded_reply(name)
     if name == "read_result" and coding:
         from . import code_mode
@@ -1617,9 +1621,6 @@ async def execute_tool(
         return unknown_tool_reply(name, arguments, coding=coding, loaded=loaded,
                                   code=(session or {}).get("code_mode") is not False)
     if name in ARTIFACT_TOOL_IDS:
-        if (session or {}).get("artifacts") is False:
-            msg = "Artifacts are turned off (Settings › Chat defaults, or by the site admin)."
-            return msg, {"name": name, "status": "error", "kind": "disabled", "error": msg}
         return await _artifact_tool(
             name, args, user_id=user_id, thread_id=thread_id, coding=coding,
             bound_host_id=bound_host_id, bound_cwd=bound_cwd, gate=gate,
