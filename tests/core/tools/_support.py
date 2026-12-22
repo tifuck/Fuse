@@ -347,7 +347,7 @@ class Reply:
         self.hold.set()
 
 
-_JOB_CD = re.compile(r"^cd (.+) \|\| exit 1$")
+_JOB_CD = re.compile(r"^cd -- (.+) \|\| exit 1$")
 
 
 class FakeShell:
@@ -439,7 +439,7 @@ class FakeShell:
         lines = script.split("\n")
         cd_at = next((i for i, line in enumerate(lines) if _JOB_CD.match(line)), None)
         if cd_at is None:  # a bounded tool script (grep/glob): cwd on its own line
-            cd_at = next((i for i, line in enumerate(lines) if line.startswith("cd ") and line.endswith("|| exit 1")), None)
+            cd_at = next((i for i, line in enumerate(lines) if line.startswith("cd -- ") and line.endswith("|| exit 1")), None)
         user = "\n".join(lines[cd_at + 1:]).strip("\n") if cd_at is not None else script
         if cd_at is not None and lines[cd_at + 1:] and lines[cd_at + 1].startswith("printf '%s\\n' "):
             user = "\n".join(lines[cd_at + 2:]).strip("\n")  # the tool script's begin marker

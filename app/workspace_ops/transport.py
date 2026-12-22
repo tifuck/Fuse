@@ -22,6 +22,8 @@ def _ps_literal(text: str) -> str:
 
 def _ps_path_expr(path: str) -> str:
     raw = str(path or "").replace("/", "\\")
+    if raw == "~":
+        return "$env:USERPROFILE"
     if raw.startswith("~\\"):
         return f"Join-Path $env:USERPROFILE {_ps_literal(raw[2:])}"
     return _ps_literal(raw)
@@ -79,14 +81,15 @@ def _is_sleep_command(command: str) -> bool:
 
 def _shell_prefix(cwd: str) -> str:
     if cwd in ("~", "$HOME"):
-        return 'cd "$HOME"'
+        return 'cd -- "$HOME"'
     if cwd.startswith("~/"):
         rest = shlex.quote(cwd[2:])
-        return f'cd "$HOME"/{rest}'
+        return f'cd -- "$HOME"/{rest}'
     if cwd.startswith("$HOME/"):
         rest = shlex.quote(cwd[6:])
-        return f'cd "$HOME"/{rest}'
-    return f"cd {shlex.quote(cwd)}"
+        return f'cd -- "$HOME"/{rest}'
+    # cd reads a bare - as $OLDPWD, after -- too.
+    return f"cd -- {'./-' if cwd == '-' else shlex.quote(cwd)}"
 
 
 _PGID_DIR = "$HOME/.cache/fuse/jobs"
