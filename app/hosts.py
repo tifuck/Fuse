@@ -1025,6 +1025,8 @@ def secret_plain(user_id: int, host_id: int) -> tuple[str, str, dict]:
         raise HostError("host not found", 404)
     if row["auth_type"] == "agent":
         raise HostError("connector hosts are not SSH")
+    if row["disabled"]:
+        raise HostError("host is disabled", 409)
     dek = _require_dek(user_id)
     try:
         secret = decrypt_with_dek(row["secret"], dek)

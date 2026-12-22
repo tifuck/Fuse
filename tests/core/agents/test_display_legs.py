@@ -66,3 +66,23 @@ def test_a_follow_up_continuation_freezes_the_finished_leg(fresh_db):
     view = chat_store.get_run_snapshot(uid, worker["id"])["display_messages"]
     assert _contents(view)[:2] == ["inspect", "REPORT ONE"]
     assert len(view) == 3 and "also add a test" in view[2]["content"]
+
+
+def test_a_follow_up_after_a_resumed_childs_first_compaction_is_shown(fresh_db):
+    from app import context_compact
+    from app.chat_generation import inbox
+
+    uid = coding_user()
+    thread, parent, worker = _finished(uid, "completed")
+    child(uid, thread, parent, prompt="second task", resume_from_id=worker["id"])
+    chat_store.finish_run(worker["id"], {"content": "R2"}, "completed")
+    child(uid, thread, parent, prompt="third task", resume_from_id=worker["id"])
+    # The resumed transcript is over the window: it compacts before any output.
+    chat_store.checkpoint(worker["id"], {"content": "", "segments": [
+        {"type": "marker", "kind": "compaction", "text": "Context compacted", "summary": "SUM"}]}, events=[])
+    chat_store.save_turn_progress(worker["id"], [
+        *context_compact.continuation("SUM"), {"role": "user", "content": "third task"},
+        inbox.followup_message(["(followup:abc123) check the lexer too"])])
+
+    view = chat_store.get_run_snapshot(uid, worker["id"])["display_messages"]
+    assert "check the lexer too" in _contents(view)

@@ -1,9 +1,13 @@
 """Per-socket delivery must leave the shared replay and cursor contract intact."""
-import pytest
+import asyncio
+from types import SimpleNamespace
 
-from app import chat_events, chat_store
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+from app import accounts, chat_events, chat_store
 from tests.core.auth._support import sign_in, web_client
-from tests.core.helpers import quick_user
+from tests.core.helpers import quick_user, wait_until_async
 
 
 @pytest.fixture
@@ -104,3 +108,52 @@ def test_prune_during_a_read_at_the_tip_still_requires_resync(socket, monkeypatc
     monkeypatch.setattr(chat_store, "committed_floor", lambda uid: floor[0])
     with socket() as ws:
         assert ws.receive_json() == {"type": "resync_required"}
+
+
+def test_a_burst_of_opens_keeps_the_newest_sockets_within_the_cap(monkeypatch):
+    uid, cap = 4242, chat_events.MAX_CONNECTIONS_PER_USER
+    monkeypatch.setattr(accounts, "session_user", lambda session: {"id": uid})
+    monkeypatch.setattr(chat_events, "replay_valid", lambda uid, cursor: True)
+    monkeypatch.setattr(chat_store, "events_after", lambda uid, cursor, limit: [])
+
+    class Sock:
+        def __init__(self, gate):
+            self.url = SimpleNamespace(scheme="wss", netloc="testserver")
+            self.headers, self.session, self.query_params = {"origin": "https://testserver"}, {"uid": uid}, {}
+            self.gate, self.accepting, self.closed, self.gone = gate, False, None, asyncio.Event()
+
+        async def accept(self):
+            self.accepting = True
+            await self.gate.wait()
+
+        async def close(self, code=1000):
+            if self.closed is None:
+                self.closed = code
+            self.gone.set()
+
+        async def receive_text(self):
+            await self.gone.wait()
+            raise WebSocketDisconnect(1000)
+
+        async def send_json(self, data):
+            pass
+
+    async def body():
+        chat_events.start()
+        gate = asyncio.Event()
+        socks = [Sock(gate) for _ in range(cap + 3)]
+        tasks = []
+        for sock in socks:
+            tasks.append(asyncio.create_task(chat_events.events(sock)))
+            await wait_until_async(lambda: sock.accepting)
+        gate.set()
+        await wait_until_async(lambda: sum(t.done() for t in tasks) == 3 or len(chat_events._subscribers[uid]) > cap)
+        live = list(chat_events._subscribers[uid])
+        codes = [s.closed for s in socks]
+        for sock in socks:
+            await sock.close()
+        await asyncio.gather(*tasks)
+        return live == socks[3:], codes
+
+    assert asyncio.run(body()) == (True, [1012] * 3 + [None] * cap)
+    assert uid not in chat_events._subscribers

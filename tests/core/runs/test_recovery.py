@@ -71,6 +71,32 @@ def test_shutdown_mid_tool_resumes_after_restart_without_rerunning_the_tool(fres
     assert [(tool["name"], tool["status"]) for tool in reply["tools"]] == [("web_search", "interrupted")]
 
 
+def test_an_empty_reply_after_a_restart_still_counts_the_tools_that_ran(fresh_db):
+    uid = quick_user()
+
+    async def before_restart():
+        tools.hold()
+        _, run, task = await start_run(uid, "search", thread=tool_thread(uid))
+        await asyncio.wait_for(tools.started.wait(), 5)
+        await chat_runs.stop()
+        await asyncio.wait({task}, timeout=5)
+        return run
+
+    async def after_restart():
+        await asyncio.to_thread(chat_recovery.recover_runs)
+        await chat_runs.resume_queued(uid)
+        await settle()
+
+    with fake_tools() as tools, fake_provider(
+        tool_call_frames([("c1", "web_search", {"query": "x"})]), text_frames(""), text_frames("answered"),
+    ) as provider:
+        run_async(before_restart())
+        run_async(after_restart())
+
+    assert len(provider.bodies) == 3
+    assert provider.bodies[-1]["messages"][-1]["content"].startswith("[Fuse] The tools already ran.")
+
+
 def test_a_crash_before_any_saved_progress_is_finalized_interrupted(fresh_db):
     uid = quick_user()
     thread, run = _crashed_run(uid)
@@ -397,6 +423,28 @@ def test_continue_is_refused_when_it_cannot_resume_safely(fresh_db, case):
     assert json.dumps(dict(run_row(run["id"], "status,resume_count,message"))) == before
 
 
+def test_continue_is_refused_after_a_compaction_and_allowed_once_it_is_undone(fresh_db):
+    from app import context_compact
+
+    uid = quick_user()
+    thread, run = _crashed_run(uid, _transcript({"role": "assistant", "content": "half done"}))
+    # The run's own compaction is in its transcript: it does not block Continue.
+    own = context_compact.make_checkpoint(summary="OWN", strategy="summarize", trigger="auto", provider=True)
+    chat_checkpoint.apply_compaction_checkpoint(uid, thread["id"], own, run_id=run["id"])
+    chat_store.abort_active(run["id"], "cancelled")
+    prepared = chat_store.prepare_compact(uid, thread["id"], None, "cmp-1")
+    manual = context_compact.make_checkpoint(summary="HANDOFF", strategy="summarize", trigger="manual", provider=True)
+    view = chat_store.finish_compact(uid, thread["id"], manual, command_id="cmp-1", fingerprint=prepared["fingerprint"],
+                                     replay=prepared["history"], history_info=prepared["history_info"])
+
+    with pytest.raises(ChatValidationError, match="compacted") as refused:
+        chat_recovery.resume_run(uid, run["id"])
+    assert refused.value.status_code == 409 and run_row(run["id"])["status"] == "cancelled"
+
+    chat_store.undo_compact(uid, thread["id"], view["revision"])
+    assert chat_recovery.resume_run(uid, run["id"])["status"] == "queued"
+
+
 def test_boot_examines_every_page_and_resumes_the_oldest_batch_overall():
     # More active runs than one page, oldest last: a page-local cap or a
     # pager that rereads its first page would miss them.
@@ -530,3 +578,36 @@ def test_a_forced_terminal_of_a_steered_turn_keeps_the_steer_split(fresh_db):
         ("assistant", "before"), ("user", "also this"), ("assistant", ", after")]
     ended = [e for e in chat_store.events_after(uid, cursor) if e["type"] == "run.cancelled"]
     assert len(ended) == 1 and ended[0]["payload"]["message"]["content"] == ", after"
+
+
+def test_a_forced_terminal_settles_the_tools_still_shown_as_running(fresh_db):
+    uid = quick_user()
+    thread, run = _crashed_run(uid)
+    kid = chat_store.start_child_run(user_id=uid, thread_id=thread["id"], parent_run_id=run["id"],
+                                     prompt="sub task", description="helper")
+    chat_store.finish_run(kid["id"], {"content": "report"}, "completed")
+    db.execute("UPDATE chat_runs SET message=? WHERE id=?", (json.dumps({"content": "", "tools": [
+        {"id": "t1", "name": "grep", "status": "running"}, {"id": "t2", "name": "run_code", "status": "progress"},
+        {"id": "t3", "name": "spawn_subagent", "status": "running", "child_id": kid["id"]}]}), run["id"]))
+
+    with patch.object(chat_recovery, "_finalize_abandoned", side_effect=RuntimeError("abandon failed")):
+        chat_store.abort_active(run["id"], "cancelled")
+
+    assert run_row(run["id"])["status"] == "cancelled"
+    reply = chats.get_thread(uid, thread["id"])["messages"][-1]
+    assert [t["status"] for t in reply["tools"]] == ["interrupted", "interrupted", "done"]
+
+
+def test_a_forced_terminal_keeps_text_written_before_an_undelivered_steer_above_it(fresh_db):
+    uid = quick_user()
+    thread, run = _crashed_run(uid)
+    chat_checkpoint.checkpoint(run["id"], {"content": "before"}, [])
+    chat_store.steer_turn(uid, thread["id"], "also this", "steer-1")
+
+    # The worker's live reply is newer than the row's last flush.
+    with patch.object(chat_recovery, "finish_run", side_effect=RuntimeError("finish failed")):
+        chat_store.abort_active(run["id"], "cancelled", message={"content": "before, and more"})
+
+    messages = chats.get_thread(uid, thread["id"])["messages"]
+    assert [(m["role"], m["content"]) for m in messages[-3:]] == [
+        ("assistant", "before, and more"), ("user", "also this"), ("assistant", "")]

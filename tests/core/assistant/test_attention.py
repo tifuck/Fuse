@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from app import assistant, assistant_attention, chat_tx, db
+from app import assistant, assistant_attention, chat_store, chat_tx, chats, db
 from tests.core.assistant._brain import chat, project_chat, set_settings
 from tests.core.helpers import quick_user
 
@@ -65,6 +65,35 @@ def test_followup_is_per_turn_and_can_be_deferred_or_dismissed(adb):
     _reply(uid, tid, content="**Next step:** Verify release notes.")
     [new] = assistant.board(uid)["needs"]
     assert new["ack"] != item["ack"] and "Verify release notes" in new["detail"]
+
+
+def test_followup_survives_a_finish_across_two_seconds_but_not_an_edit(adb, monkeypatch):
+    uid = quick_user()
+    clock = [datetime.now(timezone.utc) - timedelta(days=3)]
+
+    def now():
+        clock[0] += timedelta(seconds=1)
+        return clock[0].strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    monkeypatch.setattr(db, "now", now)
+
+    def finished():
+        tid, public = chat(uid)
+        run = chat_store.start_turn(uid, public, "go", 0, None)["run"]
+        chat_store.finish_run(run["id"], {"content": "Next step: Verify staging."}, "completed")
+        ends = db.fetchone("SELECT r.updated_at AS run, t.updated_at AS thread FROM chat_runs r "
+                           "JOIN chat_threads t ON t.id=r.thread_id WHERE r.id=?", (run["id"],))
+        assert ends["run"] < ends["thread"]
+        return tid, public, chats.get_thread(uid, tid)["messages"]
+
+    _, kept, _ = finished()
+    cut, _, rows = finished()
+    chats.update_thread(uid, cut, messages=rows[:1])
+    late, _, rows = finished()
+    clock[0] += timedelta(minutes=5)
+    chats.update_thread(uid, late, messages=[{**rows[0], "content": "changed"}, rows[1]])
+    [item] = [i for i in assistant.board(uid)["needs"] if i["kind"] == "followup"]
+    assert item["public_id"] == kept and "Verify staging" in item["detail"]
 
 
 def test_age_alone_settled_tasks_and_superseded_work_do_not_qualify(adb):

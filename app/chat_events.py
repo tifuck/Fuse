@@ -243,17 +243,6 @@ async def events(ws: WebSocket):
     if _closing:
         await ws.close(code=1012)
         return
-    live = _subscribers.get(uid, {})
-    if len(live) >= MAX_CONNECTIONS_PER_USER:
-        # Newest tab wins: retire the oldest socket instead of rejecting.
-        oldest_ws = next(iter(live))
-        evicted = _subscribers[uid].pop(oldest_ws, None)
-        if evicted is not None:
-            evicted.set()
-        try:
-            await oldest_ws.close(code=1012)
-        except Exception:
-            pass
     try:
         cursor = int(ws.query_params.get("cursor", "0"))
         if cursor < 0 or cursor > 2**53 - 1:
@@ -264,7 +253,14 @@ async def events(ws: WebSocket):
         return
     await ws.accept()
     signal = asyncio.Event()
-    _subscribers[uid][ws] = signal
+    # Newest tab wins: retire the oldest socket instead of rejecting. No await
+    # up to the insert, so a burst of opens cannot pass the cap.
+    live, retired = _subscribers[uid], []
+    while len(live) >= MAX_CONNECTIONS_PER_USER:
+        oldest = next(iter(live))
+        live.pop(oldest).set()
+        retired.append(oldest)
+    live[ws] = signal
     started = last_pong = time.monotonic()
     view = {"run_id": None, "thread_id": ws.query_params.get("thread"), "active": False, "seen": started}
     _views[uid][ws] = view
@@ -315,6 +311,7 @@ async def events(ws: WebSocket):
     reader = asyncio.create_task(receive())
     reader.add_done_callback(lambda _: signal.set())
     try:
+        await asyncio.gather(*(old.close(code=1012) for old in retired), return_exceptions=True)
         if not await asyncio.to_thread(replay_valid, uid, cursor):
             await send({"type": "resync_required"})
             return

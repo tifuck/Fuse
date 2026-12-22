@@ -2,9 +2,10 @@
 a user rename always wins, failures back off and stop until the next
 message, and a lease keeps two sweeps from naming one chat."""
 import asyncio
-from unittest.mock import patch
+import threading
+from unittest.mock import AsyncMock, patch
 
-from app import chat_runtime, chat_store, chat_titles, chats, db
+from app import assistant, chat_runtime, chat_store, chat_titles, chats, db
 from tests.core.helpers import make_user, run_async
 
 from ._support import pk
@@ -125,3 +126,55 @@ def test_a_lease_lets_only_one_job_name_the_chat(fresh_db):
     assert chat_titles.apply_generated_title(uid, numeric, "Lease holder", token=token)["title"] == "Lease holder"
     chat_titles.release(numeric, token)
     assert chat_titles.claim(uid, numeric) == ""  # named now: nothing left to claim
+
+
+def test_a_title_of_a_first_message_edited_meanwhile_is_dropped_and_made_again(fresh_db):
+    uid = make_user()
+    thread = chats.create_thread(uid, model="offline")
+    run = chat_store.start_turn(uid, thread["id"], "Plan a three day trip to Lisbon in spring", thread["revision"], None,
+                                auto_title=True)["run"]
+    chat_store.finish_run(run["id"], {"content": "ok"}, "completed")
+    prompts = []
+
+    async def generate(request, user, model, prompt):
+        prompts.append(prompt)
+        if len(prompts) > 1:
+            return "Sourdough starter"
+        rows = chats.get_thread(uid, thread["id"])["messages"]
+        rows[0]["content"] = "Explain how a sourdough starter works"
+        await asyncio.to_thread(chats.update_thread, uid, thread["id"], messages=rows)
+        return "Lisbon spring trip"
+
+    _sweep(generate)
+    row = _title_row(uid, thread["id"])
+    assert (row["title"], row["title_state"], row["title_attempts"]) == ("Explain how a sourdough starter works", "", 0)
+
+    _sweep(generate)
+    assert "sourdough" in prompts[1]
+    assert _title_row(uid, thread["id"])["title"] == "Sourdough starter"
+
+
+def test_a_requested_title_is_built_off_the_event_loop(fresh_db):
+    uid = make_user()
+    thread = _chat_with_prompt(uid)
+    real, threads = chat_titles.title_tail_source, []
+
+    def build(messages):
+        threads.append(threading.current_thread())
+        return real(messages)
+
+    with patch.object(chat_titles, "title_tail_source", new=build), \
+            patch.object(chat_runtime, "generate_thread_title", new=AsyncMock(return_value="Lisbon")):
+        assert run_async(chat_titles.regenerate(uid, pk(uid, thread["id"]))) is True
+
+    assert threads and threading.main_thread() not in threads
+    assert _title_row(uid, thread["id"])["title"] == "Lisbon"
+
+
+def test_a_requested_title_never_renames_the_assistants_thread(fresh_db):
+    uid = make_user()
+    numeric = assistant.ensure_thread(uid)
+    before = db.fetchone("SELECT title FROM chat_threads WHERE id=?", (numeric,))["title"]
+
+    assert chat_titles.apply_regenerated_title(uid, numeric, "Something else") is None
+    assert db.fetchone("SELECT title FROM chat_threads WHERE id=?", (numeric,))["title"] == before

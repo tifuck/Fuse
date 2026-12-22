@@ -35,8 +35,9 @@ def listing_names(listing: str, rec: dict | None = None) -> set[str]:
     preview = (rec or {}).get("preview") or ""
     for blob in (listing or "", preview):
         for line in str(blob).splitlines():
-            item = line.strip().rstrip("/")
-            if not item or item.lower().startswith("from host "):
+            item = line.strip()
+            # A trailing slash marks a directory: never an instruction file.
+            if not item or item.endswith("/") or item.lower().startswith("from host "):
                 continue
             names.add(posixpath.basename(item))
     return names

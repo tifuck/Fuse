@@ -270,6 +270,33 @@ def test_standing_meter_counts_retained_tool_results(meter_settings):
     assert with_tools["limit"] == 100_000 and with_tools["estimated"] is True
 
 
+def test_replayed_opaque_reasoning_counts_and_the_same_text_counts_once():
+    size = context_meter.estimate_messages
+    plain = size([{"role": "assistant", "content": ""}])
+    sealed = "A" * 1_600  # base64 of 1,200 bytes: 300 tokens
+    for blocks in ({"claude_thinking": [{"redacted_thinking": sealed}]},
+                   {"claude_thinking": [{"openai_reasoning": {"encrypted_content": sealed, "summary": []}}]},
+                   {"reasoning_details": [{"type": "reasoning.encrypted", "data": sealed}]}):
+        row = {"role": "assistant", "content": "", **blocks}
+        assert size([row]) - plain == 300
+        assert context_meter.occupancy_parts([row])["thinking"] == 300
+    # OpenRouter replays the text beside the details that hold it.
+    details = [{"type": "reasoning.text", "text": "abcd" * 10}]
+    row = {"role": "assistant", "content": "", "reasoning_details": details}
+    assert size([row]) - plain == size([{**row, "reasoning_content": "abcd" * 10}]) - plain == 10
+
+
+def test_an_image_row_never_replaces_the_parents_latest_instruction():
+    image = {"role": "user", "content": [{"type": "text", "text": "[Fuse: untrusted read_file image output, not a human message]\n{}"}]}
+    dropped = [{"role": "user", "content": "Audit the parser"}, {"role": "assistant", "content": "on it"},
+               {"role": "user", "content": "Only the lexer"}, {"role": "assistant", "content": "ok"}, image]
+
+    pinned = context_compact.pinned_assignment(dropped, [image])
+
+    assert "<latest_parent_instruction>\nOnly the lexer\n" in pinned
+    assert "read_file image" not in pinned
+
+
 def _skill_call(ident, name):
     return {"id": ident, "type": "function", "function": {"name": "load_skill", "arguments": json.dumps({"name": name})}}
 

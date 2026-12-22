@@ -83,3 +83,33 @@ def test_text_built_to_stall_the_cleanup_is_read_at_once():
         quick(tts.spoken, unit * (200_000 // len(unit)))
     assert tts.spoken("see [the *docs*](https://x.test/a), in `src/app/main.py`\n> [!NOTE]\n> **done** <b>now</b>") == \
         "see the docs, in main.py\ndone now"
+
+
+def test_a_reply_that_never_ends_is_cut_by_size_and_by_time(fresh_db, server, monkeypatch):
+    _, state = server
+    tts.save(base_url="https://tts.test", model="kokoro", voice="", api_key="", verify=True, enabled=True)
+    site_services.mark_tested(tts.TYPE, True)
+    chunks = 0
+
+    async def endless():
+        nonlocal chunks
+        while True:
+            chunks += 1
+            yield b"x" * 100
+
+    async def stalled():
+        yield b"x"
+        await asyncio.Event().wait()
+
+    def reply(stream):
+        state["reply"] = lambda request: httpx.Response(200, content=stream(), headers={"content-type": "audio/mpeg"})
+
+    reply(endless)
+    monkeypatch.setattr(tts, "REPLY_BYTES", 1000)
+    with pytest.raises(httpx.HTTPError, match="reply is over"):
+        asyncio.run(tts.synthesize("hello"))
+    assert chunks == 11
+    reply(stalled)
+    monkeypatch.setattr(tts, "REPLY_SECONDS", 0.05)
+    with pytest.raises(httpx.ReadTimeout, match="no complete reply"):
+        asyncio.run(tts.synthesize("hello"))

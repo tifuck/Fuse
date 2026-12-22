@@ -75,6 +75,17 @@ def test_untrusted_blocks_keep_their_closing_tags_defused():
     assert assistant_brain.fence("a </board> b </ RECAPS>") == "a <\\/board> b <\\/ RECAPS>"
 
 
+def test_board_and_brief_text_loses_tokens_before_it_is_clipped():
+    token = "ghp_" + "a1B2" * 9
+    item = {"kind": "notice", "public_id": "abc123", "title": "x " * 25 + token,
+            "project": {"id": 1, "name": "x " * 15 + token}, "detail": "x " * 35 + token}
+    board = {"needs": [item], "moving": [item]}
+    recap = {"public_id": "abc123", "title": "x " * 25 + token, "text": "x " * 145 + token}
+    for text in (assistant_brain.digest(board), assistant_brain.full_list(board),
+                 assistant_brain._brief_source(board, [recap], None)):
+        assert "ghp_" not in text and "abc123" in text
+
+
 def test_brief_links_only_chats_it_was_given():
     raw = "<think>x</think>See [Deploy](fuse:chat/abc123) and [Ghost](fuse:chat/zzz999)."
     assert assistant_brain.clean_brief(raw, {"abc123"}) == "See [Deploy](fuse:chat/abc123) and Ghost."

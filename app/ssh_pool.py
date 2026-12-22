@@ -119,7 +119,7 @@ def resolve_public(hostname: str, port: int) -> list[str]:
         raise SshError("host is not allowed")
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
+    except (socket.gaierror, UnicodeError) as exc:  # UnicodeError: not a DNS name (a label over 63 characters)
         raise SshError("hostname could not be resolved") from exc
     self_addrs = _self_addresses()
     addrs = []
@@ -274,7 +274,7 @@ async def probe(user_id: int, host_id: int) -> dict:
     except HostError as exc:
         if exc.status_code == 401:  # secret_plain's vault-locked HostError
             raise SshError("vault locked", 401) from exc
-        if exc.status_code != 404:  # no such host for this user: nothing to record
+        if exc.status_code not in (404, 409):  # no such host for this user, or a disabled one: nothing to record
             await asyncio.to_thread(set_host_status, user_id, host_id, ok=False, error=exc.detail)
         raise SshError(exc.detail, exc.status_code) from exc
     except Exception as exc:
@@ -301,7 +301,7 @@ async def test(user_id: int, host_id: int) -> dict:
     except HostError as exc:
         if exc.status_code == 401:  # secret_plain's vault-locked HostError
             raise SshError("vault locked", 401) from exc
-        if exc.status_code != 404:  # no such host for this user: nothing to record
+        if exc.status_code not in (404, 409):  # no such host for this user, or a disabled one: nothing to record
             await asyncio.to_thread(set_host_status, user_id, host_id, ok=False, error=exc.detail)
         raise SshError(exc.detail, exc.status_code) from exc
     except Exception as exc:

@@ -61,7 +61,9 @@ def _sse(obj: dict) -> bytes:
 
 
 def _client_obj(obj: dict, *, hide_tool_calls: bool = True) -> dict | None:
-    if obj.get("error") or obj.get("fuse"):
+    # "fuse" marks Fuse's own events; a provider must not be able to forge one.
+    obj = {k: v for k, v in obj.items() if k != "fuse"}
+    if obj.get("error"):
         return obj
     choices = []
     for ch in obj.get("choices") or []:
@@ -105,7 +107,7 @@ def _parse_sse_line(text: str):
         return data
     try:
         obj = json.loads(data)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -127,9 +129,9 @@ def _chunk_output(payload: bytes, obj: dict | None = None) -> str:
             return head_only
         try:
             obj = json.loads(payload)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             return head_only
-    if not isinstance(obj, dict) or obj.get("error") or obj.get("fuse"):
+    if not isinstance(obj, dict) or obj.get("error"):
         return "output"
     choices = obj.get("choices")
     if not isinstance(choices, list):

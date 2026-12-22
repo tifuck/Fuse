@@ -213,7 +213,7 @@ EOF
 # X-Forwarded-For, so rate limits still see each client's own address.
 setup_caddy() {
   local port="$1"
-  if command -v caddy >/dev/null 2>&1 || [ -f /etc/caddy/Caddyfile ]; then
+  if [ -f /etc/caddy/Caddyfile ]; then
     if caddy_site "$port" | cmp -s - /etc/caddy/Caddyfile; then
       systemctl reload-or-restart caddy
       return 0
@@ -230,6 +230,7 @@ setup_caddy() {
     warn "could not install Caddy (needs root and apt); proxy $DOMAIN to https://127.0.0.1:$port with a trusted certificate"
     return 0
   fi
+  mkdir -p /etc/caddy
   caddy_site "$port" > /etc/caddy/Caddyfile
   systemctl reload-or-restart caddy
   echo "Caddy serves https://$DOMAIN (the certificate is issued on the first request)"

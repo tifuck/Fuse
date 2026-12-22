@@ -63,8 +63,8 @@ def test_commands_run_in_the_working_root_and_cwd_stays_inside_it(ssh_host):
     run_async(tool(ssh_host, "run_terminal_command", command="ls"))
     run_async(tool(ssh_host, "run_terminal_command", command="ls", cwd="sub"))
     first, second = ssh_host.shell.raw
-    assert f"cd {ssh_host.root} || exit 1" in first
-    assert f"cd {ssh_host.root}/sub || exit 1" in second
+    assert f"cd -- {ssh_host.root} || exit 1" in first
+    assert f"cd -- {ssh_host.root}/sub || exit 1" in second
 
     for cwd in ("../", "/etc", f"{ssh_host.root}-other"):
         text, rec = run_async(tool(ssh_host, "run_terminal_command", command="ls", cwd=cwd))
@@ -78,7 +78,16 @@ def test_a_missing_cwd_stops_the_command_instead_of_running_it_elsewhere(ssh_hos
     assert rec["state"] == "completed" and rec["exit_code"] == 1
     assert ssh_host.shell.asked == ["make"] and ssh_host.shell.reached == []
     # The wrapper stops on a failed cd instead of running the rest in $HOME.
-    assert f"cd {ssh_host.root}/nosuch || exit 1" in ssh_host.shell.raw[0]
+    assert f"cd -- {ssh_host.root}/nosuch || exit 1" in ssh_host.shell.raw[0]
+
+
+def test_a_working_directory_is_never_read_as_an_option_or_the_previous_one():
+    from app.workspace_ops.transport import _probe_cmd, _shell_prefix
+
+    assert [_shell_prefix(cwd) for cwd in ("-P", "-", "~", "~/-P", "$HOME/a b")] == [
+        "cd -- -P", "cd -- ./-", 'cd -- "$HOME"', 'cd -- "$HOME"/-P', "cd -- \"$HOME\"/'a b'"]
+    # PowerShell expands no ~ in a quoted string either: a bare one is the profile folder.
+    assert _probe_cmd("~", windows=True).startswith("$p = $env:USERPROFILE\n")
 
 
 # Destructive commands appear only here: as pure strings for the matcher, and

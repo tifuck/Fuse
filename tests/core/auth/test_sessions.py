@@ -108,6 +108,35 @@ def test_logout_revokes_the_session_everywhere_and_locks_the_vault(web):
     assert _signed_in(web)
 
 
+@pytest.mark.parametrize("dead", ["revoked", "password changed"])
+def test_a_dead_cookies_logout_touches_nothing_of_the_live_session(web, monkeypatch, dead):
+    from app import ssh_pool, terminal
+
+    closed = []
+
+    async def close(uid, *_args, **_kwargs):
+        closed.append(uid)
+
+    monkeypatch.setattr(terminal, "close_where", close)
+    monkeypatch.setattr(ssh_pool, "close_user", close)
+    uid = make_user("ada@core.test")
+    stale = dict(sign_in(web, uid))
+    if dead == "revoked":
+        accounts.revoke_session(stale)
+    else:
+        stale["ph"] = "0" * 32
+    login(web, "ada@core.test")
+    live = read_session(cookie(web))
+
+    set_session(web, stale)
+    res = web.post("/logout", follow_redirects=False)
+    assert res.status_code == 303 and res.headers["location"] == "/login"
+    assert "session=null" in res.headers["set-cookie"]  # its own cookie goes
+    assert vault.unlocked(uid) and not closed
+    set_session(web, live)
+    assert _signed_in(web)
+
+
 def test_logout_closes_only_its_own_projects_sockets(web, monkeypatch):
     from app import host_events
 

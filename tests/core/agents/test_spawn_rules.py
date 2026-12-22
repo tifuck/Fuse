@@ -280,6 +280,15 @@ def test_child_model_is_the_parents_unless_a_catalog_model_is_named(fresh_db):
     assert _child_count(uid, parent["thread_id"]) == 3
 
 
+def test_a_long_model_search_drops_whole_entries_and_stays_valid_json(fresh_db):
+    catalog = [{"id": f"grok-{n:02d}-" + "x" * 200, "name": f"Grok {n} " + "y" * 200, "type": "grok"} for n in range(48)]
+    with patch("app.opencode.model_options", new=AsyncMock(return_value=catalog)):
+        text, _ = run_async(agents.search_models(user_id=1, arguments=json.dumps({"query": "grok"})))
+    found = json.loads(text)
+    assert len(text) <= agents._MODEL_RESULT_CHARS and "truncated" in found["note"]
+    assert found["models"] and [m["id"] for m in found["models"]] == [m["id"] for m in catalog[:len(found["models"])]]
+
+
 def test_resume_keeps_the_childs_model_and_a_live_follow_up_cannot_change_it(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)

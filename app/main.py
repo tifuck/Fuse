@@ -272,7 +272,7 @@ async def _usage_walk_loop(app: FastAPI):
         else:
             app.state.walk_healthy = True
             app.state.walk_errors = []
-            app.state.walk_beat = asyncio.get_running_loop().time()
+        app.state.walk_beat = asyncio.get_running_loop().time()
         await asyncio.sleep(WALK_PAUSE)
 
 
@@ -746,16 +746,41 @@ def _database_health():
         return True, True
 
 
-async def _health_state():
+# Seconds a finished database check keeps answering.
+_HEALTH_FRESH = 1.0
+_database_check: asyncio.Task | None = None
+
+
+async def _check_database():
     try:
         database_ok, owned = await asyncio.wait_for(asyncio.to_thread(_database_health), 5)
     except Exception:
         database_ok, owned = False, False
+    return database_ok, owned, asyncio.get_running_loop().time()
+
+
+async def _database_state():
+    """One check answers every caller that arrives while it runs or just
+    after: the health route needs no sign-in."""
+    global _database_check
+    loop, check = asyncio.get_running_loop(), _database_check
+    if check is None or check.get_loop() is not loop or check.done() and (
+        check.cancelled() or loop.time() - check.result()[2] > _HEALTH_FRESH
+    ):
+        check = _database_check = loop.create_task(_check_database())
+    database_ok, owned, _at = await asyncio.shield(check)
+    return database_ok, owned
+
+
+async def _health_state():
+    """healthy: the server can do its work. A failed provider refresh or
+    usage walk only degrades `background`."""
+    database_ok, owned = await _database_state()
     stopped = _stopped_loops(app.state, asyncio.get_running_loop().time())
     task_running = not stopped and owned
     refresh_ok = bool(getattr(app.state, "refresh_healthy", False))
     walk_ok = bool(getattr(app.state, "walk_healthy", True))
-    healthy = bool(database_ok and refresh_ok and walk_ok and task_running)
+    healthy = bool(database_ok and task_running)
     errors = list(getattr(app.state, "refresh_errors", [])) + list(getattr(app.state, "walk_errors", []))
     if worker_lease.owner is not None:
         errors.extend(f"{name} stopped or overdue" for name in stopped)

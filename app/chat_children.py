@@ -23,6 +23,9 @@ LIVE_TREE_CHILDREN = 32
 # cap so finished children are not silently dropped while a long turn runs;
 # anything past this still falls back to the wake path (wake_sent stays 0).
 PENDING_CHILD_RESULTS = 64
+# A subagent's own command and monitor results have no such path, so they may
+# pass that buffer, up to this many.
+PENDING_OWN_RESULTS = 256
 PER_AGENT_PARENT = 32
 PER_AGENT_NESTED = 8
 LIVE_USER_RUNS = 128
@@ -35,6 +38,27 @@ class SpawnCapError(Exception):
     def __init__(self, detail: str):
         super().__init__(detail)
         self.detail = detail
+
+
+def _trim_results(conn, pending: list, is_child: bool) -> list:
+    """Keep the queue to PENDING_CHILD_RESULTS, dropping the oldest entries that
+    are also delivered another way: all of a root run's (wake_sent or delivered
+    stays unset), only the child reports of a subagent's."""
+    excess = len(pending) - PENDING_CHILD_RESULTS
+    if excess <= 0:
+        return pending
+    if not is_child:
+        return pending[excess:]
+    ids = [str(item.get("id") or "") if isinstance(item, dict) else "" for item in pending]
+    with db.snapshot_reads(conn):
+        reports = {row["id"] for row in conn.execute(
+            f"SELECT id FROM chat_runs WHERE id IN ({','.join('?' for _ in ids)})", ids).fetchall()}
+    # The entry just queued (the last) stays: its caller is told it is queued.
+    dropped = set([index for index, ident in enumerate(ids[:-1]) if ident in reports][:excess])
+    kept = [item for index, item in enumerate(pending) if index not in dropped]
+    if len(kept) > PENDING_OWN_RESULTS:
+        logger.warning("Dropping %d queued results: a subagent holds too many", len(kept) - PENDING_OWN_RESULTS)
+    return kept[-PENDING_OWN_RESULTS:]
 
 
 def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None = None, *, notify: bool = True) -> bool:
@@ -52,7 +76,7 @@ def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None =
     if not parent_run_id or not envelope:
         return False
     with chat_tx.transaction() as conn:
-        row = conn.execute("SELECT id,status,request FROM chat_runs WHERE id=?", (parent_run_id,)).fetchone()
+        row = conn.execute("SELECT id,status,request,parent_run_id FROM chat_runs WHERE id=?", (parent_run_id,)).fetchone()
         if row is None or row["status"] not in chat_tx.ACTIVE:
             return False
         req = _stored_request(row["request"])
@@ -73,7 +97,7 @@ def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None =
         if generation and f"<task_generation>{generation}</task_generation>" not in envelope:
             return False  # A result from a superseded execution must not be queued.
         pending.append({"id": str(child_id or ""), "text": str(envelope), "generation": generation})
-        agent["pending_child_results"] = pending[-PENDING_CHILD_RESULTS:]
+        agent["pending_child_results"] = _trim_results(conn, pending, bool(row["parent_run_id"]))
         req["agent"] = agent
         conn.execute(
             "UPDATE chat_runs SET request=?,updated_at=? WHERE id=?",
@@ -1028,12 +1052,13 @@ def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages):
 
 
 def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str | None = None):
-    """Resolve a subagent id from a uuid, prefix, description, or spawn tool-call id."""
+    """Resolve a subagent id from a uuid, prefix, description, or spawn tool-call id.
+    The run comes without its provider transcript."""
     raw = str(token or "").strip()
     if not raw:
         return None
     if thread_id is None and parent_run_id:
-        parent = chat_views.get_run(user_id, parent_run_id)
+        parent = chat_views.get_run(user_id, parent_run_id, transcript=False)
         if parent:
             thread_id = parent.get("thread_id")
     pk = thread_id
@@ -1046,7 +1071,7 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
                 pk = resolved
         except Exception:
             pass
-    hit = chat_views.get_run(user_id, raw)
+    hit = chat_views.get_run(user_id, raw, transcript=False)
     if hit and hit.get("parent_run_id"):
         if pk is None or int(hit.get("thread_id") or 0) == int(pk):
             return hit
@@ -1064,7 +1089,7 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
         # Prefix ids must be uuid-like: a 1-2 character token would resolve to
         # whichever recent child happens to sort first.
         if len(raw) >= 8 and str(row["id"]).startswith(raw):
-            return chat_views.get_run(user_id, row["id"])
+            return chat_views.get_run(user_id, row["id"], transcript=False)
     # Description fallback must be an exact, unique match: substring matching
     # resolves vague tokens (kill/get_output) to an arbitrary recent child.
     exact = []
@@ -1073,9 +1098,9 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
         if desc and desc == needle:
             exact.append(row)
     if len(exact) == 1:
-        return chat_views.get_run(user_id, exact[0]["id"])
+        return chat_views.get_run(user_id, exact[0]["id"], transcript=False)
     if parent_run_id:
-        parent = chat_views.get_run(user_id, parent_run_id)
+        parent = chat_views.get_run(user_id, parent_run_id, transcript=False)
         tools = ((parent or {}).get("message") or {}).get("tools") if parent else None
         for tool in tools or []:
             if not isinstance(tool, dict) or tool.get("name") != "spawn_subagent":
@@ -1084,7 +1109,7 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
                 continue
             cid = str(tool.get("child_id") or "")
             if cid:
-                hit = chat_views.get_run(user_id, cid)
+                hit = chat_views.get_run(user_id, cid, transcript=False)
                 if hit:
                     return hit
     return None

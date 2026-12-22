@@ -48,6 +48,33 @@ def test_cancellation_recording_attempts_closes_and_bills_the_unstarted_winner(f
     assert [(r["request_status"], r["count_request"]) for r in events()] == [("failed", 0), ("cancelled", 1)]
 
 
+def test_cancellation_recording_attempts_bills_a_finished_reply_once(fresh_db, upstream, monkeypatch):
+    uid = quick_user()
+    sid = source("ollama", {"base_url": "https://ollama.test/api"})
+    key(sid, "first")
+    key(sid, "second")
+    route("qwen3", sid)
+    upstream.on("POST", "/api/chat", httpx.Response(429, json={"error": "too many requests"}), httpx.Response(200, json={
+        "message": {"role": "assistant", "content": "ok"}, "done": True, "prompt_eval_count": 10, "eval_count": 2}))
+    record = api._record_attempts
+
+    async def go():
+        loop, task = asyncio.get_running_loop(), asyncio.current_task()
+
+        def cancel(*args):
+            record(*args)
+            loop.call_soon_threadsafe(task.cancel)
+
+        monkeypatch.setattr(api, "_record_attempts", cancel)
+        with pytest.raises(asyncio.CancelledError):
+            await api.dispatch_chat(chat_runs.internal_request(uid), {"id": uid},
+                                    {"model": "qwen3", "messages": [{"role": "user", "content": "hi"}]})
+
+    asyncio.run(go())
+    assert [(r["request_status"], r["count_request"], r["total_tokens"]) for r in events()] == [
+        ("failed", 0, 0), ("cancelled", 1, 12)]
+
+
 def test_endpoint_facts_follow_the_version_serving_each_user(fresh_db, upstream, monkeypatch):
     monkeypatch.setattr(settings, "user_endpoints_enabled", True)
     owner, borrower = quick_user("owner@core.test"), quick_user("borrower@core.test")

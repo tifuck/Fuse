@@ -3,7 +3,7 @@ failures, unread, the rest; newest first within each), the work in motion,
 and nothing that is over or belongs to the assistant's own thread."""
 from uuid import uuid4
 
-from app import assistant, chat_questions, chats, db, notices
+from app import assistant, chat_questions, chat_store, chats, db, notices
 from tests.core.features._support import make_host, make_project
 from tests.core.helpers import quick_user
 
@@ -99,6 +99,35 @@ def test_signals_that_are_over_stay_off_the_board(adb):
     _run(uid, own, "running", "2026-11-01T00:00:00Z")
 
     assert assistant.board(uid) == {"needs": [], "moving": []}
+
+
+def test_a_turn_started_in_the_same_second_replaces_a_failure(adb, monkeypatch):
+    uid = quick_user()
+    monkeypatch.setattr(db, "now", lambda: "2026-11-02T00:00:00Z")
+
+    def turns(*statuses):
+        tid, _ = _thread(uid, "-".join(statuses))
+        ids = []
+        for status in statuses:
+            run = chat_store.start_turn(uid, tid, "go", chats.get_thread(uid, tid)["revision"], None)["run"]
+            if status != "queued":
+                chat_store.finish_run(run["id"], {"content": "", "error": "boom" if status == "failed" else ""}, status)
+            ids.append(run["id"])
+        return ids
+
+    stale = [turns("failed", "completed")[0], turns("failed", "queued")[0]]
+    failed = turns("completed", "failed")[1]
+    again = turns("failed", "failed")
+    stale.append(again[0])
+
+    def refs():
+        return {i["ref"] for i in assistant.board(uid)["needs"] if i["kind"] == "failed"}
+
+    assert refs() == {failed, again[1]}
+    for rid in stale:  # a late dismissal of a replaced failure leaves the newer turn alone
+        assistant.acknowledge(uid, f"failed:{rid}")
+    assert refs() == {failed, again[1]}
+    assert not db.fetchone("SELECT 1 FROM attention_acks WHERE user_id=? AND ack LIKE 'resolved:%'", (uid,))
 
 
 def test_moving_lists_runs_subagents_and_background_commands(adb):

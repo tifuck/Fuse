@@ -34,6 +34,8 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
     id was already settled (sent or cancelled)."""
     item_id = raw.get("id")
     _check_id(item_id)
+    if item_id.startswith("as-") and not raw.get("_assistant"):
+        raise ChatValidationError("queue item ids starting with as- are reserved for the assistant")
     text = _text(raw.get("text") if raw.get("text") is not None else "", "text", CONTENT_MAX)
     attachments = parse_attachments(raw.get("attachments"), strict=True)
     if not text.strip() and not attachments:

@@ -314,6 +314,29 @@ def test_disconnect_fails_pending_jobs_and_closes_the_socket(box):
     run_async(body())
 
 
+@pytest.mark.parametrize("back", [False, True])
+def test_disconnect_publishes_the_machine_as_offline_unless_it_is_back(box, monkeypatch, back):
+    uid, hid, token = box
+    seen = []
+    monkeypatch.setattr(hosts, "_publish", lambda user_id, msg: seen.append(msg["host"]["online"]))
+
+    async def body():
+        ws, task = await _connect(uid, hid, token)
+        await asyncio.gather(*agent_hub._background)
+        seen.clear()
+        if back:
+            async def close(code=None):  # a newer connection registers while the old one closes
+                agent_hub._conns[(uid, hid)] = {"ws": ConnectorWS(None)}
+            ws.close = close
+        await agent_hub.disconnect(uid, hid, "disabled")
+        agent_hub._conns.pop((uid, hid), None)
+        told = list(seen)
+        await _hang_up(ws, task)
+        return told
+
+    assert run_async(body()) == ([] if back else [False])
+
+
 def test_close_user_closes_only_that_users_connectors(fresh_db):
     a, b = quick_user("a@core.test"), quick_user("b@core.test")
     (ha, ta), (hb, tb) = agent_host(a, "ha"), agent_host(b, "hb")

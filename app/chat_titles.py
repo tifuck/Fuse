@@ -85,7 +85,7 @@ async def _generate(user_id: int, thread_id: int, model: str, prompt: str, place
             failed = True
             return
         applied = await asyncio.to_thread(apply_generated_title, user_id, thread_id, title, placeholder,
-                                          token=token)
+                                          token=token, prompt=prompt)
         # A rename settles title_state, so a None here is a miss worth backing off.
         failed = applied is None
     except Exception:
@@ -178,7 +178,7 @@ async def regenerate(user_id: int, thread_id: int) -> bool:
         if row is None:
             return False
         try:
-            source = title_tail_source(parse_messages(row["messages"]))
+            source = await asyncio.to_thread(lambda: title_tail_source(parse_messages(row["messages"])))
         except Exception:
             logger.exception("Title source build failed for thread %s", thread_id)
             source = ""
@@ -513,8 +513,10 @@ def title_from_messages(messages: list[dict]) -> str:
 # --- title application, moved from app/chat_store.py (chat-store-extract.py) ---
 
 
-def apply_generated_title(user_id, thread_id, title, placeholder="", *, token=None):
-    """Replace an auto title without changing conversation activity or a user rename."""
+def apply_generated_title(user_id, thread_id, title, placeholder="", *, token=None, prompt=""):
+    """Replace an auto title without changing conversation activity or a user rename.
+    False when `prompt`, the title request it answers, was edited meanwhile: the
+    preview of the new words replaces it, and the next sweep titles those."""
     from . import chats
 
     new_title = parse_generated_title(title) if title else ""
@@ -547,12 +549,22 @@ def apply_generated_title(user_id, thread_id, title, placeholder="", *, token=No
             except (KeyError, IndexError, TypeError):
                 project_name = ""
         current = row["title"] or ""
+        preview, edited = "", False
         try:
-            allowed.add(provisional_title(chats.parse_messages(row["messages"])))
+            messages = chats.parse_messages(row["messages"])
+            preview = provisional_title(messages)
+            allowed.add(preview)
+            edited = bool(prompt) and title_source(messages) != prompt
         except Exception:
             pass
         if current not in allowed and not is_placeholder_title(current, project_name=project_name):
             return None
+        if edited:
+            if preview != current:
+                conn.execute("UPDATE chat_threads SET title=?, revision=revision+1 WHERE id=? AND user_id=?",
+                             (preview, thread_id, user_id))
+                _publish_title(conn, user_id, thread_id)
+            return False
         cur = conn.execute(
             "UPDATE chat_threads SET title=?, title_state=?, title_attempts=0, title_attempted_at='', title_job_token='',title_job_until='', revision=revision+1 WHERE id=? AND user_id=? AND title_state=''"
             + (" AND title_job_token=?" if token is not None else ""),
@@ -588,10 +600,11 @@ def apply_regenerated_title(user_id, thread_id, title, *, token=None):
         if pk is None:
             return None
         row = conn.execute(
-            "SELECT id, title, title_state, title_job_token FROM chat_threads WHERE id=? AND user_id=?",
+            "SELECT id, kind, title, title_state, title_job_token FROM chat_threads WHERE id=? AND user_id=?",
             (pk, user_id),
         ).fetchone()
-        if row is None:
+        # The assistant's thread is titled with its name.
+        if row is None or row["kind"] == "assistant":
             return None
         if token is not None and row["title_job_token"] != token:
             return None

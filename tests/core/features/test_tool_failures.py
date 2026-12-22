@@ -1,6 +1,9 @@
 """Failed tool-call log: root-cause classification, clipping that keeps the
 useful end of a traceback, fingerprint grouping, retention, and a real turn
 whose hallucinated tool call lands in the log."""
+import runpy
+import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -164,3 +167,20 @@ def test_a_hallucinated_tool_call_in_a_real_turn_is_logged(fresh_db):
     assert (row["tool_name"], row["error_kind"], row["call_id"]) == ("summon_dragon", "unknown_tool", "c1")
     assert row["run_id"] == run["id"] and '"red"' in row["arguments"]
     assert row["user_text"].startswith("summon a dragon")
+
+
+def test_the_script_does_not_reexec_from_its_own_venv(tmp_path, monkeypatch):
+    # A copy with a venv of its own; the sandbox raises on any exec.
+    source = Path(__file__).resolve().parents[3] / "scripts" / "tool_failures.py"
+    script = tmp_path / "scripts" / "tool_failures.py"
+    python = tmp_path / "venv" / "bin" / "python"
+    for path in (script, python):
+        path.parent.mkdir(parents=True)
+    script.write_text(source.read_text())
+    python.touch()
+    monkeypatch.setenv("DATABASE_POOL_SIZE", "1")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "venv"))
+    monkeypatch.setitem(sys.modules, "app", None)
+    with pytest.raises(ModuleNotFoundError):
+        runpy.run_path(str(script))

@@ -11,19 +11,24 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections import defaultdict
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 from .. import accounts, terminal
-from ..host_events import _origin
+from ..host_events import _origin, _release, _reserve
 from ..security import client_ip
-from .deps import _chat_auth, _json_object
+from .deps import _chat_auth, _json_object, vault_locked_json
 
 router = APIRouter()
 ws_router = APIRouter()
 RECHECK_SECONDS = 15
 SEND_TIMEOUT = 30
+# A terminal has one attached socket (a second replaces it), so an account
+# needs MAX_PER_USER; the rest is for reconnects whose old socket still lingers.
+MAX_SOCKETS_PER_USER = 4 * terminal.MAX_PER_USER
+_sockets: dict[int, int] = defaultdict(int)
 
 
 @router.get("/terminal/hosts")
@@ -56,6 +61,8 @@ async def terminal_open(request: Request):
             client_ip=client_ip(request), user_agent=request.headers.get("user-agent") or "",
         )
     except terminal.TerminalError as exc:
+        if exc.status_code == 401:
+            return vault_locked_json()
         raise HTTPException(exc.status_code, exc.detail) from None
     return JSONResponse(session.view(), status_code=201, headers={"Cache-Control": "no-store"})
 
@@ -89,6 +96,8 @@ async def _sender(ws: WebSocket, client: terminal.Client) -> None:
                     client.queued -= len(item)
                     await ws.send_bytes(item)
                 else:
+                    if item["t"] == "pong":
+                        client.pong_queued = False
                     await ws.send_json(item)
         if client.close_code is not None:
             await ws.close(code=client.close_code)
@@ -113,7 +122,7 @@ async def _reader(ws: WebSocket, session: terminal.Session, client: terminal.Cli
         elif kind == "resize":
             await session.resize(data.get("cols"), data.get("rows"))
         elif kind == "ping":
-            client.push({"t": "pong"})
+            client.pong()
         elif kind == "close":
             await session.close("closed")
 
@@ -128,6 +137,16 @@ async def terminal_socket(ws: WebSocket):
     if not uid or not await asyncio.to_thread(accounts.session_user, ws.session):
         await ws.close(code=4401)
         return
+    if not _reserve(_sockets, uid, MAX_SOCKETS_PER_USER):
+        await ws.close(code=4429)
+        return
+    try:
+        await _stream(ws, int(uid))
+    finally:
+        _release(_sockets, uid)
+
+
+async def _stream(ws: WebSocket, uid: int) -> None:
     await ws.accept()
     try:
         first = json.loads(await asyncio.wait_for(ws.receive_text(), RECHECK_SECONDS))
@@ -135,7 +154,7 @@ async def terminal_socket(ws: WebSocket):
         await _close(ws, 4400)
         return
     session = terminal.get(first.get("id")) if isinstance(first, dict) and first.get("t") == "attach" else None
-    if session is None or session.uid != int(uid):
+    if session is None or session.uid != uid:
         await _close(ws, 4404)
         return
     if not session.alive:

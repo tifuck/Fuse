@@ -212,8 +212,12 @@ const SCROLLS = `(() => { let main = null;
 //   report(api)      after the image is written: lines for the end of the output
 export async function main(argv, setup = {}) {
   const help = setup.help || SELF;
+  let chrome;
   const bad = (message) => {
-    console.error(`shot: ${message}\n      node ${help} --help lists every option`);
+    const text = `${message}\n      node ${help} --help lists every option`;
+    // Once Chromium runs, exiting here would leave it and its profile behind.
+    if (chrome) throw Object.assign(new Error(text), { exitCode: 2 });
+    console.error(`shot: ${text}`);
     process.exit(2);
   };
   if (!argv.length || argv.includes('--help') || argv.includes('-h')) {
@@ -341,7 +345,7 @@ export async function main(argv, setup = {}) {
   // --touch asks for a finger (no hover, coarse pointer).
   const pointer = opts.touch ? 'primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2'
     : 'primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
-  const chrome = spawn(chromeExe, [...(shell ? [] : ['--headless=new']), '--no-sandbox', '--ignore-certificate-errors', '--hide-scrollbars',
+  chrome = spawn(chromeExe, [...(shell ? [] : ['--headless=new']), '--no-sandbox', '--ignore-certificate-errors', '--hide-scrollbars',
     '--remote-debugging-port=0', `--blink-settings=${pointer}`, `--user-data-dir=${profile}`, `--window-size=${sizes[0].width},${sizes[0].height}`,
     'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const gone = new Promise((done) => chrome.on('exit', done));
@@ -367,7 +371,7 @@ export async function main(argv, setup = {}) {
   }
   // Every request stops here once the guard is on: a write is aborted (unless
   // allowed), a --static file comes from its directory, anything else goes through.
-  function paused(params) {
+  async function paused(params) {
     const { requestId, request } = params;
     if (params.responseStatusCode !== undefined || params.responseErrorReason) return rewrite(params);
     const url = new URL(request.url);
@@ -376,10 +380,12 @@ export async function main(argv, setup = {}) {
       return send('Fetch.failRequest', { requestId, errorReason: 'Aborted' });
     }
     if (staticMap?.root && url.origin === new URL(opts.base).origin && url.pathname.startsWith(staticMap.prefix)) {
-      const file = resolve(staticMap.root, decodeURIComponent(url.pathname.slice(staticMap.prefix.length)));
-      const inside = file.startsWith(staticMap.root + '/');
+      let file = '';
       let body = null;
-      try { if (inside) body = readFileSync(file); } catch { body = null; }
+      try {
+        file = resolve(staticMap.root, decodeURIComponent(url.pathname.slice(staticMap.prefix.length)));
+        if (file.startsWith(staticMap.root + '/')) body = readFileSync(file);
+      } catch { body = null; }
       return send('Fetch.fulfillRequest', {
         requestId, responseCode: body ? 200 : 404,
         responseHeaders: [{ name: 'Content-Type', value: TYPES[extname(file)] || 'application/octet-stream' }, { name: 'Cache-Control', value: 'no-store' }],
@@ -434,13 +440,15 @@ export async function main(argv, setup = {}) {
   // growing helps. A step that changed nothing (a box of fixed height) is taken back.
   async function grow(missing) {
     let last = Infinity;
+    let added = 0;
     for (let i = 0; i < 4; i += 1) {
       const over = Number(await run(missing)) || 0;  // -0 and NaN do not survive the trip from the page
       const [width, height] = viewport;
       if (over <= 0 || (over < last && height >= LIMIT)) return;
-      if (over >= last) return metrics(width, height - last);
-      last = Math.min(over, LIMIT - height);
-      await metrics(width, height + last);
+      if (over >= last) return metrics(width, height - added);
+      last = over;
+      added = Math.min(over, LIMIT - height);
+      await metrics(width, height + added);
       await sleep(200);
     }
   }
@@ -578,7 +586,9 @@ export async function main(argv, setup = {}) {
         else done(msg.result);
         return;
       }
-      if (msg.method === 'Fetch.requestPaused') paused(msg.params).catch(() => {});
+      if (msg.method === 'Fetch.requestPaused') {
+        paused(msg.params).catch(() => send('Fetch.failRequest', { requestId: msg.params.requestId, errorReason: 'Failed' })).catch(() => {});
+      }
       if (msg.method === 'Runtime.exceptionThrown') pageErrors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
       // An aborted write logs a failed load: that is the guard, not a page fault.
       if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error' && !/ERR_ABORTED|ERR_FAILED/.test(msg.params.entry.text)) {
@@ -684,7 +694,7 @@ export async function main(argv, setup = {}) {
     if (!api.listOnly || pageErrors.length) console.log(pageErrors.length ? `page errors (${pageErrors.length}):\n  ${pageErrors.slice(0, 8).join('\n  ')}` : 'page errors: none');
   } catch (error) {
     console.error(`shot failed: ${cell ? `[${cell}] ` : ''}${error.message}`);
-    process.exitCode = 1;
+    process.exitCode = error.exitCode || 1;
   } finally {
     await cleanup();
     ws?.close();

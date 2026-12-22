@@ -262,9 +262,9 @@ def test_kill_by_the_agent_is_its_own_receipt_and_a_user_stop_is_reported(fresh_
         command_jobs.mark_notified(by_agent)
         command_jobs.mark_notified(by_user)
         _, first = command_jobs.kill(by_agent["id"], uid, thread_id=tid)
-        assert command_jobs.kill_thread_job(uid, tid + 1000, by_user["id"]) is None
+        assert await command_jobs.kill_thread_job(uid, tid + 1000, by_user["id"]) is None
         assert by_user["status"] == "running"
-        command_jobs.kill_thread_job(uid, tid, by_user["id"])
+        await command_jobs.kill_thread_job(uid, tid, by_user["id"])
         await settled(by_agent)
         await settled(by_user)
         return by_agent, by_user, first, agent_runner
@@ -286,7 +286,7 @@ def test_the_jobs_panel_stops_background_jobs_only(fresh_db, wakes):
     async def body():
         runner = ScriptedRunner()
         foreground = await launch(uid, runner, thread_id=tid, background=False)
-        refused = command_jobs.kill_thread_job(uid, tid, foreground["id"])
+        refused = await command_jobs.kill_thread_job(uid, tid, foreground["id"])
         status = foreground["status"]
         runner.release()
         await settled(foreground)

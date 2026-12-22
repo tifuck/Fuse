@@ -308,17 +308,17 @@ class Dev:
         if not reply.url.path.startswith("/chat"):
             raise SystemExit(f"evals: sign-in failed (at {reply.url.path})")
 
-    def call(self, method: str, path: str, body: dict | None = None) -> dict:
-        reply = self.http.request(method, path, json=body)
+    def call(self, method: str, path: str, body: dict | None = None, timeout: float = 30) -> dict:
+        reply = self.http.request(method, path, json=body, timeout=timeout)
         if reply.status_code >= 400:
             raise RuntimeError(f"{method} {path}: HTTP {reply.status_code} {reply.text[:300]}")
         return reply.json()
 
-    def change(self, method: str, tid: str, path: str, body: dict | None = None) -> dict:
+    def change(self, method: str, tid: str, path: str, body: dict | None = None, timeout: float = 30) -> dict:
         """A chat write: carries the chat's current revision and a fresh command id."""
         revision = self.call("GET", f"/chat/threads/{tid}")["revision"]
         return self.call(method, f"/chat/threads/{tid}{path}",
-                         {**(body or {}), "expected_revision": revision, "command_id": uuid.uuid4().hex})
+                         {**(body or {}), "expected_revision": revision, "command_id": uuid.uuid4().hex}, timeout)
 
     def wait(self, run_id: str) -> dict:
         deadline = time.monotonic() + TURN_TIMEOUT_S
@@ -354,11 +354,12 @@ def run_task(dev: Dev, name: str, task: dict, model: str) -> tuple[bool, str]:
     try:
         reply = ""
         if task.get("secret"):
-            kept = dev.call("POST", "/settings/secrets", {"label": "EVAL_API_KEY", "value": task["secret"]})
-            secret_id = next((i["id"] for i in kept["items"] if i["label"] == "EVAL_API_KEY"), None)
+            saved = dev.call("POST", "/settings/secrets", {"label": "EVAL_API_KEY", "value": task["secret"]})
+            secret_id = next((i["id"] for i in saved["items"] if i["label"] == "EVAL_API_KEY"), None)
         for text in task["turns"]:
             if text == "/compact":
-                done = dev.change("POST", tid, "/compact")
+                # The reply waits for the model's summary.
+                done = dev.change("POST", tid, "/compact", timeout=TURN_TIMEOUT_S)
                 if done.get("compacted") is False:
                     return False, f"compaction refused: {done.get('reason')}"
                 continue

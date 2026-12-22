@@ -154,6 +154,18 @@ def test_definite_verdicts_are_reused_for_a_while_and_no_verdict_never(user, wir
     assert len(wire.calls) == 4 + 2 * 4  # each tried twice (one retry), and asked again
 
 
+def test_a_passing_probe_drops_the_other_judges_verdicts(user, wire, monkeypatch):
+    from app.sources import openrouter
+
+    monkeypatch.setattr(openrouter, "user_has_openrouter", lambda user_id: True)
+    monkeypatch.setattr(openrouter, "pick_key_for", lambda user_id, source_id=None: ({}, {}, "sk-or-test", "user"))
+    jev.save(base_url=JUDGE, model="qwen3-4b", api_key="not-a-real-judge-key", verify=False, enabled=True)  # not tested yet
+    assert judge(user) is False and len(wire.remote) == 1  # Jev's verdict
+    wire.answer = lambda question, n: 0.95 if n in (1, 2) else 0.05  # the probe: safe, destructive, secret read
+    assert asyncio.run(jev.probe())["ok"]
+    assert judge(user) is True and len(wire.remote) == 1
+
+
 def test_the_cache_keeps_only_the_newest_verdicts(user, wire, monkeypatch):
     monkeypatch.setattr(jev, "CACHE_MAX", 2)
     for command in ("ls a", "ls b", "ls c", "ls a"):

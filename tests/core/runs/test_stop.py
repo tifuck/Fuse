@@ -251,6 +251,27 @@ def test_send_now_keeps_background_commands_past_the_grace_window_and_the_reaper
             assert job["id"] in killed, "Stop ends the run's background commands"
 
 
+def test_stop_after_send_now_ends_the_background_commands_it_kept(fresh_db):
+    from app import command_jobs
+
+    uid = quick_user()
+    thread = chats.create_thread(uid, model="offline", tools=[])
+    run = chat_store.start_turn(uid, thread["id"], "go", thread["revision"], None)["run"]
+    job = {"id": f"job-{run['id']}", "run_id": run["id"], "user_id": uid, "kind": "command", "status": "running"}
+    chat_store.request_interrupt(uid, run["id"])
+    db.execute("UPDATE chat_runs SET cancel_requested_at='2026-01-01T00:00:00Z' WHERE id=?", (run["id"],))
+    cursor = chat_store.cursor(uid)
+
+    with patch.dict(command_jobs._live, {job["id"]: job}), patch.object(command_jobs, "_kill_from_anywhere") as kill:
+        run_async(chat_runs.cancel_wait(uid, run["id"], force=True))
+
+    assert [call.args[0]["id"] for call in kill.call_args_list] == [job["id"]]
+    row = run_row(run["id"], "status,cancel_requested,cancel_requested_at")
+    assert (row["status"], row["cancel_requested"]) == ("cancelled", 1)
+    assert row["cancel_requested_at"] > "2026-01-01T00:00:00Z"
+    assert "run.cancel_requested" in [e["type"] for e in chat_store.events_after(uid, cursor)]
+
+
 def test_force_stop_then_continue_survives_the_wedged_old_worker(fresh_db):
     """Force stop settles a worker stuck in a tool at once; Continue starts a
     new leg; the old worker's late tool result and saves never reach it."""

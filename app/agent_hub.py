@@ -167,6 +167,21 @@ async def disconnect(user_id: int, host_id: int, reason: str = "disabled") -> No
         for job_id in held.get("pending") or {}:
             _remember_cancel(key, job_id)
         _fail_pending(held.get("pending") or {})
+    if rec is not None or held is not None:
+        await _mark_offline(key, (rec or {}).get("hello"))
+
+
+async def _mark_offline(key: tuple[int, int], hello: asyncio.Task | None) -> None:
+    """Publish a machine whose socket went as offline, unless it is back."""
+    try:
+        # The hello bookkeeping marks the host online: let it land first, or
+        # a quick drop would leave it "online". It may itself be the caller.
+        if hello is not None and not hello.done() and hello is not asyncio.current_task():
+            await asyncio.wait([hello])
+        if key not in _conns:
+            await asyncio.to_thread(hosts.mark_agent_offline, *key)
+    except Exception:
+        logger.exception("mark agent offline failed")
 
 
 async def close_user(user_id: int) -> None:
@@ -787,7 +802,7 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
     _fail_pending(orphaned, _RESTARTED)
     # Bookkeeping DB writes run beside the receive loop: results for jobs
     # sent the moment the socket is registered must not wait on them.
-    task = asyncio.create_task(_after_hello(user_id, host_id, msg))
+    task = rec["hello"] = asyncio.create_task(_after_hello(user_id, host_id, msg))
     _background.add(task)
     task.add_done_callback(_background.discard)
     try:
@@ -905,14 +920,7 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
                 # Connector workers retain results across transient reconnects.
                 await _hold_pending(key, leftover, rec.get("chunks"), inst)
             else:
-                try:
-                    # The hello bookkeeping marks the host online: let it land
-                    # first, or a quick drop would leave it "online".
-                    if not task.done():
-                        await asyncio.wait([task])
-                    await asyncio.to_thread(hosts.mark_agent_offline, user_id, host_id)
-                except Exception:
-                    logger.exception("mark agent offline failed")
+                await _mark_offline(key, task)
 
 
 async def _after_hello(user_id: int, host_id: int, msg: dict) -> None:

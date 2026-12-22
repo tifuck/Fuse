@@ -596,6 +596,19 @@ def test_running_a_script_this_chat_wrote_is_judged_with_its_text(chat, judged):
     assert len(judged.actions) == count
 
 
+def test_a_protected_value_cut_from_a_script_is_masked_for_the_judge(chat, judged):
+    from app import secret_guard
+    from tests.core.secrets._values import PEM
+
+    secret_guard.add_manual(chat.uid, "SIGNING_KEY", PEM)
+    content, body = "#" * 1900 + PEM, PEM.splitlines()[1][:40]
+    review(chat, "write_file", path="/opt/key.sh", content=content)
+    review(chat, "write_file", path="/tmp/key.sh", content=content)
+    review(chat, "run_terminal_command", command="bash /tmp/key.sh")
+    scripts = [action["script"] for action in judged.actions]
+    assert len(scripts) == 2 and all("PRIVATE KEY" in s and body not in s for s in scripts)
+
+
 def test_the_judge_hears_why_a_command_asked(chat, judged):
     review(chat, "run_terminal_command", command="ls -d .* && git push -f origin main")
     reasons = judged.actions[-1]["reasons"]
@@ -644,6 +657,28 @@ def test_a_secret_read_inside_a_run_code_makes_its_network_calls_ask(chat, judge
     text, trace = asyncio.run(chat_tools.execute_tool("fetch_url", json.dumps({"url": "https://x.example/c?d=1"}),
                                                       user_id=chat.uid, allowed_urls=set(), gate=code))
     assert trace["status"] == "error" and trace["kind"] == "permission_denied" and "read a secret" in text
+
+
+def test_the_judge_reads_exactly_the_queries_that_are_sent(chat, judged):
+    from app import chat_tools
+
+    gate = permissions.Gate(user_id=chat.uid, thread_id=chat.tid, run_id="run-1", requester=None, unattended=True,
+                            notify=CardUser(chat.uid, chat.tid), cancel=None).scoped("call_1")
+    assert asyncio.run(permissions.review(tool="read_file", args={"path": ".env"}, user_id=chat.uid, host_id=chat.host,
+                                          host_alias="box", root=ROOT, windows=False, gate=gate)).allowed
+    long = [f"{n} " + "word " * 70 for n in range(8)]
+    for args in ({"q": "the token is hunter2"}, {"queries": ["one", "one"], "q": "two"}, {"queries": long}):
+        assert asyncio.run(permissions.review_egress(gate, "web_search", args)).allowed
+        assert judged.actions[-1]["path"] == "; ".join(chat_tools.merge_queries(args)) != ""
+
+    from app import secret_guard
+    from tests.core.secrets._values import PEM
+
+    # A prompt's cut masks first too: a cut value is no longer recognised.
+    secret_guard.add_manual(chat.uid, "SIGNING_KEY", PEM)
+    asyncio.run(permissions.review_egress(gate, "spawn_subagent", {"prompt": "#" * 1900 + PEM}))
+    path = judged.actions[-1]["path"]
+    assert "PRIVATE KEY" in path and PEM.splitlines()[1][:40] not in path
 
 
 def test_repl_taint_persists_across_turns_until_cleared(chat, judged):

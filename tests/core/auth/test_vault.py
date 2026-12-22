@@ -280,3 +280,14 @@ def test_a_password_reset_drops_the_vault_and_every_sign_in(web):
     assert accounts.get_user(uid)["wrapped_dek"]
     with pytest.raises(ValueError, match="missing"):
         accounts.reset_password("nobody@core.test", NEW_PASSWORD)
+
+
+@pytest.mark.parametrize("path, body", [("browse", {"path": "~"}), ("mkdir", {"path": "~", "name": "new"})])
+def test_folder_requests_on_an_ssh_machine_with_a_locked_vault_ask_for_the_unlock(web, path, body):
+    from tests.core.helpers import quick_user
+    from tests.core.tools._support import make_host
+
+    uid = quick_user()
+    sign_in(web, uid)
+    locked = web.post(f"/hosts/{make_host(uid)}/{path}", json=body)
+    assert (locked.status_code, locked.json()["error"]["type"]) == (401, "vault_locked")

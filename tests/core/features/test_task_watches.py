@@ -77,6 +77,10 @@ def test_a_watch_task_never_runs_by_the_clock_and_stores_its_spec(fresh_db):
     ({"pattern": ""}, "pattern"),
     ({"every_seconds": 10}, "interval"),
     ({"cooldown_seconds": 60}, "cooldown"),
+    ({"command": "cat config", "cwd": "~/.kube"}, "directory refused.*credential"),
+    ({"command": "cat gh/hosts.yml", "cwd": "~/.config"}, "command refused.*credential"),
+    ({"cwd": "/srv/a\nb"}, "control characters"),
+    ({"cwd": "/srv/" + "a" * 400}, "too long"),
 ])
 def test_invalid_watches_are_refused(fresh_db, watch, why):
     uid = quick_user()
@@ -122,6 +126,18 @@ def test_a_hit_fires_once_and_the_cooldown_holds_the_next(fresh_db):
     assert watch_state(item)["last_fired_at"]
     out, fire = checked(item, {"exit": 3, "out": "failed\n", "error": ""})
     assert out["hit"] and not out["fired"] and fire.await_count == 0
+
+
+def test_a_stored_watch_in_a_credential_directory_is_never_run_but_can_be_paused(fresh_db):
+    uid = quick_user()
+    item = make_watch(uid, make_host(uid))
+    db.execute("UPDATE task_watches SET command='cat config', cwd='~/.kube' WHERE schedule_id=?", (item["id"],))
+    probe = AsyncMock()
+    with patch.object(task_watches, "probe", probe):
+        out = run_async(task_watches.check(schedules.get_schedule(uid, item["id"])))
+    assert probe.await_count == 0 and not out["fired"] and "directory refused" in out["error"]
+    assert watch_state(item)["fail_streak"] == 1 and watch_state(item)["last_output"] == ""
+    assert schedules.patch_schedule(uid, item["public_id"], {"paused": True})["paused"]
 
 
 def test_a_change_whose_run_did_not_start_is_tried_again(fresh_db):

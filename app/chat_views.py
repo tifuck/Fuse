@@ -228,6 +228,19 @@ def _display_legs(run: dict) -> list[dict]:
     return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
 
 
+def _clip_trace_output(trace: dict, keep: int) -> None:
+    """Cut a trace's output as tool_runner does, with the counts the views'
+    truncation note reads."""
+    output = trace["output"]
+    tail = trace.get("output_mode") == "tail"
+    trace["output"] = output[-keep:] if tail else output[:keep]
+    if tail and trace.get("output_start") is not None:
+        trace["output_start"] += len(output) - keep
+    if trace.get("output_truncated"):
+        trace["output_chars_exact"] = False  # rebuilt from the transcript, already cut there
+    trace.update(output_chars=max(len(output), int(trace.get("output_chars") or 0)), output_retained_chars=keep, truncated=True)
+
+
 def freeze_child_display(run: dict, *, include_current: bool = True) -> list[dict]:
     """The child's display_legs with its current view frozen in: what the next
     leg's transcript can no longer rebuild (a compacted prompt and its work, an
@@ -245,7 +258,7 @@ def freeze_child_display(run: dict, *, include_current: bool = True) -> list[dic
         for index, row in enumerate(frozen):
             for trace in row.get("tools") or []:
                 if isinstance(trace, dict) and isinstance(trace.get("output"), str) and len(trace["output"]) > FROZEN_OUTPUT_MAX:
-                    trace["output"] = trace["output"][:FROZEN_OUTPUT_MAX]
+                    _clip_trace_output(trace, FROZEN_OUTPUT_MAX)
             sizes[index] = len(chat_tx.dumps(row))
         while frozen and sum(sizes) + len(sizes) + 1 > DISPLAY_LEGS_MAX_BYTES:
             frozen.pop(0)
@@ -321,6 +334,9 @@ def _child_display(run: dict, *, include_current: bool = False, include_pending:
             if mark and item in transcript:
                 leg_splits[id(item)] = _display_slice(current, live_start, mark["end"])
                 live_start = mark["end"]
+        if include_current and live_start:
+            # The split legs already hold the output before the last mark.
+            current = _display_slice(current, live_start)
     current_text = str(current.get("content") or "").strip()
     current_tools = current.get("tools") if isinstance(current.get("tools"), list) else []
     live = str(run.get("status") or "") in chat_tx.ACTIVE
@@ -630,6 +646,9 @@ def followup_text(item) -> str:
         body = str(item.get("text") or "").strip()
         if body and item.get("user"):
             body = f"{USER_TAG} {body}"
+        elif body.startswith((USER_TAG, PARENT_TAG)):
+            # The parent's own words: only the queue may say who wrote it.
+            body = f"{PARENT_TAG} {body}"
         marker = _followup_marker(item)
         return f"{marker} {body}" if marker and body else body
     return str(item or "").strip()
@@ -649,17 +668,21 @@ def _followup_delivered(item, transcript: str) -> bool:
 
 
 _FOLLOWUP_ID_RE = re.compile(r"\(followup:[0-9a-f]{1,32}\)\s*")
+# A receipt marker and the origin tag followup_text puts after it.
+_FOLLOWUP_LEAD_RE = re.compile(_FOLLOWUP_ID_RE.pattern + r"(?:\[from the (?:user|parent)\] )?")
 
 
 def followup_display_text(text: str) -> str:
     """Body of a follow-up envelope for display: no preamble, no receipt marker."""
     lines = str(text or "").split("\n")
     body = "\n".join(line for line in lines if not line.startswith((FOLLOWUP_FRAME_HEAD, USER_FRAME_HEAD)))
-    return _FOLLOWUP_ID_RE.sub("", body).replace(USER_TAG + " ", "").strip()
+    return _FOLLOWUP_LEAD_RE.sub("", body).strip()
 
 
 def is_user_followup(text: str) -> bool:
-    return _FOLLOWUP_ID_RE.sub("", str(text or "")).lstrip().startswith(USER_TAG)
+    """Whether followup_text tagged it as the user's: right after its marker."""
+    marker = _FOLLOWUP_ID_RE.match(text)
+    return bool(marker) and text.startswith(USER_TAG, marker.end())
 
 
 def _pending_followup_rows(run: dict) -> list[dict]:
@@ -699,6 +722,8 @@ FOLLOWUP_FRAME_HEAD = "[Fuse] Follow-up from the parent"
 # with this tag, so the child is told who wrote it (chat_generation.inbox).
 USER_FRAME_HEAD = "[Fuse] Message from the user"
 USER_TAG = "[from the user]"
+# Set only before a parent's text that itself starts with one of these tags.
+PARENT_TAG = "[from the parent]"
 
 
 def _display_mark(message):

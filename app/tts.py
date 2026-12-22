@@ -23,6 +23,10 @@ NAME = "Text to speech"
 # stream sentence chunks if long replies need to be read whole.
 MAX_CHARS = 4_000
 DEFAULT_VOICE = "af_heart"
+# A whole reply: MAX_CHARS is about 5 minutes of speech, which a slow server
+# streams as it goes (14 MB if it ignores mp3 and sends WAV).
+REPLY_SECONDS = 180
+REPLY_BYTES = 32_000_000
 
 
 class SpeechError(Exception):
@@ -109,17 +113,18 @@ def _client(cfg: dict, timeout: float) -> httpx.AsyncClient:
 
 
 async def _post(cfg: dict, key: str, text: str) -> tuple[bytes, str]:
-    r = await _client(cfg, 60).post(
-        _v1(cfg["base_url"]) + "/audio/speech",
+    r, audio = await site_services.fetch(
+        _client(cfg, 60), "POST", _v1(cfg["base_url"]) + "/audio/speech",
+        seconds=REPLY_SECONDS, limit=REPLY_BYTES,
         headers={"Authorization": f"Bearer {key}"} if key else {},
         json={"model": cfg["model"], "voice": cfg.get("voice") or DEFAULT_VOICE, "input": text, "response_format": "mp3"},
     )
     if r.status_code != 200:
         raise SpeechError(f"speech server returned HTTP {r.status_code}")
     kind = (r.headers.get("content-type") or "").split(";")[0].strip()
-    if not r.content or not kind.startswith("audio/"):
+    if not audio or not kind.startswith("audio/"):
         raise SpeechError("speech server returned no audio")
-    return r.content, kind
+    return audio, kind
 
 
 async def synthesize(text: str) -> tuple[bytes, str]:
@@ -153,5 +158,5 @@ async def probe() -> dict:
     if not await asyncio.to_thread(site_services.mark_tested, TYPE, ok, expected=found):
         return site_services.stale_probe(checks)
     checks.append(site_services.check("Read aloud", ok, "on for every user" if ok and found["enabled"] else
-                                      ("tested; tick Enabled to turn it on" if ok else "stays off until a Test passes")))
+                                      ("tested, but off; tick Enabled, save, then Test again" if ok else "stays off until a Test passes")))
     return {"ok": ok, "ms": round((time.monotonic() - started) * 1000), "checks": checks}

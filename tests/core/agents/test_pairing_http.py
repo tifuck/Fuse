@@ -209,6 +209,13 @@ def test_installers_need_an_https_origin_and_bake_only_valid_codes(client):
     assert 'CODE="${1:-}"' in agent_http.install_script("fuse_abcdefgh12\n")
 
 
+def test_the_installer_cleans_its_temp_dir_after_the_exec():
+    script = agent_http.install_script("fuse_abcdefgh12")
+    # exec drops the EXIT trap: something else must outlive the connector.
+    cleanup = script.index('while kill -0 $$ 2>/dev/null; do sleep 2; done; rm -rf "$TMP") >/dev/null 2>&1 &')
+    assert cleanup < script.index('exec "$TMP/fuse-agent" run') < script.index('exec "$TMP/fuse-agent" install')
+
+
 def test_mac_binaries_are_served_and_listed_in_the_manifest(client, tmp_path):
     (tmp_path / "fuse-agent-macos-arm64").write_bytes(b"mach-o")
     with patch.object(agent_http, "DIST", tmp_path):
@@ -360,3 +367,16 @@ def test_the_stats_socket_opens_only_for_the_users_own_enabled_connector(fresh_d
         assert _stats_closed(client, off["id"]) == 4404
         with patch.dict(host_events._stat_sockets, {uid: host_events.MAX_CONNECTIONS_PER_USER}):
             assert _stats_closed(client, mine["id"]) == 4429
+
+
+def test_logout_closes_the_stats_socket_at_once(fresh_db):
+    uid = quick_user()
+    host, _ = hosts.redeem_pairing(hosts.mint_pairing(uid)["code"], {"hostname": "box"})
+    with web_client() as client:
+        sign_in(client, uid)
+        with client.websocket_connect(f"wss://testserver/hosts/{host['id']}/stats",
+                                      headers={"origin": "https://testserver"}) as ws:
+            assert client.post("/logout", follow_redirects=False).status_code == 303
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+    assert closed.value.code == 4401 and uid not in host_events._stat_open
