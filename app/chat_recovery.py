@@ -146,6 +146,7 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
         if not isinstance(message, dict):
             message = _stored_message(row)
         payload = message if isinstance(message, dict) else {}
+        _settle_tools(payload, row["user_id"], conn)
         try:
             stored = chat_views._message(payload, row["message_id"])
         except Exception:
@@ -160,7 +161,6 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
         from .skill_proposals import settle_cards
 
         settle_cards(conn, row["user_id"], row["thread_id"], [stored])
-        _settle_tools(stored, row["user_id"], conn)
         stored["stopped"] = True
         child = bool(row["parent_run_id"] if "parent_run_id" in row.keys() else None)
         try:
@@ -184,7 +184,6 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
         except Exception:
             try:
                 stored = {**chat_views._message(_stored_message(row), row["message_id"]), "stopped": True}
-                _settle_tools(stored, row["user_id"], conn)
                 msg_raw = chat_tx.dumps(stored)
             except Exception:
                 stored = {
