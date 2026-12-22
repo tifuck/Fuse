@@ -68,10 +68,10 @@ async def close_session(uid, sid):
     await asyncio.gather(*(ws.close(code=4401) for ws in sockets), return_exceptions=True)
 
 
-def _reserve(counts: dict[int, int], uid) -> bool:
+def _reserve(counts: dict[int, int], uid, cap: int = MAX_CONNECTIONS_PER_USER) -> bool:
     """Take one of uid's socket slots. Called before any await, so concurrent
     opens cannot all pass the cap; every True needs one _release."""
-    if _closing or counts.get(uid, 0) >= MAX_CONNECTIONS_PER_USER:
+    if _closing or counts.get(uid, 0) >= cap:
         return False
     counts[uid] += 1
     return True

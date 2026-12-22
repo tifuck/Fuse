@@ -5,10 +5,12 @@ The registry runs for real; SSH channels are FakePty and connectors a fake
 socket on the real hub. Nothing executes.
 """
 import asyncio
+import json
 
 import pytest
 
 from app import agent_hub, chats, terminal
+from app.web import terminal as routes
 from tests.core.agents._support import agent_host
 from tests.core.helpers import quick_user, run_async, wait_until_async
 from tests.core.terminal._support import PtyConnector, audit
@@ -245,3 +247,35 @@ def test_a_project_chat_opens_in_the_bound_folder_whatever_the_client_sends(ssh_
     # The login shell must not start in $HOME if the bound folder is gone.
     assert ssh_ptys[0].command == "cd -- /srv/app && exec \"${SHELL:-/bin/sh}\" -l"
     assert audit(s.id)["cwd"] == "/srv/app"
+
+
+def test_pings_from_a_client_that_does_not_read_queue_one_pong():
+    class Socket:
+        def __init__(self):
+            self.pings, self.sent = 500, []
+
+        async def receive(self):
+            if not self.pings:
+                return {"type": "websocket.disconnect"}
+            self.pings -= 1
+            return {"type": "websocket.receive", "text": json.dumps({"t": "ping"})}
+
+        async def send_json(self, item):
+            self.sent.append(item)
+
+        async def close(self, code=1000):
+            pass
+
+    async def body():
+        ws, client = Socket(), terminal.Client()
+        await routes._reader(ws, None, client)
+        assert list(client.items) == [{"t": "pong"}]
+        sender = asyncio.create_task(routes._sender(ws, client))
+        await wait_until_async(lambda: ws.sent)
+        ws.pings = 1  # read again: the next ping is answered
+        await routes._reader(ws, None, client)
+        client.end(1000, drain=True)
+        await sender
+        return ws.sent
+
+    assert run_async(body()) == [{"t": "pong"}] * 2

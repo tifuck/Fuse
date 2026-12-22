@@ -5,13 +5,17 @@ teardown on host disable, host delete and logout.
 Real routes behind a TestClient; SSH channels are FakePty and connectors a
 fake socket on the real hub, all on the client's event loop. Nothing runs.
 """
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from app import agent_hub, terminal
+from app import accounts, agent_hub, terminal
+from app.web import terminal as routes
 from tests.core.agents._support import agent_host
 from tests.core.auth._support import sign_in, web_client
-from tests.core.helpers import quick_user, wait_until
+from tests.core.helpers import quick_user, wait_until, wait_until_async
 from tests.core.terminal._support import PtyConnector, audit
 from tests.core.tools._support import make_host
 
@@ -174,3 +178,46 @@ def test_logout_closes_that_sign_ins_terminals(web, ssh_ptys):
     sid = _open(web, host_id=make_host(uid)).json()["id"]
     assert web.post("/logout", follow_redirects=False).status_code == 303
     assert not terminal.get(sid).alive and terminal.get(sid).reason == "logout" and ssh_ptys[0].closed
+
+
+def test_an_ssh_terminal_with_a_locked_vault_asks_for_the_unlock(web):
+    uid = quick_user()
+    sign_in(web, uid)
+    locked = _open(web, host_id=make_host(uid))
+    # The chat reads any other 401 as an expired session and leaves for /login.
+    assert (locked.status_code, locked.json()["error"]["type"]) == (401, "vault_locked")
+
+
+def test_a_burst_of_idle_sockets_cannot_pass_the_per_user_cap(monkeypatch):
+    uid = 4242
+    monkeypatch.setattr(accounts, "session_user", lambda session: {"id": uid})
+    monkeypatch.setattr(routes, "MAX_SOCKETS_PER_USER", 2)
+
+    class Sock:
+        def __init__(self, gate):
+            self.url = SimpleNamespace(scheme="wss", netloc="testserver")
+            self.headers, self.session = ORIGIN, {"uid": uid}
+            self.gate, self.accepting, self.closed = gate, False, None
+
+        async def accept(self):
+            self.accepting = True
+
+        async def receive_text(self):
+            await self.gate.wait()
+            raise WebSocketDisconnect(1006)
+
+        async def close(self, code=1000):
+            if self.closed is None:
+                self.closed = code
+
+    async def body():
+        gate = asyncio.Event()
+        socks = [Sock(gate) for _ in range(5)]
+        tasks = [asyncio.create_task(routes.terminal_socket(s)) for s in socks]
+        await wait_until_async(lambda: all(s.accepting or s.closed for s in socks))
+        refused = [s.closed for s in socks if not s.accepting]
+        gate.set()
+        await asyncio.gather(*tasks)
+        return refused, routes._sockets.get(uid)
+
+    assert asyncio.run(body()) == ([4429] * 3, None)

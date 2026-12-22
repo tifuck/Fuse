@@ -120,6 +120,7 @@ class Client:
         self.wake = asyncio.Event()
         self.close_code: int | None = None
         self.drain = True
+        self.pong_queued = False
 
     def push(self, item) -> None:
         if self.close_code is not None:
@@ -128,6 +129,13 @@ class Client:
         if isinstance(item, bytes):
             self.queued += len(item)
         self.wake.set()
+
+    def pong(self) -> None:
+        """Answer a ping. One pong waits at most: a client that pings without
+        reading must not grow the queue."""
+        if not self.pong_queued:
+            self.pong_queued = True
+            self.push({"t": "pong"})
 
     def end(self, code: int, *, drain: bool = False) -> None:
         """Close the socket with code: after what is queued (drain), or now."""
