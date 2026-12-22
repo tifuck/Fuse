@@ -175,6 +175,18 @@ def test_empty_replies_after_tools_are_retried_a_bounded_number_of_times(fresh_d
     assert chats.get_thread(uid, thread_id)["messages"][-1]["content"] == ""
 
 
+def test_an_empty_reply_is_not_retried_for_an_earlier_turns_tools(fresh_db):
+    uid = quick_user()
+    thread = tool_thread(uid)
+    with fake_tools(), fake_provider(
+        tool_call_frames([("c1", "web_search", {"query": "x"})]), text_frames("found"), text_frames(""), text_frames("late"),
+    ) as provider:
+        run_async(run_turn(uid, "search", thread=thread))
+        run_async(run_turn(uid, "thanks", thread=chats.get_thread(uid, thread["id"])))
+
+    assert len(provider.bodies) == 3
+
+
 def _explode(name, args):
     raise RuntimeError("down")
 

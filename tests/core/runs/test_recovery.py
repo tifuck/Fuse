@@ -71,6 +71,32 @@ def test_shutdown_mid_tool_resumes_after_restart_without_rerunning_the_tool(fres
     assert [(tool["name"], tool["status"]) for tool in reply["tools"]] == [("web_search", "interrupted")]
 
 
+def test_an_empty_reply_after_a_restart_still_counts_the_tools_that_ran(fresh_db):
+    uid = quick_user()
+
+    async def before_restart():
+        tools.hold()
+        _, run, task = await start_run(uid, "search", thread=tool_thread(uid))
+        await asyncio.wait_for(tools.started.wait(), 5)
+        await chat_runs.stop()
+        await asyncio.wait({task}, timeout=5)
+        return run
+
+    async def after_restart():
+        await asyncio.to_thread(chat_recovery.recover_runs)
+        await chat_runs.resume_queued(uid)
+        await settle()
+
+    with fake_tools() as tools, fake_provider(
+        tool_call_frames([("c1", "web_search", {"query": "x"})]), text_frames(""), text_frames("answered"),
+    ) as provider:
+        run_async(before_restart())
+        run_async(after_restart())
+
+    assert len(provider.bodies) == 3
+    assert provider.bodies[-1]["messages"][-1]["content"].startswith("[Fuse] The tools already ran.")
+
+
 def test_a_crash_before_any_saved_progress_is_finalized_interrupted(fresh_db):
     uid = quick_user()
     thread, run = _crashed_run(uid)
