@@ -50,10 +50,12 @@ export function createProjects(ctx) {
     const on = Boolean(bound &&
       Number(bound.project_id) === Number(item.id) &&
       Number(bound.host_id) === Number(item.host_id));
-    const running = spinners.threadIsRunning(item);
-    // A session of this project with a permission card waiting.
-    const waiting = S.threads.some((thread) => thread.waiting && thread.kind === "project" &&
+    // The project list is read once; its sessions' rows are kept live.
+    const sessions = S.threads.filter((thread) => thread.kind === "project" &&
       Number(thread.project_id) === Number(item.id) && Number(thread.host_id) === Number(item.host_id));
+    const running = sessions.some(spinners.threadIsRunning);
+    // A session of this project with a permission card waiting.
+    const waiting = sessions.some((thread) => thread.waiting);
     return { type: "project", item, row: {
       on, running, waiting,
       archived: Boolean(item.archived && !S.showArchived),

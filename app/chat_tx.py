@@ -405,18 +405,28 @@ def cursor(user_id):
 
 
 def events_after(user_id, cursor, limit=256):
-    from . import chats
+    """The user's events after `cursor`. A thread row's running flag is the
+    committed state read here, after the events: a writer's snapshot can
+    predate a turn that committed first, and its event was then the last word
+    on a chat it called idle. A later change commits an event of its own."""
+    from . import chat_threads, chats
 
     rows = db.fetchall(
-        """SELECT e.id, e.type, e.payload, t.public_id AS thread_id
+        """SELECT e.id, e.type, e.payload, e.thread_id AS thread_pk, t.public_id AS thread_id
            FROM chat_events e
            LEFT JOIN chat_threads t ON t.id=e.thread_id
            WHERE e.user_id=? AND e.id>? ORDER BY e.id LIMIT ?""",
         (user_id, cursor, max(1, min(int(limit), 256))),
     )
+    updated = {row["thread_pk"] for row in rows if row["type"] == "thread.updated"}
+    running = {row["id"] for row in db.fetchall(
+        f"SELECT t.id FROM chat_threads t WHERE t.id IN ({','.join('?' * len(updated))}) AND {chat_threads._THREAD_RUNNING_SQL}",
+        tuple(updated))} if updated else ()
     out = []
     for row in rows:
         payload = json.loads(row["payload"])
+        if row["type"] == "thread.updated":
+            payload["running"] = row["thread_pk"] in running
         thread_id = row["thread_id"]
         public = payload.get("id") if isinstance(payload, dict) else None
         # Only thread events carry the thread's own public id as "id" (and the
@@ -503,7 +513,8 @@ def thread_event(conn, user_id, thread_id, transcript_changed=False, labels_only
     mode, memory switch), so an open view takes it from the event instead of
     reading the thread again. watermark=False leaves the thread's watermark
     (get_thread's short-circuit) where it was: for a flag no view shows, or
-    a write whose run event already carries the change."""
+    a write whose run event already carries the change. Whether the thread
+    is running is filled in when the event is read (events_after)."""
     from . import chat_threads, chats
 
     # The thread row by a locking read: a plain one is this transaction's
@@ -512,8 +523,7 @@ def thread_event(conn, user_id, thread_id, transcript_changed=False, labels_only
     # host or schedule row (archiving a project holds it and waits for its
     # sessions' rows).
     row = conn.execute(
-        f"""SELECT {chat_threads._THREAD_ROW_COLS}, {chat_threads._THREAD_RUNNING_SQL} AS running
-           FROM chat_threads t WHERE t.id=? AND t.user_id=?""" + db.for_update(conn),
+        f"SELECT {chat_threads._THREAD_ROW_COLS} FROM chat_threads t WHERE t.id=? AND t.user_id=?" + db.for_update(conn),
         (thread_id, user_id),
     ).fetchone()
     if row is None:
@@ -534,6 +544,7 @@ def thread_event(conn, user_id, thread_id, transcript_changed=False, labels_only
         schedule_name=schedule["name"] if schedule else None,
     )
     payload = chats._view(row)
+    del payload["running"]
     if transcript_changed:
         payload["transcript_changed"] = True
     if labels_only:

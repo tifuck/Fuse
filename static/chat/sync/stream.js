@@ -182,6 +182,9 @@ export function createStream(ctx) {
           sidebar.queueSearch(Boolean(prior) && ["title", "archived", "pinned", "unread", "running"].every((key) => (payload[key] ?? prior[key]) === prior[key]));
         }
         if (prior && payload.title && payload.title !== prior.title) picker.releaseHint("title:" + payload.id);
+        // Even from an event whose row a newer reply already replaced.
+        S.serverRunning.set(payload.id, Boolean(payload.running));
+        if (prior && payload.id !== S.currentId) prior.running = Boolean(payload.running);
         if (!prior || payload.revision >= prior.revision) sidebar.upsertLocal(payload);
         if (event.thread_id === S.currentId) panels.syncProjectAgents();
         if (event.thread_id === S.currentId && event.id > S.viewCursor) {
@@ -220,10 +223,10 @@ export function createStream(ctx) {
     } else if (event.type === "title.failed") {
       if (event.thread_id === S.currentId) picker.setHint("Title generation failed. Try /title again.", true);
     } else if (event.type.startsWith("run.") && event.thread_id && event.thread_id !== S.currentId &&
-               (event.type === "run.started" || ["run.completed", "run.cancelled", "run.failed", "run.interrupted"].includes(event.type))) {
+               (["run.started", "run.resumed", "run.completed", "run.cancelled", "run.failed", "run.interrupted"].includes(event.type))) {
       const item = sidebar.threadById(event.thread_id);
       if (item) {
-        const started = event.type === "run.started";
+        const started = event.type === "run.started" || event.type === "run.resumed";
         // A finished root turn can leave subagents working. Its thread.updated
         // follows in the same commit and carries the authoritative flag, so
         // only clear here when no thread row (and so no such event) exists.
