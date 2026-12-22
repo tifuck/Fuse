@@ -491,9 +491,9 @@ UNREADABLE_TRANSCRIPT = "this chat's stored transcript is unreadable; it was lef
 
 def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
     """auto_ids: for messages a client sent, the ids of the rows the server
-    itself wrote as automatic turns. Only those get an automatic turn's
-    larger content cap. None trusts every row (server-built turns and stored
-    transcripts)."""
+    itself wrote as automatic turns. Only those keep the auto mark and get
+    an automatic turn's larger content cap. None trusts every row
+    (server-built turns and stored transcripts)."""
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -601,7 +601,8 @@ def parse_messages(raw, *, strict: bool = False, auto_ids=None) -> list[dict]:
                 raise ChatValidationError(f"messages[{index}].stopped must be a boolean")
         auto = item.get("auto")
         if role == "user" and auto is True:
-            msg["auto"] = True
+            if server_auto:
+                msg["auto"] = True
         elif strict and auto is not None and auto is not False:
             raise ChatValidationError(f"messages[{index}].auto must be a boolean")
         usage = item.get("usage")
