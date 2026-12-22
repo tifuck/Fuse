@@ -9,6 +9,7 @@ import argparse
 import base64
 import getpass
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -59,7 +60,6 @@ def api(method, path, body=None, token=None):
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             raw = r.read()
-            return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
         try:
             err = json.loads(e.read())["error"]
@@ -69,6 +69,12 @@ def api(method, path, body=None, token=None):
         die(f"{method} {path} -> HTTP {e.code} {msg}")
     except urllib.error.URLError as e:
         die(f"{method} {path} -> {e.reason}")
+    except (OSError, http.client.HTTPException) as e:
+        die(f"{method} {path} -> {e or type(e).__name__}")
+    try:
+        return json.loads(raw) if raw else {}
+    except ValueError:
+        die(f"{method} {path} -> the reply is not valid JSON")
 
 
 def get_all(path, key):
@@ -94,10 +100,10 @@ def wait(action, timeout=900):
 
 
 def find_server(ref):
-    if ref.isdigit():
-        return api("GET", f"/servers/{ref}")["server"]
     found = api("GET", "/servers?name=" + urllib.parse.quote(ref))["servers"]
     if not found:
+        if ref.isdigit():
+            return api("GET", f"/servers/{ref}")["server"]
         die(f"no server named {ref!r}")
     return found[0]
 
@@ -467,7 +473,8 @@ def script_from(a):
     cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
     if not cmd:
         die("give a command after -- or --script FILE (- for stdin)")
-    return " ".join(cmd) + "\n"
+    # One argument is a shell script; several are one command, passed on as they came.
+    return (cmd[0] if len(cmd) == 1 else shlex.join(cmd)) + "\n"
 
 
 def cmd_run(a):
@@ -491,6 +498,20 @@ def cmd_run(a):
           "next": f"logs {s['name']} {job} --follow | wait {s['name']} {job}"}, a.json)
 
 
+# alive DIR: is the job in DIR still running? After a reboot its PID can belong
+# to another process, so the identity file decides; jobs without one have only the PID.
+ALIVE = r'''alive() {
+    [ -f "$1/identity" ] || { kill -0 "$(cat "$1/pid" 2>/dev/null)" 2>/dev/null; return; }
+    local pid boot start current_boot stat
+    read -r pid boot start < "$1/identity" || return 1
+    read -r current_boot < /proc/sys/kernel/random/boot_id || return 1
+    { read -r stat < /proc/"$pid"/stat; } 2>/dev/null || return 1
+    set -- ${stat##*) }
+    [[ $current_boot == "$boot" && ${20} == "$start" ]]
+}
+'''
+
+
 def job_dir(a):
     if not re.fullmatch(r"[0-9A-Za-z-]+", a.job):
         die("bad job id")
@@ -499,15 +520,15 @@ def job_dir(a):
 
 def cmd_jobs(a):
     s = find_server(a.server)
-    script = (f"for d in {JOBS}/*/; do [ -d \"$d\" ] || continue; j=$(basename \"$d\"); "
+    script = (ALIVE + f"for d in {JOBS}/*/; do [ -d \"$d\" ] || continue; j=$(basename \"$d\"); "
               "if [ -f \"$d/exit\" ]; then st=\"exit=$(cat \"$d/exit\")\"; "
-              "elif kill -0 \"$(cat \"$d/pid\" 2>/dev/null)\" 2>/dev/null; then st=running; else st=lost; fi; "
+              "elif alive \"$d\"; then st=running; else st=lost; fi; "
               "printf '%s\\t%s\\t%s\\n' \"$j\" \"$st\" \"$(head -c 80 \"$d/cmd\" | head -n1)\"; done")
     rc, outp = remote(s, script, capture=True)
     if rc:
         die(f"could not list jobs (exit {rc})", rc)
     rows = [dict(zip(("job", "status", "command"), l.split("\t", 2)))
-            for l in outp.decode().splitlines() if l.count("\t") == 2]
+            for l in outp.decode(errors="replace").splitlines() if l.count("\t") == 2]
     emit(rows, a.json)
 
 
@@ -515,7 +536,8 @@ def cmd_logs(a):
     s = find_server(a.server)
     d = job_dir(a)
     if a.follow:
-        script = f"tail -n +1 -f --pid=\"$(cat {d}/pid)\" {d}/log"
+        script = (ALIVE + f"if alive {d}; then tail -n +1 -f --pid=\"$(cat {d}/pid)\" {d}/log; "
+                  f"else tail -n +1 {d}/log; fi")
     else:
         script = f"tail -n {a.tail} {d}/log"
     sys.exit(remote(s, script)[0])
@@ -524,9 +546,9 @@ def cmd_logs(a):
 def cmd_wait(a):
     s = find_server(a.server)
     d = job_dir(a)
-    script = (f"[ -d {d} ] || {{ echo 'no such job' >&2; exit 127; }}; "
+    script = (ALIVE + f"[ -d {d} ] || {{ echo 'no such job' >&2; exit 127; }}; "
               f"end=$((SECONDS+{a.timeout})); while [ ! -f {d}/exit ]; do "
-              f"kill -0 \"$(cat {d}/pid)\" 2>/dev/null || {{ sleep 1; [ -f {d}/exit ] && break; echo 'job lost' >&2; exit 125; }}; "
+              f"alive {d} || {{ sleep 1; [ -f {d}/exit ] && break; echo 'job lost' >&2; exit 125; }}; "
               f"[ $SECONDS -ge $end ] && {{ echo 'still running' >&2; exit 124; }}; sleep 1; done; exit $(cat {d}/exit)")
     rc, _ = remote(s, script)
     print(f"job {a.job} exit={rc}", file=sys.stderr)

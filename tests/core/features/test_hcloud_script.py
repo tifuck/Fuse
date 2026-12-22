@@ -3,6 +3,7 @@ output, a hand-edited expiry label or one undeletable server does not break
 reap, create or list, the reaper's labels cannot be overridden, and remote
 calls that could hang are bounded.
 Its API calls are fakes; nothing reaches Hetzner or runs ssh."""
+import http.client
 import importlib.util
 import json
 from pathlib import Path
@@ -144,3 +145,78 @@ def test_create_writes_the_root_password_to_a_private_file_not_the_output(hcloud
     path = Path(json.loads(out)["root_password_file"])
     assert path.read_text().strip() == "hunter2-root"
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("command, script", [
+    (["apt-get update && make test"], "apt-get update && make test\n"),
+    (["--", "rm", "/tmp/a b"], "rm '/tmp/a b'\n"),
+])
+def test_run_takes_one_script_or_the_exact_arguments(hcloud, monkeypatch, command, script):
+    sent = []
+    monkeypatch.setattr(hcloud, "find_server", lambda ref: server(1, None))
+    monkeypatch.setattr(hcloud, "remote", lambda s, text, timeout=None, capture=False: (sent.append(text), (0, b""))[1])
+    with pytest.raises(SystemExit):
+        hcloud.cmd_run(SimpleNamespace(server="s1", script=None, command=command, bg=False, timeout=None))
+    assert sent == [script]
+
+
+@pytest.mark.parametrize("bad", [TimeoutError("timed out"), http.client.IncompleteRead(b""), b"<html>"])
+def test_one_bad_reply_does_not_stop_the_reaper(hcloud, monkeypatch, capsys, bad):
+    class Reply:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            if isinstance(self.body, Exception):
+                raise self.body
+            return self.body
+
+    def urlopen(req, timeout):
+        done = json.dumps({"action": {"status": "success"}}).encode()
+        return Reply(bad if req.full_url.endswith("/servers/1") else done)
+
+    monkeypatch.setenv("HCLOUD_TOKEN", "not-a-real-token")
+    monkeypatch.setattr(hcloud.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(hcloud, "get_all", lambda path, key: [server(1, "1"), server(2, "1")])
+    assert [s["id"] for s in hcloud.reap(dry_run=False)] == [2]
+    assert "could not reap expired server s1 (1)" in capsys.readouterr().err
+
+
+def test_jobs_lists_a_command_cut_inside_a_character(hcloud, monkeypatch, capsys):
+    monkeypatch.setattr(hcloud, "find_server", lambda ref: server(1, None))
+    monkeypatch.setattr(hcloud, "remote", lambda *a, **k: (0, b"job-1\trunning\techo caf\xc3\n"))
+    hcloud.cmd_jobs(SimpleNamespace(server="s1", json=True))
+    assert json.loads(capsys.readouterr().out)[0]["command"].startswith("echo caf")
+
+
+def test_a_job_is_running_only_when_its_identity_matches(hcloud, monkeypatch):
+    sent = []
+    monkeypatch.setattr(hcloud, "find_server", lambda ref: server(1, None))
+    monkeypatch.setattr(hcloud, "remote", lambda s, text, timeout=None, capture=False: (sent.append(text), (0, b""))[1])
+    hcloud.cmd_jobs(SimpleNamespace(server="s1", json=True))
+    for cmd in (hcloud.cmd_wait, hcloud.cmd_logs):
+        with pytest.raises(SystemExit):
+            cmd(SimpleNamespace(server="s1", job="job-1", timeout=5, follow=True))
+    assert len(sent) == 3
+    for script in sent:
+        body = script.removeprefix(hcloud.ALIVE)
+        assert body != script and "alive " in body and "kill -0" not in body
+    assert "boot_id" in hcloud.ALIVE and "identity" in hcloud.ALIVE
+
+
+def test_an_all_digit_name_wins_over_an_id(hcloud, monkeypatch):
+    named = {"123": [{"id": 7, "name": "123"}]}
+
+    def api(method, path, body=None, token=None):
+        if path.startswith("/servers?name="):
+            return {"servers": named.get(path.partition("=")[2], [])}
+        return {"server": {"id": int(path.rpartition("/")[2])}}
+
+    monkeypatch.setattr(hcloud, "api", api)
+    assert (hcloud.find_server("123")["id"], hcloud.find_server("456")["id"]) == (7, 456)
