@@ -14,6 +14,7 @@ router = APIRouter()
 _subscribers: dict[int, dict] = defaultdict(dict)
 _event_sockets: dict[int, int] = defaultdict(int)
 _stat_sockets: dict[int, int] = defaultdict(int)
+_stat_open: dict[int, set] = defaultdict(set)
 _loop = None
 _closing = False
 MAX_CONNECTIONS_PER_USER = 8
@@ -57,14 +58,18 @@ async def stop():
     await asyncio.gather(*(ws.close(code=1012) for ws in sockets), return_exceptions=True)
 
 
+def _user_sockets(uid) -> list:
+    return [*_subscribers.get(uid, ()), *_stat_open.get(uid, ())]
+
+
 async def close_user(uid, code=4401):
-    sockets = list(_subscribers.get(uid, {}))
+    sockets = _user_sockets(uid)
     await asyncio.gather(*(ws.close(code=code) for ws in sockets), return_exceptions=True)
 
 
 async def close_session(uid, sid):
     """Logout: only the signed-out session's sockets; other sessions stay open."""
-    sockets = [ws for ws in _subscribers.get(uid, {}) if ws.session.get("sid") == sid]
+    sockets = [ws for ws in _user_sockets(uid) if ws.session.get("sid") == sid]
     await asyncio.gather(*(ws.close(code=4401) for ws in sockets), return_exceptions=True)
 
 
@@ -195,6 +200,7 @@ async def stats(ws: WebSocket, host_id: int):
     except BaseException:
         _release(_stat_sockets, uid)
         raise
+    _stat_open[uid].add(ws)
 
     async def receive():
         while True:
@@ -223,6 +229,9 @@ async def stats(ws: WebSocket, host_id: int):
     finally:
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
+        _stat_open[uid].discard(ws)
+        if not _stat_open[uid]:
+            _stat_open.pop(uid, None)
         _release(_stat_sockets, uid)
         try:
             await ws.close()

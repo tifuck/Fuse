@@ -360,3 +360,16 @@ def test_the_stats_socket_opens_only_for_the_users_own_enabled_connector(fresh_d
         assert _stats_closed(client, off["id"]) == 4404
         with patch.dict(host_events._stat_sockets, {uid: host_events.MAX_CONNECTIONS_PER_USER}):
             assert _stats_closed(client, mine["id"]) == 4429
+
+
+def test_logout_closes_the_stats_socket_at_once(fresh_db):
+    uid = quick_user()
+    host, _ = hosts.redeem_pairing(hosts.mint_pairing(uid)["code"], {"hostname": "box"})
+    with web_client() as client:
+        sign_in(client, uid)
+        with client.websocket_connect(f"wss://testserver/hosts/{host['id']}/stats",
+                                      headers={"origin": "https://testserver"}) as ws:
+            assert client.post("/logout", follow_redirects=False).status_code == 303
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+    assert closed.value.code == 4401 and uid not in host_events._stat_open
