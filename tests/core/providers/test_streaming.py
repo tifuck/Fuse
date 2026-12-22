@@ -11,7 +11,7 @@ import pymysql
 import pytest
 
 from app import api, db, stats
-from app.proxy import openai_chat
+from app.proxy import UpstreamProtocolError, openai_chat
 from app.sources import http_pool
 from tests.core.helpers import quick_user, wait_until
 
@@ -66,6 +66,21 @@ def test_a_stream_without_done_or_with_malformed_json_is_failed(upstream):
 
     with pytest.raises(ValueError, match="malformed SSE"):
         _call({"model": "m", "stream": True, "messages": []})
+
+
+def test_json_nested_too_deep_is_a_malformed_upstream_reply(upstream, owner):
+    uid, sid = owner
+    deep = b'{"choices": ' + b"[" * 200_000
+    upstream.on("POST", "/chat/completions", httpx.Response(200, content=b"data: " + deep + b"\n\n"),
+                httpx.Response(200, content=deep))
+    with pytest.raises(UpstreamProtocolError, match="malformed SSE"):
+        _call({"model": "m", "stream": True, "messages": []})
+    status, obj, *_ = _call({"model": "m", "messages": []})
+    assert (status, obj["error"]["message"]) == (502, "upstream returned non-JSON data")
+
+    raw = asyncio.run(drain(api._tap(_chunks(b"data: " + deep + b"\n\n", sse(delta("hi"))), uid, sid, None, "m-up")))
+    assert b"stream processing failed" not in raw and b"hi" in raw
+    assert events()[-1]["request_status"] == "failed"
 
 
 def test_a_malformed_success_keeps_the_billed_usage_and_is_not_retryable(upstream):
