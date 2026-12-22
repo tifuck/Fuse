@@ -460,3 +460,27 @@ def test_read_result_pages_count_towards_the_result_budget_and_its_refusal_holds
     assert replies[1] == {"ok": True, "value": "x" * 10}
     assert all("this run has received 10 characters" in replies[n]["error"] for n in (2, 3))
     assert mutated == [(None, "box", 3)]
+
+
+def test_a_chats_taint_is_cleared_once_its_last_kernel_ends(monkeypatch):
+    from app import permissions
+
+    cleared = []
+    monkeypatch.setattr(permissions, "clear_taint", cleared.append)
+
+    async def go():
+        code_mode._pool_here()
+        chat, seen = ("u", 1, ""), []
+        kept, own, other, last = (code_mode._Kernel(chat), code_mode._Kernel(None, chat), code_mode._Kernel(("u", 2, "")),
+                                  code_mode._Kernel(None, chat))
+        for k in (kept, own, other):
+            code_mode._pool[k.key] = k
+        for k in (kept, own):
+            k.kill("")
+            seen.append(list(cleared))
+        code_mode._pool[last.key] = last
+        last.kill("")
+        other.kill("")
+        return [*seen, list(cleared)]
+
+    assert asyncio.run(go()) == [[], ["repl:u:1:"], ["repl:u:1:", "repl:u:1:", "repl:u:2:"]]

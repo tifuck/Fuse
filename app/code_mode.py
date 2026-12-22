@@ -937,11 +937,13 @@ def _user_lines(stack: str, last: int, code: str = "", held=()) -> str:
 class _Kernel:
     """One chat's REPL: a worker process whose JavaScript context outlives its runs."""
 
-    def __init__(self, key):
+    def __init__(self, key, chat=None):
         # A run without a chat gets a kernel of its own, never reused.
         _kernels.add(self)
         self.keeps = key is not None
         self.key = key if key is not None else ("once", id(self))
+        # The chat it runs for, also when it is not kept for it: its runs share that chat's taint_scope.
+        self.chat = key if key is not None else chat
         self.proc: asyncio.subprocess.Process | None = None
         self.runs: dict[int, _Run] = {}
         self.count = 0
@@ -1106,12 +1108,12 @@ class _Kernel:
             self.idle.cancel()
         if _pool.get(self.key) is self:
             del _pool[self.key]
-            if self.keeps:
-                scope = taint_scope(self.key)
-                if scope:
-                    from . import permissions as permissions_mod
+            scope = taint_scope(self.chat)
+            # Another kernel of the chat (one kept, one a run had to itself) may still hold the secret.
+            if scope and not any(k.chat == self.chat for k in _pool.values()):
+                from . import permissions as permissions_mod
 
-                    permissions_mod.clear_taint(scope)
+                permissions_mod.clear_taint(scope)
             if self.keeps and self.count:
                 _lost[self.key] = (self.ended, dict(self.held))
                 while len(_lost) > 1000:
@@ -1339,7 +1341,7 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
             return None, None, {"kind": "busy", "error": (
                 f"run_code is busy: {KERNELS} REPLs are in use on this server. Try again shortly, or {_instead(only)}.")}
         await asyncio.sleep(0.2)
-    kernel = _Kernel(kept)
+    kernel = _Kernel(kept, key)
     # Taken before it starts, so a second run of the chat waits for this one.
     _pool[kernel.key] = kernel
     failed = await kernel.start()
