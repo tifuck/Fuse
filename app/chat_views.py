@@ -646,6 +646,9 @@ def followup_text(item) -> str:
         body = str(item.get("text") or "").strip()
         if body and item.get("user"):
             body = f"{USER_TAG} {body}"
+        elif body.startswith((USER_TAG, PARENT_TAG)):
+            # The parent's own words: only the queue may say who wrote it.
+            body = f"{PARENT_TAG} {body}"
         marker = _followup_marker(item)
         return f"{marker} {body}" if marker and body else body
     return str(item or "").strip()
@@ -665,17 +668,21 @@ def _followup_delivered(item, transcript: str) -> bool:
 
 
 _FOLLOWUP_ID_RE = re.compile(r"\(followup:[0-9a-f]{1,32}\)\s*")
+# A receipt marker and the origin tag followup_text puts after it.
+_FOLLOWUP_LEAD_RE = re.compile(_FOLLOWUP_ID_RE.pattern + r"(?:\[from the (?:user|parent)\] )?")
 
 
 def followup_display_text(text: str) -> str:
     """Body of a follow-up envelope for display: no preamble, no receipt marker."""
     lines = str(text or "").split("\n")
     body = "\n".join(line for line in lines if not line.startswith((FOLLOWUP_FRAME_HEAD, USER_FRAME_HEAD)))
-    return _FOLLOWUP_ID_RE.sub("", body).replace(USER_TAG + " ", "").strip()
+    return _FOLLOWUP_LEAD_RE.sub("", body).strip()
 
 
 def is_user_followup(text: str) -> bool:
-    return _FOLLOWUP_ID_RE.sub("", str(text or "")).lstrip().startswith(USER_TAG)
+    """Whether followup_text tagged it as the user's: right after its marker."""
+    marker = _FOLLOWUP_ID_RE.match(text)
+    return bool(marker) and text.startswith(USER_TAG, marker.end())
 
 
 def _pending_followup_rows(run: dict) -> list[dict]:
@@ -715,6 +722,8 @@ FOLLOWUP_FRAME_HEAD = "[Fuse] Follow-up from the parent"
 # with this tag, so the child is told who wrote it (chat_generation.inbox).
 USER_FRAME_HEAD = "[Fuse] Message from the user"
 USER_TAG = "[from the user]"
+# Set only before a parent's text that itself starts with one of these tags.
+PARENT_TAG = "[from the parent]"
 
 
 def _display_mark(message):
