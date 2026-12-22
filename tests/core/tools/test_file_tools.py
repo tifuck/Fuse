@@ -485,6 +485,18 @@ def test_a_chatty_login_profile_does_not_become_the_browsed_folder(ssh_host):
     assert [(e["name"], e["kind"]) for e in view["entries"]] == [("src", "dir"), ("README.md", "file")]
 
 
+def test_a_connector_edit_shows_its_lines_only_when_their_place_is_proven(agent_host):
+    put(agent_host, "short.txt", "a\nold\nb\n")
+    body, _ = call(agent_host, "search_replace", path="short.txt", old_string="old", new_string="new")
+    assert "2: new" in body
+
+    # Only the first page is read back: line 2 already said "new", the edit was at line 2502.
+    path = put(agent_host, "long.txt", "a\nnew\n" + "x\n" * 2499 + "old\n")
+    body, rec = call(agent_host, "search_replace", path="long.txt", old_string="old", new_string="new")
+    assert rec["status"] == "done" and agent_host.fs.read(path).endswith(b"x\nnew\n")
+    assert "2: new" not in body and "@@" not in body and "+new" in body
+
+
 def test_a_directory_named_agents_md_does_not_hide_claude_md(ssh_host):
     workspace._agents_cache.clear()
     ssh_host.fs.makedirs(f"{ssh_host.root}/AGENTS.md")

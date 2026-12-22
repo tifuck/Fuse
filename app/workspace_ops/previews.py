@@ -324,8 +324,12 @@ def _edit_first_line(text: str, old: str, new: str) -> int | None:
 def _post_edit_snippet(text: str, new: str) -> tuple[str, int | None]:
     """Numbered edited region from post-edit file text (the connector path
     never sees the pre-edit bytes). Returns (snippet, first line of the edit)."""
+    from ..workspace import _READ_MAX_LINES
+
     if not new:
         return "", None  # a deletion leaves no anchor in the edited file
+    if text.count("\n") >= _READ_MAX_LINES:
+        return "", None  # a full first page: the edit may be past it, and this an older identical text
     used = new
     at = text.find(used)
     if at < 0 and "\r\n" in text and "\r" not in used:
