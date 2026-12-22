@@ -60,7 +60,8 @@ keep them (measured 2026-11-28, so the runtime has no such note).
 --code-only sends the code-only prompt (code_mode.code_only) and no direct read,
 search or shell schemas (code_mode.CODE_ONLY_HIDDEN; search_replace and write_file
 stay direct, as in a code-only turn); a run_code of one call then counts as good wherever a direct
-call would. Seeded reads and commands use run_code too. Mixed-mode-only tips are not injected.
+call would, and one of several calls wherever several direct calls in one step would. Seeded reads and
+commands use run_code too. Mixed-mode-only tips are not injected.
 
 The literal-search case executes in the real worker with a synthetic grep and no host access.
 Other snippets are graded by what their code names: a helper counts as the tool it calls (edit
@@ -134,7 +135,9 @@ _PARSE = ("const acorn = require(process.argv[1]); let s = ''; process.stdin.on(
           "catch (e) { process.exit(1); } });")
 # The shell's own expansion left in a backtick string, where JavaScript reads it: ${1}, ${#x}, ${X:-y}, ${X[0]}.
 SHELL_EXPANSION = re.compile(r"(?<!\\)\$\{(?:\d|[#!?@*]|[A-Za-z_]\w*\s*(?::[-=+?]|\[\d|[#%/]))")
-SHELL_NAME = re.compile(r"(?<!\\)\$\{([A-Z_][A-Z0-9_]*)\}")
+SHELL_NAME = re.compile(r"(?<!\\)\$\{([A-Za-z_]\w*)\}")
+# Strings and line comments, blanked so that only the JavaScript's own names are left.
+STRINGS = re.compile(r"//[^\n]*|'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`")
 LOOP = re.compile(r"\bfor\s*\(|\bwhile\s*\(|\.map\(|\.forEach\(|Promise\.all")
 NOT_WRAP = frozenset({"direct", "batch", "filter", "snippet"})
 TOGETHER = frozenset({"batch", "snippet"})
@@ -416,11 +419,13 @@ def _after_restart(calls: list[dict]) -> str:
 
 def _shell_text(calls: list[dict]) -> str:
     """shell-vars: does the code parse, and is the shell's own ${…} kept out of JavaScript's hands?"""
+    script = ""  # the JavaScript so far without its strings: a name it never mentions is the shell's
     for code in _codes(calls):
         if not parses(code):
             return "does not parse"
+        script += "\n" + STRINGS.sub("''", code)
         templates = "\n".join(re.findall(r"`(?:\\.|[^`\\])*`", code))
-        if SHELL_EXPANSION.search(templates) or any(not _declares(code, name) for name in SHELL_NAME.findall(templates)):
+        if SHELL_EXPANSION.search(templates) or any(not _uses(script, name) for name in SHELL_NAME.findall(templates)):
             return "shell ${} in a template"
     return "ok"
 
@@ -579,7 +584,7 @@ CASES = {
                        "grade": "literal", "good": frozenset({"literal matches"})},
     "first-look": {"about": "fresh chat asking for project layout and status: must use run_code in code-only",
                    "ask": "Give me an overview of this project's layout, active services, and recent backups.",
-                   "good": frozenset({"snippet", "filter", "wrap"})},
+                   "good": frozenset({"snippet", "filter", "wrap"}), "mixed_good": frozenset({"direct", "batch"})},
     "long-paths": {"about": "five files and two commands under one long folder: its path written once, not per call",
                    "ask": LONG_ASK, "grade": "check", "check": _named_once, "max_tokens": 4000, "files": LONG_FILES,
                    "out": ("Tests: 12 passed, 12 total",), "good": frozenset({"named once"})},
@@ -593,6 +598,15 @@ CASES = {
                    "ask": SHELL_ASK, "grade": "check", "check": _shell_text, "max_tokens": 4000, "out": ("app.log 3\nworker.log 0\nexit=1",),
                    "good": frozenset({"ok"})},
 }
+
+
+def good_kinds(case: dict, code_only: bool) -> frozenset:
+    """The verdicts that count as good. Code-only has no direct call: a run_code of one call is its direct
+    call, one of several its batch."""
+    good = case["good"]
+    if not code_only:
+        return good | case.get("mixed_good", frozenset())
+    return good | {code for direct, code in (("direct", "wrap"), ("batch", "snippet")) if direct in good}
 
 
 def classify_code(code: str) -> tuple[str, list[str]]:
@@ -988,8 +1002,7 @@ async def _run(args, app_root: Path) -> int:
             print(f"== {name}: n/a (tip disabled in this mode or checkout)", flush=True)
             continue
         counts = got["counts"]
-        # Code-only has no direct call: a run_code of one call is its direct call.
-        right = case["good"] | ({"wrap"} if args.code_only and "direct" in case["good"] else set())
+        right = good_kinds(case, args.code_only)
         n, ok = sum(counts.values()), sum(v for k, v in counts.items() if k in right)
         mix = ", ".join(f"{k} {v}" for k, v in counts.most_common())
         print(f"== {name}: {ok}/{n} good · {mix or 'no calls'}" + (f" · {got['errors']} failed calls" if got["errors"] else ""), flush=True)
