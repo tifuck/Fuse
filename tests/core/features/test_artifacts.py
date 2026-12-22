@@ -452,6 +452,35 @@ def test_charts_written_by_columns_are_stored_as_rows():
         assert stored["data"] == [{"label": "Mon", "Signups": 12}, {"label": "Tue", "Signups": 18}]
 
 
+def test_chart_columns_keep_every_series_and_the_labels():
+    def stored(names):
+        spec = {"type": "table", "x": ["Mon"], "y": [{"label": name, "values": [i]} for i, name in enumerate(names)]}
+        return json.loads(artifacts._chart_text(json.dumps(spec)))
+
+    clash = stored(["label", "Sales"])
+    assert (clash["x"], clash["y"]) == ("x label", ["label", "Sales"])
+    assert clash["data"] == [{"x label": "Mon", "label": 0, "Sales": 1}]
+    twins = stored(["Sales", "Sales", "Sales (2)", "Sales"])
+    assert twins["y"] == ["Sales", "Sales (3)", "Sales (2)", "Sales (4)"]
+    assert twins["data"] == [{"label": "Mon", "Sales": 0, "Sales (3)": 1, "Sales (2)": 2, "Sales (4)": 3}]
+
+
+def test_chart_columns_and_stored_specs_are_bounded():
+    def columns(rows, series, name="n"):
+        return json.dumps({"type": "line", "x": list(range(rows)),
+                           "y": [{"label": f"{name}{i}", "values": []} for i in range(series)]})
+
+    for spec, problem in ((columns(artifacts.CHART_ROWS + 1, 1), "aggregate"), (columns(2000, 40, "n" * 60), "too large as rows")):
+        with pytest.raises(ArtifactError, match=problem):
+            artifacts._chart_text(spec)
+    # Only the indentation passes the limit: kept, on one line.
+    data = [{f"k{i}": n for i in range(20)} for n in range(4000)]
+    text = artifacts._chart_text(json.dumps({"type": "table", "data": data}, separators=(",", ":")))
+    assert "\n" not in text and len(text) <= artifacts.HTML_MAX and json.loads(text)["data"] == data
+    with pytest.raises(ArtifactError, match="nested"):
+        artifacts._chart_text('{"type": "table", "data": [{"a": ' + "[" * 3000 + "]" * 3000 + "}]}")
+
+
 LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#46A758"/></svg>'
 
 

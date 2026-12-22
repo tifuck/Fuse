@@ -293,6 +293,26 @@ def _display(raw) -> str:
     return value
 
 
+def _check_row_count(count: int) -> None:
+    if count > CHART_ROWS:
+        raise ArtifactError(f"chart data has {count} rows (max {CHART_ROWS}); aggregate it first")
+
+
+def _distinct(names: list[str]) -> list[str]:
+    """The names with repeats numbered: a, a -> a, a (2)."""
+    taken, counts, out = set(names), {}, []
+    for name in names:
+        n = counts.get(name, 0) + 1
+        shown = name
+        if n > 1:
+            while (shown := f"{name} ({n})") in taken:
+                n += 1
+            taken.add(shown)
+        counts[name] = n
+        out.append(shown)
+    return out
+
+
 def _chart_rows(spec: dict) -> dict:
     """The data as rows. Models often write a chart by columns instead:
     {x: [labels], y: [{label, values}]} or Chart.js's {labels, datasets:
@@ -319,10 +339,29 @@ def _chart_rows(spec: dict) -> dict:
         if values is None:
             return spec
         columns.append((name, values))
-    rows = [{"label": label, **{name: values[i] if i < len(values) else None for name, values in columns}}
+    _check_row_count(len(labels))
+    names = _distinct([name for name, _ in columns])
+    # Every row repeats every name: the least its cells take is "name":0 and a comma.
+    if len(labels) * sum(len(name) + 5 for name in names) > HTML_MAX:
+        raise ArtifactError(f"chart is too large as rows (max {HTML_MAX} bytes); use fewer points or series, or shorter names", 413)
+    x = "label"
+    while x in names:
+        x = f"x {x}"
+    rows = [{x: label, **{name: values[i] if i < len(values) else None for name, (_, values) in zip(names, columns)}}
             for i, label in enumerate(labels)]
     rest = {k: v for k, v in spec.items() if k not in ("x", "y", "labels", "datasets")}
-    return {**rest, "x": "label", "y": [name for name, _ in columns], "data": rows}
+    return {**rest, "x": x, "y": names, "data": rows}
+
+
+def _chart_json(spec: dict) -> str:
+    """Indented, or on one line when the indentation would pass HTML_MAX."""
+    parts, size = [], 0
+    for part in json.JSONEncoder(ensure_ascii=False, indent=1).iterencode(spec):
+        size += len(part.encode("utf-8", "replace"))
+        if size > HTML_MAX:
+            return json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
+        parts.append(part)
+    return "".join(parts)
 
 
 def _chart_text(text: str) -> str:
@@ -340,11 +379,13 @@ def _chart_text(text: str) -> str:
     data = spec.get("data")
     if not isinstance(data, list) or not data:
         raise ArtifactError("chart data must be a non-empty list of rows")
-    if len(data) > CHART_ROWS:
-        raise ArtifactError(f"chart data has {len(data)} rows (max {CHART_ROWS}); aggregate it first")
+    _check_row_count(len(data))
     if not all(isinstance(row, dict) for row in data):
         raise ArtifactError("chart data rows must be objects, e.g. {\"day\": \"2026-11-01\", \"logins\": 812}")
-    return json.dumps(spec, ensure_ascii=False, indent=1)
+    try:
+        return _check_html(_chart_json(spec))
+    except RecursionError:
+        raise ArtifactError("chart data is nested too deeply") from None
 
 
 _SVG = re.compile(r"^\s*(?:<\?xml[^>]*\?>\s*)?<svg[\s>][\s\S]*</svg>\s*$", re.I)
