@@ -372,20 +372,73 @@ class CompactionCancelled(Exception):
     """The user cancelled this compaction; nothing was compacted."""
 
 
-def _publish_compacting(user_id: int, pk: int, on: bool) -> None:
+def _publish_compacting(user_id: int, pk: int, on: bool, **outcome) -> None:
     """Tell the user's pages whether this chat is compacting (its status line
     says so; a thread snapshot carries the same flag)."""
     from . import chat_tx
 
     try:
         with chat_tx.transaction() as conn:
-            chat_tx.event(conn, user_id, "compaction.running", pk, {"compacting": on}, watermark=False)
+            chat_tx.event(conn, user_id, "compaction.running", pk, {"compacting": on, **outcome}, watermark=False)
     except Exception:
         logger.warning("compaction.running event for thread %s failed", pk, exc_info=True)
 
 
-def _announce(key, on: bool) -> None:
-    _COMPACTION_EVENTS.submit(_publish_compacting, *key, on)
+def _announce(key, on: bool, **outcome) -> None:
+    _COMPACTION_EVENTS.submit(_publish_compacting, *key, on, **outcome)
+
+
+_MANUAL: dict = {}
+_AUTO_PAUSE: dict[str, asyncio.Event] = {}
+SUMMARY_FAILED = "The model could not write a summary, so nothing was compacted. Try again, or pick another model and compact again."
+
+
+class ManualCompaction:
+    """One dashboard request, from acceptance through the checkpoint save.
+
+    A live root gets first refusal at its next safe boundary. If it ends
+    without another round, compact the settled history instead.
+    """
+    def __init__(self, key, run_id, instructions, strategy, standalone):
+        self.run_id = run_id
+        self.instructions = instructions
+        self.strategy = strategy
+        self.claimed = False
+        self.saving = False
+        self.result = asyncio.get_running_loop().create_future()
+        _MANUAL[key] = self
+        _announce(key, True)
+        self.task = asyncio.create_task(self._run(key, standalone))
+
+    async def _run(self, key, standalone):
+        from . import chat_runs
+
+        outcome = {}
+        try:
+            with hold_wakes(*key):
+                if self.run_id:
+                    await chat_runs.wait_for_boundary(self.run_id, self.result)
+                if self.result.done():
+                    outcome = self.result.result()
+                elif self.claimed:
+                    # Stop interrupted the live handoff. Don't restart it as
+                    # a fresh standalone summary when the worker exits.
+                    outcome = {"reason": "cancelled"}
+                else:
+                    self.run_id = None
+                    outcome = await standalone(self)
+        except (HTTPException, chats.ChatValidationError) as exc:
+            outcome = {"error": str(exc.detail)}
+        except Exception:
+            logger.exception("Manual compaction failed for thread %s", key[1])
+            outcome = {"error": "Could not compact this chat. Try again."}
+        finally:
+            _MANUAL.pop(key, None)
+            _announce(key, False, **outcome)
+
+
+def manual_tasks():
+    return [job.task for job in _MANUAL.values()]
 
 
 async def cancellable_compaction(key, awaitable):
@@ -395,10 +448,17 @@ async def cancellable_compaction(key, awaitable):
     if key:
         active = _COMPACTIONS.setdefault(key, set())
         active.add(task)
-        if len(active) == 1:
+        if len(active) == 1 and key not in _MANUAL:
             _announce(key, True)
     try:
-        return await task
+        result = await task
+        # A provider can finish cleanup by returning a partial response even
+        # after cancellation. Never commit that response as a handoff.
+        if task.cancelling():
+            if asyncio.current_task().cancelling():
+                raise asyncio.CancelledError
+            raise CompactionCancelled
+        return result
     except asyncio.CancelledError:
         if task.cancelled() and not asyncio.current_task().cancelling():
             raise CompactionCancelled from None
@@ -408,7 +468,8 @@ async def cancellable_compaction(key, awaitable):
             active.discard(task)
             if not active:
                 _COMPACTIONS.pop(key, None)
-                _announce(key, False)
+                if key not in _MANUAL:
+                    _announce(key, False)
 
 
 # Chats whose manual compaction is under way, its save included: a finished
@@ -434,13 +495,21 @@ def wakes_held(user_id: int, pk) -> bool:
 
 
 def compacting(user_id: int, pk: int | None) -> bool:
-    """Whether a summary for this chat is being written now."""
-    return any(not task.done() for task in tuple(_COMPACTIONS.get((user_id, pk), ())))
+    key = (user_id, pk)
+    return key in _MANUAL or any(not task.done() for task in tuple(_COMPACTIONS.get(key, ())))
 
 
 def cancel_compaction(user_id: int, pk: int) -> bool:
     cancelled = False
-    for task in tuple(_COMPACTIONS.get((user_id, pk), ())):
+    key = (user_id, pk)
+    job = _MANUAL.get(key)
+    if job and not job.saving and not job.result.done():
+        if job.run_id in _AUTO_PAUSE:
+            _AUTO_PAUSE[job.run_id].set()
+        if not _COMPACTIONS.get(key):
+            job.result.set_result({"reason": "cancelled"})
+            return True
+    for task in tuple(_COMPACTIONS.get(key, ())):
         if task.cancel():
             cancelled = True
     return cancelled
@@ -486,6 +555,7 @@ async def _compact_current(
     agent: dict | None = None,
     strategy: str | None = None,
     plain: bool = False,
+    manual: ManualCompaction | None = None,
 ) -> tuple[list[dict], dict, str | None]:
     """Returns (transcript, meter, kind); kind is None when nothing was
     compacted and "cancelled" when the user cancelled the summary. plain: the
@@ -516,6 +586,8 @@ async def _compact_current(
     # Measure what this model is sent: another model's retained reasoning
     # stays in the transcript but never reaches this request.
     snap = await asyncio.to_thread(_measure, current_messages)
+    if manual and manual.result.done():
+        return current_messages, snap, "cancelled"
     # The request being answered (trailing user rows, images included) is
     # re-sent verbatim after the handoff, so the request ends on a user row.
     dropped, kept = ctxmod.split_trailing_users(source, snap["limit"])
@@ -561,6 +633,8 @@ async def _compact_current(
             )
         except CompactionCancelled:
             return current_messages, snap, "cancelled"
+    if checkpoint and trigger == "manual" and ctxmod.summary_fell_back(strategy, checkpoint.get("strategy")):
+        return current_messages, snap, "failed"
     if checkpoint:
         if checkpoint.get("strategy") != "rolling":
             checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + await asyncio.to_thread(
@@ -579,6 +653,10 @@ async def _compact_current(
             *(kept or [{"role": "user", "content": ctxmod.COMPACT_CONTINUE}]),
         ]
         after = await asyncio.to_thread(_measure, rebuilt)
+        if manual:
+            if manual.result.done():
+                return current_messages, snap, "cancelled"
+            manual.saving = True
         after["estimated"] = True
         after["standing"] = True
         after["scope"] = "transcript"
@@ -1315,7 +1393,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # (chat_checkpoint.auto_compact_choice), read by refresh_auto.
         auto_on = auto_at = None
         # Set once the user cancels an auto-compact: the run does not start another.
-        compact_skip = {"on": False}
+        compact_skip = asyncio.Event()
+        if run_id and not is_child:
+            _AUTO_PAUSE[run_id] = compact_skip
         if not is_child and thread_id:
             cache_prior, pool_prior = stored_state.get("cache"), stored_state.get("pool")
         cache_warned = cache_watch.warned(cache_prior, run_id)
@@ -1507,43 +1587,57 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             _persist_meter(snap)
             await _drain_meter_saves(meter_saves)
 
+        def pending_manual():
+            job = _MANUAL.get((user["id"], thread_id))
+            if job and run_id and not is_child and job.run_id == run_id and not job.result.done():
+                return job
+
+        async def compact_live(snap, job, *, durable_messages=None):
+            if job:
+                if job.result.done():
+                    return current_messages, snap, "cancelled"
+                job.claimed = True
+            result = await _compact_current(
+                current_messages, request=request, user=user, model=model,
+                type_id=src_type or src_type_guess, trigger="manual" if job else "auto",
+                thread_id=thread_id, tools=current.get("tools"), override=snap["limit"],
+                is_child=is_child, durable_messages=durable_messages, calibration=calibration,
+                run_id=run_id, agent=agent, plain=tools_off, manual=job,
+                instructions=job.instructions if job else "",
+                strategy=compact_strategy or (job.strategy if job else None),
+            )
+            _, after, kind = result
+            # Boot, tool and preflight checks can fire back to back. Don't
+            # summarize a handoff again if the last attempt freed no space.
+            if kind in ("failed", "cancelled") or (kind in ctxmod.COMPACTED_KINDS and after["used"] >= snap["used"] * 0.95):
+                compact_skip.set()
+            if job and not job.result.done():
+                if kind == "failed":
+                    job.result.set_result({"error": SUMMARY_FAILED})
+                elif kind in ctxmod.COMPACTED_KINDS:
+                    job.result.set_result({})
+                else:
+                    job.result.set_result({"reason": kind or "not_enough"})
+            return result
+
         boot = await asyncio.to_thread(_live_meter, estimated=True)
         yield _sse(context_meter.context_event(boot, phase="start"))
         await refresh_auto(boot)
         _persist_meter(boot)
-        if context_meter.should_auto_compact(
+        manual = pending_manual()
+        if manual or (not compact_skip.is_set() and context_meter.should_auto_compact(
             # Boot measures the exact payload about to be sent, not a
             # transient mid-turn estimate; the spike guard does not apply.
             boot["used"], boot["limit"], estimated=False, prior_used=prior_used,
             auto_ratio=auto_at, enabled=auto_on,
-        ):
+        )):
             yield _sse(context_meter.context_event({**boot, "compacting": True}, phase="compacting"))
             await _drain_meter_saves(meter_saves)
-            transcript, boot, kind = await _compact_current(
-                current_messages,
-                request=request,
-                user=user,
-                model=model,
-                type_id=src_type_guess,
-                trigger="auto",
-                thread_id=thread_id,
-                tools=current.get("tools"),
-                override=boot["limit"],
-                is_child=is_child,
-                # A fresh boot transcript mirrors the durable rows, so its
-                # summary can anchor the durable projection. A resumed run's
-                # transcript is a restored provider snapshot and cannot.
-                durable_messages=(thread or {}).get("messages"),
-                calibration=calibration,
-                run_id=run_id,
-                agent=agent,
-                strategy=compact_strategy,
-                plain=tools_off,
-            )
+            # Only a fresh boot transcript mirrors the durable rows.
+            transcript, boot, kind = await compact_live(boot, manual, durable_messages=(thread or {}).get("messages"))
             real = kind in ctxmod.COMPACTED_KINDS
             compacted_this_turn = real
             if kind == "cancelled":
-                compact_skip["on"] = True
                 yield _sse({"fuse": {"event": "notice", "message": ctxmod.COMPACT_CANCELLED_NOTICE}})
             boot["standing"] = True
             if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
@@ -1591,7 +1685,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         last_call_sig: tuple | None = None
         extra_wrap = False
         pending_ask = None
-        last_compact_used = None
         while True:
             from . import chat_store as store
             current_messages = transcript
@@ -1680,28 +1773,22 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             # grow context after the preceding tool-boundary check.
             preflight = await asyncio.to_thread(_live_meter)
             await refresh_auto(preflight)
-            if (context_meter.should_auto_compact(
+            manual = pending_manual()
+            if manual or (context_meter.should_auto_compact(
                     preflight["used"], preflight["limit"],
                     estimated=False, prior_used=prior_used, auto_ratio=auto_at, enabled=auto_on)
-                    and last_compact_used is None and not compact_skip["on"]):
+                    and not compact_skip.is_set()):
                 yield _sse(context_meter.context_event({**preflight, "compacting": True}, phase="compacting"))
-                before_compact_used = preflight["used"]
                 await _drain_meter_saves(meter_saves)
-                transcript, preflight, kind = await _compact_current(
-                    transcript, request=request, user=user, model=model,
-                    type_id=src_type or src_type_guess, trigger="auto", thread_id=thread_id,
-                    tools=current.get("tools"), override=preflight["limit"], is_child=is_child,
-                    calibration=calibration, run_id=run_id, agent=agent, strategy=compact_strategy,
-                    plain=tools_off)
+                transcript, preflight, kind = await compact_live(preflight, manual)
                 if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                     yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
                 if kind == "cancelled":
-                    compact_skip["on"] = True
                     yield _sse({"fuse": {"event": "notice", "message": ctxmod.COMPACT_CANCELLED_NOTICE}})
                 if kind in ctxmod.COMPACTED_KINDS:
                     compacted_this_turn = True
                     refresh_prompt()
-                    last_compact_used = preflight["used"] if preflight["used"] >= int(before_compact_used * 0.95) else None
+                    last_round_usage = {}
                     yield _sse(ctxmod.compact_handoff_event(ctxmod.handoff_text(current_messages)))
                 yield _sse(context_meter.context_event(preflight, phase="compacted" if kind in ctxmod.COMPACTED_KINDS else "update"))
                 _persist_meter(preflight)
@@ -2434,49 +2521,21 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     prior_used=prior_used,
                     auto_ratio=auto_at,
                     enabled=auto_on,
-                ) and not compact_skip["on"]
-                if (
-                    do_compact
-                    and last_compact_used is not None
-                    and tool_meter["used"] >= int(last_compact_used * 0.95)
-                ):
-                    # Last compact did not free space; do not spin.
-                    do_compact = False
-                if do_compact:
+                ) and not compact_skip.is_set()
+                manual = pending_manual()
+                if do_compact or manual:
                     yield _sse(context_meter.context_event({**tool_meter, "compacting": True}, phase="compacting"))
-                    before_compact_used = tool_meter["used"]
                     await _drain_meter_saves(meter_saves)
-                    transcript, tool_meter, kind = await _compact_current(
-                        transcript,
-                        request=request,
-                        user=user,
-                        model=model,
-                        type_id=src_type or src_type_guess,
-                        trigger="auto",
-                        thread_id=thread_id,
-                        tools=current.get("tools"),
-                        override=tool_meter["limit"],
-                        is_child=is_child,
-                        calibration=calibration,
-                        run_id=run_id,
-                        agent=agent,
-                        strategy=compact_strategy,
-                        plain=tools_off,
-                    )
+                    transcript, tool_meter, kind = await compact_live(tool_meter, manual)
                     real = kind in ctxmod.COMPACTED_KINDS
                     compacted_this_turn |= real
                     if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                         yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
                     if kind == "cancelled":
-                        compact_skip["on"] = True
                         yield _sse({"fuse": {"event": "notice", "message": ctxmod.COMPACT_CANCELLED_NOTICE}})
                     if real:
                         refresh_prompt()
                         last_round_usage = {}
-                        # Only suppress a retry when compaction failed to free
-                        # space. A successful compact must allow later growth
-                        # to trigger another compact in this same long run.
-                        last_compact_used = tool_meter["used"] if tool_meter["used"] >= int(before_compact_used * 0.95) else None
                         prior_used = tool_meter["used"]
                         tool_meter["standing"] = True
                         stored_meter = tool_meter
@@ -2646,6 +2705,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 async for frame in frames:
                     yield frame
         finally:
+            if run_id and not is_child:
+                _AUTO_PAUSE.pop(run_id, None)
             await _drain_meter_saves(meter_saves)
 
     return StreamingResponse(

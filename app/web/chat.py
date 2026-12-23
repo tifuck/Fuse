@@ -1355,8 +1355,12 @@ async def chat_compact(request: Request, thread_id: str):
     if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
         raise HTTPException(429, "Too many requests")
     raw = await _json_object(request)
-    if set(raw) - {"expected_revision", "command_id", "instructions", "strategy"}:
+    if set(raw) - {"expected_revision", "command_id", "instructions", "strategy", "run_id"}:
         raise HTTPException(422, "Unsupported compact fields")
+    defer = request.headers.get("prefer") == "respond-async"
+    run_id = raw.get("run_id")
+    if run_id is not None and (not isinstance(run_id, str) or not run_id or len(run_id) > 128):
+        raise HTTPException(400, "Invalid run id")
     instructions = raw.get("instructions") or ""
     if instructions is None:
         instructions = ""
@@ -1366,18 +1370,19 @@ async def chat_compact(request: Request, thread_id: str):
     if strategy is not None and (not isinstance(strategy, str) or strategy not in ctxmod.STRATEGIES):
         raise HTTPException(400, "Invalid strategy")
 
+    command = _chat_command(raw)
+
     def _prepare():
         pk = _chat_thread_pk(user, thread_id)
         revision = _chat_revision(raw)
         try:
             prepared = chat_store.prepare_compact(
-                user["id"],
-                pk,
-                revision,
-                _chat_command(raw),
+                user["id"], pk, revision, command, defer=defer, run_id=run_id,
             )
         except chats.ChatValidationError as exc:
             raise _chat_validation_error(exc) from None
+        if prepared.get("queued"):
+            return pk, revision, prepared, _json(prepared, 202)
         if prepared.get("idempotent"):
             return pk, revision, prepared, _json(
                 {
@@ -1392,11 +1397,33 @@ async def chat_compact(request: Request, thread_id: str):
     pk, revision, prepared, reply = await asyncio.to_thread(_prepare)
     if reply is not None:
         return reply
-    with chat_runtime.hold_wakes(user["id"], pk):
-        return await _write_compact(request, user, raw, pk, revision, prepared, instructions, strategy)
+    key = (user["id"], pk)
+    if chat_runtime.compacting(*key):
+        return _json({"compacting": True}, 202)
+    if defer:
+        # Do not hold the HTTP connection open for a whole model generation.
+        # The chat's existing events carry the outcome, even after reconnect.
+        root = prepared["run_id"]
+
+        async def standalone(job):
+            # A root that ended without another tool has already receipted
+            # the command. Read its final revision and guard the save with it.
+            cmd = None if root else command
+            ready = await asyncio.to_thread(chat_store.prepare_compact, *key, None if root else revision, cmd)
+            if job.result.done():
+                return job.result.result()
+            if ready.get("idempotent"):
+                return {}
+            return await _write_compact(request, user, cmd, pk, ready["thread"]["revision"], ready,
+                                        instructions, strategy, job=job)
+
+        chat_runtime.ManualCompaction(key, root, instructions, strategy, standalone)
+        return _json({"queued": True} if root else {"compacting": True}, 202)
+    with chat_runtime.hold_wakes(*key):
+        return await _write_compact(request, user, command, pk, revision, prepared, instructions, strategy)
 
 
-async def _write_compact(request: Request, user, raw: dict, pk: int, revision, prepared: dict, instructions: str, strategy):
+async def _write_compact(request: Request, user, command, pk: int, revision, prepared: dict, instructions: str, strategy, *, job=None):
     """The summary and its save, once chat_compact has admitted it."""
     thread = prepared["thread"]
     messages = prepared["history"]
@@ -1404,9 +1431,11 @@ async def _write_compact(request: Request, user, raw: dict, pk: int, revision, p
 
     def _not_compacted(reason):
         try:
-            chat_store.remember_compact(user["id"], _chat_command(raw), prepared["fingerprint"], thread, compacted=False)
+            chat_store.remember_compact(user["id"], command, prepared["fingerprint"], thread, compacted=False)
         except chats.ChatValidationError as exc:
             raise _chat_validation_error(exc) from None
+        if job:
+            return {"reason": reason}
         return _json(
             {"thread": _chat_public_thread(thread, user, pk=pk), "compacted": False, "reason": reason},
             headers={"Cache-Control": "no-store"},
@@ -1441,8 +1470,7 @@ async def _write_compact(request: Request, user, raw: dict, pk: int, revision, p
     if checkpoint and ctxmod.summary_fell_back(strategy, checkpoint.get("strategy")):
         # A manual compact asked for a summary; silently keeping a clipped
         # handoff instead would lose detail the user never agreed to drop.
-        raise HTTPException(502, "The model could not write a summary, so nothing was compacted. "
-                                 "Try again, or pick another model and compact again.")
+        raise HTTPException(502, chat_runtime.SUMMARY_FAILED)
     if not checkpoint:
         return await asyncio.to_thread(_not_compacted, "not_enough")
     if checkpoint.get("strategy") != "rolling":
@@ -1455,7 +1483,7 @@ async def _write_compact(request: Request, user, raw: dict, pk: int, revision, p
                 user["id"],
                 pk,
                 checkpoint,
-                command_id=_chat_command(raw),
+                command_id=command,
                 fingerprint=prepared["fingerprint"],
                 expected_revision=revision,
                 replay=messages,
@@ -1463,11 +1491,17 @@ async def _write_compact(request: Request, user, raw: dict, pk: int, revision, p
             )
         except chats.ChatValidationError as exc:
             raise _chat_validation_error(exc) from None
+        if job:
+            return {}
         return _json(
             {"thread": _chat_public_thread(view, user, pk=pk), "compacted": True},
             headers={"Cache-Control": "no-store"},
         )
 
+    if job:
+        if job.result.done():
+            return job.result.result()
+        job.saving = True
     return await asyncio.to_thread(_finish)
 
 
