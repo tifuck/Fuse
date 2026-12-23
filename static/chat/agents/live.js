@@ -421,7 +421,7 @@ export function createLive(ctx) {
     if (document.hidden) return;
     const wsHealthy = net.isLive() && Date.now() - S.agentLastEventAt < 3000;
     // A view that failed three times in a row waits to be opened again.
-    if (S.agentViewId && S.agentViewFailCount < 3 && (!S.agentRun || agentLive(S.agentRun.status) || S.agentViewFailCount) && !wsHealthy) view.pollAgentView();
+    if (S.agentViewId && S.agentViewFailCount < 3 && (!S.agentRun || agentLive(S.agentRun.status) || S.agentViewFailCount) && (!wsHealthy || S.agentRun?.restarted)) view.pollAgentView();
     // A live socket reports every start and end; the rows only need reading
     // while one of them is still moving.
     if (!net.isLive() || S.agentsRows.some((row) => agentLive(row.status))) view.refreshAgents({ poll: true });

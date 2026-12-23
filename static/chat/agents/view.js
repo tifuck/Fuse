@@ -4,6 +4,10 @@ import { fromHtml } from '../core.js';
 import { muteScroll } from '../transcript/follow.js';
 
 let _agentViewQueued = false;
+// Reads of the open subagent in the order they started: a slow earlier one
+// never puts its older history over a later one's.
+let readsStarted = 0;
+let readShown = 0;
 
 // A timer poll of the agents list waits while the open thread's agent events
 // keep coming (each lifecycle event reads the list itself), unless the rows
@@ -192,6 +196,7 @@ export function createView(ctx) {
       article.dataset.agentCurrent = "true";
       S.agentBodyEl.appendChild(article);
       S.agentBodyEl._seedSig = seedSig;
+      S.agentBodyEl._waitingSig = "";
     } else {
       if (S.agentBodyEl._seedSig !== seedSig) {
         const prior = S.agentBodyEl._seedSig ? S.agentBodyEl._seedSig.split("\u001e") : [];
@@ -199,6 +204,7 @@ export function createView(ctx) {
         if (!grown) {
           [...S.agentBodyEl.children].forEach((node) => { if (node !== article) { ui.disposeThinking(node); node.remove(); } });
           seed.forEach((item, index) => S.agentBodyEl.insertBefore(agentSeedArticle(item, index), article));
+          S.agentBodyEl._waitingSig = "";
         } else {
           seed.slice(prior.length).forEach((item, offset) => {
             S.agentBodyEl.insertBefore(agentSeedArticle(item, prior.length + offset), article);
@@ -207,6 +213,15 @@ export function createView(ctx) {
         S.agentBodyEl._seedSig = seedSig;
       }
       ui.updateAssistant(article, S.agentMsgState, live);
+    }
+    // What the main agent sent and the subagent has not read yet comes after
+    // all it has done so far.
+    const waiting = S.agentRun.waiting || [];
+    const waitingSig = JSON.stringify(waiting);
+    if (S.agentBodyEl._waitingSig !== waitingSig) {
+      while (article.nextSibling) article.nextSibling.remove();
+      waiting.forEach((item, index) => S.agentBodyEl.appendChild(agentSeedArticle(item, seed.length + index)));
+      S.agentBodyEl._waitingSig = waitingSig;
     }
     // A poll rebuilds every node, so carry live think previews over: pinned
     // ones stay glued to the newest line, scrolled-up ones keep their spot.
@@ -248,9 +263,11 @@ export function createView(ctx) {
     if (errorBox) errorBox.hidden = true;
     agentLiveUi.setAgentsOpen(true, { syncView: false });
     agentLiveUi.syncAgentLiveDock();
+    const read = ++readsStarted;
     try {
       const run = await net.api("/chat/runs/" + encodeURIComponent(id));
-      if (gen !== S.agentsViewGen) return;
+      if (gen !== S.agentsViewGen || read < readShown) return;
+      readShown = read;
       S.agentViewFailCount = 0;
       acceptAgentSnapshot(run);
       renderAgentView();
@@ -278,9 +295,11 @@ export function createView(ctx) {
     const gen = S.agentsViewGen;
     if (S.agentPollRequest?.id === id && S.agentPollRequest.gen === gen) { S.agentPollAgain = true; return; }
     const ticket = S.agentPollRequest = { id, gen };
+    const read = ++readsStarted;
     try {
       const run = await net.api("/chat/runs/" + encodeURIComponent(id));
-      if (id !== S.agentViewId || gen !== S.agentsViewGen || !S.agentsOpen) return;
+      if (id !== S.agentViewId || gen !== S.agentsViewGen || !S.agentsOpen || read < readShown) return;
+      readShown = read;
       S.agentViewFailCount = 0;
       const next = agentLiveUi.agentLive(run.status);
       if (!acceptAgentSnapshot(run)) return;
@@ -302,17 +321,19 @@ export function createView(ctx) {
 
     function acceptAgentSnapshot(run) {
     if (!Number.isSafeInteger(run.event_cursor)) throw new Error("Subagent snapshot is missing its event cursor.");
-    // The user's undelivered messages wait in the composer's queue, not in the transcript.
+    // Undelivered messages are not history: the user's wait in the composer's
+    // queue, the main agent's below the live reply (renderAgentView).
     if (Array.isArray(run.messages)) {
-      const waiting = (item) => Boolean(item?.pending && !item.fromParent);
-      run.queue = run.messages.filter(waiting).map((item) => ({ id: item.followup, text: item.content, attachments: item.attachments || [], taken: item.taken }));
-      run.messages = run.messages.filter((item) => !waiting(item));
+      const held = run.messages.filter((item) => item?.pending);
+      run.waiting = held.filter((item) => item.fromParent);
+      run.queue = held.filter((item) => !item.fromParent).map((item) => ({ id: item.followup, text: item.content, attachments: item.attachments || [], taken: item.taken }));
+      run.messages = run.messages.filter((item) => !item?.pending);
     }
-    if (S.agentRun?.id === run.id && run.event_cursor < (S.agentRun.event_cursor || 0)) {
+    if (S.agentRun?.id === run.id && run.event_cursor < (S.agentRun.restarted || S.agentRun.event_cursor || 0)) {
       // Its reply is behind the patches this view holds, but its history and
       // queue are current: a message queued or delivered mid-stream shows now.
       if (!run.queue || run.message_id !== S.agentRun.message_id) return false;
-      Object.assign(S.agentRun, { messages: run.messages, live_start: run.live_start, queue: run.queue });
+      Object.assign(S.agentRun, { messages: run.messages, live_start: run.live_start, queue: run.queue, waiting: run.waiting });
       turns.renderQueue();
       return true;
     }
@@ -322,8 +343,12 @@ export function createView(ctx) {
     // The snapshot's own replay covers patches up to the live cursor; events
     // queued since the panel opened follow (duplicates fail the cursor check).
     const events = [...(run.replay || []), ...S.agentPendingEvents].sort((a, b) => a.id - b.id);
+    S.agentPendingEvents = [];
     for (const event of events) {
       if (event.payload?.run_id === run.id && event.id > S.agentRun.event_cursor) {
+        // Past a restart the patches belong to a reply this snapshot lacks (sync/stream.js).
+        if (S.agentRun.restarted) { S.agentPendingEvents.push(event); continue; }
+        if (["agent.started", "agent.resumed"].includes(event.type)) S.agentRun.restarted = event.id;
         sync.applyProgressPayload(S.agentRun.message, event.payload, true);
         if (event.payload.status) S.agentRun.status = event.payload.status;
         else if (["agent.started", "agent.resumed"].includes(event.type)) S.agentRun.status = "queued";
@@ -333,7 +358,6 @@ export function createView(ctx) {
         S.agentRun.event_cursor = event.id;
       }
     }
-    S.agentPendingEvents = [];
     traces.reconcileBgTraces([...S.jobsRows, ...S.completedJobs.values()], false);
     return true;
   }

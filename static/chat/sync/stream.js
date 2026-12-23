@@ -273,12 +273,12 @@ export function createStream(ctx) {
         if (!row.status && ["agent.started", "agent.resumed"].includes(event.type)) row.status = "queued";
         S.agentLifecycle.set(String(cid), row);
       }
-      if (S.agentsOpen && cid === S.agentViewId && !S.agentRun) S.agentPendingEvents.push(event);
+      if (S.agentsOpen && cid === S.agentViewId && (!S.agentRun || S.agentRun.restarted)) S.agentPendingEvents.push(event);
       if (cid && event.type !== "agent.progress") traces.reconcileAgentTraces([payload], event.type === "agent.started" || event.type === "agent.resumed");
       if (event.type === "agent.progress") {
         if (Array.isArray(payload.permissions)) perms.syncPermQueueFromMessage({ permissions: payload.permissions });
         if (payload.run_id === S.agentViewId) S.agentLastEventAt = Date.now();
-        if (S.agentsOpen && S.agentViewId && payload.run_id === S.agentViewId && S.agentRun && event.id > (S.agentRun.event_cursor || 0)) {
+        if (S.agentsOpen && S.agentViewId && payload.run_id === S.agentViewId && S.agentRun && !S.agentRun.restarted && event.id > (S.agentRun.event_cursor || 0)) {
           if (S.agentRun.status === "queued") S.agentRun.status = "running";
           S.agentRun.updated_at = new Date().toISOString();
           if (!S.agentRun.message || typeof S.agentRun.message !== "object") S.agentRun.message = {};
@@ -308,6 +308,9 @@ export function createStream(ctx) {
           // Follow-ups change the history split, not the cumulative message.
           // Its durable cursor can lag this notification; accept that refetch.
           if (event.type !== "agent.followup") S.agentRun.event_cursor = event.id;
+          // A new leg starts an empty reply under the same id: its patches
+          // wait for the snapshot that moves the old reply into the history.
+          if (event.type === "agent.resumed" || event.type === "agent.started") S.agentRun.restarted = event.id;
           if (payload.status) S.agentRun.status = payload.status;
           else if (event.type === "agent.resumed" || event.type === "agent.started") S.agentRun.status = "queued";
           if (payload.cancel_requested != null) S.agentRun.cancel_requested = payload.cancel_requested;

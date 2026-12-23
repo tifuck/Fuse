@@ -466,7 +466,8 @@ export function createQueue(ctx) {
     const trimmed = String(text || "").trim();
     if (!trimmed && !(attachments && attachments.length)) return false;
     const item = {
-      created: Date.now(),
+      // After this browser's earlier ones: equal times would sort by random id.
+      created: Math.max(Date.now(), ...S.queuedTurns.filter((entry) => !entry.remote).map((entry) => (entry.created || 0) + 1)),
       id: newSession(),
       text: trimmed,
       attachments: (attachments || []).slice(),
