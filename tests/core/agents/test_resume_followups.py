@@ -1,6 +1,7 @@
 """Continuing subagents: follow-ups to a live child, task_id resume of a
 finished one (same session, same transcript), and who may steer whom."""
 import asyncio
+import hashlib
 import json
 import re
 
@@ -238,6 +239,43 @@ def test_a_waiting_user_message_can_be_withdrawn_until_the_subagent_takes_it(fre
     with pytest.raises(chats.ChatValidationError) as taken:
         chat_store.cancel_followup(uid, worker["id"], second)
     assert taken.value.status_code == 409
+
+
+def test_a_users_images_and_files_reach_the_subagent_and_show_in_its_view(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent, background=True)
+    set_running(worker["id"])
+    url = "data:image/png;base64," + "A" * 9000
+    image = {"id": "a", "name": "shot.png", "mime": "image/png", "kind": "image", "data": url}
+    notes = {"id": "b", "name": "notes.txt", "mime": "text/plain", "kind": "text", "data": "remember the lexer"}
+    ref = "fuse-image:" + hashlib.sha256(url.encode()).hexdigest()
+    page = "/chat/images/" + ref.removeprefix("fuse-image:")
+
+    # Only an image, no words: it waits as a reference, not as its bytes.
+    assert chat_store.message_child(uid, worker["id"], "", [image]) == "queued"
+    assert [f["attachments"][0]["data"] for f in agent_of(uid, worker["id"])["pending_followups"]] == [ref]
+    [waiting] = [row for row in chat_store.get_run_snapshot(uid, worker["id"])["display_messages"] if row.get("pending")]
+    assert waiting["content"] == "" and (waiting["attachments"][0]["name"], waiting["attachments"][0]["data"]) == ("shot.png", page)
+
+    box = inbox.drain(chat_store, run_id=worker["id"], is_child=True, user_id=uid, thread_id=parent["thread_id"],
+                      transcript=[], delivered_local=set())
+    note = inbox.followup_message(box.followups, box.followup_files)
+    assert {"type": "image_url", "image_url": {"url": ref}} in note["content"]
+    chat_store.save_turn_progress(worker["id"], [{"role": "user", "content": "inspect"}, note])
+    assert chat_store.take_followups(worker["id"]) == []
+    row = chat_store.get_run_snapshot(uid, worker["id"])["display_messages"][-1]
+    assert (row["content"], [(f["kind"], f["data"]) for f in row["attachments"]]) == ("", [("image", page)])
+
+    # A finished subagent continues with the files too.
+    chat_store.finish_run(worker["id"], {"content": "REPORT"}, "completed")
+    assert chat_store.message_child(uid, worker["id"], "now these", [image, notes]) == "continued"
+    sent = chat_store.get_run(uid, worker["id"])["request"]["messages"][-1]["content"]
+    assert {"type": "image_url", "image_url": {"url": ref}} in sent and "remember the lexer" in sent[0]["text"]
+    row = chat_store.get_run_snapshot(uid, worker["id"])["display_messages"][-1]
+    assert (row["content"], [f["name"] for f in row["attachments"]]) == ("now these", ["Image", "notes.txt"])
+    with pytest.raises(chats.ChatValidationError):
+        chat_store.message_child(uid, worker["id"], " ", [])
 
 
 def test_a_parent_follow_up_cannot_pass_as_the_users(fresh_db):

@@ -1639,7 +1639,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         yield _sse({"fuse": {"event": "steer.delivered", "ids": delivered_ids}})
                 else:
                     if box.followups:
-                        transcript.append(inbox.followup_message(box.followups))
+                        transcript.append(inbox.followup_message(box.followups, box.followup_files))
                         await persist_jobs()
                     delivered = [
                         match

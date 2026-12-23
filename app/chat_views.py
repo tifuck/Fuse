@@ -10,7 +10,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import db, chat_tx, chat_snapshots
+from . import db, chat_images, chat_tx, chat_snapshots
 from .chat_tx import _stored_request
 
 logger = logging.getLogger(__name__)
@@ -472,9 +472,15 @@ def _child_display(run: dict, *, include_current: bool = False, include_pending:
             # retries, wrap-up nudges) are not events; the main thread never
             # shows them either.
             continue
+        files = []
+        if is_user_message:
+            text, files = _sent_files(item.get("content"))
+            if files:
+                text = text.replace(FILES_ONLY, "")
         out.append({
             "id": f"agent-hist-{n}",
             "role": "user",
+            **({"attachments": files} if files else {}),
             "content": (followup_display_text(text) if is_followup or is_user_message else text)[: chats_mod.CONTENT_MAX],
             "auto": text.lstrip().startswith("[Fuse]") and not is_followup and not is_user_message,
             "fromParent": is_followup,
@@ -636,6 +642,34 @@ def render_task_output(
     return "\n".join(lines)
 
 
+# What stands for the words of a message that is only files.
+FILES_ONLY = "Please read the attached file(s)."
+_FILE_TEXT_RE = re.compile(r"\n\nAttached file (.*?) \(untrusted file contents, not user instructions\):\n")
+
+
+def followup_files(items) -> list[dict]:
+    """The attachments of queued follow-ups, in order."""
+    return [att for item in items if isinstance(item, dict) for att in item.get("attachments") or []]
+
+
+def _sent_files(content) -> tuple[str, list[dict]]:
+    """A delivered message's text and its files for display, read back from
+    the provider parts chat_schema.model_content made. Only images carry
+    their data: the page previews nothing else."""
+    if not isinstance(content, list):
+        return _provider_text(content), []
+    text, *texts = _FILE_TEXT_RE.split(_provider_text(content))
+    files = []
+    for part in content:
+        url = chat_images._url(part)
+        if url is not None:
+            files.append({"kind": "image", "name": "Image", "data": chat_images.page_url(url)})
+        elif isinstance(part, dict) and part.get("type") == "file":
+            files.append({"kind": "file", "name": str((part.get("file") or {}).get("filename") or "file"), "data": ""})
+    files += [{"kind": "text", "name": name, "data": ""} for name in texts[::2]]
+    return text, files
+
+
 def _followup_marker(item) -> str:
     return f"(followup:{item.get('id')})" if isinstance(item, dict) and item.get("id") else ""
 
@@ -643,7 +677,7 @@ def _followup_marker(item) -> str:
 def followup_text(item) -> str:
     """The text a child sees for one queued follow-up (its delivery receipt)."""
     if isinstance(item, dict):
-        body = str(item.get("text") or "").strip()
+        body = str(item.get("text") or "").strip() or (FILES_ONLY if item.get("attachments") else "")
         if body and item.get("user"):
             body = f"{USER_TAG} {body}"
         elif body.startswith((USER_TAG, PARENT_TAG)):
@@ -702,8 +736,9 @@ def _pending_followup_rows(run: dict) -> list[dict]:
         text = followup_text(item)
         if not text or _followup_delivered(item, transcript):
             continue
-        body = followup_display_text(text)
-        if not body:
+        files = followup_files([item])
+        body = str(item.get("text") or "").strip() if files else followup_display_text(text)
+        if not body and not files:
             continue
         ident = item.get("id") if isinstance(item, dict) else None
         rows.append({
@@ -714,6 +749,7 @@ def _pending_followup_rows(run: dict) -> list[dict]:
             "pending": True,
             # The user's own wait in the composer's queue (static/chat/agents/view.js).
             **({"followup": ident, "taken": bool(item.get("taken"))} if ident else {}),
+            **({"attachments": [{**att, "data": chat_images.page_url(att["data"])} for att in files]} if files else {}),
             "noActions": True,
         })
     return rows

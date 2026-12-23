@@ -155,6 +155,7 @@ from .chat_children import (
     steer_envelope,
     steer_message,
     take_child_results,
+    take_followup_items,
     take_followups,
     take_steers,
 )

@@ -156,6 +156,18 @@ def store(conn, thread_id, user_id, messages):
     return out
 
 
+def store_attachments(conn, thread_id, user_id, attachments):
+    """Attachments of a message that waits on a run row, its large images as
+    references: the row is rewritten many times while the message waits."""
+    rows = store(conn, thread_id, user_id, [{"content": [{"type": "image_url", "image_url": {"url": att["data"]}}]} for att in attachments])
+    return [{**att, "data": row["content"][0]["image_url"]["url"]} for att, row in zip(attachments, rows)]
+
+
+def page_url(url):
+    """What the page loads for an image a stored row refers to."""
+    return ATTACHMENT_PATH + url[len(PREFIX):] if is_ref(url) else url
+
+
 def store_request(conn, thread_id, user_id, request):
     """A run request with its messages and display seed in canonical form."""
     if not isinstance(request, dict):
