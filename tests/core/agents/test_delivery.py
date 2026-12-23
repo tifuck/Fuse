@@ -71,6 +71,7 @@ def test_background_report_is_injected_into_the_live_parent_once(fresh_db):
     final = provider.bodies["go"][2]
     child_id = chat_store.get_run(uid, run["id"])["message"]["tools"][0]["child_id"]
     assert "BG REPORT" in _all_text(final)
+    assert " | ctx " in _all_text(final) and "auto " in _all_text(final)
     assert _all_text(final).count(f'<task id="{child_id}" state="completed"') == 1
     assert agent_of(uid, child_id)["wake_sent"] is True
     assert chat_store.take_child_results(run["id"]) == []
@@ -104,6 +105,7 @@ def test_background_report_wakes_an_idle_parent_with_one_automated_turn(fresh_db
     wake = provider.bodies["go"][2]["messages"][-1]["content"]
     assert wake.startswith("[Fuse]") or "AUTOMATED EVENT" in wake
     assert wake.count("BG REPORT") == 1
+    assert " | ctx " in wake and "auto " in wake
     rows = root_runs(uid, pk)
     assert len(rows) == 2
     child_id = chat_store.list_thread_agents(uid, pk)[0]["id"]

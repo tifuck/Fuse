@@ -641,7 +641,8 @@ def wake_candidates(user_id, thread_id):
         if row is None:
             continue
         try:
-            agent = (json.loads(row["request"]) or {}).get("agent")
+            request = json.loads(row["request"]) or {}
+            agent = request.get("agent")
         except (json.JSONDecodeError, TypeError):
             continue
         if not isinstance(agent, dict) or not agent.get("background") or agent.get("wake_sent"):
@@ -658,6 +659,7 @@ def wake_candidates(user_id, thread_id):
                 "has_transcript": bool(row["has_transcript"]),
                 "attempts": int(agent.get("wake_attempts") or 0),
                 "generation": str(agent.get("delivery_generation") or ""),
+                "context": chat_views.child_context_label(request, receipt=True),
                 "user_resumed_at": str(agent.get("user_resumed_at") or ""),
                 "description": str(agent.get("description") or "subagent"),
                 "summary": chat_views.child_writeup(
@@ -690,6 +692,7 @@ def queue_stranded_reports(user_id, thread_id, run_id: str, messages=None, limit
             text=(item["summary"] or item["status"]).strip() or "Subagent finished without a report.",
             description=item["description"],
             generation=item.get("generation", ""),
+            context=item.get("context", ""),
         )
         if envelope in seen_text:
             continue
@@ -1066,6 +1069,40 @@ _ARTIFACT_TRACE_KEYS = ("id", "name", "identifier", "title", "icon", "visibility
 _ARTIFACT_TOOLS = ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
 
 
+def _todo_progress(todos) -> str:
+    tasks = [t for t in todos if isinstance(t, dict) and t.get("status") != "cancelled"]
+    if not tasks:
+        return ""
+    done = sum(t.get("status") == "completed" for t in tasks)
+    progress = f"{done}/{len(tasks)} done"
+    for status, label, count in (("in_progress", "now", 2), ("pending", "next", 1)):
+        names = [" ".join(str(t.get("content") or "").split())[:80] for t in tasks if t.get("status") == status]
+        if names:
+            progress += f"; {label}: " + "; ".join(names[:count])
+            if status == "in_progress" and len(names) > count:
+                progress += f" (+{len(names) - count})"
+            break
+    return progress
+
+
+def _agent_progress(tools) -> dict:
+    """Bounded, parent-facing labels only. A run_code's nested calls aren't separate steps."""
+    recent, todo = [], None
+    for trace in reversed(tools):
+        if not isinstance(trace, dict) or trace.get("parent"):
+            continue
+        if trace.get("name") == "todo_write":
+            if todo is None and trace.get("status") == "done" and isinstance(trace.get("todos"), list):
+                todo = _todo_progress(trace["todos"])
+        elif len(recent) < 2:
+            text = " ".join(str(trace.get("description") or trace.get("name") or "").split())[:80]
+            if text and text not in recent:
+                recent.append(text)
+        if todo is not None and len(recent) == 2:
+            break
+    return {**({"todo": todo} if todo else {}), **({"recent": recent} if recent else {})}
+
+
 def _agent_message_fields(message) -> dict:
     tools = message.get("tools") if isinstance(message.get("tools"), list) else []
     tool_counts: dict[str, int] = {}
@@ -1081,6 +1118,7 @@ def _agent_message_fields(message) -> dict:
     return {
         "tool_counts": tool_counts,
         "recent": chat_views.agent_recent_calls(tools),
+        "progress": _agent_progress(tools),
         "error": str(message.get("error") or "")[:400],
         "gen": {key: value for key, value in usage.items()
                 if key in ("gen_ms", "gen_out", "gen_est") and type(value) is int}
@@ -1111,7 +1149,7 @@ def _summary_key(status, agent) -> str:
     return chat_tx.dumps([status, agent.get("unconsumed_followups"), agent.get("carried_report")])
 
 
-def list_thread_agents(user_id, thread_id, limit=100):
+def list_thread_agents(user_id, thread_id, limit=100, *, progress=False):
     """Child runs (subagents) of a thread, newest first, with spawned-child counts."""
     # Only agent and model from each request: a subagent's request also
     # carries its display seed and frozen prompt, hundreds of KB per row.
@@ -1237,6 +1275,10 @@ def list_thread_agents(user_id, thread_id, limit=100):
             "gen": dict(derived["gen"]),
             **run_work_fields(row["id"], agent, derived["slim"]),
         }
+        if progress:
+            entry["ctx"] = chat_views.child_context_label(req).removeprefix("ctx ")
+            if row["status"] in chat_tx.ACTIVE:
+                entry["progress"] = derived["progress"]
         out.append(entry)
     return out
 
@@ -1704,8 +1746,8 @@ def request_cancel_descendants(user_id, run_id, skip_background=False):
     return ids
 
 
-def descendant_ids(run_id):
-    """Live strict descendants of run_id (not siblings, not the root tree)."""
+def descendant_ids(run_id, *, live_only=True):
+    """Strict descendants of run_id (not siblings, not the root tree)."""
     row = db.fetchone("SELECT id, root_run_id FROM chat_runs WHERE id=?", (run_id,))
     if row is None:
         return []
@@ -1729,7 +1771,7 @@ def descendant_ids(run_id):
         if current in seen:
             continue
         seen.add(current)
-        if current in live:
+        if not live_only or current in live:
             out.append(current)
         frontier.extend(by_parent.get(current, []))
     return out

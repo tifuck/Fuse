@@ -1528,6 +1528,8 @@ def _start_child_run(
                     # The fresh message restarts elapsedMs; earlier legs'
                     # active time carries over (idle time between them never).
                     "work_ms_before": chat_run_state.row_work_ms(source_row),
+                    # The generation marks this as the previous reading until boot.
+                    **({"meter": src_agent["meter"]} if src_req.get("model") == child_model and src_agent.get("meter") else {}),
                     **({"pending_child_results": src_agent["pending_child_results"]}
                        if isinstance(src_agent.get("pending_child_results"), list) and src_agent["pending_child_results"] else {}),
                     **({"pending_followups": undelivered} if undelivered else {}),
