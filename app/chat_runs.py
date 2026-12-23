@@ -792,6 +792,15 @@ async def _wake_summary(uid):
             await start(internal_request(uid), dict(owner), result["run"])
 
 
+async def wait_for_boundary(run_id: str, result: asyncio.Future) -> None:
+    """Wait for a manual compaction or the end of the worker, never cancelling it."""
+    worker = _tasks.get(run_id)
+    if not worker and run_id in _starting:
+        worker = await asyncio.shield(_starting[run_id])
+    if worker:
+        await asyncio.wait((worker, result), return_when=asyncio.FIRST_COMPLETED)
+
+
 async def wait_for_run(run_id: str, timeout: float) -> None:
     """Join a local worker without cancelling it when the caller stops waiting."""
     task = _tasks.get(run_id)
@@ -1775,9 +1784,10 @@ async def stop():
     # wake that was cut short.
     loop = asyncio.get_running_loop()
     wakes = [task for task in _wake_tasks.values() if not task.done() and task.get_loop() is loop]
-    for task in wakes:
+    compactions = [task for task in chat_runtime.manual_tasks() if task.get_loop() is loop]
+    for task in [*wakes, *compactions]:
         task.cancel()
-    tasks = [*tasks, *wakes]
+    tasks = [*tasks, *wakes, *compactions]
     if tasks:
         # Bounded: workers still unwinding after the deadline are abandoned
         # (their rows keep the durable-transcript resume path), so shutdown

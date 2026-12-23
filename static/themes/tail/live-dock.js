@@ -326,9 +326,9 @@ function syncLiveDock() {
     const instant = deps.log.hidden;
     const live = Boolean(deps.streaming || (deps.runIsActive(deps.activeRun) && deps.runIsStopping(deps.activeRun)));
     const msg = live ? deps.activeAssistant() : null;
-    const on = Boolean(live && msg && msg.role === "assistant");
-    // A compaction the user started has no reply: the line is all it shows.
-    const compacting = !on && deps.compacting;
+    // Keep the compaction and its Cancel action visible even as the run stops.
+    const compacting = deps.compacting;
+    const on = Boolean(!compacting && live && msg && msg.role === "assistant");
     if (on || compacting) {
       if (deps.liveDockHideTimer) {
         clearTimeout(deps.liveDockHideTimer);

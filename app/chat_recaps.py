@@ -117,6 +117,13 @@ def activity(conn, user_id: int, thread_id: int, manual: bool = False):
                  (user_id, thread_id, row["recap_epoch"], row["recap_start_id"], "pending", db.now(), db.now()))
 
 
+def compacted(conn, user_id: int, thread_id: int):
+    """The handoff replaces this episode. Don't append an automatic recap of it."""
+    live = "manual=0 AND state IN ('pending','generating')"
+    for recap_id in _ids(conn, f"user_id=? AND thread_id=? AND {live}", (user_id, thread_id)):
+        conn.execute(f"UPDATE chat_recaps SET state='skipped',lease_token='' WHERE id=? AND {live}", (recap_id,))
+
+
 def disable(conn, user_id: int):
     live = "state IN ('pending','generating')"
     for recap_id in _ids(conn, f"user_id=? AND {live}", (user_id,)):
@@ -138,6 +145,14 @@ def _settled(conn, user_id: int, thread_id: int) -> bool:
     # row) deadlocked.
     with db.snapshot_reads(conn):
         return _settled_now(conn, user_id, thread_id)
+
+
+def _recap_ready(conn, user_id: int, thread_id: int) -> bool:
+    from . import chat_runtime
+
+    if chat_runtime.compacting(user_id, thread_id):
+        return False
+    return _settled(conn, user_id, thread_id)
 
 
 def _settled_now(conn, user_id: int, thread_id: int) -> bool:
@@ -286,7 +301,7 @@ def request_manual(user_id: int, thread_id: int):
             raise chats.ChatValidationError("Chat not found", 404)
         if row["kind"] == "assistant":
             raise chats.ChatValidationError("The assistant's thread has no recaps; its brief covers it", 400)
-        if not _settled(conn, user_id, thread_id):
+        if not _recap_ready(conn, user_id, thread_id):
             raise chats.ChatValidationError("Wait for background work and its results to finish before requesting a recap", 409)
         messages = chats.parse_messages(row["messages"])
         anchor, source = episode(messages)
@@ -328,7 +343,7 @@ def claim(job_id: int):
         if not wants_recap and not wants_next:
             conn.execute("UPDATE chat_recaps SET state='disabled',lease_token='' WHERE id=?", (job_id,))
             return None
-        if not _settled(conn, job["user_id"], job["thread_id"]):
+        if not _recap_ready(conn, job["user_id"], job["thread_id"]):
             # Expired leases must be pending again for terminal_activity to wake them.
             conn.execute("UPDATE chat_recaps SET state='pending',lease_token='',quiet_since='',next_at=? WHERE id=?",
                          (later(SETTLE_RECHECK_SECONDS), job_id))
@@ -420,7 +435,7 @@ def finish(job: dict, result):
             conn.execute("UPDATE chat_recaps SET state='stale',lease_token='' WHERE id=?", (job["id"],))
             return
         # A command may have started independently while the model was working.
-        busy = not _settled(conn, job["user_id"], job["thread_id"])
+        busy = not _recap_ready(conn, job["user_id"], job["thread_id"])
         if busy:
             result = ""
         if isinstance(result, dict) and result:

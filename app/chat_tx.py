@@ -354,6 +354,8 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
         from . import chat_recaps
         if type in ("run.started", "run.resumed", "agent.started", "agent.resumed"):
             chat_recaps.activity(conn, user_id, thread_id)
+        elif type == "compaction.done":
+            chat_recaps.compacted(conn, user_id, thread_id)
         elif type in ("run.completed", "run.failed", "run.cancelled", "run.interrupted",
                       "agent.completed", "agent.failed", "agent.cancelled", "agent.interrupted"):
             chat_recaps.terminal_activity(conn, user_id, thread_id)

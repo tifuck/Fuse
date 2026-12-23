@@ -5,7 +5,7 @@ import { newSession } from '../state.js';
 import { claimPoolChoice } from '../poolbadge.js';
 
 // These commands are dispatched locally, never queued as model input.
-const LOCAL_SLASH = new Set(["thinking", "help", "permissions", "undo", "artifacts", "prompts", "theme"]);
+const LOCAL_SLASH = new Set(["thinking", "help", "permissions", "undo", "compact", "artifacts", "prompts", "theme"]);
 
 // Attachments are flat records. A retry may be a copy from sessionStorage;
 // neither the same id with different bytes nor a newly attached copy is it.
