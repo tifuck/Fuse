@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const THEMES = join(ROOT, 'static', 'themes');
 const VIEWS = readdirSync(THEMES).filter((id) => existsSync(join(THEMES, id, 'theme.json')));
-const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'waiting', 'queued', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
+const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'waiting', 'queued', 'followup', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
 const SESSION = join(ROOT, 'data', 'dev-qa-session.json');
 
 // --fake: states no fixture can hold, made by rewriting what the page reads
@@ -403,6 +403,8 @@ const FIXES = {
   run(data) {
     if (fake.has('queued')) data.messages = [...(data.messages || []), ...QUEUED.map((item, i) => ({ id: item.id, role: 'user', content: item.text, pending: true,
       fromParent: false, noActions: true, followup: item.id, attachments: item.attachments, taken: i === 0 }))];
+    if (fake.has('followup')) data.messages = [...(data.messages || []), { id: 'qa-followup', role: 'user', content: 'Also check the billing page at the same width.', pending: true,
+      fromParent: true, noActions: true, followup: 'qa-followup', taken: false }];
     if (!fake.has('running')) return data;
     return { ...data, status: 'running', created_at: iso(startedAt - 47000), updated_at: iso(startedAt), cancel_requested: false,
       compaction: { ...(data.compaction || {}), meter: { used: 18400, limit: 128000, run_id: data.id } } };
@@ -624,7 +626,7 @@ export default {
     if (has('secrets') && /^\/chat\/threads\/[^/]+\/secrets\/offer$/.test(path)) return 'secrets';
     if (has('running', 'waiting', 'queued', 'compacting', 'ask', 'secrets', 'error', 'pool', 'pool-next', 'balance') && /^\/chat\/threads\/[^/]+$/.test(path)) return 'thread';
     if (has('ask') && /^\/chat\/threads\/[^/]+\/permissions$/.test(path)) return 'perms';
-    return has('running', 'queued') && /^\/chat\/runs\/[^/]+$/.test(path) ? 'run' : '';
+    return has('running', 'queued', 'followup') && /^\/chat\/runs\/[^/]+$/.test(path) ? 'run' : '';
   },
 
   rewriteBody(kind, text, request) {

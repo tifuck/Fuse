@@ -62,6 +62,8 @@
 //                                  and an open subagent's (its first is being read).
 //                                  Use with running; the subagent of "QA · Subagent
 //                                  media" opens with --click '[data-open-agent]'
+//                         followup  the main agent's message waits for the open
+//                                  subagent's next step (use as queued, with running)
 //                         stats    every chat is a project on the made-up machine
 //                                  qa-box, whose stats socket answers in the page
 //                                  with a sample a second. --eval "__qaStats.mode

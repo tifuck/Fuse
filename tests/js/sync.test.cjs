@@ -897,6 +897,57 @@ test('agent and command reads share one request, and timer polls wait while agen
   }
 });
 
+test('opening a subagent never puts an older read over the history a follow-up just changed', async () => {
+  const root = S.root;
+  const asked = [];
+  Object.assign(S, { root: { querySelector: () => null }, agentsOpen: false, agentViewId: '', agentsViewGen: 0, agentRun: null, agentPollRequest: null, agentPendingEvents: [], agentBodyEl: null, agentLogEl: null });
+  const view = createView(deps({ net: stub({ api: () => new Promise((resolve) => asked.push(resolve)) }), live: stub({ setAgentsOpen: () => { S.agentsOpen = true; } }), jobs: stub(), images: stub(), overlays: stub(), sync: stub() }));
+  const read = (cursor, messages, live_start = null) => ({ id: 'c', message_id: 'm', event_cursor: cursor, status: 'running', message: {}, messages, live_start });
+  const prompt = { role: 'user', content: 'inspect' };
+  try {
+    const opening = view.showAgent('c');
+    const polling = view.pollAgentView();
+    asked[1](read(20, [prompt, { role: 'assistant', content: 'R1' }, { role: 'user', content: 'and the lexer', fromParent: true }], { content: 2 }));
+    await polling;
+    asked[0](read(20, [prompt]));
+    await opening;
+    assert.deepEqual(S.agentRun.messages.map((row) => row.content), ['inspect', 'R1', 'and the lexer']);
+    assert.deepEqual(S.agentRun.live_start, { content: 2 });
+  } finally {
+    Object.assign(S, { root, agentsOpen: false, agentViewId: '', agentRun: null });
+  }
+});
+
+test('a continued subagent keeps its new output off its old reply until the restart is read', async () => {
+  const applied = [];
+  const apply = { applyProgressPayload: (msg, payload) => { if (payload.n) { applied.push(payload.n); msg.content = (msg.content || '') + payload.n; } } };
+  const view = createView(deps({ sync: stub(apply), traces: stub(), live: stub(), jobs: stub(), images: stub(), overlays: stub() }));
+  const event = (id, type, payload = {}) => ({ id, type, thread_id: 't', payload: { run_id: 'c', child_id: 'c', ...payload } });
+  const old = { id: 'c', message_id: 'm', event_cursor: 10, status: 'completed', message: { content: 'R1' }, messages: [{ role: 'user', content: 'inspect' }] };
+  const next = { ...old, event_cursor: 11, status: 'queued', message: { content: '' },
+    messages: [...old.messages, { role: 'assistant', content: 'R1' }, { role: 'user', content: 'and the lexer', fromParent: true }] };
+  baseState({ agentsOpen: true, agentViewId: 'c', agentRun: null, agentPendingEvents: [] });
+  view.acceptAgentSnapshot({ ...old });
+  const stream = makeStream({}, apply, { traces: stub({ runIsActive }) });
+  await stream.receiveEvent(event(11, 'agent.resumed', { status: 'queued' }));
+  await stream.receiveEvent(event(12, 'agent.progress', { n: 'T2' }));
+  assert.deepEqual([applied, S.agentRun.message.content], [[], 'R1']);
+  view.acceptAgentSnapshot({ ...next });
+  assert.deepEqual([applied, S.agentRun.message.content, S.agentRun.event_cursor], [['T2'], 'T2', 12]);
+  assert.deepEqual(S.agentRun.messages.map((row) => row.content), ['inspect', 'R1', 'and the lexer']);
+  await stream.receiveEvent(event(13, 'agent.progress', { n: '+' }));
+  assert.equal(S.agentRun.message.content, 'T2+', 'patches apply at once again');
+
+  // The restart lands while the first read is still on its way.
+  applied.length = 0;
+  Object.assign(S, { agentRun: null, agentPendingEvents: [event(11, 'agent.started'), event(12, 'agent.progress', { n: 'T2' })] });
+  view.acceptAgentSnapshot({ ...old, message: { content: 'R1' } });
+  assert.deepEqual([applied, S.agentRun.message.content], [[], 'R1']);
+  view.acceptAgentSnapshot({ ...next, message: { content: '' } });
+  assert.equal(S.agentRun.message.content, 'T2');
+  Object.assign(S, { agentsOpen: false, agentViewId: '', agentRun: null, agentPendingEvents: [] });
+});
+
 test('a subagent the user watched work sends the view back to main once it reported and its commands ended', (t) => {
   const root = S.root;
   t.after(() => { S.root = root; });

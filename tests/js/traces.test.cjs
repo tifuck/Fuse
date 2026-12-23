@@ -483,7 +483,8 @@ test('a message waiting for a subagent is its queue, not its transcript, even fr
   assert.deepEqual(S.agentRun.queue, []);
   assert.equal(v.acceptAgentSnapshot({ id: 'child', message_id: 'm', event_cursor: 9, status: 'running', message: { content: 'long' }, messages: rows }), true);
   assert.deepEqual(S.agentRun.queue, [{ id: 'f1', text: 'also the lexer', attachments: [], taken: false }]);
-  assert.deepEqual(S.agentRun.messages.map((row) => row.content), ['inspect', 'from main']);
+  assert.deepEqual(S.agentRun.messages.map((row) => row.content), ['inspect']);
+  assert.deepEqual(S.agentRun.waiting.map((row) => row.content), ['from main'], "the main agent's waits apart: it goes below the live reply");
   assert.deepEqual([S.agentRun.message.content, S.agentRun.event_cursor], ['long reply', 10], 'the live reply never goes back');
   assert.equal(drawn, 2);
 });
