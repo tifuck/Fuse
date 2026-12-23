@@ -1250,6 +1250,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         S.input.value = "";
         S.drafts.delete(draftKey());
         composer.restoreEnterKeyHint();
+        composer.syncComposer();
         composer.resizeInput();
       }
     } catch (error) {
