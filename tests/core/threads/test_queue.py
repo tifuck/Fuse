@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from app import chat_queue, chat_runs, chat_store, chats, db
+from app import chat_queue, chat_runs, chat_store, chat_tx, chats, db
 from app.chats import ChatValidationError
 from tests.core.helpers import fake_provider, make_user, run_async, text_frames
 from tests.core.threads.test_lock_order import _race
@@ -152,3 +152,27 @@ def test_a_client_cannot_queue_under_the_assistants_ids(fresh_db):
         chat_queue.put(uid, numeric, {"id": "as-1", "text": "hello"})
     assert refused.value.status_code == 422
     assert chat_queue.next_item(uid, numeric) is None
+
+
+def test_every_device_reads_the_queue_and_hears_each_change(fresh_db):
+    uid, other = make_user(), make_user("other@core.test")
+    thread, _ = _busy_thread(uid)
+    numeric = pk(uid, thread["id"])
+
+    def changes(act):
+        before = chat_tx.cursor(uid)
+        act()
+        return [e["thread_id"] for e in chat_tx.events_after(uid, before) if e["type"] == "queue.updated"]
+
+    assert changes(lambda: chat_queue.put(uid, numeric, {"id": "a", "text": "first", "created": 1})) == [thread["id"]]
+    chat_queue.put(uid, numeric, {"id": "b", "text": "second", "created": 2})
+    assert changes(lambda: chat_queue.hold(uid, numeric, before=1)) == [thread["id"]]
+    first, second = chat_queue.items(uid, numeric, have={"b"})
+    assert first == {"id": "a", "text": "first", "attachments": [], "priority": 0, "created": 1, "held": True}
+    assert second == {"id": "b", "priority": 0, "created": 2, "held": False}
+    assert chats.get_thread(uid, thread["id"])["queued_count"] == 2
+    assert chat_queue.items(other, numeric) == []
+
+    assert changes(lambda: chat_queue.delete(uid, numeric, "a")) == [thread["id"]]
+    assert changes(lambda: chat_queue.retire(uid, numeric, "b")) == [thread["id"]]
+    assert chat_queue.items(uid, numeric) == []

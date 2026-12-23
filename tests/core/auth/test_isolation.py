@@ -73,6 +73,7 @@ def test_threads_and_runs_are_private_to_their_owner(web, alice, bob):
         ("DELETE", f"/chat/threads/{tid}", {"expected_revision": rev, "command_id": "b2"}),
         ("POST", f"/chat/threads/{tid}/turns", {"text": "pwned", "expected_revision": rev, "command_id": "b3"}),
         ("POST", f"/chat/threads/{tid}/queue", {"text": "pwned", "id": "b4"}),
+        ("GET", f"/chat/threads/{tid}/queue", None),
         ("DELETE", f"/chat/threads/{tid}/queue/1", None),
         ("POST", f"/chat/threads/{tid}/steer", {"text": "pwned", "command_id": "b5"}),
         ("POST", f"/chat/threads/{tid}/title", {}),
@@ -98,6 +99,7 @@ def test_threads_and_runs_are_private_to_their_owner(web, alice, bob):
         ("POST", f"/chat/runs/{run['id']}/cancel", None),
         ("POST", f"/chat/runs/{run['id']}/resume", None),
         ("POST", f"/chat/runs/{child['id']}/message", {"text": "pwned"}),
+        ("DELETE", f"/chat/runs/{child['id']}/message/f1", None),
     ]
     answers = {}
     for method, path, body in attempts:
@@ -611,7 +613,7 @@ ISOLATED = {
     # test_threads_and_runs_are_private_to_their_owner
     ("GET", "/chat/threads/{thread_id}"), ("PATCH", "/chat/threads/{thread_id}"), ("DELETE", "/chat/threads/{thread_id}"),
     ("POST", "/chat/threads/{thread_id}/turns"), ("POST", "/chat/threads/{thread_id}/queue"),
-    ("DELETE", "/chat/threads/{thread_id}/queue/{item_id}"), ("POST", "/chat/threads/{thread_id}/steer"),
+    ("GET", "/chat/threads/{thread_id}/queue"), ("DELETE", "/chat/threads/{thread_id}/queue/{item_id}"), ("POST", "/chat/threads/{thread_id}/steer"),
     ("POST", "/chat/threads/{thread_id}/title"), ("POST", "/chat/threads/{thread_id}/recap"),
     ("POST", "/chat/threads/{thread_id}/compact"), ("POST", "/chat/threads/{thread_id}/fork"),
     ("POST", "/chat/threads/{thread_id}/compact/cancel"), ("POST", "/chat/threads/{thread_id}/compaction"),
@@ -623,7 +625,7 @@ ISOLATED = {
     ("GET", "/chat/threads/{thread_id}/permissions"), ("POST", "/chat/threads/{thread_id}/permissions/{ask_id}"),
     ("GET", "/chat/threads/{thread_id}/project-agents"), ("GET", "/chat/runs/{run_id}"),
     ("GET", "/chat/runs/{run_id}/images/{event_id}"), ("POST", "/chat/runs/{run_id}/cancel"),
-    ("POST", "/chat/runs/{run_id}/resume"), ("POST", "/chat/runs/{run_id}/message"),
+    ("POST", "/chat/runs/{run_id}/resume"), ("POST", "/chat/runs/{run_id}/message"), ("DELETE", "/chat/runs/{run_id}/message/{message_id}"),
     # test_chat_images_notices_and_pin_order_belong_to_their_owner
     ("GET", "/assistant/media/{path:path}"), ("GET", "/chat/images/{sha}"), ("POST", "/chat/notices/{notice_id}/dismiss"),
     # test_project_instructions_cannot_be_written_into_another_accounts_project

@@ -1,7 +1,8 @@
 """Queued composer messages, held by the server so they send with no tab open.
 
 The composer queues a message while a turn runs. The tab keeps a copy for
-display (static/chat/turns/queue.js) and mirrors every item here. When the
+display (static/chat/turns/queue.js) and mirrors every item here. Each change
+sends queue.updated, and every device showing the chat reads items(). When the
 thread's root run ends, the wake path (chat_runs.start_queued) starts the
 first item that is not held as the user's own turn, command id `<id>:turn`,
 so a tab sending the same item at the same moment is deduped by the command
@@ -27,6 +28,28 @@ def command_id(item_id: str) -> str:
 def _check_id(item_id):
     if not isinstance(item_id, str) or not item_id or len(item_id) > ID_MAX or any(ord(ch) <= 32 for ch in item_id):
         raise ChatValidationError("invalid queue item id")
+
+
+def _changed(conn, user_id: int, thread_id: int) -> None:
+    """Every device showing the chat reads its queue again."""
+    chat_tx.event(conn, user_id, "queue.updated", thread_id, {})
+
+
+def items(user_id: int, thread_id: int, have=()) -> list[dict]:
+    """The user's queued messages in send order. Ids in ``have`` come without
+    their text and attachments: that reader holds them already. The
+    assistant's own messages are not the user's to edit here."""
+    out = []
+    for row in db.fetchall("SELECT id, body, priority, created, held FROM chat_queue WHERE thread_id=? AND user_id=? "
+                           "ORDER BY priority DESC, created, id", (thread_id, user_id)):
+        if row["id"].startswith("as-"):
+            continue
+        item = {"id": row["id"], "priority": row["priority"], "created": row["created"], "held": bool(row["held"])}
+        if row["id"] not in have:
+            body = json.loads(row["body"])
+            item.update(text=body["text"], attachments=body["attachments"])
+        out.append(item)
+    return out
 
 
 def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
@@ -89,6 +112,7 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
                             (thread_id, item_id)).fetchone()["held"]
         if release or held or item_id.startswith("as-"):
             chat_tx._board_changed(user_id)
+        _changed(conn, user_id, thread_id)
     return bool(held)
 
 
@@ -106,25 +130,30 @@ def delete(user_id: int, thread_id: int, item_id: str) -> None:
             chat_tx.remember(conn, user_id, ident, fingerprint, {"thread_id": thread_id, "cancelled": True})
             chat_tx._board_changed(user_id)
         conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
+        _changed(conn, user_id, thread_id)
 
 
 def retire(user_id: int, thread_id: int, item_id: str) -> None:
     """The turn committed its receipt, so only its queue row remains."""
-    db.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
+    with chat_tx.transaction() as conn:
+        conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
+        _changed(conn, user_id, thread_id)
 
 
 def hold(user_id: int, thread_id: int, item_id: str | None = None, *, before: int | None = None) -> bool:
     """Hold one item, or what a user Stop holds: everything queued by the
     click (`before`, the tab's clock like `created`). Typed while stopping is
     a new instruction and still sends."""
-    if item_id is not None:
-        updated = db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
-    elif before is not None:
-        updated = db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=? AND created<=?", (thread_id, user_id, before))
-    else:
-        updated = db.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=?", (thread_id, user_id))
-    if updated.rowcount:
-        chat_tx._board_changed(user_id)
+    with chat_tx.transaction() as conn:
+        if item_id is not None:
+            updated = conn.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
+        elif before is not None:
+            updated = conn.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=? AND created<=?", (thread_id, user_id, before))
+        else:
+            updated = conn.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=?", (thread_id, user_id))
+        if updated.rowcount:
+            chat_tx._board_changed(user_id)
+            _changed(conn, user_id, thread_id)
     return bool(updated.rowcount)
 
 

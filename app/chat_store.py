@@ -131,6 +131,7 @@ from .chat_children import (
     _same_host_id,
     _settle_child_followups,
     _start_child_run,
+    cancel_followup,
     close_steer_window,
     continue_child_with_followups,
     drop_pending_child_result,

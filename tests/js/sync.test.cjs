@@ -588,7 +588,7 @@ test('a copy older than server receipts waits for explicit Send now, including a
   baseState({ currentId: 'stale' });
   writeQueueItem('stale', { id: 'old', text: 'old copy', created: Date.now() - 31 * 86400000, immediate: true });
   const sent = [];
-  const queue = createQueue(deps({ net: stub({ api: async () => { sent.push('mirror'); return {}; } }), sync: stub(),
+  const queue = createQueue(deps({ net: stub({ api: async (_url, opts) => { if (opts) sent.push('mirror'); return {}; } }), sync: stub(),
     send: stub({ completeTurn: async (text) => { sent.push(text); return true; } }) }));
   queue.loadQueue();
   await queue.drainQueue();
@@ -903,7 +903,7 @@ test('a subagent the user watched work sends the view back to main once it repor
   Object.assign(S, { root: { classList: { toggle: noop } }, thread: null, agentsListEl: null, agentViewEl: null, agentLiveDock: null, agentsTimer: 0,
     agentsRows: [], jobsRows: [{ id: 'j', agent_run_id: 'c' }], agentsOpen: true, agentViewId: 'c', agentRun: { id: 'c', status: 'running' }, agentWatchedBusy: '' });
   const live = createLive({ artifacts: stub(), composer: stub(), context: stub(), images: stub(), net: stub(), overlays: stub(), perms: stub(), picker: stub({ heldHints: () => [] }),
-    sidebar: stub(), traces: stub(), transcript: stub(), ui: stub(), view: stub(),
+    sidebar: stub(), traces: stub(), transcript: stub(), turns: stub(), ui: stub(), view: stub(),
     jobs: { jobsFor: (id) => S.jobsRows.filter((job) => job.agent_run_id === id), renderJobsList: noop } });
   live.leaveFinishedAgent(true);
   assert.equal(S.agentsOpen, true, 'still working');

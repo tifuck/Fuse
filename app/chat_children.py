@@ -310,11 +310,51 @@ def take_followups(run_id: str) -> list[str]:
     if not isinstance(pending, list) or not pending:
         return []
     transcript = _provider_text(run_id)
-    leftover = [
-        chat_views.followup_text(item) for item in pending
-        if chat_views.followup_text(item) and not chat_views._followup_delivered(item, transcript)
-    ]
+    leftover = [item for item in pending if chat_views.followup_text(item) and not chat_views._followup_delivered(item, transcript)]
+    if any(isinstance(item, dict) and item.get("user") and not item.get("taken") for item in leftover):
+        leftover = _claim_followups(run_id, transcript)
+    return [chat_views.followup_text(item) for item in leftover]
+
+
+def _claim_followups(run_id: str, transcript: str) -> list:
+    """The undelivered follow-ups, the user's marked taken under the row lock:
+    cancel_followup cannot withdraw one the child is about to read."""
+    with chat_tx.transaction() as conn:
+        row = conn.execute("SELECT request FROM chat_runs WHERE id=?" + db.for_update(conn), (run_id,)).fetchone()
+        req = _stored_request(row["request"]) if row else None
+        agent = req.get("agent") if req and isinstance(req.get("agent"), dict) else {}
+        pending = agent.get("pending_followups")
+        if not isinstance(pending, list):
+            return []
+        leftover = [item for item in pending if chat_views.followup_text(item) and not chat_views._followup_delivered(item, transcript)]
+        for item in leftover:
+            if isinstance(item, dict) and item.get("user"):
+                item["taken"] = True
+        conn.execute("UPDATE chat_runs SET request=?,updated_at=? WHERE id=?", (chat_tx.dumps(req), db.now(), run_id))
     return leftover
+
+
+def cancel_followup(user_id: int, run_id: str, followup_id: str) -> None:
+    """Withdraw a message the user typed into a subagent's view, before the
+    subagent reads it."""
+    from . import chats
+
+    with chat_tx.transaction() as conn:
+        row = conn.execute("SELECT status,thread_id,parent_run_id,request FROM chat_runs WHERE id=? AND user_id=?" + db.for_update(conn),
+                           (run_id, user_id)).fetchone()
+        if row is None or not row["parent_run_id"]:
+            raise chats.ChatValidationError("subagent not found", 404)
+        req = _stored_request(row["request"])
+        agent = req.get("agent") if req and isinstance(req.get("agent"), dict) else {}
+        pending = agent.get("pending_followups")
+        item = next((item for item in pending if isinstance(item, dict) and item.get("user") and item.get("id") == followup_id),
+                    None) if isinstance(pending, list) else None
+        if item is None or item.get("taken"):
+            raise chats.ChatValidationError("This message was already delivered or removed.", 409)
+        pending.remove(item)
+        conn.execute("UPDATE chat_runs SET request=?,updated_at=? WHERE id=?", (chat_tx.dumps(req), db.now(), run_id))
+        chat_tx.event(conn, user_id, "agent.followup", row["thread_id"],
+                      {"run_id": run_id, "child_id": run_id, "status": row["status"]})
 
 
 def continue_child_with_followups(run_id: str, followups: list, *, by_user: bool = False) -> bool:

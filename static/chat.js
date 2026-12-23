@@ -420,7 +420,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     sidebar,
     traces,
     transcript,
-    turns: { drainQueue: (...args) => turns.drainQueue(...args), holdQueueForStop: (...args) => turns.holdQueueForStop(...args), renderQueue: (...args) => turns.renderQueue(...args), retireAcceptedQueue: (...args) => turns.retireAcceptedQueue(...args) },
+    turns: { drainQueue: (...args) => turns.drainQueue(...args), holdQueueForStop: (...args) => turns.holdQueueForStop(...args), renderQueue: (...args) => turns.renderQueue(...args), retireAcceptedQueue: (...args) => turns.retireAcceptedQueue(...args), syncQueue: () => turns.syncQueue() },
     ui,
   });
 
@@ -438,6 +438,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     sync,
     traces,
     transcript,
+    turns: { renderQueue: () => turns.renderQueue() },
     ui,
   });
 
@@ -1091,7 +1092,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.queueListEl.addEventListener("click", (event) => {
       const moreBtnEl = event.target.closest("[data-queue-more]");
       if (moreBtnEl) {
-        const item = S.queuedTurns[Number(moreBtnEl.getAttribute("data-queue-more"))];
+        const item = turns.shownQueue()[Number(moreBtnEl.getAttribute("data-queue-more"))];
         S.queueMenuId = item && S.queueMenuId !== item.id ? item.id : "";
         turns.renderQueue();
         if (S.queueMenuId) S.queueListEl.querySelector(`[data-queue-id="${CSS.escape(S.queueMenuId)}"] [data-queue-edit]`)?.focus({ preventScroll: true });
@@ -1114,7 +1115,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       }
       if (undoBtnEl) {
         const index = Number(undoBtnEl.getAttribute("data-queue-cancel"));
-        if (S.queuedTurns[index] && !turns.queueItemSending(S.queuedTurns[index])) turns.removeQueuedTurn(index);
+        const item = turns.shownQueue()[index];
+        if (item && !turns.queueItemSending(item)) turns.removeQueuedTurn(index);
       }
     });
     S.queueEl?.querySelector("[data-queue-resume]")?.addEventListener("click", () => turns.resumeQueue());

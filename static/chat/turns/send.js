@@ -99,6 +99,7 @@ export function createSend(ctx) {
     const stoppedAt = Date.now();
     // Hold before the request: its reconcile must not drain the queue.
     const hold = queue.holdQueueForStop(id);
+    const done = queue.beginChange();
     if (S.activeRun?.id === id) {
       S.stoppingRunId = id;
       S.activeRun.cancel_requested = true;
@@ -121,6 +122,7 @@ export function createSend(ctx) {
         sync.setRunning();
       }
     }
+    done();
     await sync.reconcileThread().catch(() => {});
   }
 

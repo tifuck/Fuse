@@ -148,7 +148,7 @@ export function createApply(ctx) {
     perms.acceptPermThread(data);
     secrets.acceptThread(data);
     S.acceptedQueueCommands = new Set(data.accepted_queue_ids || []);
-    turns.retireAcceptedQueue();
+    turns.retireAcceptedQueue(data.queued_count);
     const viewport = transcript.captureThreadViewport();
     const old = new Map(S.messages.map((msg) => [msg.id, msg]));
     const previousReply = old.get(S.activeRun?.message_id);

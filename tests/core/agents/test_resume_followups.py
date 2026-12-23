@@ -211,6 +211,35 @@ def test_a_user_message_to_a_subagent_queues_while_live_and_continues_when_finis
         chat_store.message_child(uid + 1, worker["id"], "someone else's")
 
 
+def test_a_waiting_user_message_can_be_withdrawn_until_the_subagent_takes_it(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent, background=True)
+    set_running(worker["id"])
+    chat_store.queue_followup(worker["id"], "from the parent")
+    for text in ("first", "second"):
+        assert chat_store.message_child(uid, worker["id"], text) == "queued"
+
+    def waiting():
+        return [row for row in chat_store.get_run_snapshot(uid, worker["id"])["display_messages"] if row.get("pending")]
+
+    parents, first, second = (row["followup"] for row in waiting())
+    with pytest.raises(chats.ChatValidationError) as foreign:
+        chat_store.cancel_followup(uid + 1, worker["id"], first)
+    with pytest.raises(chats.ChatValidationError) as not_users:
+        chat_store.cancel_followup(uid, worker["id"], parents)
+    assert (foreign.value.status_code, not_users.value.status_code) == (404, 409)
+    chat_store.cancel_followup(uid, worker["id"], first)
+    assert [row["content"] for row in waiting()] == ["from the parent", "second"]
+
+    # Taken for the next model request: withdrawing it would claim it was never read.
+    assert len(chat_store.take_followups(worker["id"])) == 2
+    assert [row["taken"] for row in waiting()] == [False, True]
+    with pytest.raises(chats.ChatValidationError) as taken:
+        chat_store.cancel_followup(uid, worker["id"], second)
+    assert taken.value.status_code == 409
+
+
 def test_a_parent_follow_up_cannot_pass_as_the_users(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)

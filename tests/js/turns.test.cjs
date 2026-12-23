@@ -253,3 +253,108 @@ test('completeTurn clears pendingCreate on 4xx and clears composer/matching atta
     delete global.requestAnimationFrame;
   }
 });
+
+// The server's queue as every device reads it: GET lists, POST adds, DELETE removes.
+function sharedQueue(rows = []) {
+  const server = { rows, posts: [], reads: 0 };
+  server.api = async (url, opts) => {
+    if (opts?.method === 'POST') {
+      const body = JSON.parse(opts.body);
+      server.posts.push(body.text);
+      server.rows = [...server.rows.filter((row) => row.id !== body.id), { id: body.id, text: body.text, attachments: [], priority: 0, created: body.created, held: false }];
+      return { ok: true, sent: false, held: false };
+    }
+    if (opts?.method === 'DELETE') { server.rows = server.rows.filter((row) => !url.endsWith('/' + row.id)); return {}; }
+    server.reads += 1;
+    return { items: server.rows };
+  };
+  return server;
+}
+const texts = () => S.queuedTurns.map((item) => item.text);
+
+test('a message queued on another device shows here, and removing it here removes it there', async () => {
+  baseState({ activeRun: { id: 'r', status: 'running' } });
+  const server = sharedQueue([{ id: 'phone', text: 'from the phone', attachments: [], priority: 0, created: 1, held: false }]);
+  const { queue } = makeTurns(server.api);
+  assert.equal(queue.enqueueTurn('typed here', []), true);
+  await tick();
+  await queue.syncQueue();
+  assert.deepEqual(texts(), ['from the phone', 'typed here']);
+  queue.loadQueue();
+  await tick();
+  assert.deepEqual(texts(), ['from the phone', 'typed here'], 'a reload from storage keeps it');
+  assert.deepEqual(server.posts, ['typed here'], 'the other device\'s copy is never sent back');
+  queue.removeQueuedTurn(0);
+  await tick();
+  assert.deepEqual(server.rows.map((row) => row.text), ['typed here']);
+  assert.deepEqual(texts(), ['typed here']);
+});
+
+test('a message removed or held on another device follows here; one the server never had stays', async () => {
+  baseState({ activeRun: { id: 'r', status: 'running' } });
+  let offline = false;
+  const server = sharedQueue();
+  const { queue } = makeTurns(async (url, opts) => { if (offline && opts?.method === 'POST') throw new Error('offline'); return server.api(url, opts); });
+  assert.equal(queue.enqueueTurn('first', []), true);
+  assert.equal(queue.enqueueTurn('second', []), true);
+  await tick();
+  offline = true;
+  assert.equal(queue.enqueueTurn('unsent', []), true);
+  await tick();
+  server.rows = [{ ...server.rows[1], held: true }];
+  await queue.syncQueue();
+  assert.deepEqual(texts(), ['second', 'unsent']);
+  assert.equal(queue.queueHeld(), true);
+  server.rows = [{ ...server.rows[0], held: false }];
+  await queue.syncQueue();
+  assert.equal(queue.queueHeld(), false, 'resumed there, resumed here');
+});
+
+test('a queue read overtaken by a change made here is read again', async () => {
+  baseState({ activeRun: { id: 'r', status: 'running' } });
+  const server = sharedQueue([{ id: 'phone', text: 'from the phone', attachments: [], priority: 0, created: 1, held: false }]);
+  const slow = deferred();
+  const { queue } = makeTurns(async (url, opts) => {
+    if (opts?.method || server.reads) return server.api(url, opts);
+    server.reads += 1;
+    const items = server.rows;
+    await slow.promise;
+    return { items };
+  });
+  const read = queue.syncQueue();
+  assert.equal(queue.enqueueTurn('typed here', []), true);
+  await tick();
+  slow.resolve();
+  await read;
+  await tick();
+  assert.deepEqual(texts(), ['from the phone', 'typed here']);
+});
+
+test('at rest only the server starts another device\'s message', async () => {
+  baseState();
+  const sent = [];
+  const server = sharedQueue([{ id: 'phone', text: 'from the phone', attachments: [], priority: 0, created: 1, held: false }]);
+  const { queue } = makeTurns(server.api, async (text) => { sent.push(text); return true; });
+  await queue.syncQueue();
+  await queue.drainQueue();
+  assert.deepEqual([texts(), sent], [['from the phone'], []]);
+  await queue.sendQueuedNow(S.queuedTurns[0]);
+  await tick();
+  assert.deepEqual(sent, ['from the phone'], 'Send now still sends it from here');
+});
+
+test('a subagent\'s queue replaces the chat\'s while it is open, and Edit withdraws the message first', async () => {
+  const calls = [];
+  baseState({ agentsOpen: true, agentViewId: 'child', agentRun: { id: 'child', queue: [{ id: 'f1', text: 'also the lexer' }, { id: 'f2', text: 'gone', taken: true }] },
+    queuedTurns: [{ id: 'main', text: 'for the main agent' }], input: { value: '', focus: noop }, pendingAttachments: [], drafts: new Map() });
+  try {
+    const { queue } = makeTurns(async (url, opts) => { calls.push([opts.method, url]); return {}; });
+    assert.deepEqual(queue.shownQueue().map((item) => item.id), ['f1', 'f2']);
+    await queue.editQueuedTurn(1);
+    assert.deepEqual(calls, [], 'the subagent is already reading it');
+    await queue.editQueuedTurn(0);
+    assert.deepEqual(calls, [['DELETE', '/chat/runs/child/message/f1']]);
+    assert.equal(S.input.value, 'also the lexer');
+    assert.deepEqual([queue.shownQueue().map((item) => item.id), S.queuedTurns.length], [['f2'], 1]);
+  } finally { Object.assign(S, { agentsOpen: false, agentViewId: '', agentRun: null }); }
+});

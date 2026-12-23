@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const THEMES = join(ROOT, 'static', 'themes');
 const VIEWS = readdirSync(THEMES).filter((id) => existsSync(join(THEMES, id, 'theme.json')));
-const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'waiting', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
+const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'waiting', 'queued', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
 const SESSION = join(ROOT, 'data', 'dev-qa-session.json');
 
 // --fake: states no fixture can hold, made by rewriting what the page reads
@@ -55,6 +55,13 @@ const SKILL_ASKS = [
 const ENV_ASK = { ...ASK, id: 'qa-perm-env', perm_kind: 'env', path: 'HCLOUD_TOKEN',
   command: 'python3 /tmp/fuse/skills/hetzner-cloud-1a2b3c4d/scripts/hcloud.py list', grant_kind: 'env', grant_value: 'HCLOUD_TOKEN',
   description: 'List the Hetzner servers' };
+// Messages waiting in the composer's queue: the chat's (its server list, as
+// another device queued them) and the open subagent's.
+const QUEUED = [
+  'Then run the tests again and tell me which ones still fail',
+  'Also check that a reconnect after the hub restarts keeps every pending reply, and write down what you changed in docs/notes.md',
+  'Commit when green',
+].map((text, i) => ({ id: `qa-queued-${i}`, text, attachments: [], priority: 0, created: startedAt - 60000 + i, held: false }));
 // The agents pane lists child runs; fixtures have none. These match the
 // child_ids in "QA · Subagents" and "QA · Live agents".
 const agentRow = (id, status, description, extra = {}) => ({
@@ -354,6 +361,7 @@ const FIXES = {
     // The page asks for an offer only for a chat whose turn is running.
     if (fake.has('secrets')) data.running = true;
     if (fake.has('compacting')) data.compacting = true;
+    if (fake.has('queued')) data.queued_count = QUEUED.length;
     if (fake.has('error') && last) last.error = 'Upstream returned 502 Bad Gateway after 3 retries (provider: qa/fixture-model)';
     // The badge app/sources/pool_badge.py would send for a shared Claude account.
     // model: null, as for a badge of any model: the page drops one whose model
@@ -388,7 +396,12 @@ const FIXES = {
     }
     return data;
   },
+  queue() {
+    return { items: QUEUED };
+  },
   run(data) {
+    if (fake.has('queued')) data.messages = [...(data.messages || []), ...QUEUED.map((item, i) => ({ id: item.id, role: 'user', content: item.text, pending: true,
+      fromParent: false, noActions: true, followup: item.id, taken: i === 0 }))];
     if (!fake.has('running')) return data;
     return { ...data, status: 'running', created_at: iso(startedAt - 47000), updated_at: iso(startedAt), cancel_requested: false,
       compaction: { ...(data.compaction || {}), meter: { used: 18400, limit: 128000, run_id: data.id } } };
@@ -606,10 +619,11 @@ export default {
     const has = (...names) => names.some((name) => fake.has(name));
     if (has('waiting') && /^\/chat\/threads\/[^/]+\/work$/.test(path)) return 'waiting';
     if (has('agents') && /^\/chat\/threads\/[^/]+\/work$/.test(path)) return 'agents';
+    if (has('queued') && /^\/chat\/threads\/[^/]+\/queue$/.test(path)) return 'queue';
     if (has('secrets') && /^\/chat\/threads\/[^/]+\/secrets\/offer$/.test(path)) return 'secrets';
-    if (has('running', 'waiting', 'compacting', 'ask', 'secrets', 'error', 'pool', 'pool-next', 'balance') && /^\/chat\/threads\/[^/]+$/.test(path)) return 'thread';
+    if (has('running', 'waiting', 'queued', 'compacting', 'ask', 'secrets', 'error', 'pool', 'pool-next', 'balance') && /^\/chat\/threads\/[^/]+$/.test(path)) return 'thread';
     if (has('ask') && /^\/chat\/threads\/[^/]+\/permissions$/.test(path)) return 'perms';
-    return has('running') && /^\/chat\/runs\/[^/]+$/.test(path) ? 'run' : '';
+    return has('running', 'queued') && /^\/chat\/runs\/[^/]+$/.test(path) ? 'run' : '';
   },
 
   rewriteBody(kind, text, request) {

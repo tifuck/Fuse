@@ -10,7 +10,7 @@ from tests.core.auth._support import sign_in, web_client
 from tests.core.helpers import fake_provider, make_user, run_async, run_turn, text_frames
 
 # What only a transcript snapshot carries.
-SNAPSHOT_ONLY = {"messages", "compaction", "recaps", "accepted_queue_ids", "event_cursor", "thread_cursor"}
+SNAPSHOT_ONLY = {"messages", "compaction", "recaps", "accepted_queue_ids", "queued_count", "event_cursor", "thread_cursor"}
 
 
 @pytest.fixture

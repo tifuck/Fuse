@@ -146,6 +146,8 @@ export function createStream(ctx) {
       picker.acceptFavorites(payload.models);
     } else if (event.type === "draft.updated") {
       composer.applyRemoteDraft(String(payload.key ?? ""), payload.text, payload.origin);
+    } else if (event.type === "queue.updated") {
+      if (event.thread_id === S.currentId) turns.syncQueue();
     } else if (event.type === "compaction.done" || event.type === "compaction.updated" || event.type === "compaction.pruned") {
       if (event.thread_id === S.currentId) {
         if (payload && payload.meter) context.acceptMeter(payload.meter);

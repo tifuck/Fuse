@@ -34,7 +34,14 @@ export function readQueue(id) {
     const item = parse(localStorage.getItem(key), 'null');
     if (item && typeof item.id === 'string' && !item.deleted && typeof item.text === 'string' && !localStorage.getItem(prefix(id) + 'deleted.' + item.id)) items.push(item);
   }
-  return items.sort((a, b) => (b.priority || 0) - (a.priority || 0) || (a.created || 0) - (b.created || 0) || a.id.localeCompare(b.id));
+  return items.sort(queueOrder);
+}
+// Send now first, then as queued: the server's order (app/chat_queue.py next_item).
+export function queueOrder(a, b) {
+  return (b.priority || 0) - (a.priority || 0) || (a.created || 0) - (b.created || 0) || a.id.localeCompare(b.id);
+}
+export function queueItemDeleted(id, itemId) {
+  return Boolean(localStorage.getItem(prefix(id) + 'deleted.' + itemId));
 }
 export function writeQueueItem(id, item) {
   const key = prefix(id) + item.id;

@@ -712,6 +712,8 @@ def _pending_followup_rows(run: dict) -> list[dict]:
             "content": body[: chats_mod.CONTENT_MAX],
             "fromParent": not is_user_followup(text),
             "pending": True,
+            # The user's own wait in the composer's queue (static/chat/agents/view.js).
+            **({"followup": ident, "taken": bool(item.get("taken"))} if ident else {}),
             "noActions": True,
         })
     return rows
@@ -1009,6 +1011,10 @@ def accepted_commands(conn, user_id, thread_id, queued):
     return accepted
 
 
+def _queued_count(conn, user_id, thread_id) -> int:
+    return conn.execute("SELECT COUNT(*) FROM chat_queue WHERE thread_id=? AND user_id=?", (thread_id, user_id)).fetchone()[0]
+
+
 def _durable_cursor(run_id, stamps):
     from . import chat_checkpoint
 
@@ -1107,6 +1113,8 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None):
     # Lets reconnecting senders retire locally queued items after a lost HTTP
     # acknowledgment. The command ledger remains the idempotency authority.
     result["accepted_queue_ids"] = accepted_commands(conn, user_id, thread_id, queued)
+    # Whether there is a queue to read (chat_queue.items).
+    result["queued_count"] = _queued_count(conn, user_id, thread_id)
     high = conn.execute("SELECT cursor FROM chat_event_cursors WHERE user_id=?", (user_id,)).fetchone()
     _stamp_cursors(result, user_id, thread_id, int(high[0]) if high else 0, stamps)
     from . import chat_recaps
@@ -1152,7 +1160,7 @@ def turn_view(conn, user_id, thread_id, messages, meter, preamble, run, base_rev
     # The turn's user message and its empty reply: no traces to settle.
     result.update(messages=[*messages[start:-1], live], messages_from=start, base_revision=base_revision,
                   after_id=messages[start - 1]["id"] if start else None, run={**run, "message": live}, running=True,
-                  accepted_queue_ids=[])
+                  accepted_queue_ids=[], queued_count=_queued_count(conn, user_id, thread_id))
     return result
 
 

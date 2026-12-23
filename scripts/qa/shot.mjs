@@ -58,6 +58,10 @@
 //                         waiting  two subagents and a command still run while the
 //                                  chat rests (use with --thread "QA · Compacted",
 //                                  just compacted by hand, or "QA · Auto compaction")
+//                         queued   messages wait in the composer's queue: the chat's,
+//                                  and an open subagent's (its first is being read).
+//                                  Use with running; the subagent of "QA · Subagent
+//                                  media" opens with --click '[data-open-agent]'
 //                         stats    every chat is a project on the made-up machine
 //                                  qa-box, whose stats socket answers in the page
 //                                  with a sample a second. --eval "__qaStats.mode

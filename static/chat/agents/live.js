@@ -136,7 +136,7 @@ function compactionMarkerText(line) {
 }
 
 export function createLive(ctx) {
-  const { artifacts, composer, context, images, jobs, net, overlays, perms, picker, sidebar, traces, transcript, ui, view } = ctx;
+  const { artifacts, composer, context, images, jobs, net, overlays, perms, picker, sidebar, traces, transcript, turns, ui, view } = ctx;
     // A subagent that reported while its background commands still run is
   // not idle: it stays running in the tree until the last one ends.
   const agentBusy = (row) => agentLive(row.status) || Boolean(jobs?.jobsFor(row.id).length);
@@ -443,7 +443,7 @@ export function createLive(ctx) {
     }
     const next = Boolean(open);
     if (next === S.agentsOpen) {
-      if (next) { syncAgentsUi(); picker.renderPickerButton(); context.syncContextMeter(); }
+      if (next) { syncAgentsUi(); turns.renderQueue(); picker.renderPickerButton(); context.syncContextMeter(); }
       return;
     }
     S.agentsOpen = next;
@@ -469,7 +469,8 @@ export function createLive(ctx) {
     }
     syncAgentsUi();
     syncAgentLiveDock();
-    // The picker and the context meter show the agent on screen.
+    // The queue, the picker and the context meter show the agent on screen.
+    turns.renderQueue();
     picker.renderPickerButton();
     context.syncContextMeter();
     if (!next && S.thread) {

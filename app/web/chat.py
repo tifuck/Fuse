@@ -354,6 +354,20 @@ async def chat_queue_put(request: Request, thread_id: str):
     return await asyncio.to_thread(_reply)
 
 
+@router.get("/chat/threads/{thread_id}/queue")
+async def chat_queue_list(request: Request, thread_id: str):
+    """The chat's queued messages, for every device that shows it."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    have = set(request.query_params.get("have", "").split(","))
+
+    def _reply():
+        return _json({"items": chat_queue.items(user["id"], _chat_thread_pk(user, thread_id), have)}, headers={"Cache-Control": "no-store"})
+
+    return await asyncio.to_thread(_reply)
+
+
 @router.delete("/chat/threads/{thread_id}/queue/{item_id}")
 async def chat_queue_delete(request: Request, thread_id: str, item_id: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
@@ -559,6 +573,21 @@ async def chat_run_message(request: Request, run_id: str):
         run = await asyncio.to_thread(chat_store.get_run, user["id"], run_id, transcript=False) or run
     return JSONResponse({"ok": True, "delivery": delivery, "run": await asyncio.to_thread(_chat_public_run, run)},
                         headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/chat/runs/{run_id}/message/{message_id}")
+async def chat_run_message_delete(request: Request, run_id: str, message_id: str):
+    """Withdraw a message still waiting for the subagent."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
+        raise HTTPException(429, "Too many requests")
+    try:
+        await asyncio.to_thread(chat_store.cancel_followup, user["id"], run_id, message_id)
+    except chats.ChatValidationError as exc:
+        raise _chat_validation_error(exc) from None
+    return Response(status_code=204)
 
 
 @router.post("/chat/threads/{thread_id}/steer")
