@@ -1,10 +1,11 @@
 """A chat's own auto-compact choice, cancelling a compaction in flight, and
 where a compacted chat's view starts (the handoff as the model reads it)."""
 import asyncio
+import json
 
 import pytest
 
-from app import chat_runtime, chat_store, chat_tx, chat_views, chats, context_compact, context_meter
+from app import chat_children, chat_run_state, chat_runs, chat_runtime, chat_store, chat_tx, chat_views, chats, command_jobs, context_compact, context_meter
 from tests.core.helpers import quick_user, run_async
 
 
@@ -76,6 +77,82 @@ def test_the_choice_is_saved_on_the_chat(fresh_db):
     assert (compaction["auto_compact"], compaction["auto_compact_at"]) == (False, 0.7)
     assert chat_store.save_auto_compact(uid, thread["id"], auto=None, at=None) == (None, None)
     assert chat_store.save_auto_compact(quick_user("other@core.test"), thread["id"], auto=True, at=0.8) is None
+
+
+def test_the_accounts_default_reaches_every_chat_and_a_later_choice_still_wins(fresh_db):
+    uid = quick_user()
+    rows = [{"role": "user", "content": "hi"}]
+    one, two = (chats.resolve_thread_pk(uid, chats.create_thread(uid, model="offline", messages=rows)["id"]) for _ in range(2))
+    server = context_meter.config().auto_ratio
+    choice = chat_store.auto_compact_choice
+    chat_store.save_auto_compact(uid, one, auto=True, at=0.6)
+    assert (choice(uid, one), choice(uid, two)) == ((True, 0.6), (True, server))
+
+    # A new default also replaces what single chats had picked before it.
+    assert chats.set_user_context(uid, compact_at=70)["compact_at"] == 70
+    assert choice(uid, one) == choice(uid, two) == (True, 0.7)
+    assert choice(uid, one, child=True) == (None, 0.7)
+
+    chat_store.save_auto_compact(uid, one, auto=True, at=0.8)
+    chats.set_user_context(uid, recaps=False)
+    chats.set_user_context(uid, compact_at=70)  # saved again unchanged: no reset
+    assert (choice(uid, one), choice(uid, two)) == ((True, 0.8), (True, 0.7))
+
+    # Off covers chats, never a subagent: it could not finish in a full window.
+    chats.set_user_context(uid, compact_at=0)
+    assert choice(uid, two)[0] is False and choice(uid, two, child=True) == (None, server)
+    assert chats.set_user_context(uid, compact_at=None)["compact_at"] is None
+    assert choice(uid, two) == (True, server)
+    for bad in (49, 96, True, "70"):
+        with pytest.raises(chats.ChatValidationError):
+            chats.set_user_context(uid, compact_at=bad)
+
+
+def _skill_pair(n, **args):
+    return [{"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"c{n}", "type": "function", "function": {"name": "load_skill", "arguments": json.dumps(args)}}]},
+            {"role": "tool", "tool_call_id": f"c{n}", "content": "BODY"}]
+
+
+def test_a_handoff_names_the_skills_and_the_work_that_outlive_it(monkeypatch):
+    monkeypatch.setattr(chat_run_state, "list_thread_agents", lambda *a: [
+        {"id": "a1", "status": "running", "description": "Audit the parser", "parent_run_id": "root", "depth": 1},
+        {"id": "a2", "status": "completed", "description": "Done one", "parent_run_id": "root", "depth": 1},
+        {"id": "a3", "status": "running", "description": "Nested", "parent_run_id": "a1", "depth": 2}])
+    monkeypatch.setattr(command_jobs, "list_thread_jobs", lambda *a: [
+        {"id": "j1", "command": "make all", "agent_run_id": None}, {"id": "j2", "command": "pytest", "agent_run_id": "a1"}])
+    rows = context_compact.retained_skill_rows([*_skill_pair(1, name="debug"), *_skill_pair(2, name="verify", file="ref.md")])
+
+    note = chat_runtime.handoff_state(1, 7, rows)
+    assert "Skills still loaded: debug, verify (ref.md)." in note
+    assert 'subagent a1 "Audit the parser"; command j1 "make all".' in note
+    assert not any(ident in note for ident in ("a2", "a3", "j2"))
+    child = chat_children.live_work_line(1, 7, "a1")
+    assert "a3" in child and "j2" in child and "j1" not in child
+
+    # The next summary reads the last one without its note, which is written anew.
+    handoff = context_compact.continuation("SUMMARY" + note, pinned=context_compact.PIN_HEADER + "task")[0]["content"]
+    assert context_compact.compact_summary_body(handoff) == "SUMMARY"
+    monkeypatch.setattr(chat_run_state, "list_thread_agents", lambda *a: [])
+    monkeypatch.setattr(command_jobs, "list_thread_jobs", lambda *a: [])
+    assert chat_runtime.handoff_state(1, 7, []) == ""
+
+
+def test_finished_work_waits_for_a_manual_compaction(monkeypatch):
+    asked, scheduled = [], []
+    monkeypatch.setattr(chat_store, "thread_root_run", lambda *a, **k: asked.append(a))
+    monkeypatch.setattr(chat_runs, "schedule_wake", lambda *a: scheduled.append(a))
+
+    async def scenario():
+        with chat_runtime.hold_wakes(1, 7):
+            await chat_runs._wake_parent(1, 7)
+            assert asked == [] and scheduled == []
+        assert scheduled == [(1, 7)]
+        monkeypatch.setattr(chat_runs, "start_queued", lambda *a: asyncio.sleep(0))
+        await chat_runs._wake_parent(1, 7)
+        assert asked == [(1, 7)]
+
+    run_async(scenario())
 
 
 def test_undo_drops_the_latest_compaction(fresh_db):

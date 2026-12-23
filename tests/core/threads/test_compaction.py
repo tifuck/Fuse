@@ -148,6 +148,34 @@ def test_boot_compaction_holds_the_new_request_out_of_the_summary_and_the_next_t
     assert f"{OLD} part 0" not in later
 
 
+def test_a_run_compacts_at_the_accounts_threshold_with_its_skills_kept(fresh_db, meter_settings):
+    uid = make_user()
+    thread = _long_chat(uid)
+    chats.set_user_context(uid, compact_at=70)
+    asked = []
+    real = context_meter.should_auto_compact
+
+    def spy(*args, **kwargs):
+        asked.append((kwargs["auto_ratio"], kwargs["enabled"]))
+        return real(*args, **kwargs)
+
+    _set_window(uid, thread["id"], 3_000)
+    kept = [{"role": "assistant", "content": "", "tool_calls": [_skill_call("skill_keep_0", "ponytail")]},
+            {"role": "tool", "tool_call_id": "skill_keep_0", "content": "ponytail body"}]
+    with patch.object(chat_runtime, "summarize_conversation", new=AsyncMock(return_value="SUMMARY")), \
+            patch.object(context_meter, "should_auto_compact", spy), \
+            patch.object(context_compact, "retained_skill_rows", return_value=kept), \
+            fake_provider(text_frames("ok")) as provider:
+        run_async(run_turn(uid, "carry on", thread=chats.get_thread(uid, thread["id"])))
+
+    assert asked[0] == (0.7, True)
+    sent = provider.bodies[0]["messages"]
+    handoff = next(i for i, m in enumerate(sent) if str(m["content"]).startswith("[Compacted conversation]"))
+    assert "Skills still loaded: ponytail." in sent[handoff]["content"]
+    assert [m["content"] for m in sent if m["role"] == "tool"] == ["ponytail body"]
+    assert sent[-1]["content"].startswith("carry on")
+
+
 def test_a_compacting_reply_opens_with_the_handoff_the_model_reads(fresh_db, meter_settings):
     uid = make_user()
     thread = _long_chat(uid)

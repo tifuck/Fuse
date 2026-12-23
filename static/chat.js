@@ -62,6 +62,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     jobDetailHtml,
     jobRowHtml,
     markerTurnHtml,
+    waitLineHtml,
     nextHtml,
     askedHtml,
     parseProviderError,
@@ -242,6 +243,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     jobDetailHtml,
     jobRowHtml,
     markerTurnHtml,
+    waitLineHtml,
     nextHtml,
     askedHtml,
     parseProviderError,
@@ -314,7 +316,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   const context = createContext({
     net,
     picker: { effortLabel: (...args) => picker.effortLabel(...args), holdHint: (...args) => picker.holdHint(...args), pinHint: (...args) => picker.pinHint(...args), releaseHint: (...args) => picker.releaseHint(...args), setHint: (...args) => picker.setHint(...args), unpinHint: (...args) => picker.unpinHint(...args) },
-    sync: { acceptThread: (...args) => sync.acceptThread(...args), showFailure: (...args) => sync.showFailure(...args) },
+    sync: { acceptContext: (...args) => sync.acceptContext(...args), acceptThread: (...args) => sync.acceptThread(...args), showFailure: (...args) => sync.showFailure(...args) },
     traces,
     ui,
   });
@@ -1300,6 +1302,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.contextPop.addEventListener("click", (event) => {
       if (event.target.closest("[data-context-pop-compact]")) context.runCompact("");
       if (event.target.closest("[data-context-pop-cancel]")) context.cancelCompact();
+      if (event.target.closest("[data-context-pop-default]")) context.saveAutoCompactForAll();
     });
     S.contextPop.addEventListener("change", (event) => {
       if (!event.target.closest("[data-context-pop-auto], [data-context-pop-at]")) return;

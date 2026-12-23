@@ -42,6 +42,24 @@ test('byte sizes take the larger unit once they round up to it, in every theme',
   }
 });
 
+test('a chat at rest names the background work it waits for, without its subagents\' own commands', () => {
+  const { waitingText } = require('../../static/chat/agents/live.js');
+  const job = (extra) => ({ state: 'running', ...extra });
+  assert.equal(waitingText([], []), '');
+  assert.equal(waitingText([{ status: 'completed' }], [job({ state: 'done' }), job({ agent_run_id: 'a1' })]), '');
+  assert.equal(waitingText([{ status: 'running' }, { status: 'queued' }], []), '2 background agents');
+  assert.equal(waitingText([{ status: 'running' }], [job(), job({ kind: 'monitor' })]), '1 background agent, 1 background command and 1 monitor');
+});
+
+test('after a compaction the plan is the list the reply worked from, else none, never an older one', () => {
+  const { latestTodoState } = require('../../static/chat/transcript/todos.js');
+  const msg = { id: 'm', tools: [{ id: 't', name: 'todo_write', todos: [{ content: 'Ship it', status: 'pending' }] }] };
+  assert.equal(latestTodoState(msg).items[0].content, 'Ship it');
+  Object.assign(msg, { tools: [], segments: [{ type: 'marker', kind: 'compaction', text: 'x' }] });
+  assert.equal(latestTodoState(msg).items[0].content, 'Ship it');
+  assert.equal(latestTodoState({ ...msg, segments: [], _todoLast: msg._todoLast }), null, 'a reply without a compaction shows only its own calls');
+});
+
 test('a Desktop todo row says what the call changed since the list before it', async () => {
   const { todoChangeText } = (await import('../../static/themes/desktop/tool-formatting.js')).create({});
   const list = (...statuses) => statuses.map((status, index) => ({ id: String(index + 1), content: `todo ${index + 1}`, status }));

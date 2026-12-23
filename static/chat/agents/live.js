@@ -5,6 +5,19 @@ function agentLive(status) {
   return status === "queued" || status === "running";
 }
 
+// What a chat at rest waits for: "2 background agents and 1 background command", "" for nothing.
+// A subagent's own commands are its wait, not the chat's.
+function waitingText(agents, jobs) {
+  const running = (jobs || []).filter((job) => !job.agent_run_id && ["running", "queued", "cancelling"].includes(String(job.state || job.status || "")));
+  const monitors = running.filter((job) => job.kind === "monitor").length;
+  const parts = [
+    [(agents || []).filter((row) => agentLive(row.status)).length, "background agent"],
+    [running.length - monitors, "background command"],
+    [monitors, "monitor"],
+  ].filter(([n]) => n).map(([n, label]) => `${n} ${label}${n === 1 ? "" : "s"}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0] || "";
+}
+
 function agentQuietSeconds(row) {
   if (row && Number.isFinite(Number(row.quiet_s))) return Math.max(0, Number(row.quiet_s));
   return agentElapsedSeconds(row && row.updated_at);
@@ -367,6 +380,7 @@ export function createLive(ctx) {
     jobs.renderJobsList();
     renderAgentsList();
     renderAgentHead();
+    transcript.syncWaiting();
     syncStripTimer();
     // The header's Images and Artifacts follow the transcript on screen and the subagents' rows.
     images.sync();
@@ -525,4 +539,4 @@ export function createLive(ctx) {
   };
 }
 
-export { agentActivitySummary, agentDurationSeconds, agentIsStalled, agentModelParts, agentLive, agentQuietSeconds, compactionMarkerText };
+export { agentActivitySummary, agentDurationSeconds, agentIsStalled, agentModelParts, agentLive, agentQuietSeconds, compactionMarkerText, waitingText };

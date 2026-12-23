@@ -30,18 +30,20 @@ const todoSettled = (items) => items.length > 0 && items.every(todoClosed);
 
 const todoLanded = (trace) => Boolean(trace && trace.name === "todo_write" && trace.status !== "error" && !trace.error && Array.isArray(trace.todos));
 
+const todoCompacted = (msg) => Boolean(msg && Array.isArray(msg.segments) && msg.segments.some((part) => part && part.type === "marker" && part.kind === "compaction"));
+
 function latestTodoState(msg) {
   const traces = Array.isArray(msg && msg.tools) ? msg.tools : [];
   for (let i = traces.length - 1; i >= 0; i -= 1) {
     const trace = traces[i];
     if (!todoLanded(trace)) continue;
     const state = { key: `${msg.id || ""}:${trace.id || i}`, items: normalizeTodos(trace.todos) };
-    // A subagent's compaction prunes the traces it already acted on; its
+    // A compaction prunes the traces the agent already acted on; its
     // list is still the one the model is working from.
-    if (msg.noActions) msg._todoLast = state;
+    msg._todoLast = state;
     return state;
   }
-  return msg && msg.noActions && msg._todoLast || null;
+  return msg && (msg.noActions || todoCompacted(msg)) && msg._todoLast || null;
 }
 
 const TODO_LINGER_MS = 1500;
@@ -172,6 +174,8 @@ export function createTodos(ctx) {
       if (!msg || msg.role !== "assistant") continue;
       const state = latestTodoState(msg);
       if (state) return { state, latest };
+      // The lists before a compaction are older than the one it dropped.
+      if (todoCompacted(msg)) return null;
       latest = false;
     }
     return null;

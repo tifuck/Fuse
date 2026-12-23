@@ -809,7 +809,7 @@ async def _wake_parent(user_id: int, thread_id) -> None:
     if _stopping:
         return
     async with _thread_wake_lock(user_id, thread_id):
-        if _stopping:
+        if _stopping or chat_runtime.wakes_held(user_id, thread_id):
             return
         root = await asyncio.to_thread(chat_store.thread_root_run, user_id, thread_id)
         if root is not None and root["status"] in chat_store.ACTIVE:

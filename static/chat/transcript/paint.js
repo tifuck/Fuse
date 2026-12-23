@@ -1,6 +1,7 @@
 // Message hydration, paint scheduling, recaps.
 import { S } from '../state.js';
 import { fromHtml, messageRunLive } from '../core.js';
+import { waitingText } from '../agents/live.js';
 
 let dockTimer = 0;
 
@@ -524,6 +525,31 @@ export function createPaint(ctx) {
     if (!target) syncSuggestion();
   }
 
+    // What the settled transcript's end was last drawn waiting for.
+  let waitingShown = "";
+
+    // Background work that starts or ends redraws the line that names it:
+  // the newest reply's, or the handoff's while a compacted chat has no reply
+  // yet. The reply's own calls cannot be relied on for it: a compaction
+  // drops them.
+  function syncWaiting() {
+    const text = waitingText(S.agentsRows, S.jobsRows);
+    const end = S.log.lastElementChild;
+    const handoff = S.log.querySelector(":scope > .chat-turn.is-marker");
+    const line = handoff?.querySelector("[data-compact-wait]");
+    const html = handoff && handoff === end && text ? ui.waitLineHtml(text) : "";
+    if (!html) line?.remove();
+    else if (line?.dataset.text !== text) {
+      const fresh = fromHtml(html);
+      fresh.dataset.text = text;
+      if (line) line.replaceWith(fresh); else handoff.append(fresh);
+    }
+    if (text === waitingShown || S.streaming || traces.runIsActive(S.activeRun)) return;
+    waitingShown = text;
+    const msg = S.messages.at(-1);
+    if (msg?.role === "assistant" && end?.dataset.messageId === msg.id && !end.hasAttribute("data-deferred-message")) ui.updateAssistant(end, msg, false);
+  }
+
     function paint() {
     if (S.toolGestureOwner && S.log.contains(S.toolGestureOwner)) { S.pendingFullPaint = true; return; }
     traces.foldAutoCommandResults(S.messages);
@@ -561,6 +587,8 @@ export function createPaint(ctx) {
     });
     for (const article of [...S.log.children]) if (!keep.has(article)) { ui.disposeThinking(article); forgetArticle(article); article.remove(); }
     S.log._threadId = S.currentId;
+    if (opened) waitingShown = waitingText(S.agentsRows, S.jobsRows);
+    syncWaiting();
     paintRecaps();
     setActive(S.messages.length > 0);
     artifacts.rememberLatestArtifact();
@@ -626,6 +654,7 @@ export function createPaint(ctx) {
     currentSuggestions,
     hideSuggestion,
     syncSuggestion,
+    syncWaiting,
     hydrateHistoricalMessage,
     paint,
     paintRecaps,

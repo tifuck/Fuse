@@ -3,18 +3,19 @@ export function create(deps) {
 function ccTurnLineHtml(msg, latest) {
     if (msg.elapsedMs == null) return "";
     const pendingAgents = latest ? (deps.agentsRows || []).filter((row) => deps.agentLive(row.status)).length : 0;
+    const still = latest ? deps.ccStillRunningText() : "";
     // Tail: the turn's receipt. What it cost and what it changed, on one line.
-    const tone = msg.stopped ? "stop" : msg.error ? "fail" : pendingAgents ? "wait" : "ok";
+    const tone = msg.stopped ? "stop" : msg.error ? "fail" : pendingAgents || still ? "wait" : "ok";
     // A turn that ended well says so on its last strip (transcript.js burstHtml).
     if (tone === "ok") return "";
     const head = `<span class="chat-console-turn-mark is-${tone}" aria-hidden="true">${{ ok: "✓", fail: "×", stop: "■", wait: "…" }[tone]}</span> `;
     if (pendingAgents) {
       return `${head}<span>Waiting for <b>${pendingAgents}</b> background ${pendingAgents === 1 ? "agent" : "agents"} to finish</span>`;
     }
+    if (tone === "wait") return `${head}<span>${deps.escapeHtml(still)} still running</span>`;
     // A stopped or failed turn never finished, so it says so instead of "done".
     const outcome = msg.stopped ? "Stopped" : msg.error ? "Failed" : "";
     const done = outcome ? "" : deps.ccDoneAt(msg.endedAt);
-    const still = latest ? deps.ccStillRunningText() : "";
     let plus = 0, minus = 0, failed = 0, calls = 0;
     const files = new Set();
     (msg.tools || []).forEach((trace) => {

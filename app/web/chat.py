@@ -1361,6 +1361,12 @@ async def chat_compact(request: Request, thread_id: str):
     pk, revision, prepared, reply = await asyncio.to_thread(_prepare)
     if reply is not None:
         return reply
+    with chat_runtime.hold_wakes(user["id"], pk):
+        return await _write_compact(request, user, raw, pk, revision, prepared, instructions, strategy)
+
+
+async def _write_compact(request: Request, user, raw: dict, pk: int, revision, prepared: dict, instructions: str, strategy):
+    """The summary and its save, once chat_compact has admitted it."""
     thread = prepared["thread"]
     messages = prepared["history"]
     prompt_snapshot = (prepared.get("history_info") or {}).pop("prompt_snapshot", None)
@@ -1409,10 +1415,8 @@ async def chat_compact(request: Request, thread_id: str):
     if not checkpoint:
         return await asyncio.to_thread(_not_compacted, "not_enough")
     if checkpoint.get("strategy") != "rolling":
-        # The names the chat's run_code REPL holds outlive the transcript the summary replaces.
-        held = code_mode.held_line(user["id"], pk)
-        if held:
-            checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + held
+        checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + await asyncio.to_thread(
+            chat_runtime.handoff_state, user["id"], pk, ctxmod.retained_skill_rows(messages))
 
     def _finish():
         try:
@@ -1570,7 +1574,7 @@ async def chat_context_put(request: Request):
     if err:
         return err
     raw = await _json_object(request)
-    if set(raw) - {"instructions", "profile", "recaps", "artifacts", "memory", "pick_model", "code_mode", "suggestions", "expected_revision", "command_id"}:
+    if set(raw) - {"instructions", "profile", "recaps", "artifacts", "memory", "pick_model", "code_mode", "suggestions", "compact_at", "expected_revision", "command_id"}:
         raise HTTPException(422, "Unsupported context fields")
     kwargs = {"expected_revision": _chat_revision(raw), "command_id": raw.get("command_id")}
     if "instructions" in raw:
@@ -1605,6 +1609,10 @@ async def chat_context_put(request: Request):
         if raw["code_mode"] not in chat_tools.CODE_MODES:
             raise HTTPException(400, "Invalid code_mode")
         kwargs["code_mode"] = raw["code_mode"]
+    if "compact_at" in raw:
+        if raw["compact_at"] is not None and ctxmod.account_compact_at(raw["compact_at"]) is None:
+            raise HTTPException(400, "compact_at must be 0, 50 to 95, or null")
+        kwargs["compact_at"] = raw["compact_at"]
 
     def _save():
         return chats.set_user_context(user["id"], **kwargs, strict=True) if kwargs else chats.get_user_context(user["id"])

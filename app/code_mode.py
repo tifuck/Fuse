@@ -1232,9 +1232,9 @@ def held_line(user_id, thread_id, scope: str = "") -> str:
     kernel = _pool.get((user_id, thread_id, scope))
     if kernel is None or not kernel.keeps or kernel.ended or not kernel.held:
         return ""
-    return ("\n\n[Fuse: when this handoff was written, this chat's run_code REPL held these top-level names from "
+    return ("- This chat's run_code REPL held these top-level names from "
             f"earlier snippets: {_held_text(kernel.held)}. Use them instead of reading again; if the REPL restarts, "
-            "the next run_code result says so.]")
+            "the next run_code result says so.")
 
 
 def taint_scope(key) -> str:
