@@ -134,14 +134,24 @@ test('a reopened chat hands its unsent queue to the server one item at a time, i
   await tick();
   offline = false;
   queue.loadQueue();
-  const order = S.queuedTurns.map((item) => item.text);
   await tick();
-  assert.deepEqual(posts.map(([text]) => text), order.slice(0, 1));
+  assert.deepEqual(posts.map(([text]) => text), ['first']);
   posts[0][1].resolve({});
   await tick();
-  assert.deepEqual(posts.map(([text]) => text), order);
+  assert.deepEqual(posts.map(([text]) => text), ['first', 'second']);
   posts[1][1].resolve({});
   await tick();
+});
+
+test('messages queued in the same millisecond keep the order they were typed in', async (t) => {
+  t.mock.method(Date, 'now', () => 1_000_000);
+  baseState();
+  const { queue } = makeTurns(async () => { throw new Error('offline'); });
+  const typed = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  for (const text of typed) assert.equal(queue.enqueueTurn(text, []), true);
+  await tick();
+  queue.loadQueue();
+  assert.deepEqual(S.queuedTurns.map((item) => item.text), typed);
 });
 
 test('the queue waits while a send in this chat is unconfirmed', async () => {
