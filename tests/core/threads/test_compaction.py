@@ -148,7 +148,7 @@ def test_boot_compaction_holds_the_new_request_out_of_the_summary_and_the_next_t
     assert f"{OLD} part 0" not in later
 
 
-def test_a_run_compacts_at_the_accounts_threshold_with_its_skills_kept(fresh_db, meter_settings):
+def test_a_run_compacts_at_the_accounts_threshold_and_names_its_skills(fresh_db, meter_settings):
     uid = make_user()
     thread = _long_chat(uid)
     chats.set_user_context(uid, compact_at=70)
@@ -160,19 +160,17 @@ def test_a_run_compacts_at_the_accounts_threshold_with_its_skills_kept(fresh_db,
         return real(*args, **kwargs)
 
     _set_window(uid, thread["id"], 3_000)
-    kept = [{"role": "assistant", "content": "", "tool_calls": [_skill_call("skill_keep_0", "ponytail")]},
-            {"role": "tool", "tool_call_id": "skill_keep_0", "content": "ponytail body"}]
     with patch.object(chat_runtime, "summarize_conversation", new=AsyncMock(return_value="SUMMARY")), \
             patch.object(context_meter, "should_auto_compact", spy), \
-            patch.object(context_compact, "retained_skill_rows", return_value=kept), \
+            patch.object(context_compact, "loaded_skills", return_value=["ponytail"]), \
             fake_provider(text_frames("ok")) as provider:
         run_async(run_turn(uid, "carry on", thread=chats.get_thread(uid, thread["id"])))
 
     assert asked[0] == (0.7, True)
     sent = provider.bodies[0]["messages"]
     handoff = next(i for i, m in enumerate(sent) if str(m["content"]).startswith("[Compacted conversation]"))
-    assert "Skills still loaded: ponytail." in sent[handoff]["content"]
-    assert [m["content"] for m in sent if m["role"] == "tool"] == ["ponytail body"]
+    assert "Skills loaded before this handoff: ponytail." in sent[handoff]["content"]
+    assert not [m for m in sent if m["role"] == "tool"]
     assert sent[-1]["content"].startswith("carry on")
 
 
@@ -323,28 +321,6 @@ def test_an_image_row_never_replaces_the_parents_latest_instruction():
 
     assert "<latest_parent_instruction>\nOnly the lexer\n" in pinned
     assert "read_file image" not in pinned
-
-
-def _skill_call(ident, name):
-    return {"id": ident, "type": "function", "function": {"name": "load_skill", "arguments": json.dumps({"name": name})}}
-
-
-def test_compaction_keeps_the_newest_load_skill_result_per_skill():
-    rows = [
-        {"role": "user", "content": "start"},
-        {"role": "assistant", "content": "", "tool_calls": [
-            _skill_call("a", "ponytail"), {"id": "b", "type": "function", "function": {"name": "grep", "arguments": "{}"}}]},
-        {"role": "tool", "tool_call_id": "a", "content": "ponytail v1"},
-        {"role": "tool", "tool_call_id": "b", "content": "grep output"},
-        {"role": "assistant", "content": "", "tool_calls": [_skill_call("c", "ponytail")]},
-        {"role": "tool", "tool_call_id": "c", "content": "ponytail v2"},
-        {"role": "assistant", "content": "done"},
-    ]
-
-    assert context_compact.retained_skill_rows(rows) == [
-        {"role": "assistant", "content": "", "tool_calls": [_skill_call("skill_keep_0", "ponytail")]},
-        {"role": "tool", "tool_call_id": "skill_keep_0", "content": "ponytail v2"},
-    ]
 
 
 def test_trailing_requests_stay_verbatim_only_while_they_fit(meter_settings):

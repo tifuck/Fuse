@@ -335,7 +335,7 @@ const FIXES = {
       const cut = data.context_cut;
       if (cut?.summary) {
         data.messages = data.messages.slice(0, data.messages.findIndex((message) => message.id === cut.id) + 1);
-        cut.summary += '\n\n[Fuse: state when this handoff was written]\n- Skills still loaded: debug, verify. Their full text follows this handoff as `load_skill` results.';
+        cut.summary += '\n\n[Fuse: state when this handoff was written]\n- Skills loaded before this handoff: debug, verify. Their text was not kept.';
       }
     }
     const last = [...(data.messages || [])].reverse().find((message) => message.role === 'assistant');

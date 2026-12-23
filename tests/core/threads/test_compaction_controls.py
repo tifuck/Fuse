@@ -108,23 +108,26 @@ def test_the_accounts_default_reaches_every_chat_and_a_later_choice_still_wins(f
             chats.set_user_context(uid, compact_at=bad)
 
 
-def _skill_pair(n, **args):
+def _skill_pair(n, result="Skill `x` loaded (origin=bundled).", **args):
     return [{"role": "assistant", "content": "", "tool_calls": [
                 {"id": f"c{n}", "type": "function", "function": {"name": "load_skill", "arguments": json.dumps(args)}}]},
-            {"role": "tool", "tool_call_id": f"c{n}", "content": "BODY"}]
+            {"role": "tool", "tool_call_id": f"c{n}", "content": result}]
 
 
-def test_a_handoff_names_the_skills_and_the_work_that_outlive_it(monkeypatch):
+def test_a_handoff_names_the_skills_to_load_again_and_the_running_work(monkeypatch):
     monkeypatch.setattr(chat_run_state, "list_thread_agents", lambda *a: [
         {"id": "a1", "status": "running", "description": "Audit the parser", "parent_run_id": "root", "depth": 1},
         {"id": "a2", "status": "completed", "description": "Done one", "parent_run_id": "root", "depth": 1},
         {"id": "a3", "status": "running", "description": "Nested", "parent_run_id": "a1", "depth": 2}])
     monkeypatch.setattr(command_jobs, "list_thread_jobs", lambda *a: [
         {"id": "j1", "command": "make all", "agent_run_id": None}, {"id": "j2", "command": "pytest", "agent_run_id": "a1"}])
-    rows = context_compact.retained_skill_rows([*_skill_pair(1, name="debug"), *_skill_pair(2, name="verify", file="ref.md")])
+    skills = context_compact.loaded_skills([
+        *_skill_pair(1, name="debug"), *_skill_pair(2, name="verify", file="ref.md"), *_skill_pair(3, name="debug"),
+        *_skill_pair(4, result="Unknown skill.", name="gone")])
 
-    note = chat_runtime.handoff_state(1, 7, rows)
-    assert "Skills still loaded: debug, verify (ref.md)." in note
+    note = chat_runtime.handoff_state(1, 7, skills)
+    assert "Skills loaded before this handoff: debug, verify (file=ref.md)." in note
+    assert "Skill `x` loaded" not in note
     assert 'subagent a1 "Audit the parser"; command j1 "make all".' in note
     assert not any(ident in note for ident in ("a2", "a3", "j2"))
     child = chat_children.live_work_line(1, 7, "a1")

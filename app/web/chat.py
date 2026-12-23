@@ -1445,7 +1445,7 @@ async def _write_compact(request: Request, user, raw: dict, pk: int, revision, p
         return await asyncio.to_thread(_not_compacted, "not_enough")
     if checkpoint.get("strategy") != "rolling":
         checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + await asyncio.to_thread(
-            chat_runtime.handoff_state, user["id"], pk, ctxmod.retained_skill_rows(messages))
+            chat_runtime.handoff_state, user["id"], pk, ctxmod.loaded_skills(messages))
 
     def _finish():
         try:

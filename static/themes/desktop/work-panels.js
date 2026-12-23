@@ -173,8 +173,8 @@ function compactionMarkHtml(text, summary) {
     // model, folds under one quiet line.
     if (title === "Context compacted" && handoff) {
       // context_compact.state_note's line.
-      const skills = handoff.match(/^- Skills still loaded: (.+?)\. Their full text follows/m)?.[1];
-      return `<details class="chat-compact-handoff" data-compaction><summary class="chat-compact-mark"><span>${title}${skills ? ` · kept skills: ${deps.escapeHtml(skills)}` : ""}</span><span class="dk-compact-view">View summary</span></summary>` +
+      const skills = handoff.match(/^- Skills (?:still loaded|loaded before this handoff): (.+?)\. Their /m)?.[1];
+      return `<details class="chat-compact-handoff" data-compaction><summary class="chat-compact-mark"><span>${title}${skills ? ` · skills loaded before: ${deps.escapeHtml(skills)}` : ""}</span><span class="dk-compact-view">View summary</span></summary>` +
         `<div class="chat-md">${deps.renderMarkdown(handoff, false, [])}</div></details>`;
     }
     const pruned = body.match(/^Pruned (\d+) old tool outputs?\b/);
