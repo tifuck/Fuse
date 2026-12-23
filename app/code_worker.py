@@ -530,10 +530,8 @@ const setApart = (holder, depth) => {
     } catch (_) {}
   }
 };
-const owner = (invocation = false) => {
-  // A later run awaiting a promise an ended run left behind is its waiter, not its caller.
-  const stack = invocation ? stackNow(200).split("\n    at async ", 1)[0] : stackNow(200);
-  const runs = [...stack.matchAll(/\brun-(\d+)\/%SOURCE_RE%:/g)].map((m) => Number(m[1])).filter((n) => live.has(n));
+const owner = () => {
+  const runs = [...stackNow(200).matchAll(/\brun-(\d+)\/%SOURCE_RE%:/g)].map((m) => Number(m[1])).filter((n) => live.has(n));
   return runs.length ? Math.max(...runs) : undefined;
 };
 // A helper call's promise: then(), which await, Promise.all/allSettled/race, .catch and .finally all reach,
@@ -573,9 +571,9 @@ const helpers = (run, shells) => {
   const ownState = {run, logs: [], results: [], kept: 0, failed: [], unstarted: new Set(), shells: shells || {}};
   states.set(run, ownState);
   // Fast path: when only this run is live, skip stack inspection; otherwise route through the calling run.
-  const activeState = (invocation = false) => {
+  const activeState = () => {
     if (live.size === 1 && live.has(run)) return ownState;
-    return states.get(owner(invocation)) || ownState;
+    return states.get(owner()) || ownState;
   };
   const say = (...parts) => {
     activeState().logs.push(parts.map((p) => p instanceof ShellOutput ? p.output : p !== null && typeof p === "object" && !(p instanceof Error)
@@ -595,9 +593,15 @@ const helpers = (run, shells) => {
   const subject = (a) => String(typeof a === "string" ? a : !plain(a) ? "" : a.path || a.pattern || a.command || a.query
     || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.id || a.prompt || "").slice(0, 200);
   const send = async (name, args, st = activeState(), slot) => {
-    const raw = JSON.stringify(args === undefined ? {} : args);
-    const hint = raw?.length > %ARG_CHARS% ? JSON.stringify({host: args?.host}) : "";
+    let bad;
+    let raw = JSON.stringify(args === undefined ? {} : args, (k, v) => isThenable(v) ? (bad ??= k || "argument", undefined) : v);
+    if (bad !== undefined) {
+      const host = plain(args) && !isThenable(args.host) ? args.host : undefined;
+      raw = JSON.stringify(host === undefined ? {unawaited: true} : {host, unawaited: true});
+    }
+    const hint = raw?.length > %ARG_CHARS% ? JSON.stringify({host: plain(args) ? args.host : undefined}) : "";
     const reply = JSON.parse(await issue(st, name, raw, hint, slot));
+    if (bad !== undefined) throw new TypeError(`${name}: ${bad} is an unawaited Promise; await it first`);
     if (!reply.ok) throw new Error(reply.error);
     const value = reply.value;
     // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
@@ -622,7 +626,7 @@ const helpers = (run, shells) => {
       // A string and options, merged as sh merges them: grep("TODO", {path: "src"}).
       if (typeof args === "string" && key) args = Object.assign({[key]: args}, typeof more === "object" ? more : {});
       // write_file(path, content), the habit of every file API.
-      else if (name === "write_file" && typeof args === "string" && typeof more === "string") args = {path: args, content: more};
+      else if (name === "write_file" && typeof args === "string" && more !== undefined) args = {path: args, content: more};
       return send(name, args);
     };
   }
@@ -642,20 +646,20 @@ const helpers = (run, shells) => {
           e.__fuse_moved = true;
           throw e;
         }
-        return o.text();
+        return sp.throwing || o.note ? o.text() : o.output;
       })();
       p.__chain = {nothrow: () => sp.nothrow(), cwd: (v) => sp.cwd(v), timeout: (v) => sp.timeout(v), host: (v) => sp.host(v), env: (v) => sp.env(v)};
       return p;
     }
     const more = rest[0];
-    const raw = more === undefined ? a : Object.assign({}, typeof a === "string" ? {command: a} : a, more);
-    const args = typeof raw === "string" ? {command: raw} : Object.assign({}, raw);
-    const st = activeState(true), slot = reserve();
+    const raw = more === undefined ? a : Object.assign({}, typeof a === "string" || isThenable(a) ? {command: a} : a, more);
+    const args = typeof raw === "string" || isThenable(raw) ? {command: raw} : Object.assign({}, raw);
+    const st = activeState(), slot = reserve();
     const p = (async () => {
       await null;
       const nothrow = !!args.nothrow, command = args.command;
       if (!nothrow) delete args.nothrow;
-      if (typeof command !== "string") throw new Error('sh takes a command string, e.g. await sh("ls -la") or sh("make", {cwd: "app"}).');
+      if (!isThenable(command) && typeof command !== "string") throw new Error('sh takes a command string, e.g. await sh("ls -la") or sh("make", {cwd: "app"}).');
       const r = await send("run_terminal_command", args, st, slot);
       const okNote = okExitNote(command, r.exit_code, r.output);
       if ((r.exit_code === 0 || okNote || nothrow) && r.status !== "running") {
@@ -678,7 +682,7 @@ const helpers = (run, shells) => {
     p.catch((e) => st.failed.push([t, String((e && e.message) || e).split("\n")[0]]));
     return t;
   };
-  h.$ = shell(send, () => activeState(true), track);
+  h.$ = shell(send, () => activeState(), track);
   h.edit = async (path, a, b, c) => {
     const opts = (Array.isArray(a) ? b : c) || {};
     const args = Array.isArray(a)
@@ -756,10 +760,11 @@ const helpers = (run, shells) => {
     return done;
   };
   h.write = async (path, content, opts) => {
-    await h.write_file(Object.assign({path, content: String(content)}, opts && opts.host ? {host: opts.host} : {}));
+    const text = content === undefined || (typeof content === "object" && !(content instanceof ShellOutput)) ? content : String(content);
+    await h.write_file(Object.assign({path, content: text}, opts && opts.host ? {host: opts.host} : {}));
     // UTF-8 bytes; a lone surrogate goes over JSON as U+FFFD, 3 bytes.
     let bytes = 0;
-    for (const c of String(content)) { const n = c.codePointAt(0); bytes += n < 0x80 ? 1 : n < 0x800 ? 2 : n < 0x10000 ? 3 : 4; }
+    for (const c of text) { const n = c.codePointAt(0); bytes += n < 0x80 ? 1 : n < 0x800 ? 2 : n < 0x10000 ? 3 : 4; }
     return bytes;
   };
   h.file = (path, opts) => {
