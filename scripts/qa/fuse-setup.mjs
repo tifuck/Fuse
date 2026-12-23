@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const THEMES = join(ROOT, 'static', 'themes');
 const VIEWS = readdirSync(THEMES).filter((id) => existsSync(join(THEMES, id, 'theme.json')));
-const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
+const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'waiting', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
 const SESSION = join(ROOT, 'data', 'dev-qa-session.json');
 
 // --fake: states no fixture can hold, made by rewriting what the page reads
@@ -317,7 +317,20 @@ const FIXES = {
       started_ms: Date.now() - 754000, elapsed_ms: 754000, agent_run_id: 'qa-child-win', output: '', output_chars: 0 };
     return { ...data, agents: AGENTS, jobs: [...(data.jobs || []), left], live_count: AGENTS.filter((row) => row.status === 'running').length };
   },
+  waiting(data) {
+    return { ...data, recent: [], jobs: [{ id: 'qa-job-wait', host: 'qa-box', command: 'make release', state: 'running', status: 'running', started_ms: startedAt - 95000, elapsed_ms: 95000, agent_run_id: null, output: '', output_chars: 0 }],
+      agents: ['Audit the parser', 'Audit the lexer'].map((description, i) => ({ ...AGENTS[0], id: `qa-wait-${i}`, description, status: 'running', current: 'thinking', quiet_s: 1, cancel_requested: false })) };
+  },
   thread(data) {
+    // Compacted by hand: nothing after the handoff yet. An auto compaction's reply stays.
+    if (fake.has('waiting')) {
+      data.running = true;
+      const cut = data.context_cut;
+      if (cut?.summary) {
+        data.messages = data.messages.slice(0, data.messages.findIndex((message) => message.id === cut.id) + 1);
+        cut.summary += '\n\n[Fuse: state when this handoff was written]\n- Skills still loaded: debug, verify. Their full text follows this handoff as `load_skill` results.';
+      }
+    }
     const last = [...(data.messages || [])].reverse().find((message) => message.role === 'assistant');
     if (fake.has('running') && last) {
       if (trace) {
@@ -591,9 +604,10 @@ export default {
     const path = new URL(request.url).pathname.replace(/\/$/, '');
     if (!fake.size || request.method !== 'GET') return '';
     const has = (...names) => names.some((name) => fake.has(name));
+    if (has('waiting') && /^\/chat\/threads\/[^/]+\/work$/.test(path)) return 'waiting';
     if (has('agents') && /^\/chat\/threads\/[^/]+\/work$/.test(path)) return 'agents';
     if (has('secrets') && /^\/chat\/threads\/[^/]+\/secrets\/offer$/.test(path)) return 'secrets';
-    if (has('running', 'compacting', 'ask', 'secrets', 'error', 'pool', 'pool-next', 'balance') && /^\/chat\/threads\/[^/]+$/.test(path)) return 'thread';
+    if (has('running', 'waiting', 'compacting', 'ask', 'secrets', 'error', 'pool', 'pool-next', 'balance') && /^\/chat\/threads\/[^/]+$/.test(path)) return 'thread';
     if (has('ask') && /^\/chat\/threads\/[^/]+\/permissions$/.test(path)) return 'perms';
     return has('running') && /^\/chat\/runs\/[^/]+$/.test(path) ? 'run' : '';
   },

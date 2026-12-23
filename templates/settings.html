@@ -109,7 +109,7 @@
   <div class="set-row" data-search="compact compaction context window threshold percent summarize">
     <div class="set-label"><strong>Auto-compact</strong><span>Summarize a long chat once its context is this full, in every chat, project session and subagent. A chat can still pick its own from its context meter; changing this resets those.</span></div>
     <div class="set-control">
-      <label class="set-inline">Compact at
+      <label><span class="visually-hidden">Compact at</span>
         {% set server_at = (compaction.auto_ratio * 100) | round | int %}
         <select name="compact_at">
           <option value=""{% if context.compact_at is none %} selected{% endif %}>Default ({% if compaction.auto %}{{ server_at }}%{% else %}off{% endif %})</option>

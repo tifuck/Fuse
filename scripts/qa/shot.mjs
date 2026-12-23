@@ -55,6 +55,9 @@
 //                                  strip elsewhere) lists made-up subagents: running, done,
 //                                  stopped, failed (use with --thread subagents
 //                                  or --thread "live agents")
+//                         waiting  two subagents and a command still run while the
+//                                  chat rests (use with --thread "QA · Compacted",
+//                                  just compacted by hand, or "QA · Auto compaction")
 //                         stats    every chat is a project on the made-up machine
 //                                  qa-box, whose stats socket answers in the page
 //                                  with a sample a second. --eval "__qaStats.mode
