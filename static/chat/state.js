@@ -217,6 +217,7 @@ function initState() {
   S.contextRecountAt = 0;
   S.compacting = false;
   S.compactingRequest = false;
+  S.compactionEventId = 0;
   // This chat's own auto-compact choice ({auto, at}; null: the settings').
   S.threadAutoCompact = null;
   // The account's default for every chat in percent (0: off, null: the server's).

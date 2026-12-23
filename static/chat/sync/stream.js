@@ -156,10 +156,20 @@ export function createStream(ctx) {
         apply.reconcileThread().catch(() => {});
       }
     } else if (event.type === "compaction.running") {
+      if (S.compactingRequest?.id === event.thread_id) {
+        S.compactingRequest = false;
+        picker.releaseHint("compact");
+      }
       if (event.thread_id === S.currentId) {
+        S.compactionEventId = event.id;
         S.compacting = Boolean(payload.compacting);
         context.syncContextMeter();
         ui.syncLiveDock();
+        if (!S.compacting) {
+          if (payload.error) picker.setHint("Could not compact this chat: " + payload.error, true);
+          else if (payload.reason === "cancelled") picker.setHint("Compaction cancelled.");
+          else if (payload.reason === "not_enough") picker.setHint("Not enough history to compact yet.");
+        }
       }
     } else if (event.type.startsWith("thread.")) {
       archiveTouched?.add(payload.id || event.thread_id);
@@ -416,7 +426,6 @@ export function createStream(ctx) {
         if (isTracked && event.type === "run.cancelled" && event.thread_id === S.currentId) turns.holdQueueForStop(payload.run_id, true);
         if (isTracked) {
           cue(payload.settled !== false && RUN_SOUND[event.type]);
-          if (S.compacting) { S.compacting = false; context.syncContextMeter(); }
           S.stoppingRunId = "";
           S.activeRun = null;
           status.setRunning();

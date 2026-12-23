@@ -33,6 +33,14 @@ html[data-chat-view="console"] {
   object-fit: contain;
 }
 
+/* The dock replaces the last reply's finish line while compacting. */
+.chat-log:has(~ [data-live-dock][data-phase="compacting"][aria-hidden="false"]) > .chat-turn:last-child [data-recap-home] > :is([data-foot], [data-recap], [data-recap-next]) {
+  display: none !important;
+}
+
+[data-live-dock]:not([data-phase="compacting"][aria-hidden="false"]) > .chat-compact-cancel { display: none; }
+[data-live-dock] > .chat-compact-cancel { flex: none; margin-left: 0.5rem; pointer-events: auto; }
+
 /* The recap sits under the reply's footer on the tool-row grid: its quote
    mark in the dot column, then the text where every call's text starts. */
 html[data-chat-console="true"] .chat[data-view="console"] .chat-recap {

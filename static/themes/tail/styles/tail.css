@@ -364,8 +364,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-perm-queue { margin: 0 1rem 0.6rem !important; }
   & .chat-perm-card { border-radius: var(--tl-r) !important; }
   & .chat-live-dock { padding-inline: 1rem !important; gap: 0 !important; }
-  /* One live signal: while a strip runs, it is the status line. */
-  &:has(.chat-activity.tail-live) .chat-live-dock { display: none !important; }
+  /* One live signal: the strip shows the running call, but not compaction. */
+  &:has(.chat-activity.tail-live) .chat-live-dock:not([data-phase="compacting"]) { display: none !important; }
   /* A turn that ended well has nothing to add under its strip. */
   & .chat-foot:not(:has(.chat-foot-meta:not(:empty), .chat-speak:not([hidden]))) { display: none !important; }
   & .chat-live-dock > .chat-activity-spin { flex: 0 0 var(--tl-g) !important; width: var(--tl-g) !important; margin: 0 !important; justify-content: center; }

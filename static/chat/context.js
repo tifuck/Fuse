@@ -296,6 +296,10 @@ export function createContext(ctx) {
     };
   }
 
+    function isCompacting() {
+    return S.compacting || S.compactingRequest?.id === S.currentId;
+  }
+
     function contextSnapshot() {
     const limit = modelWindow();
     const fromLive = S.liveMeter && typeof S.liveMeter.used === "number";
@@ -335,7 +339,7 @@ export function createContext(ctx) {
       auto_enabled: autoOn,
       auto_own: autoOn !== shared.on || (autoOn && Math.round(autoRatio * 100) !== Math.round(shared.at * 100)),
       strategy: (S.liveMeter && S.liveMeter.strategy) || S.compactCfg.strategy,
-      compacting: S.compacting || Boolean(S.liveMeter && S.liveMeter.compacting),
+      compacting: isCompacting(),
       parts: S.liveMeter && S.liveMeter.parts && typeof S.liveMeter.parts === "object" ? S.liveMeter.parts : null,
     };
   }
@@ -529,7 +533,8 @@ export function createContext(ctx) {
   }
 
     function maybeContextWarn(snap) {
-    if (!S.messages.length) {
+    if (!S.messages.length || snap.compacting) {
+      S.contextWarned = false;
       hideContextAlert();
       return;
     }
@@ -592,11 +597,15 @@ export function createContext(ctx) {
     if (S.contextBtn) {
       S.contextBtn.classList.toggle("is-warn", Boolean(snap.warn) && !snap.auto);
       S.contextBtn.classList.toggle("is-auto", Boolean(snap.auto));
-      S.contextBtn.classList.toggle("is-busy", !agent && Boolean(snap.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)));
+      S.contextBtn.classList.toggle("is-busy", !agent && snap.compacting);
       S.contextBtn.setAttribute("aria-label", "Context usage " + title);
       S.contextBtn.title = title;
     }
     if (agent) {
+      if (isCompacting() || S.agentRun?.compaction?.meter?.compacting) {
+        S.contextWarned = false;
+        hideContextAlert();
+      }
       if (S.contextPop && !S.contextPop.hidden) {
         fillContextCard(S.contextPop, {
           used: snap.used, limit: snap.limit, ratio, rows: partsRows(snap.parts), warn: snap.warn, auto: snap.auto,
@@ -609,7 +618,7 @@ export function createContext(ctx) {
       fillContextCard(S.contextPop, {
         used: snap.used, limit: snap.limit, ratio, rows: occupancyRows(snap), warn: snap.warn, auto: snap.auto,
         autoEnabled: snap.auto_enabled, autoRatio: snap.auto_ratio, autoOwn: snap.auto_own, compact: true,
-        compacting: Boolean(snap.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)),
+        compacting: snap.compacting,
         forceControls,
       });
     }
@@ -617,35 +626,45 @@ export function createContext(ctx) {
   }
 
     async function runCompact(instructions) {
-    // Holds the id of the chat whose compaction is in flight.
+    if (S.compacting) return;
     if (S.compactingRequest) {
-      if (S.compactingRequest !== S.currentId) picker.setHint("Another chat is compacting. Try again when it finishes.", "warn");
+      if (S.compactingRequest.id !== S.currentId) picker.setHint("Another chat is compacting. Try again when it finishes.", "warn");
       return;
     }
     if (!S.currentId || !S.messages.length) {
       picker.setHint("Nothing to compact yet.");
       return;
     }
-    if (traces.runIsActive(S.activeRun) || S.sending) {
-      picker.setHint("Wait for the reply to finish, then compact.", "warn");
+    if (S.sending) {
+      picker.setHint("Wait for the send to finish, then compact.", "warn");
       return;
     }
     if (!net.requireLive()) return;
     const id = S.currentId;
-    S.compactingRequest = id;
+    const request = S.compactingRequest = { id, epoch: S.syncEpoch };
     // An open context card stays open: it now offers Cancel compaction.
     syncContextMeter();
     ui.syncLiveDock();
-    picker.holdHint("compact", "Compacting context · summarizing " + formatTokens(contextSnapshot().used) + " tokens, this can take a few minutes…");
+    picker.holdHint("compact", "Requesting compaction…");
     try {
       const data = await net.api("/chat/threads/" + id + "/compact", {
         method: "POST",
+        headers: { Prefer: "respond-async" },
         body: JSON.stringify({
           expected_revision: S.serverRevision,
+          ...(traces.runIsActive(S.activeRun) ? { run_id: S.activeRun.id } : {}),
           command_id: newSession(),
           instructions: instructions || "",
         }),
       });
+      if (data?.queued || data?.compacting) {
+        // The socket may already have reported even the end of this request.
+        if (S.compactingRequest === request) {
+          if (id === S.currentId && request.epoch === S.syncEpoch) S.compacting = true;
+          picker.releaseHint("compact");
+        }
+        return;
+      }
       if (data && data.thread) sync.acceptThread(data.thread);
       // Compacting can take minutes; if another chat is open now, its meter
       // and alert are not this compaction's to change.
@@ -664,25 +683,31 @@ export function createContext(ctx) {
         }
       }
     } catch (error) {
+      // A gateway timeout can leave the worker running. Read, never resubmit.
+      if (id === S.currentId && (!error.status || error.status >= 500)) {
+        await sync.reconcileThread().catch(() => {});
+      }
+      if (S.compactingRequest !== request) return;
       picker.releaseHint("compact");
+      if (id === S.currentId && S.compacting) return;
       sync.showFailure("Could not compact this chat", error);
     } finally {
-      if (S.compactingRequest === id) S.compactingRequest = false;
+      if (S.compactingRequest === request) S.compactingRequest = false;
       syncContextMeter();
       ui.syncLiveDock();
     }
   }
 
-    // Stops this chat's compaction in flight: a manual one (its request then
-  // answers "cancelled") or an auto-compact in the running reply, which goes
-  // on without compacting.
+    // The terminal compaction.running event confirms cancellation.
   async function cancelCompact() {
     const id = S.currentId;
     if (!id || !net.requireLive()) return;
     try {
       const data = await net.api("/chat/threads/" + id + "/compact/cancel", { method: "POST", body: "{}" });
-      if (!data || !data.cancelled) picker.setHint("No compaction is running.");
-      else if (S.compactingRequest !== id) picker.setHint("Compaction cancelled.");
+      if (!data?.cancelled && id === S.currentId) {
+        picker.setHint("No compaction is running.");
+        await sync.reconcileThread();
+      }
     } catch (error) {
       sync.showFailure("Could not cancel the compaction", error);
     }
@@ -757,6 +782,7 @@ export function createContext(ctx) {
     warnEffortCacheReset,
     closeContextPop,
     contextSnapshot,
+    isCompacting,
     currentModel,
     imageTokens,
     hideContextAlert,

@@ -342,6 +342,7 @@ export function createApply(ctx) {
     // Leaving the chat (S.generation moves on) aborts its read: the result
     // would be dropped below anyway.
     async function readThread(id, gen, load, query) {
+    const compactionEvent = S.compactionEventId;
     let data;
     try { data = net.unpackThread(await net.api("/chat/threads/" + id + query, { signal: S.generationSignal })); }
     catch (error) {
@@ -351,6 +352,9 @@ export function createApply(ctx) {
       return;
     }
     if (id !== S.currentId || gen !== S.generation || load !== S.loadEpoch) return;
+    // Compaction changes need not advance the thread cursor. A read that
+    // crossed a running event must not put the previous status back.
+    if (compactionEvent !== S.compactionEventId) data.compacting = S.compacting;
     if (!data.unchanged) acceptThread(data);
     else if (Boolean(data.compacting) !== S.compacting) {
       S.compacting = Boolean(data.compacting);
@@ -432,12 +436,10 @@ export function createApply(ctx) {
         }
         return;
       }
-      S.compacting = event.phase === "compacting" || Boolean(event.compacting);
-      // Every context event riding a run stream is a live prompt reading —
-      // including the post-auto-compact "compacted" phase, which describes
-      // the rebuilt in-flight prompt, not an at-rest transcript snapshot.
-      context.acceptMeter({ ...event, scope: "prompt", compacting: S.compacting });
-      if (event.phase === "compacted") S.compacting = false;
+      // The run's meter describes this prompt, not whether the chat is
+      // compacting. A request can span a tool result or outlive the run;
+      // compaction.running and thread snapshots own that state.
+      context.acceptMeter({ ...event, scope: "prompt" });
       return;
     }
     if (event.event === "message.patch") {

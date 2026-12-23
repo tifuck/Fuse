@@ -128,7 +128,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     set consoleSpinFrame(value) { S.consoleSpinFrame = value; },
     get consoleSpinTimer() { return S.consoleSpinTimer; },
     set consoleSpinTimer(value) { S.consoleSpinTimer = value; },
-    get compacting() { return Boolean(S.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)); },
+    get compacting() { return context.isCompacting(); },
     get countsLabel() { return traces.countsLabel; },
     get deliveryTraces() { return traces.deliveryTraces; },
     get currentRunSpin() { return sidebar.currentRunSpin; },
@@ -316,7 +316,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   const context = createContext({
     net,
     picker: { effortLabel: (...args) => picker.effortLabel(...args), holdHint: (...args) => picker.holdHint(...args), pinHint: (...args) => picker.pinHint(...args), releaseHint: (...args) => picker.releaseHint(...args), setHint: (...args) => picker.setHint(...args), unpinHint: (...args) => picker.unpinHint(...args) },
-    sync: { acceptContext: (...args) => sync.acceptContext(...args), acceptThread: (...args) => sync.acceptThread(...args), showFailure: (...args) => sync.showFailure(...args) },
+    sync: { acceptContext: (...args) => sync.acceptContext(...args), acceptThread: (...args) => sync.acceptThread(...args), reconcileThread: (...args) => sync.reconcileThread(...args), showFailure: (...args) => sync.showFailure(...args) },
     traces,
     ui,
   });
@@ -1320,6 +1320,16 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       if (!event.target.closest("[data-context-pop-auto], [data-context-pop-at]")) return;
       context.saveAutoCompact(S.contextPop.querySelector("[data-context-pop-auto]").checked, S.contextPop.querySelector("[data-context-pop-at]").value);
     });
+  }
+
+    if (S.liveDock) {
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn sm chat-compact-cancel";
+    cancel.textContent = "Cancel";
+    cancel.setAttribute("aria-label", "Cancel compaction");
+    cancel.addEventListener("click", context.cancelCompact);
+    S.liveDock.append(cancel);
   }
 
     if (S.contextAlertCompact) S.contextAlertCompact.addEventListener("click", () => context.runCompact(""));
