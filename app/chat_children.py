@@ -198,10 +198,10 @@ def take_child_results(parent_run_id: str) -> list[str]:
     return out
 
 
-def queue_followup(run_id: str, text: str, *, from_user: bool = False, expected=None) -> bool:
+def queue_followup(run_id: str, text: str, *, from_user: bool = False, expected=None, attachments=()) -> bool:
     """Queue a parent follow-up onto a live child (Grok send_subagent_message).
     from_user: the user typed it into the child's view (USER_TAG framing)."""
-    if not run_id or not isinstance(text, str) or not text.strip() or len(text) > chat_schema.CONTENT_MAX:
+    if not run_id or not isinstance(text, str) or not (text.strip() or attachments) or len(text) > chat_schema.CONTENT_MAX:
         return False
     with chat_tx.transaction() as conn:
         row = conn.execute(
@@ -232,7 +232,9 @@ def queue_followup(run_id: str, text: str, *, from_user: bool = False, expected=
         # A unique id marks delivery. Matching the text itself dropped any
         # follow-up whose words already appeared in the child's transcript
         # ("yes", a repeated "keep going") while telling the parent it was sent.
-        pending.append({"id": uuid4().hex[:12], "text": text, **({"user": True} if from_user else {})})
+        files = chat_images.store_attachments(conn, row["thread_id"], row["user_id"], attachments)
+        pending.append({"id": uuid4().hex[:12], "text": text, **({"user": True} if from_user else {}),
+                        **({"attachments": files} if files else {})})
         agent["pending_followups"] = pending
         req["agent"] = agent
         conn.execute(
@@ -252,7 +254,7 @@ def queue_followup(run_id: str, text: str, *, from_user: bool = False, expected=
     return True
 
 
-def message_child(user_id: int, run_id: str, text) -> str:
+def message_child(user_id: int, run_id: str, text, attachments=None) -> str:
     """Deliver a message the user typed into a subagent's view.
 
     A live child takes it at its next tool boundary (the follow-up queue,
@@ -263,21 +265,22 @@ def message_child(user_id: int, run_id: str, text) -> str:
     from .chat_recovery import _check_resume_admission
 
     text = chats._text(text if text is not None else "", "text", chats.CONTENT_MAX)
-    if not text.strip():
+    attachments = chat_schema.parse_attachments(attachments, strict=True)
+    if not text.strip() and not attachments:
         raise chats.ChatValidationError("text cannot be empty")
     sql = "SELECT id,status,parent_run_id,root_run_id FROM chat_runs WHERE id=? AND user_id=?"
     row = db.fetchone(sql, (run_id, user_id))
     if row is None or not row["parent_run_id"]:
         raise chats.ChatValidationError("subagent not found", 404)
     if row["status"] in chat_tx.ACTIVE:
-        if queue_followup(run_id, text, from_user=True):
+        if queue_followup(run_id, text, from_user=True, attachments=attachments):
             return "queued"
         # Refused while live (stopping, queue full), or it just finished.
         row = db.fetchone(sql, (run_id, user_id))
         if row is None or row["status"] in chat_tx.ACTIVE:
             raise chats.ChatValidationError(
                 "This subagent is stopping or has too many undelivered messages; try again shortly.", 409)
-    item = {"id": uuid4().hex[:12], "text": text, "user": True}
+    item = {"id": uuid4().hex[:12], "text": text, "user": True, "attachments": attachments}
     with _child_admission_lock:
         # An ancestor can have moved to another root since the first read.
         row = db.fetchone(sql, (run_id, user_id))
@@ -290,6 +293,11 @@ def message_child(user_id: int, run_id: str, text) -> str:
 
 
 def take_followups(run_id: str) -> list[str]:
+    """take_followup_items as the texts the child sees."""
+    return [chat_views.followup_text(item) for item in take_followup_items(run_id)]
+
+
+def take_followup_items(run_id: str) -> list:
     """Peek queued follow-ups. Delivery is acknowledged by save_turn_progress
     once the follow-up text is durable in provider_messages — same crash
     contract as take_child_results. Terminal queues remain durable until the
@@ -313,7 +321,7 @@ def take_followups(run_id: str) -> list[str]:
     leftover = [item for item in pending if chat_views.followup_text(item) and not chat_views._followup_delivered(item, transcript)]
     if any(isinstance(item, dict) and item.get("user") and not item.get("taken") for item in leftover):
         leftover = _claim_followups(run_id, transcript)
-    return [chat_views.followup_text(item) for item in leftover]
+    return leftover
 
 
 def _claim_followups(run_id: str, transcript: str) -> list:
@@ -415,12 +423,13 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
         ):
             return False
         pending = agent.get("pending_followups")
+        undelivered = []
         if isinstance(pending, list):
-            undelivered = [chat_views.followup_text(t) for t in pending
+            undelivered = [t for t in pending
                            if chat_views.followup_text(t) and not chat_views._followup_delivered(t, row["provider_messages"] or "")]
             if by_user:
                 # Still queued when the child finished: they ride along.
-                texts = [*undelivered, *texts]
+                texts = [*(chat_views.followup_text(t) for t in undelivered), *texts]
             elif not undelivered:
                 # The queued follow-ups were already delivered into the sealed
                 # transcript (or the queue is gone): nothing to continue with.
@@ -467,7 +476,7 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
         sealed = chat_run_state.seal_provider_messages(messages)
         from .chat_generation import inbox
 
-        sealed = [*sealed, inbox.followup_message(texts)]
+        sealed = [*sealed, inbox.followup_message(texts, chat_views.followup_files([*undelivered, *followups]))]
         req["messages"] = sealed
         req["display_seed"] = sealed[-1:]
         req["display_seed_users"] = _seed_users(sealed)
@@ -901,7 +910,7 @@ def followup_display_deliveries(run_id: str) -> list[str]:
         if skip_users:
             skip_users -= 1
             continue
-        text = str(item.get("content") or "")
+        text = chat_views._provider_text(item.get("content"))
         if not text.lstrip().startswith((chat_views.FOLLOWUP_FRAME_HEAD, chat_views.USER_FRAME_HEAD)):
             continue
         ids.extend(re.findall(r"\(followup:([0-9a-f]{1,32})\)", text))

@@ -1237,19 +1237,24 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   }
 
     async function sendToAgent(text) {
-    if (S.pendingAttachments.length) {
-      picker.setHint("Files cannot be sent to a subagent. Remove them, or go back to the main agent.", "warn");
-      return;
-    }
+    const files = S.pendingAttachments.slice();
     if (S.agentSending || !net.requireLive()) return;
     S.agentSending = true;
     window.fuseSound?.play("send");
     try {
-      await agents.messageAgent(S.agentViewId, text);
+      const key = draftKey();
+      await agents.messageAgent(S.agentViewId, text, files);
+      if (files.length) {
+        // Files added while this was on its way stay.
+        const kept = (key === draftKey() ? S.pendingAttachments : S.draftFiles.get(key) || []).filter((att) => !files.includes(att));
+        S.draftFiles.set(key, kept);
+        if (key === draftKey()) { S.pendingAttachments = kept; composer.renderAttachList(); }
+      }
       if (S.input.value.trim() === text) {
         S.input.value = "";
         S.drafts.delete(draftKey());
         composer.restoreEnterKeyHint();
+        composer.syncComposer();
         composer.resizeInput();
       }
     } catch (error) {
@@ -1259,9 +1264,14 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     }
   }
 
+    // The open subagent takes what the box holds; a slash command goes to main.
+  function sendsToAgent(text) {
+    return S.agentsOpen && S.agentViewId && (text || S.pendingAttachments.length) && !text.startsWith("/");
+  }
+
     function sendFromComposer() {
     const text = S.input.value.trim();
-    if (S.agentsOpen && S.agentViewId && text && !text.startsWith("/")) {
+    if (sendsToAgent(text)) {
       sendToAgent(text);
       return;
     }
@@ -1464,7 +1474,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       event.preventDefault();
       // The open subagent takes it, as sendFromComposer does.
       const text = S.input.value.trim();
-      if (S.agentsOpen && S.agentViewId && text && !text.startsWith("/")) {
+      if (sendsToAgent(text)) {
         sendToAgent(text);
         return;
       }

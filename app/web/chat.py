@@ -549,19 +549,20 @@ async def chat_run_resume(request: Request, run_id: str):
 
 @router.post("/chat/runs/{run_id}/message")
 async def chat_run_message(request: Request, run_id: str):
-    """A message the user typed into a subagent's view, for that subagent."""
+    """A message the user sent from a subagent's view, for that subagent."""
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
     if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
         raise HTTPException(429, "Too many requests")
     raw = await _json_object(request)
-    if set(raw) - {"text"}:
+    if set(raw) - {"text", "attachments"}:
         raise HTTPException(422, "Unsupported message fields")
     if not isinstance(raw.get("text"), str):
         raise HTTPException(422, "text cannot be empty")
     try:
-        delivery = await asyncio.to_thread(chat_store.message_child, user["id"], run_id, raw["text"])
+        attachments = await asyncio.to_thread(chat_images.restore_attachments, user["id"], raw.get("attachments"))
+        delivery = await asyncio.to_thread(chat_store.message_child, user["id"], run_id, raw["text"], attachments)
     except chats.ChatValidationError as exc:
         raise _chat_validation_error(exc) from None
     run = await asyncio.to_thread(chat_store.get_run, user["id"], run_id, transcript=False)

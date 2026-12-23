@@ -31,7 +31,7 @@ export function createView(ctx) {
     if (item.role === "user") {
       // The negative index keeps its attachment buttons from addressing a
       // main-chat message.
-      return ui.renderUser({
+      const article = ui.renderUser({
         role: "user",
         content: String(item.content || ""),
         auto: Boolean(item.auto),
@@ -40,6 +40,9 @@ export function createView(ctx) {
         fromParent: Boolean(item.fromParent),
         pending: Boolean(item.pending),
       }, -2 - index);
+      // What a subagent was sent stays sent.
+      article.querySelectorAll?.("[data-remove-attachment]").forEach((btn) => btn.remove());
+      return article;
     }
     return ui.renderAssistant(
       {
@@ -302,7 +305,7 @@ export function createView(ctx) {
     // The user's undelivered messages wait in the composer's queue, not in the transcript.
     if (Array.isArray(run.messages)) {
       const waiting = (item) => Boolean(item?.pending && !item.fromParent);
-      run.queue = run.messages.filter(waiting).map((item) => ({ id: item.followup, text: item.content, taken: item.taken }));
+      run.queue = run.messages.filter(waiting).map((item) => ({ id: item.followup, text: item.content, attachments: item.attachments || [], taken: item.taken }));
       run.messages = run.messages.filter((item) => !waiting(item));
     }
     if (S.agentRun?.id === run.id && run.event_cursor < (S.agentRun.event_cursor || 0)) {
@@ -402,8 +405,8 @@ export function createView(ctx) {
 
     // The user's message to a subagent: a live one takes it at its next step,
   // a finished one continues its session with it (app/chat_children.message_child).
-  async function messageAgent(id, text) {
-    await net.api("/chat/runs/" + encodeURIComponent(id) + "/message", { method: "POST", body: JSON.stringify({ text }) });
+  async function messageAgent(id, text, attachments) {
+    await net.api("/chat/runs/" + encodeURIComponent(id) + "/message", { method: "POST", body: JSON.stringify({ text, attachments }) });
     if (S.agentsOpen && S.agentViewId === id) await pollAgentView();
     refreshAgents();
   }

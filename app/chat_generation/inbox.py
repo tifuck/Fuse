@@ -52,6 +52,7 @@ class Drain:
     command_ids: list[str] = field(default_factory=list)
     steers: list[dict] = field(default_factory=list)
     followups: list[str] = field(default_factory=list)
+    followup_files: list[dict] = field(default_factory=list)
     # Steer (root) or follow-up (subagent) ids durable in the transcript
     # whose display split is not sealed yet.
     displayed: list[str] = field(default_factory=list)
@@ -103,9 +104,12 @@ def drain(store, *, run_id: str, is_child: bool, user_id: int, thread_id, transc
         delivered_local.update(f"(steer:{item.get('id')})" for item in out.steers)
         out.displayed = store.steer_display_deliveries(run_id)
     else:
-        followups = [t for t in store.take_followups(run_id) if t not in delivered_local]
-        delivered_local.update(followups)
-        out.followups = followups
+        from ..chat_views import followup_files, followup_text
+
+        items = [item for item in store.take_followup_items(run_id) if followup_text(item) not in delivered_local]
+        out.followups = [followup_text(item) for item in items]
+        out.followup_files = followup_files(items)
+        delivered_local.update(out.followups)
         out.displayed = store.followup_display_deliveries(run_id)
     return out
 
@@ -120,13 +124,14 @@ def results_message(envelopes: list[str]) -> dict:
     return {"role": "user", "content": RESULTS_HEAD + "\n\n" + "\n\n".join(envelopes) + "\n\n" + RESULTS_TAIL}
 
 
-def followup_message(followups: list[str]) -> dict:
+def followup_message(followups: list[str], files=()) -> dict:
+    from ..chat_schema import model_content
     from ..chat_views import is_user_followup
 
     parent = [text for text in followups if not is_user_followup(text)]
     user = [text for text in followups if is_user_followup(text)]
     sections = [head + "\n\n" + "\n\n".join(texts) for head, texts in ((FOLLOWUP_HEAD, parent), (USER_FOLLOWUP_HEAD, user)) if texts]
-    return {"role": "user", "content": "\n\n".join(sections)}
+    return {"role": "user", "content": model_content("\n\n".join(sections), files)}
 
 
 def _clip(envelope: str) -> str:

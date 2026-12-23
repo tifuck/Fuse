@@ -599,10 +599,11 @@ export function createQueue(ctx) {
     // subagent's copy was withdrawn.
     if (key !== draftKey()) {
       S.drafts.set(key, [S.drafts.get(key), item.text].filter(Boolean).join("\n\n"));
+      if (item.attachments?.length) S.draftFiles.set(key, [...(S.draftFiles.get(key) || []), ...item.attachments]);
       return;
     }
     S.input.value = [S.input.value, item.text].filter(Boolean).join("\n\n");
-    S.pendingAttachments = (item.attachments || []).slice();
+    S.pendingAttachments = [...S.pendingAttachments, ...(item.attachments || [])];
     composer.renderAttachList();
     S.drafts.set(key, S.input.value);
     S.input.focus();

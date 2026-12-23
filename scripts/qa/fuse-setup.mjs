@@ -59,9 +59,10 @@ const ENV_ASK = { ...ASK, id: 'qa-perm-env', perm_kind: 'env', path: 'HCLOUD_TOK
 // another device queued them) and the open subagent's.
 const QUEUED = [
   'Then run the tests again and tell me which ones still fail',
+  // Carries a file.
   'Also check that a reconnect after the hub restarts keeps every pending reply, and write down what you changed in docs/notes.md',
   'Commit when green',
-].map((text, i) => ({ id: `qa-queued-${i}`, text, attachments: [], priority: 0, created: startedAt - 60000 + i, held: false }));
+].map((text, i) => ({ id: `qa-queued-${i}`, text, attachments: i === 1 ? [{ id: 'qa-att', kind: 'text', name: 'notes.md', mime: 'text/markdown', data: 'notes' }] : [], priority: 0, created: startedAt - 60000 + i, held: false }));
 // The agents pane lists child runs; fixtures have none. These match the
 // child_ids in "QA · Subagents" and "QA · Live agents".
 const agentRow = (id, status, description, extra = {}) => ({
@@ -401,7 +402,7 @@ const FIXES = {
   },
   run(data) {
     if (fake.has('queued')) data.messages = [...(data.messages || []), ...QUEUED.map((item, i) => ({ id: item.id, role: 'user', content: item.text, pending: true,
-      fromParent: false, noActions: true, followup: item.id, taken: i === 0 }))];
+      fromParent: false, noActions: true, followup: item.id, attachments: item.attachments, taken: i === 0 }))];
     if (!fake.has('running')) return data;
     return { ...data, status: 'running', created_at: iso(startedAt - 47000), updated_at: iso(startedAt), cancel_requested: false,
       compaction: { ...(data.compaction || {}), meter: { used: 18400, limit: 128000, run_id: data.id } } };
