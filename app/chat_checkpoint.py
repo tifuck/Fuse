@@ -856,22 +856,33 @@ def save_meter(user_id, thread_id, meter):
         chat_tx.thread_event(conn, user_id, pk)
 
 
-def prepare_compact(user_id, thread_id, expected_revision, command_id):
+def prepare_compact(user_id, thread_id, expected_revision, command_id, *, defer=False, run_id=None):
     from . import chats
 
     with chat_tx.transaction() as conn:
         fingerprint, previous = chat_tx.command(conn, user_id, command_id, ["compact", thread_id, expected_revision])
         if previous is not None:
             return previous
-        pk, row = _compaction_row(conn, user_id, thread_id)
+        columns = "id,revision" if defer else "id,revision,model,messages,compaction"
+        pk, row = _compaction_row(conn, user_id, thread_id, columns)
         if row is None:
             raise chats.ChatValidationError("chat not found", 404)
-        chat_tx.check_revision(row["revision"], expected_revision)
-        if conn.execute(
-            """SELECT 1 FROM chat_runs WHERE thread_id=? AND status IN ('queued','running')
+        active = conn.execute(
+            """SELECT id FROM chat_runs WHERE thread_id=? AND status IN ('queued','running')
                AND parent_run_id IS NULL""",
             (pk,),
-        ).fetchone():
+        ).fetchone()
+        # Tool progress moves the revision while the button press travels.
+        # Only the same live root can accept a request across revisions.
+        if not (defer and active and active["id"] == run_id):
+            chat_tx.check_revision(row["revision"], expected_revision)
+        if defer:
+            if run_id and active and active["id"] != run_id:
+                raise chats.ChatValidationError("a different reply is now running", 409)
+            if active:
+                chat_tx.remember(conn, user_id, command_id, fingerprint, {"queued": True, "idempotent": True})
+            return {"run_id": active["id"] if active else None}
+        if active:
             raise chats.ChatValidationError("chat already has an active run", 409)
         view = chat_views.thread_view(conn, user_id, pk)
         from . import chat_history, context_compact as ctxmod

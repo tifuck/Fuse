@@ -13,6 +13,21 @@ def _turn(uid):
     return run["id"], job["id"], job["thread_id"]
 
 
+def test_compaction_blocks_automatic_recaps_and_retires_late_results(fresh_db):
+    uid = quick_user()
+    chats.set_user_context(uid, suggestions=True)
+    run, job, thread = _turn(uid)
+    chat_store.finish_run(run, {"content": "x" * chat_recaps.MIN_CONTEXT_CHARS}, "completed")
+    with patch("app.chat_runtime.compacting", return_value=True):
+        assert chat_recaps.claim(job) is None
+    db.execute("UPDATE chat_recaps SET next_at='' WHERE id=?", (job,))
+    claimed = chat_recaps.claim(job)
+    with chat_store.transaction() as conn:
+        chat_store.event(conn, uid, "compaction.done", thread, {})
+    chat_recaps.finish(claimed, {"recap": "Old recap", "next": []})
+    assert db.fetchone("SELECT state FROM chat_recaps WHERE id=?", (job,))["state"] == "skipped"
+
+
 def test_busy_and_newly_idle_claims_skip_heavy_reads(fresh_db):
     run, job, _ = _turn(quick_user())
     real = mysql_compat.Conn.native
