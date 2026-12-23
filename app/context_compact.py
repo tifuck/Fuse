@@ -915,9 +915,11 @@ def state_note(skills: list[str], *lines: str) -> str:
     to load again (loaded_skills), then the caller's lines."""
     parts = []
     if skills:
-        parts.append(f"- Skills loaded before this handoff: {', '.join(skills)}. Their text was not kept. Before you continue, "
-                     "call `load_skill` once, all in one step, for each that a standing instruction or the remaining work "
-                     "still needs; skip the others, and any with a `load_skill` result after this handoff.")
+        parts.append(f"- Skills loaded before this handoff: {', '.join(skills)}. Their text was not kept, so none is in force until "
+                     "you load it again. Your first step after this handoff, before any reply (a short one too) or other tool "
+                     "call, is `load_skill` for each of them, all in one step. Leave out only a skill whose work is finished "
+                     "or that the user turned off, and never one a standing instruction asks for. Skills with a `load_skill` "
+                     "result after this handoff are loaded: do not load them again.")
     parts.extend(line.strip() for line in lines if line.strip())
     return STATE_HEADER + "\n" + "\n".join(parts) if parts else ""
 
