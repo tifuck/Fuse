@@ -13,10 +13,10 @@ from tests.core.threads.test_compaction import _long_chat, _stored_checkpoints
 from ._support import fake_tools, held_stream, start_run, thread_pk, tool_thread
 
 
-async def _compact(uid, thread, run_id=None):
+async def _compact(uid, thread, run_id=None, *, command="compact-1"):
     request = chat_runs.internal_request(uid)
     request.scope["headers"] = [(b"prefer", b"respond-async")]
-    raw = {"expected_revision": thread["revision"], "command_id": "compact-1", "instructions": "keep errors"}
+    raw = {"expected_revision": thread["revision"], "command_id": command, "instructions": "keep errors"}
     if run_id:
         raw["run_id"] = run_id
     with patch.object(chat, "_chat_auth", return_value=({"id": uid}, None)), \
@@ -153,15 +153,19 @@ def test_slow_manual_summary_returns_before_provider_and_clears_status(fresh_db,
                 assert bool(outcome.get("error")) != success
                 ended.set()
 
-        with patch.object(chat_runtime, "summarize_conversation", slow), patch.object(chat_runtime, "_announce", announce), \
+        with patch.object(chat_runtime, "summarize_conversation", new=AsyncMock(side_effect=slow)) as summary, \
+                patch.object(chat_runtime, "_announce", announce), \
                 patch.object(chat_runs, "schedule_wake"):
             async with asyncio.timeout(5):
                 assert (await _compact(uid, thread))["compacting"]
                 await started.wait()
                 assert chat_runtime.compacting(*key)
+                # Another click after a gateway timeout has a fresh command id.
+                assert (await _compact(uid, thread, command="compact-2"))["compacting"]
                 release.set()
                 await ended.wait()
                 assert not chat_runtime.compacting(*key)
+                summary.assert_awaited_once()
         assert bool(_stored_checkpoints(uid, thread["id"])) == success
 
     run_async(scenario())
