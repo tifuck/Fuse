@@ -108,3 +108,65 @@ def test_a_simple_getter_and_an_array_getter_are_each_read_once():
                "const a = []; Object.defineProperty(a, 0, {get() { return Promise.resolve(++count) }}); a", "count")
     assert json.loads(out[0]) == {"n": 1}
     assert json.loads(out[1]) == [2] and out[2] == "2"
+
+
+@pytest.mark.parametrize("call_expr", ["sh('echo x')", "sh`echo x`", "(await $`echo x`).stdout"])
+def test_saved_async_shell_helper_runs_after_await_in_later_run(call_expr):
+    runner = Runner(command_answer(0, "x"))
+    out = runs(
+        f"const f = async () => {{ await read_file('a'); return await {call_expr}; }}; 1",
+        "await f()",
+        "await Promise.all([1, 2].map(() => f()))",
+        runner=runner,
+    )
+    assert out[1] == "x" and json.loads(out[2]) == ["x", "x"], out
+    assert [name for name, _ in runner.calls] == [
+        "read_file", "run_terminal_command",
+        "read_file", "read_file", "run_terminal_command", "run_terminal_command",
+    ]
+
+
+def test_unawaited_promise_in_tool_args_is_rejected_and_gates_same_host_siblings():
+    runner = Runner(command_answer(0, "ok"))
+    text, trace = run_code("""
+const r = await Promise.allSettled([
+  run_terminal_command({command: 'pwd', cwd: Promise.resolve('/tmp'), host: 'box'}),
+  grep({pattern: 'x', path: Promise.resolve('src')}),
+  sh(Promise.resolve('echo hi'), {host: 'box'}),
+  write('a.txt', read_file('b.txt'), {host: 'box'}),
+  write_file({path: 'held.txt', content: 'x', host: 'box'}),
+  write_file({path: 'other.txt', content: 'x', host: 'elsewhere'}),
+]);
+return r.map((x) => x.reason?.message || 'ran');""", runner)
+    assert trace["status"] == "done", text
+    msgs = json.loads(value_of(text))
+    assert "run_terminal_command: cwd is an unawaited Promise" in msgs[0]
+    assert "grep: path is an unawaited Promise" in msgs[1]
+    assert "run_terminal_command: command is an unawaited Promise" in msgs[2]
+    assert "write_file: content is an unawaited Promise" in msgs[3]
+    assert msgs[4].startswith("Not run: ")
+    assert msgs[5] == "ran"
+    assert [name for name, _ in runner.calls] == ["read_file", "write_file"]
+    assert runner.calls[1] == ("write_file", {"path": "other.txt", "content": "x", "host": "elsewhere"})
+
+
+def test_write_rejects_undefined_and_accepts_shell_output():
+    runner = Runner(command_answer(0, "hi\n"))
+    out = runs(
+        "let x; await write('u.txt', x).catch((e) => e.message)",
+        "await write('s.txt', await $`echo hi`)",
+        runner=runner,
+    )
+    assert "needs content" in out[0]
+    assert out[1] == "2"
+    assert runner.calls == [
+        ("run_terminal_command", {"command": "echo hi"}),
+        ("write_file", {"path": "s.txt", "content": "hi"}),
+    ]
+
+
+def test_sigkill_ended_kind_is_killed_not_cpu():
+    from app import code_mode
+
+    assert code_mode._ended_kind("the system killed it (server out of memory, or its lifetime CPU limit)") == "killed"
+    assert code_mode._ended_kind("it used its CPU limit") == "cpu"

@@ -1100,8 +1100,12 @@ class _Kernel:
         code = await self.proc.wait()
         if self.killed:
             reason, kind = self.ended or "it was stopped", "worker"
-        elif code == -signal.SIGXCPU or code == -signal.SIGKILL:
+        elif code == -signal.SIGXCPU:
             reason, kind = "it used its CPU limit", "cpu"
+        elif code == -signal.SIGKILL:
+            reason, kind = "the system killed it (server out of memory, or its lifetime CPU limit)", "worker"
+            logger.warning("run_code kernel was killed (SIGKILL): %s",
+                           self.stderr.decode("utf-8", "replace").strip()[-500:])
         elif code == 3:
             reason, kind = "it ran out of memory", "memory"
         elif code == -signal.SIGTERM:
@@ -1211,8 +1215,9 @@ def _after_run(kernel: _Kernel) -> None:
 
 # What ended a chat's REPL, by words of its reason: the sig of a kernel_restart count (app/tool_stats.py).
 _ENDED = (("idle for", "idle"), ("other chats needed", "evicted"), ("server restarted", "server_restart"),
-          ("CPU", "cpu"), ("memory", "memory"), ("subagent", "subagent_end"), ("did not stop", "stuck"),
-          ("too many tool calls", "runaway"), ("should not", "protocol"), ("unexpectedly", "crash"))
+          ("system killed", "killed"), ("CPU", "cpu"), ("memory", "memory"), ("subagent", "subagent_end"),
+          ("did not stop", "stuck"), ("too many tool calls", "runaway"), ("should not", "protocol"),
+          ("unexpectedly", "crash"))
 
 
 def _ended_kind(reason: str) -> str:

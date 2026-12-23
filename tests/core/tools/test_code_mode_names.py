@@ -24,9 +24,15 @@ def test_sh_takes_chained_options_and_still_resolves_to_its_text():
 
     assert json.loads(out[0]) == ["string", "a\nb\n\n[exit 1]"]
     assert "sh ls: exited 1" in out[1]
-    assert out[2] == "a\nb\n" and out[3] == "4"
+    assert out[2] == "a\nb\n\n[exit 1]" and out[3] == "4"
     assert runner.calls[0] == ("run_terminal_command", {"command": "make", "cwd": "app", "timeout": 9000})
     assert runner.calls[2] == ("run_terminal_command", {"cwd": "web", "command": "make 'all'"})
+
+
+def test_sh_tagged_nothrow_omits_exit_marker_for_no_match():
+    runner = Runner(command_answer(1, ""))
+    out = runs('await sh`grep nope a.txt`.nothrow()', 'await sh("grep nope a.txt").nothrow()', runner=runner)
+    assert out == ["", ""]
 
 
 def test_a_command_sent_with_nothrow_does_not_stop_the_changes_beside_it():
