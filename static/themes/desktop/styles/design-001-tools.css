@@ -24,7 +24,14 @@
 }
 
 [data-live-dock]:not([data-phase="compacting"][aria-hidden="false"]) > .chat-compact-cancel { display: none; }
-[data-live-dock] > .chat-compact-cancel { flex: none; margin-left: 0.5rem; pointer-events: auto; }
+[data-live-dock] > .chat-compact-cancel {
+  flex: none; pointer-events: auto; cursor: pointer;
+  padding: 0 0.5rem; min-height: 2rem; border: 0; background: none;
+  font: inherit; color: inherit; text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 0.2em;
+}
+[data-live-dock] > .chat-compact-cancel:is(:hover, :focus-visible) { color: var(--dk-text); text-decoration-color: currentColor; }
 
 /* The recap sits under the reply's line ("Done in 37s · 9m ago"), at the
    prose's edge and in the line's quieter colour: its body under its heading. */

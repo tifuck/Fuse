@@ -1325,11 +1325,11 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     if (S.liveDock) {
     const cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.className = "btn sm chat-compact-cancel";
+    cancel.className = "chat-compact-cancel";
     cancel.textContent = "Cancel";
     cancel.setAttribute("aria-label", "Cancel compaction");
     cancel.addEventListener("click", context.cancelCompact);
-    S.liveDock.append(cancel);
+    S.liveDock.insertBefore(cancel, S.liveDock.querySelector(":scope > .chat-host-stats"));
   }
 
     if (S.contextAlertCompact) S.contextAlertCompact.addEventListener("click", () => context.runCompact(""));

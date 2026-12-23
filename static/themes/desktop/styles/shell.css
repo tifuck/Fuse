@@ -759,7 +759,9 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
      change) or the thought being written. The line's text never moves when
      it opens. */
   & .chat-live-dock { flex-wrap: wrap; }
-  & [data-live-dock][data-phase="compacting"] { flex-wrap: nowrap; align-items: flex-start; }
+  & [data-live-dock][data-phase="compacting"] { flex-wrap: nowrap; align-items: center; }
+  & [data-live-dock][data-phase="compacting"] .dk-live-card { flex: 0 1 auto; }
+  & [data-live-dock][data-phase="compacting"] .dk-pane { display: none; }
   & .chat-live-dock.is-detailable [data-dock-status] { cursor: pointer; }
   & .chat-live-dock.is-detailable [data-dock-status]:hover .dk-live-arg { color: var(--dk-text); }
   & .chat-live-dock [data-dock-status]:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 4px; }
