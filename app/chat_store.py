@@ -248,6 +248,7 @@ from .chat_checkpoint import (
     prepare_compact,
     read_file_image,
     remember_compact,
+    auto_compact_choice,
     save_auto_compact,
     undo_compact,
     save_child_meter,

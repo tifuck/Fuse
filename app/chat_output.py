@@ -356,7 +356,7 @@ class Output:
             "type": "marker",
             "kind": "compaction",
             "text": marker,
-            "summary": str(summary or "")[:24_000],
+            "summary": _clip_handoff(str(summary or "")),
         })
         self._think_inside = False
         self._think_pending = ""
@@ -734,6 +734,12 @@ class Output:
         msg["reasoning"] = chats._legacy_text(chat_runtime.strip_special_tokens(msg["reasoning"]), chats.ASSISTANT_CONTENT_MAX)
         msg["segments"] = chats.align_segments(msg["segments"], msg["content"], msg["reasoning"])
         return msg
+
+
+def _clip_handoff(text, cap=24_000, tail=6_000):
+    """A handoff as the reply stores it: a long one loses its middle, never the
+    closing note on what is still loaded and running."""
+    return text if len(text) <= cap else text[:cap - tail] + "\n\n[… cut for display …]\n\n" + text[-tail:]
 
 
 def _is_notice(part):

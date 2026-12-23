@@ -52,7 +52,6 @@ export function create(deps) {
   let threadKey = null;
   let baseSig = null;
   let still = true;
-  let holding = null;
   let wasArtifact = false;
   let openBeforeArtifact = null;
   let justDragged = false;
@@ -877,16 +876,6 @@ export function create(deps) {
     if (deps.root.dataset.themeInsp !== how) deps.root.dataset.themeInsp = how;
     const counts = syncGroups();
     const busy = syncMainRow();
-    // The newest reply's line says what still holds it (activity-groups.js):
-    // nothing else redraws a settled reply when that work moves.
-    const held = `${counts.agentsLive}|${deps.ccStillRunningText?.() || ""}`;
-    if (held !== holding) {
-      holding = held;
-      const msg = (deps.messages || []).at(-1);
-      let article = msg?.role === "assistant" && !busy ? q("[data-chat-log]")?.lastElementChild : null;
-      while (article && article._message !== msg) article = article.previousElementSibling;
-      if (article) deps.updateAssistant?.(article, msg, false);
-    }
     const output = syncOutput();
     if (!output && page === "output") page = "";
     // A phone's sheet shows every page side by side; wider, one at a time.

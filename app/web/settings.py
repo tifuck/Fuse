@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from .. import chat_backup, chats, db, hosts, memory, permissions, retention, secret_guard
+from .. import chat_backup, chats, context_meter, db, hosts, memory, permissions, retention, secret_guard
 from ..search import egress
 from ..security import limiter
 from .deps import _chat_auth, _json_object, render, require_user
@@ -29,6 +29,7 @@ def settings_page(request: Request):
         "settings.html",
         user,
         context=chats.get_user_context(user["id"]),
+        compaction=context_meter.public_config(),
         agent=hosts.settings_for(user["id"]),
         cleanup=retention.get_settings(user["id"]),
         memories=memory.list_all(user["id"]),

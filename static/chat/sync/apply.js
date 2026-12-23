@@ -109,6 +109,13 @@ export function createApply(ctx) {
     if (pickModelToggle) pickModelToggle.checked = S.pickModel;
     S.memoryEnabled = data.memory === true;
     S.codeDefault = data.code_mode || "only";
+    const compactAt = data.compact_at ?? null;
+    if (compactAt !== S.accountCompactAt) {
+      // A new default replaces every chat's own choice (chat_checkpoint.forget_auto_compact).
+      S.accountCompactAt = compactAt;
+      S.threadAutoCompact = null;
+      context.syncContextMeter(true);
+    }
     panels.syncMemoryUi();
     status.syncStatus();
   }

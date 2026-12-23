@@ -115,7 +115,8 @@ function fillContextCard(pop, card) {
         : "") +
       '<div class="chat-context-pop-foot"><p class="chat-context-pop-note" data-ctx-note></p>' +
       (card.compact
-        ? '<button type="button" class="btn sm" data-context-pop-compact>Compact now</button>' +
+        ? '<button type="button" class="btn sm" data-context-pop-default hidden>Use for all chats</button>' +
+          '<button type="button" class="btn sm" data-context-pop-compact>Compact now</button>' +
           '<button type="button" class="btn sm" data-context-pop-cancel hidden>Cancel compaction</button>'
         : "") +
       "</div>";
@@ -145,6 +146,7 @@ function fillContextCard(pop, card) {
   }
   note.textContent = card.compacting ? "Compacting…" : "";
   pop.querySelector("[data-context-pop-compact]").hidden = Boolean(card.compacting);
+  pop.querySelector("[data-context-pop-default]").hidden = Boolean(card.compacting) || !card.autoOwn;
   pop.querySelector("[data-context-pop-cancel]").hidden = !card.compacting;
   const box = pop.querySelector("[data-context-pop-auto]");
   const select = pop.querySelector("[data-context-pop-at]");
@@ -283,6 +285,17 @@ export function createContext(ctx) {
     return rows;
   }
 
+    // What a chat without its own auto-compact choice does: the account's
+  // default, else the server's settings.
+  function autoDefault() {
+    const at = S.accountCompactAt;
+    return {
+      at: (at > 0 && at / 100) || Number(S.liveMeter && S.liveMeter.auto_ratio) || Number(S.compactCfg.auto_ratio) || 0.9,
+      on: at != null ? at > 0
+        : S.liveMeter && typeof S.liveMeter.auto_enabled === "boolean" ? S.liveMeter.auto_enabled : S.compactCfg.auto !== false,
+    };
+  }
+
     function contextSnapshot() {
     const limit = modelWindow();
     const fromLive = S.liveMeter && typeof S.liveMeter.used === "number";
@@ -296,9 +309,11 @@ export function createContext(ctx) {
     const used = baseUsed + draftTokens;
     const windowSize = fromLive && S.liveMeter.limit ? Number(S.liveMeter.limit) || limit : limit;
     const ratio = windowSize ? used / windowSize : 0;
-    // The chat's own auto-compact choice outranks the server's settings.
+    // The chat's own auto-compact choice outranks the default.
     const own = S.threadAutoCompact || {};
-    const autoRatio = Number(own.at) || Number(S.liveMeter && S.liveMeter.auto_ratio) || Number(S.compactCfg.auto_ratio) || 0.9;
+    const shared = autoDefault();
+    const autoRatio = Number(own.at) || shared.at;
+    const autoOn = typeof own.auto === "boolean" ? own.auto : shared.on;
     const warnRatio = Math.min(autoRatio, Number(S.liveMeter && S.liveMeter.warn_ratio) || Number(S.compactCfg.warn_ratio) || 0.8);
     const warn = ratio >= warnRatio;
     const auto = ratio >= autoRatio;
@@ -317,8 +332,8 @@ export function createContext(ctx) {
       auto,
       warn_ratio: warnRatio,
       auto_ratio: autoRatio,
-      auto_enabled: typeof own.auto === "boolean" ? own.auto
-        : S.liveMeter && typeof S.liveMeter.auto_enabled === "boolean" ? S.liveMeter.auto_enabled : S.compactCfg.auto !== false,
+      auto_enabled: autoOn,
+      auto_own: autoOn !== shared.on || (autoOn && Math.round(autoRatio * 100) !== Math.round(shared.at * 100)),
       strategy: (S.liveMeter && S.liveMeter.strategy) || S.compactCfg.strategy,
       compacting: S.compacting || Boolean(S.liveMeter && S.liveMeter.compacting),
       parts: S.liveMeter && S.liveMeter.parts && typeof S.liveMeter.parts === "object" ? S.liveMeter.parts : null,
@@ -546,7 +561,7 @@ export function createContext(ctx) {
     const limit = Number(meter.limit) || modelWindow();
     const used = Math.max(0, Number(meter.used) || 0);
     const ratio = limit ? used / limit : 0;
-    const autoRatio = Number(S.compactCfg.auto_ratio) || 0.9;
+    const autoRatio = (S.accountCompactAt > 0 && S.accountCompactAt / 100) || Number(S.compactCfg.auto_ratio) || 0.9;
     const warnRatio = Math.min(autoRatio, Number(S.compactCfg.warn_ratio) || 0.8);
     return {
       used, limit, ratio, warn: ratio >= warnRatio, auto: ratio >= autoRatio, auto_ratio: autoRatio,
@@ -593,7 +608,7 @@ export function createContext(ctx) {
     if (S.contextPop && !S.contextPop.hidden) {
       fillContextCard(S.contextPop, {
         used: snap.used, limit: snap.limit, ratio, rows: occupancyRows(snap), warn: snap.warn, auto: snap.auto,
-        autoEnabled: snap.auto_enabled, autoRatio: snap.auto_ratio, compact: true,
+        autoEnabled: snap.auto_enabled, autoRatio: snap.auto_ratio, autoOwn: snap.auto_own, compact: true,
         compacting: Boolean(snap.compacting || (S.compactingRequest && S.compactingRequest === S.currentId)),
         forceControls,
       });
@@ -702,6 +717,24 @@ export function createContext(ctx) {
     }
   }
 
+    // "Use for all chats": the card's choice becomes the account's default,
+  // which also replaces the choices other chats had of their own.
+  async function saveAutoCompactForAll() {
+    if (!net.requireLive()) return;
+    const snap = contextSnapshot();
+    const pct = snap.auto_enabled ? Math.round(snap.auto_ratio * 100) : 0;
+    try {
+      const data = await net.api("/chat/context", {
+        method: "PUT",
+        body: JSON.stringify({ compact_at: pct, expected_revision: S.contextRevision, command_id: newSession() }),
+      });
+      sync.acceptContext(data);
+      picker.setHint(pct ? `Every chat now auto-compacts at ${pct}%.` : "Auto-compact is now off in every chat.");
+    } catch (error) {
+      sync.showFailure("Could not save the auto-compact default", error);
+    }
+  }
+
     // A thread snapshot's compaction block carries the chat's own choice.
   function acceptAutoCompact(compaction) {
     if (!compaction || typeof compaction !== "object") return;
@@ -735,6 +768,7 @@ export function createContext(ctx) {
     runCompact,
     cancelCompact,
     saveAutoCompact,
+    saveAutoCompactForAll,
     acceptAutoCompact,
     syncContextMeter,
     warnTextOnlyModel,

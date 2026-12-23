@@ -44,6 +44,11 @@ export function create(deps) {
     return `<article class="chat-turn is-marker">${deps.compactionMarkHtml(title, summary)}</article>`;
   }
 
+  // Under a handoff with no reply after it yet: the background work the chat waits for.
+  function waitLineHtml(text) {
+    return `<p class="chat-foot-meta chat-compact-wait" role="status" data-compact-wait><span class="chat-console-turn"><span class="chat-console-turn-mark" aria-hidden="true">✻</span> <span>Waiting for ${esc(text)} to finish</span></span></p>`;
+  }
+
   function rewindListHtml(items) {
     if (!items.length) return '<p class="chat-rewind-empty">No messages to rewind to yet.</p>';
     return items.map((item) =>
@@ -75,5 +80,5 @@ export function create(deps) {
       "</span></span></span></li>";
   }
 
-  return { askedHtml, deferredShellHtml, markerTurnHtml, nextHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml };
+  return { askedHtml, deferredShellHtml, markerTurnHtml, nextHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml, waitLineHtml };
 }

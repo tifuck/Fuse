@@ -764,6 +764,31 @@ def save_auto_compact(user_id, thread_id, *, auto, at):
         return state["auto_compact"], state["auto_compact_at"]
 
 
+def auto_compact_choice(user_id, thread_id, *, child=False):
+    """(enabled, share of the window) for a run of this chat, as saved now. A
+    subagent takes the account's threshold but always compacts, so it can
+    finish inside its window; the assistant's thread keeps the settings."""
+    from . import context_compact as ctxmod
+
+    row = db.fetchone("""SELECT t.kind,t.compaction,u.chat_compact_at FROM chat_threads t JOIN users u ON u.id=t.user_id
+                         WHERE t.id=? AND t.user_id=?""", (thread_id, user_id))
+    if row is None:
+        return None, None
+    account = None if row["kind"] == "assistant" else ctxmod.account_compact_at(row["chat_compact_at"])
+    if child:
+        return None, ctxmod.auto_compact(None, account)[1]
+    return ctxmod.auto_compact(ctxmod.parse_state(row["compaction"]), account)
+
+
+def forget_auto_compact(user_id):
+    """The account's default was just changed: it replaces the choices made in
+    single chats before it."""
+    for row in db.fetchall(
+        """SELECT id FROM chat_threads WHERE user_id=? AND (compaction LIKE '%"auto_compact":true%'
+           OR compaction LIKE '%"auto_compact":false%' OR compaction LIKE '%"auto_compact_at":0%')""", (user_id,)):
+        save_auto_compact(user_id, row["id"], auto=None, at=None)
+
+
 def save_meter(user_id, thread_id, meter):
     from . import context_compact as ctxmod, chats, hosts, context_meter
 

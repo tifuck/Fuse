@@ -106,6 +106,19 @@
       <label class="check set-switch"><input type="checkbox" role="switch" name="pick_model"{% if context.pick_model %} checked{% endif %}> Ask for a model in every new chat</label>
     </div>
   </div>
+  <div class="set-row" data-search="compact compaction context window threshold percent summarize">
+    <div class="set-label"><strong>Auto-compact</strong><span>Summarize a long chat once its context is this full, in every chat, project session and subagent. A chat can still pick its own from its context meter; changing this resets those.</span></div>
+    <div class="set-control">
+      <label><span class="visually-hidden">Compact at</span>
+        {% set server_at = (compaction.auto_ratio * 100) | round | int %}
+        <select name="compact_at">
+          <option value=""{% if context.compact_at is none %} selected{% endif %}>Default ({% if compaction.auto %}{{ server_at }}%{% else %}off{% endif %})</option>
+          {% for pct in ([50, 55, 60, 65, 70, 75, 80, 85, 90, 95] + ([context.compact_at] if context.compact_at else [])) | unique | sort %}<option value="{{ pct }}"{% if context.compact_at == pct %} selected{% endif %}>{{ pct }}%</option>
+          {% endfor %}<option value="0"{% if context.compact_at == 0 %} selected{% endif %}>Never</option>
+        </select>
+      </label>
+    </div>
+  </div>
   <div class="set-row" data-search="profile bio timezone personal">
     <div class="set-label"><strong>About you</strong><span>For example: Berlin, CET. Solo dev on a Rails app.</span></div>
     <div class="set-control">

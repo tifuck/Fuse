@@ -107,6 +107,7 @@
         ...(ctx.elements.memory ? { memory: ctx.elements.memory.checked } : {}),
         ...(ctx.elements.pick_model ? { pick_model: ctx.elements.pick_model.checked } : {}),
         ...(ctx.elements.suggestions ? { suggestions: ctx.elements.suggestions.checked } : {}),
+        ...(ctx.elements.compact_at ? { compact_at: ctx.elements.compact_at.value === "" ? null : Number(ctx.elements.compact_at.value) } : {}),
         expected_revision: revision,
         command_id: `settings-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       });

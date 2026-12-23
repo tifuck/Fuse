@@ -595,6 +595,7 @@ export function createDesktopTheme(runtime) {
     jobDetailHtml: theme.jobDetailHtml,
     jobRowHtml: theme.jobRowHtml,
     markerTurnHtml: theme.markerTurnHtml,
+    waitLineHtml: theme.waitLineHtml,
     nextHtml: theme.nextHtml,
     askedHtml: theme.askedHtml,
     parseProviderError: theme.parseProviderError,

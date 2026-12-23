@@ -184,9 +184,11 @@ def _session_root(cwd: str = "", path: str = "", *, tool: str = "") -> str:
         return (text.rsplit("/", 1)[0] or "/") if "/" in text else "."
     return text
 def get_user_context(user_id: int) -> dict:
-    row = db.fetchone("SELECT chat_instructions,chat_profile,chat_context_revision,chat_recaps,chat_suggestions,chat_artifacts,chat_memory,chat_pick_model,chat_code_mode FROM users WHERE id=?", (user_id,))
+    row = db.fetchone("SELECT chat_instructions,chat_profile,chat_context_revision,chat_recaps,chat_suggestions,chat_artifacts,chat_memory,chat_pick_model,chat_code_mode,chat_compact_at FROM users WHERE id=?", (user_id,))
     return _context_view(row)
 def _context_view(row):
+    from . import context_compact as ctxmod
+
     stored = (row["chat_instructions"] or "") if row else ""
     return {
         "instructions": effective_instructions(stored),
@@ -204,17 +206,22 @@ def _context_view(row):
         "pick_model": bool(row["chat_pick_model"]) if row and "chat_pick_model" in row.keys() else False,
         # The code mode of every chat that has not picked its own (chat_tools.code_setting).
         "code_mode": row["chat_code_mode"] if row and "chat_code_mode" in row.keys() and row["chat_code_mode"] in CODE_MODES else "only",
+        # Every chat's auto-compact threshold in percent: 0 off, None the server's (context_compact.auto_compact).
+        "compact_at": ctxmod.account_compact_at(row["chat_compact_at"]) if row else None,
     }
 def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=None, artifacts=None, memory=None,
-                     pick_model=None, code_mode=None, suggestions=None, strict: bool = False, expected_revision=None, command_id=None) -> dict:
-    from . import chat_store as store
+                     pick_model=None, code_mode=None, suggestions=None, compact_at=..., strict: bool = False, expected_revision=None,
+                     command_id=None) -> dict:
+    """Save the given account switches. compact_at takes None (the server's default), so leaving it out is `...`."""
+    from . import chat_checkpoint, chat_store as store, chat_tx, context_compact as ctxmod
 
     with store.transaction() as conn:
         fingerprint, previous = store.command(conn, user_id, command_id,
             ["context", instructions, profile, recaps, artifacts, expected_revision, *([memory] if memory is not None else []),
              *([["pick_model", pick_model]] if pick_model is not None else []),
              *([["code_mode", code_mode]] if code_mode is not None else []),
-             *([["suggestions", suggestions]] if suggestions is not None else [])])
+             *([["suggestions", suggestions]] if suggestions is not None else []),
+             *([["compact_at", compact_at]] if compact_at is not ... else [])])
         if previous is not None:
             return previous
         row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
@@ -248,6 +255,8 @@ def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=No
             raise ChatValidationError("pick_model must be true or false")
         if code_mode is not None and code_mode not in CODE_MODES:
             raise ChatValidationError("code_mode must be only, mixed or none")
+        if compact_at is not ... and compact_at is not None and ctxmod.account_compact_at(compact_at) is None:
+            raise ChatValidationError("compact_at must be 0, 50 to 95, or null")
         conn.execute(
             """UPDATE users SET chat_instructions=?,chat_profile=?,chat_recaps=?,chat_artifacts=?,
                chat_context_revision=chat_context_revision+1 WHERE id=?""",
@@ -261,6 +270,9 @@ def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=No
             conn.execute("UPDATE users SET chat_code_mode=? WHERE id=?", (code_mode, user_id))
         if suggestions is not None:
             conn.execute("UPDATE users SET chat_suggestions=? WHERE id=?", (1 if suggestions else 0, user_id))
+        if compact_at is not ... and compact_at != row["chat_compact_at"]:
+            conn.execute("UPDATE users SET chat_compact_at=? WHERE id=?", (compact_at, user_id))
+            chat_tx.after_commit(lambda: chat_checkpoint.forget_auto_compact(user_id))
         if not stored_recaps and not (suggestions if suggestions is not None else row["chat_suggestions"]):
             from . import chat_recaps
             chat_recaps.disable(conn, user_id)

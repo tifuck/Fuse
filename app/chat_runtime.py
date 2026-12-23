@@ -411,6 +411,28 @@ async def cancellable_compaction(key, awaitable):
                 _announce(key, False)
 
 
+# Chats whose manual compaction is under way, its save included: a finished
+# subagent or command waits for it (chat_runs._wake_parent) rather than starting
+# the turn that would throw the summary away.
+_WAKE_HOLDS: set = set()
+
+
+@contextlib.contextmanager
+def hold_wakes(user_id: int, pk: int):
+    from . import chat_runs
+
+    _WAKE_HOLDS.add((user_id, pk))
+    try:
+        yield
+    finally:
+        _WAKE_HOLDS.discard((user_id, pk))
+        chat_runs.schedule_wake(user_id, pk)
+
+
+def wakes_held(user_id: int, pk) -> bool:
+    return (user_id, pk) in _WAKE_HOLDS
+
+
 def compacting(user_id: int, pk: int | None) -> bool:
     """Whether a summary for this chat is being written now."""
     return any(not task.done() for task in tuple(_COMPACTIONS.get((user_id, pk), ())))
@@ -431,6 +453,20 @@ def _plain_rows(messages: list[dict]) -> list[dict]:
     return chat_history.text_only(fold_preload_skill(messages))
 
 
+def handoff_state(user_id: int, thread_id, skill_rows: list[dict], run_id: str | None = "") -> str:
+    """What a handoff's summary cannot vouch for (context_compact.state_note):
+    loaded skills, work still running and the names the agent's run_code REPL
+    holds. run_id: a subagent's, else the main agent's."""
+    from . import chat_children, code_mode
+
+    work = ""
+    try:
+        work = chat_children.live_work_line(user_id, thread_id, run_id or "")
+    except Exception:
+        logger.warning("Could not list the live work of thread %s for its handoff", thread_id, exc_info=True)
+    return ctxmod.state_note(skill_rows, work, code_mode.held_line(user_id, thread_id, f"agent:{run_id}" if run_id else ""))
+
+
 async def _compact_current(
     current_messages: list[dict],
     *,
@@ -449,7 +485,6 @@ async def _compact_current(
     run_id: str | None = None,
     agent: dict | None = None,
     strategy: str | None = None,
-    auto_ratio: float | None = None,
     plain: bool = False,
 ) -> tuple[list[dict], dict, str | None]:
     """Returns (transcript, meter, kind); kind is None when nothing was
@@ -486,9 +521,9 @@ async def _compact_current(
     dropped, kept = ctxmod.split_trailing_users(source, snap["limit"])
     if rolling:
         dropped, kept = ctxmod.rolling_tail(source, dropped, kept, snap["limit"])
-    can_summarize = bool(dropped) and ctxmod.compactable_transcript(source, provider=True) and (
-        trigger != "auto" or context_meter.should_compact(snap["used"], snap["limit"], auto_ratio=auto_ratio)
-    )
+    # The caller decided on its own reading (the provider's count): checking this
+    # estimate against the threshold again only refused compactions it had announced.
+    can_summarize = bool(dropped) and ctxmod.compactable_transcript(source, provider=True)
     focus = _compact_focus(instructions, is_child=is_child, agent=agent)
     checkpoint = None
     if can_summarize:
@@ -527,13 +562,10 @@ async def _compact_current(
         except CompactionCancelled:
             return current_messages, snap, "cancelled"
     if checkpoint:
+        skill_rows = ctxmod.retained_skill_rows(source)
         if checkpoint.get("strategy") != "rolling":
-            from . import code_mode
-
-            # The names the agent's run_code REPL holds outlive the transcript the summary replaces.
-            held = code_mode.held_line(user["id"], thread_id, f"agent:{run_id}" if is_child else "")
-            if held:
-                checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + held
+            checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + await asyncio.to_thread(
+                handoff_state, user["id"], thread_id, skill_rows, run_id if is_child else "")
         # The child's task arrived as its first user row, which is now in the
         # dropped span; the summary alone would paraphrase scope and report format.
         pinned = ctxmod.pinned_assignment(dropped, kept) if is_child else ""
@@ -542,7 +574,7 @@ async def _compact_current(
         rebuilt = [
             *system,
             *handoff,
-            *ctxmod.retained_skill_rows(source),
+            *skill_rows,
             # Providers reject a request that ends on the ACK (assistant prefill).
             *(kept or [{"role": "user", "content": ctxmod.COMPACT_CONTINUE}]),
         ]
@@ -1275,15 +1307,27 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # (chat_generation.cache_watch).
         # The pool account that served the chat last (sources.pool_badge).
         cache_prior = pool_prior = None
-        # The chat's own auto-compact choice (context menu); a subagent keeps
-        # the settings' default so it can always finish inside its window.
+        # The chat's auto-compact choice, the account's or the settings'
+        # (chat_checkpoint.auto_compact_choice), read by refresh_auto.
         auto_on = auto_at = None
         # Set once the user cancels an auto-compact: the run does not start another.
         compact_skip = {"on": False}
         if not is_child and thread_id:
             cache_prior, pool_prior = stored_state.get("cache"), stored_state.get("pool")
-            auto_on, auto_at = ctxmod.auto_compact(stored_state)
         cache_warned = cache_watch.warned(cache_prior, run_id)
+
+        async def refresh_auto(snap):
+            """The choice as saved now: one changed during a long run counts
+            from its next step. Not read below any threshold it could be."""
+            nonlocal auto_on, auto_at
+            if not thread_id or snap["used"] < snap["limit"] * min(ctxmod.AUTO_AT_MIN, context_meter.config().auto_ratio):
+                return
+            from . import chat_store as store
+
+            try:
+                auto_on, auto_at = await asyncio.to_thread(store.auto_compact_choice, user["id"], thread_id, child=is_child)
+            except Exception:
+                logger.warning("Could not read the auto-compact choice of thread %s", thread_id, exc_info=True)
 
         # Last provider prompt_tokens, and the projected messages that prompt covered.
         # Later readings add only the suffix. A rebuilt transcript clears this.
@@ -1453,6 +1497,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         boot = await asyncio.to_thread(_live_meter, estimated=True)
         yield _sse(context_meter.context_event(boot, phase="start"))
         _persist_meter(boot)
+        await refresh_auto(boot)
         if context_meter.should_auto_compact(
             # Boot measures the exact payload about to be sent, not a
             # transient mid-turn estimate; the spike guard does not apply.
@@ -1480,7 +1525,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 run_id=run_id,
                 agent=agent,
                 strategy=compact_strategy,
-                auto_ratio=auto_at,
                 plain=tools_off,
             )
             real = kind in ctxmod.COMPACTED_KINDS
@@ -1622,6 +1666,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             # Steers, background results and newly loaded tool schemas can
             # grow context after the preceding tool-boundary check.
             preflight = await asyncio.to_thread(_live_meter)
+            await refresh_auto(preflight)
             if (context_meter.should_auto_compact(
                     preflight["used"], preflight["limit"],
                     estimated=False, prior_used=prior_used, auto_ratio=auto_at, enabled=auto_on)
@@ -1633,7 +1678,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     transcript, request=request, user=user, model=model,
                     type_id=src_type or src_type_guess, trigger="auto", thread_id=thread_id,
                     tools=current.get("tools"), override=preflight["limit"], is_child=is_child,
-                    calibration=calibration, run_id=run_id, agent=agent, strategy=compact_strategy, auto_ratio=auto_at,
+                    calibration=calibration, run_id=run_id, agent=agent, strategy=compact_strategy,
                     plain=tools_off)
                 if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                     yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
@@ -2366,6 +2411,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 tool_meter = await asyncio.to_thread(_live_meter, usage=summary.get("usage"))
                 yield _sse(context_meter.context_event(tool_meter, phase="tools"))
                 _persist_meter(tool_meter)
+                await refresh_auto(tool_meter)
                 do_compact = context_meter.should_auto_compact(
                     tool_meter["used"],
                     tool_meter["limit"],
@@ -2401,7 +2447,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         run_id=run_id,
                         agent=agent,
                         strategy=compact_strategy,
-                        auto_ratio=auto_at,
                         plain=tools_off,
                     )
                     real = kind in ctxmod.COMPACTED_KINDS

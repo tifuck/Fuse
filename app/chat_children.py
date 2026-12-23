@@ -892,6 +892,25 @@ def refund_spawn(parent_run_id: str) -> None:
         conn.execute("UPDATE chat_runs SET request=? WHERE id=?", (chat_tx.dumps(req), parent_run_id))
 
 
+def live_work_line(user_id: int, thread_id, run_id: str = "") -> str:
+    """A compaction handoff's line on the subagents and background commands the
+    agent still has running ("" when none): the summary may lose them, and the
+    model would start them again. run_id: the subagent's, "" for the main agent."""
+    from . import command_jobs
+
+    if not thread_id:
+        return ""
+    items = [f'subagent {row["id"]} "{row["description"]}"' for row in chat_run_state.list_thread_agents(user_id, thread_id)
+             if row["status"] in chat_tx.ACTIVE and (row["parent_run_id"] == run_id if run_id else row["depth"] <= 1)]
+    items += [f'{"monitor" if job.get("kind") == "monitor" else "command"} {job["id"]} "{job.get("description") or job["command"]}"'
+              for job in command_jobs.list_thread_jobs(user_id, int(thread_id)) if (job["agent_run_id"] or "") == run_id]
+    if not items:
+        return ""
+    return ("- Background work you started is still running: " + "; ".join(" ".join(item.split()) for item in items)
+            + ". Each result is delivered to you when it finishes: do not start this work again or poll for it. When nothing "
+            "else is left to do, say what you are waiting for and end your turn.")
+
+
 def mark_child_background(run_id: str) -> None:
     """Promote a foreground child to background after the parent await budget."""
     if not run_id:
