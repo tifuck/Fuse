@@ -50,8 +50,7 @@ COMPACT_PREAMBLE = (
     "[Compacted conversation]\n"
     "This session is being continued from a previous conversation that ran out of context. "
     "The summary below covers the entire earlier conversation: as far as you are concerned it is "
-    "the whole conversation, and no earlier turn, tool result, or message was kept verbatim, except the skills "
-    "its closing state note names. "
+    "the whole conversation, and no earlier turn, tool result, or message was kept verbatim. "
     "The handoff is lossy: re-read files before editing them, and do not invent contents, errors, "
     "or decisions that are not written in it. "
     "Images in replaced turns are not present as pixels; a summary or image metadata is not visual evidence. "
@@ -62,8 +61,8 @@ COMPACT_PREAMBLE = (
     "Compaction is not completion: resume from the Optional Next Step and keep working; when the task is "
     "actually finished, end with the final answer or report the task asked for. This handoff is not that report. "
     "Continue the conversation from where it left off without asking the user any further questions. "
-    "Resume directly \u2014 do not acknowledge the summary, do not recap what was happening, do not preface with "
-    "\"I'll continue\" or similar. Pick up the last task as if the break never happened.\n\n"
+    "Resume directly, after reloading any skills the closing state note asks for \u2014 do not acknowledge the "
+    "summary, do not recap what was happening, do not preface with \"I'll continue\" or similar. Pick up the last task as if the break never happened.\n\n"
 )
 # Sentences earlier notices carried, still saved in compacted threads' history.
 # Both point at transcript recovery the model cannot do, so replay drops them;
@@ -911,18 +910,16 @@ def compact_summary_body(text: str) -> str:
         return body
     return body.split(PIN_HEADER, 1)[0].split(STATE_HEADER, 1)[0].strip()
 
-def state_note(skill_rows: list[dict], *lines: str) -> str:
-    """The handoff's closing note ("" when nothing outlives the summary): the
-    skills whose bodies follow it (retained_skill_rows), then the caller's lines."""
-    skills = []
-    for row in skill_rows:
-        for call in row.get("tool_calls") or []:
-            args = json.loads(call["function"]["arguments"])
-            skills.append(str(args["name"]) + (f" ({args['file']})" if args.get("file") else ""))
+def state_note(skills: list[str], *lines: str) -> str:
+    """The handoff's closing note ("" when there is nothing to say): the skills
+    to load again (loaded_skills), then the caller's lines."""
     parts = []
     if skills:
-        parts.append(f"- Skills still loaded: {', '.join(skills)}. Their full text follows this handoff as `load_skill` "
-                     "results. They apply exactly as before the compaction: keep following them, and do not load them again.")
+        parts.append(f"- Skills loaded before this handoff: {', '.join(skills)}. Their text was not kept, so none is in force until "
+                     "you load it again. Your first step after this handoff, before any reply (a short one too) or other tool "
+                     "call, is `load_skill` for each of them, all in one step. Leave out only a skill whose work is finished "
+                     "or that the user turned off, and never one a standing instruction asks for. Skills with a `load_skill` "
+                     "result after this handoff are loaded: do not load them again.")
     parts.extend(line.strip() for line in lines if line.strip())
     return STATE_HEADER + "\n" + "\n".join(parts) if parts else ""
 
@@ -1077,56 +1074,31 @@ def continuation(summary: str, tail: list[dict] | None = None, *, pinned: str = 
         {"role": "assistant", "content": COMPACT_ACK},
     ]
 
-def retained_skill_rows(messages: list | None) -> list[dict]:
-    """load_skill call/result pairs that compaction must never drop.
-
-    A loaded skill whose body disappears gets reloaded by the model on every
-    later turn; keep one synthetic pair per skill (newest result wins) beside
-    the handoff. `skill_` call ids keep them out of the tool gate and let
-    fold_preload_skill reuse them when a backend rejects tools.
-    """
-    pending: dict[str, list[str | None]] = {}
-    kept: dict[tuple[str, str], tuple[str, str]] = {}
+def loaded_skills(messages: list | None) -> list[str]:
+    """The skills a transcript loaded, each with the arguments that load it
+    again. Compaction drops their text; its handoff asks for these by name."""
+    pending: dict[str, str] = {}
+    names: dict[str, None] = {}
     for msg in messages or []:
         if not isinstance(msg, dict):
             continue
-        if msg.get("role") == "assistant":
-            pending.clear()
-            for call in msg.get("tool_calls") or []:
-                if not isinstance(call, dict):
-                    continue
-                fn = call.get("function") if isinstance(call.get("function"), dict) else {}
-                ident = str(call.get("id") or "")
-                if ident:
-                    args = str(fn.get("arguments") or "{}") if fn.get("name") == "load_skill" else None
-                    pending.setdefault(ident, []).append(args)
-        elif msg.get("role") == "tool":
-            calls = pending.get(str(msg.get("tool_call_id") or ""))
-            if not calls:
-                continue
-            args_json = calls.pop(0)
-            if args_json is None:
+        for call in msg.get("tool_calls") or []:
+            fn = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(fn, dict) or fn.get("name") != "load_skill":
                 continue
             try:
-                parsed = json.loads(args_json or "{}")
-            except (json.JSONDecodeError, ValueError, RecursionError):
-                parsed = {}
-            if not isinstance(parsed, dict) or not parsed.get("name"):
+                args = json.loads(fn.get("arguments") or "{}")
+            except (ValueError, TypeError, RecursionError):
                 continue
-            key = (str(parsed["name"]), str(parsed.get("file") or ""))
-            kept[key] = (args_json, str(msg.get("content") or ""))
-        else:
-            pending.clear()
-    rows: list[dict] = []
-    for index, (args_json, content) in enumerate(kept.values()):
-        call_id = f"skill_keep_{index}"
-        rows.extend([
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"id": call_id, "type": "function",
-                 "function": {"name": "load_skill", "arguments": args_json}}]},
-            {"role": "tool", "tool_call_id": call_id, "content": content},
-        ])
-    return rows
+            if isinstance(args, dict) and args.get("name"):
+                extra = ", ".join(f"{key}={args[key]}" for key in ("file", "host") if args.get(key))
+                pending[str(call.get("id") or "")] = str(args["name"]) + (f" ({extra})" if extra else "")
+        if msg.get("role") == "tool":
+            label = pending.pop(str(msg.get("tool_call_id") or ""), "")
+            # A failed load's result names no skill (skills.load).
+            if label and "Skill `" in str(msg.get("content") or ""):
+                names[label] = None
+    return list(names)
 
 def split_recent(messages: list | None, budget: int) -> tuple[list[dict], list[dict]]:
     """Keep the newest messages that fit `budget` tokens. The rest is the head."""

@@ -449,9 +449,10 @@ each with what it holds (`__fuse_held`), and the kernel keeps the newest
 `HELD_MAX` (200). A main agent's names are also stored in `code_repl_names`
 (replaced as they change, removed when the chat's next kernel starts), so a
 kernel that ended with the server is announced too ("the server restarted").
-A compaction's handoff (live and `/compact`) ends with the names the
-agent's kernel holds (`code_mode.held_line`), which the summary may not
-mention. Each restart counts as a `kernel_restart` note whose sig says what
+A compaction's handoff (live and `/compact`) ends with a note
+(`context_compact.state_note`): the skills that were loaded, by name only, for
+the agent to load again when still needed, its work still running, and the names
+its kernel holds (`code_mode.held_line`), which the summary may not mention. Each restart counts as a `kernel_restart` note whose sig says what
 ended the kernel (`idle`, `evicted`, `server_restart`, `memory`, …). A run without a chat (`kernel=None`) gets a
 kernel of its own. Each helper call comes back over the pipe and
 `tool_runner.run_tools` runs it as a child

@@ -79,6 +79,7 @@ async def chat_page(request: Request):
                     "context": chats.CONTEXT_MAX,
                     "attachments": chats.ATTACH_MAX,
                     "attachment_chars": chats.ATTACH_DATA_MAX,
+                    "attachment_total": chats.ATTACH_TOTAL_MAX,
                 },
                 "compaction": context_meter.public_config(),
                 "skills": skills.index_for_chat(user["id"]),
@@ -354,6 +355,20 @@ async def chat_queue_put(request: Request, thread_id: str):
     return await asyncio.to_thread(_reply)
 
 
+@router.get("/chat/threads/{thread_id}/queue")
+async def chat_queue_list(request: Request, thread_id: str):
+    """The chat's queued messages, for every device that shows it."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    have = set(request.query_params.get("have", "").split(","))
+
+    def _reply():
+        return _json({"items": chat_queue.items(user["id"], _chat_thread_pk(user, thread_id), have)}, headers={"Cache-Control": "no-store"})
+
+    return await asyncio.to_thread(_reply)
+
+
 @router.delete("/chat/threads/{thread_id}/queue/{item_id}")
 async def chat_queue_delete(request: Request, thread_id: str, item_id: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
@@ -535,19 +550,20 @@ async def chat_run_resume(request: Request, run_id: str):
 
 @router.post("/chat/runs/{run_id}/message")
 async def chat_run_message(request: Request, run_id: str):
-    """A message the user typed into a subagent's view, for that subagent."""
+    """A message the user sent from a subagent's view, for that subagent."""
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
     if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
         raise HTTPException(429, "Too many requests")
     raw = await _json_object(request)
-    if set(raw) - {"text"}:
+    if set(raw) - {"text", "attachments"}:
         raise HTTPException(422, "Unsupported message fields")
     if not isinstance(raw.get("text"), str):
         raise HTTPException(422, "text cannot be empty")
     try:
-        delivery = await asyncio.to_thread(chat_store.message_child, user["id"], run_id, raw["text"])
+        attachments = await asyncio.to_thread(chat_images.restore_attachments, user["id"], raw.get("attachments"))
+        delivery = await asyncio.to_thread(chat_store.message_child, user["id"], run_id, raw["text"], attachments)
     except chats.ChatValidationError as exc:
         raise _chat_validation_error(exc) from None
     run = await asyncio.to_thread(chat_store.get_run, user["id"], run_id, transcript=False)
@@ -559,6 +575,21 @@ async def chat_run_message(request: Request, run_id: str):
         run = await asyncio.to_thread(chat_store.get_run, user["id"], run_id, transcript=False) or run
     return JSONResponse({"ok": True, "delivery": delivery, "run": await asyncio.to_thread(_chat_public_run, run)},
                         headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/chat/runs/{run_id}/message/{message_id}")
+async def chat_run_message_delete(request: Request, run_id: str, message_id: str):
+    """Withdraw a message still waiting for the subagent."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
+        raise HTTPException(429, "Too many requests")
+    try:
+        await asyncio.to_thread(chat_store.cancel_followup, user["id"], run_id, message_id)
+    except chats.ChatValidationError as exc:
+        raise _chat_validation_error(exc) from None
+    return Response(status_code=204)
 
 
 @router.post("/chat/threads/{thread_id}/steer")
@@ -1416,7 +1447,7 @@ async def _write_compact(request: Request, user, raw: dict, pk: int, revision, p
         return await asyncio.to_thread(_not_compacted, "not_enough")
     if checkpoint.get("strategy") != "rolling":
         checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + await asyncio.to_thread(
-            chat_runtime.handoff_state, user["id"], pk, ctxmod.retained_skill_rows(messages))
+            chat_runtime.handoff_state, user["id"], pk, ctxmod.loaded_skills(messages))
 
     def _finish():
         try:

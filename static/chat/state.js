@@ -484,7 +484,7 @@ function initState() {
   S.sendNowRuns = new Set();
   // Runs this tab stopped: the Stop click already held the queue.
   S.locallyStoppedRuns = new Set();
-  S.ATTACH_MAX = Number(S.config.limits && S.config.limits.attachments) || 4;
+  S.ATTACH_MAX = Number(S.config.limits && S.config.limits.attachments) || 20;
   S.jobsRows = [];
   S.historyMobile = window.matchMedia("(max-width: 800px)");
   S.searchToggle = S.root.querySelector("[data-history-search-toggle]");

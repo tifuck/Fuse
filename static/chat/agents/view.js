@@ -12,7 +12,7 @@ const AGENTS_QUIET_MS = 3000;
 const AGENTS_STALE_MS = 6000;
 
 export function createView(ctx) {
-  const { artifacts, context, images, jobs, live: agentLiveUi, net, overlays, picker, sync, traces, transcript, ui } = ctx;
+  const { artifacts, context, images, jobs, live: agentLiveUi, net, overlays, picker, sync, traces, transcript, turns, ui } = ctx;
     function scheduleAgentView() {
     if (_agentViewQueued) return;
     _agentViewQueued = true;
@@ -31,7 +31,7 @@ export function createView(ctx) {
     if (item.role === "user") {
       // The negative index keeps its attachment buttons from addressing a
       // main-chat message.
-      return ui.renderUser({
+      const article = ui.renderUser({
         role: "user",
         content: String(item.content || ""),
         auto: Boolean(item.auto),
@@ -40,6 +40,9 @@ export function createView(ctx) {
         fromParent: Boolean(item.fromParent),
         pending: Boolean(item.pending),
       }, -2 - index);
+      // What a subagent was sent stays sent.
+      article.querySelectorAll?.("[data-remove-attachment]").forEach((btn) => btn.remove());
+      return article;
     }
     return ui.renderAssistant(
       {
@@ -299,8 +302,22 @@ export function createView(ctx) {
 
     function acceptAgentSnapshot(run) {
     if (!Number.isSafeInteger(run.event_cursor)) throw new Error("Subagent snapshot is missing its event cursor.");
-    if (S.agentRun?.id === run.id && run.event_cursor < (S.agentRun.event_cursor || 0)) return false;
+    // The user's undelivered messages wait in the composer's queue, not in the transcript.
+    if (Array.isArray(run.messages)) {
+      const waiting = (item) => Boolean(item?.pending && !item.fromParent);
+      run.queue = run.messages.filter(waiting).map((item) => ({ id: item.followup, text: item.content, attachments: item.attachments || [], taken: item.taken }));
+      run.messages = run.messages.filter((item) => !waiting(item));
+    }
+    if (S.agentRun?.id === run.id && run.event_cursor < (S.agentRun.event_cursor || 0)) {
+      // Its reply is behind the patches this view holds, but its history and
+      // queue are current: a message queued or delivered mid-stream shows now.
+      if (!run.queue || run.message_id !== S.agentRun.message_id) return false;
+      Object.assign(S.agentRun, { messages: run.messages, live_start: run.live_start, queue: run.queue });
+      turns.renderQueue();
+      return true;
+    }
     S.agentRun = run;
+    turns.renderQueue();
     if (S.agentRun.message) S.agentRun.message._activity = run.activity || null;
     // The snapshot's own replay covers patches up to the live cursor; events
     // queued since the panel opened follow (duplicates fail the cursor check).
@@ -388,8 +405,8 @@ export function createView(ctx) {
 
     // The user's message to a subagent: a live one takes it at its next step,
   // a finished one continues its session with it (app/chat_children.message_child).
-  async function messageAgent(id, text) {
-    await net.api("/chat/runs/" + encodeURIComponent(id) + "/message", { method: "POST", body: JSON.stringify({ text }) });
+  async function messageAgent(id, text, attachments) {
+    await net.api("/chat/runs/" + encodeURIComponent(id) + "/message", { method: "POST", body: JSON.stringify({ text, attachments }) });
     if (S.agentsOpen && S.agentViewId === id) await pollAgentView();
     refreshAgents();
   }

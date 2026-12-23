@@ -420,7 +420,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     sidebar,
     traces,
     transcript,
-    turns: { drainQueue: (...args) => turns.drainQueue(...args), holdQueueForStop: (...args) => turns.holdQueueForStop(...args), renderQueue: (...args) => turns.renderQueue(...args), retireAcceptedQueue: (...args) => turns.retireAcceptedQueue(...args) },
+    turns: { drainQueue: (...args) => turns.drainQueue(...args), holdQueueForStop: (...args) => turns.holdQueueForStop(...args), renderQueue: (...args) => turns.renderQueue(...args), retireAcceptedQueue: (...args) => turns.retireAcceptedQueue(...args), syncQueue: () => turns.syncQueue() },
     ui,
   });
 
@@ -438,6 +438,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     sync,
     traces,
     transcript,
+    turns: { renderQueue: () => turns.renderQueue() },
     ui,
   });
 
@@ -1091,7 +1092,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     S.queueListEl.addEventListener("click", (event) => {
       const moreBtnEl = event.target.closest("[data-queue-more]");
       if (moreBtnEl) {
-        const item = S.queuedTurns[Number(moreBtnEl.getAttribute("data-queue-more"))];
+        const item = turns.shownQueue()[Number(moreBtnEl.getAttribute("data-queue-more"))];
         S.queueMenuId = item && S.queueMenuId !== item.id ? item.id : "";
         turns.renderQueue();
         if (S.queueMenuId) S.queueListEl.querySelector(`[data-queue-id="${CSS.escape(S.queueMenuId)}"] [data-queue-edit]`)?.focus({ preventScroll: true });
@@ -1114,7 +1115,8 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       }
       if (undoBtnEl) {
         const index = Number(undoBtnEl.getAttribute("data-queue-cancel"));
-        if (S.queuedTurns[index] && !turns.queueItemSending(S.queuedTurns[index])) turns.removeQueuedTurn(index);
+        const item = turns.shownQueue()[index];
+        if (item && !turns.queueItemSending(item)) turns.removeQueuedTurn(index);
       }
     });
     S.queueEl?.querySelector("[data-queue-resume]")?.addEventListener("click", () => turns.resumeQueue());
@@ -1235,19 +1237,24 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
   }
 
     async function sendToAgent(text) {
-    if (S.pendingAttachments.length) {
-      picker.setHint("Files cannot be sent to a subagent. Remove them, or go back to the main agent.", "warn");
-      return;
-    }
+    const files = S.pendingAttachments.slice();
     if (S.agentSending || !net.requireLive()) return;
     S.agentSending = true;
     window.fuseSound?.play("send");
     try {
-      await agents.messageAgent(S.agentViewId, text);
+      const key = draftKey();
+      await agents.messageAgent(S.agentViewId, text, files);
+      if (files.length) {
+        // Files added while this was on its way stay.
+        const kept = (key === draftKey() ? S.pendingAttachments : S.draftFiles.get(key) || []).filter((att) => !files.includes(att));
+        S.draftFiles.set(key, kept);
+        if (key === draftKey()) { S.pendingAttachments = kept; composer.renderAttachList(); }
+      }
       if (S.input.value.trim() === text) {
         S.input.value = "";
         S.drafts.delete(draftKey());
         composer.restoreEnterKeyHint();
+        composer.syncComposer();
         composer.resizeInput();
       }
     } catch (error) {
@@ -1257,9 +1264,14 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     }
   }
 
+    // The open subagent takes what the box holds; a slash command goes to main.
+  function sendsToAgent(text) {
+    return S.agentsOpen && S.agentViewId && (text || S.pendingAttachments.length) && !text.startsWith("/");
+  }
+
     function sendFromComposer() {
     const text = S.input.value.trim();
-    if (S.agentsOpen && S.agentViewId && text && !text.startsWith("/")) {
+    if (sendsToAgent(text)) {
       sendToAgent(text);
       return;
     }
@@ -1462,7 +1474,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       event.preventDefault();
       // The open subagent takes it, as sendFromComposer does.
       const text = S.input.value.trim();
-      if (S.agentsOpen && S.agentViewId && text && !text.startsWith("/")) {
+      if (sendsToAgent(text)) {
         sendToAgent(text);
         return;
       }

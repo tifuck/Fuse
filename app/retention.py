@@ -626,7 +626,8 @@ def _strip_runs(user_id: int, thread_id: int) -> None:
                 request = None
             if isinstance(request, dict):
                 changed = False
-                for obj, key in ((request, "messages"), (request, "display_seed"), (request.get("agent"), "pending_steers")):
+                for obj, key in ((request, "messages"), (request, "display_seed"), (request.get("agent"), "pending_steers"),
+                                 (request.get("agent"), "pending_followups")):
                     if isinstance(obj, dict):
                         stripped = chat_images.strip_media(obj.get(key))
                         if stripped is not obj.get(key):

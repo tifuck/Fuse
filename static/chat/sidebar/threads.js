@@ -426,7 +426,7 @@ export function createThreads(ctx) {
     S.searchOn = Array.isArray(data.tools) ? data.tools.includes("web_search") : true;
     S.codeMode = panels.codeModeOf(data.tools);
     S.acceptedQueueCommands = new Set(data.accepted_queue_ids || []);
-    turns.loadQueue();
+    turns.loadQueue(data.queued_count);
     if (!S.streaming) turns.drainQueue();
     S.dirty = false;
     S.settingsDirty = false;

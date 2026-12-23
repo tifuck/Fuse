@@ -253,7 +253,8 @@ below create the database tables for you.
 > [Caddy](https://caddyserver.com) (DNS pointing at the server, ports 80 and
 > 443 open). Already running nginx or another proxy? Pass `--no-caddy` and
 > point it at `https://127.0.0.1:8088`, passing on the browser's `Host`
-> header and WebSocket upgrades (nginx: `proxy_set_header Host $host;`).
+> header and WebSocket upgrades (nginx: `proxy_set_header Host $host;`,
+> and `client_max_body_size 32m;` so messages with many images get through).
 > Without a domain, the dashboard works
 > by IP with a self-signed certificate, but machines can't install the
 > connector.

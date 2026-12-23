@@ -303,7 +303,10 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   }
   & .chat-box:focus-within { border-top-color: color-mix(in srgb, var(--tl-ac) 70%, var(--line)) !important; }
   & .chat-box::before { content: "›" !important; position: absolute; left: 0; top: 0; width: 2.25rem; height: 2.5rem; display: grid !important; place-items: center; margin: 0 !important; color: var(--tl-ac); font: 700 1.15rem/1 var(--mono); pointer-events: none; }
-  & .chat-box > .chat-attach-list { order: -1; padding: 0.4rem 0.75rem 0; }
+  & .chat-box { flex-wrap: nowrap !important; }
+  /* One scrolling row of a fixed height, so the prompt mark below it knows where its line starts. */
+  & .chat-box > .chat-attach-list { order: -1; flex: none !important; align-items: flex-start !important; height: 4rem; margin: 0 !important; padding: 0.5rem 0.75rem 0 2.25rem !important; }
+  & .chat-box:has(> .chat-attach-list:not([hidden]))::before { top: 4rem; }
   & .chat-box > .chat-compose { order: 0; flex: none; margin: 0 !important; padding: 0.5rem 2.75rem 0.5rem 2.25rem !important; min-height: 2.5rem; }
   /* The mirror's static position shares the textarea's padded origin, also on touch. */
   & .chat-compose > .chat-compose-mirror { inset: auto; }

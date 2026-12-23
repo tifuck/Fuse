@@ -453,9 +453,9 @@ def _plain_rows(messages: list[dict]) -> list[dict]:
     return chat_history.text_only(fold_preload_skill(messages))
 
 
-def handoff_state(user_id: int, thread_id, skill_rows: list[dict], run_id: str | None = "") -> str:
+def handoff_state(user_id: int, thread_id, skills: list[str], run_id: str | None = "") -> str:
     """What a handoff's summary cannot vouch for (context_compact.state_note):
-    loaded skills, work still running and the names the agent's run_code REPL
+    skills to load again, work still running and the names the agent's run_code REPL
     holds. run_id: a subagent's, else the main agent's."""
     from . import chat_children, code_mode
 
@@ -464,7 +464,7 @@ def handoff_state(user_id: int, thread_id, skill_rows: list[dict], run_id: str |
         work = chat_children.live_work_line(user_id, thread_id, run_id or "")
     except Exception:
         logger.warning("Could not list the live work of thread %s for its handoff", thread_id, exc_info=True)
-    return ctxmod.state_note(skill_rows, work, code_mode.held_line(user_id, thread_id, f"agent:{run_id}" if run_id else ""))
+    return ctxmod.state_note(skills, work, code_mode.held_line(user_id, thread_id, f"agent:{run_id}" if run_id else ""))
 
 
 async def _compact_current(
@@ -562,10 +562,11 @@ async def _compact_current(
         except CompactionCancelled:
             return current_messages, snap, "cancelled"
     if checkpoint:
-        skill_rows = ctxmod.retained_skill_rows(source)
         if checkpoint.get("strategy") != "rolling":
             checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + await asyncio.to_thread(
-                handoff_state, user["id"], thread_id, skill_rows, run_id if is_child else "")
+                handoff_state, user["id"], thread_id,
+                [] if plain else ctxmod.loaded_skills(source),  # A model without tools cannot load them.
+                run_id if is_child else "")
         # The child's task arrived as its first user row, which is now in the
         # dropped span; the summary alone would paraphrase scope and report format.
         pinned = ctxmod.pinned_assignment(dropped, kept) if is_child else ""
@@ -574,7 +575,6 @@ async def _compact_current(
         rebuilt = [
             *system,
             *handoff,
-            *skill_rows,
             # Providers reject a request that ends on the ACK (assistant prefill).
             *(kept or [{"role": "user", "content": ctxmod.COMPACT_CONTINUE}]),
         ]
@@ -1639,7 +1639,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         yield _sse({"fuse": {"event": "steer.delivered", "ids": delivered_ids}})
                 else:
                     if box.followups:
-                        transcript.append(inbox.followup_message(box.followups))
+                        transcript.append(inbox.followup_message(box.followups, box.followup_files))
                         await persist_jobs()
                     delivered = [
                         match

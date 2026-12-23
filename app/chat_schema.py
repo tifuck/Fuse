@@ -38,10 +38,11 @@ DELIVERY_TEXT_MAX = 64_000
 # reply, new results join the last delivery segment instead.
 DELIVERY_SEGMENTS_MAX = 48
 USAGE_MAX = 32_000
-ATTACH_MAX = 4
+ATTACH_MAX = 20
 ATTACH_NAME_MAX = 200
 ATTACH_DATA_MAX = 1_500_000
-ATTACH_TOTAL_MAX = 6_000_000
+# Under the smallest request a provider takes with inline images (Gemini, 20 MB).
+ATTACH_TOTAL_MAX = 18_000_000
 # An image's decoded size in pixels, each side (the browser's canvas limit).
 ATTACH_DIM_MAX = 16_384
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")

@@ -88,7 +88,8 @@ class Settings(BaseSettings):
 
     # --- Limits and tunables ---
     max_body_bytes: int = 2_097_152
-    chat_body_bytes: int = 8_388_608
+    # Above chat_schema.ATTACH_TOTAL_MAX, with room for the text around it.
+    chat_body_bytes: int = 25_165_824
     auth_rate_per_minute: int = 10
     # A sign-in lasts at most this long however actively it is used.
     session_max_age_days: int = 30

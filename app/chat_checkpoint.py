@@ -903,7 +903,7 @@ def finish_compact(user_id, thread_id, checkpoint, *, command_id, fingerprint, e
         state = ctxmod.append_checkpoint(state, checkpoint)
         from . import chat_history
         if replay is not None:
-            rebuilt = [*ctxmod.continuation(checkpoint["summary"]), *ctxmod.retained_skill_rows(replay or [])]
+            rebuilt = ctxmod.continuation(checkpoint["summary"])
             rebuilt = chat_images.store(conn, pk, user_id, rebuilt)
             conn.execute("UPDATE chat_threads SET retained_history=? WHERE id=? AND user_id=?",
                 (chat_history.envelope(messages, rebuilt, state, info=history_info), pk, user_id))
