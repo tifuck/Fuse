@@ -1288,6 +1288,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         compacted_this_turn = False
         stored_state = (thread or {}).get("compaction") or {}
         stored_meter = agent.get("meter") if is_child and isinstance(agent.get("meter"), dict) else None
+        thread_meter = stored_state.get("meter") or {}
+        if is_child and thread_meter.get("model") != model:
+            # A different model must not inherit the parent's window override.
+            stored_state = {}
         if not stored_meter:
             stored_meter = stored_state.get("meter")
         src_type_guess = context_meter.source_type_for_model(model, stored_meter)
@@ -1318,9 +1322,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
 
         async def refresh_auto(snap):
             """The choice as saved now: one changed during a long run counts
-            from its next step. Not read below any threshold it could be."""
+            from its next step. A child also needs its threshold at boot for the parent."""
             nonlocal auto_on, auto_at
-            if not thread_id or snap["used"] < snap["limit"] * min(ctxmod.AUTO_AT_MIN, context_meter.config().auto_ratio):
+            below = snap["used"] < snap["limit"] * min(ctxmod.AUTO_AT_MIN, context_meter.config().auto_ratio)
+            if not thread_id or (below and not (is_child and auto_at is None)):
                 return
             from . import chat_store as store
 
@@ -1483,7 +1488,15 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         def _persist_meter(snap: dict):
             # Saved off the request path, in order; a newer meter replaces one
             # still waiting. _final_meter and every compaction wait for them.
-            meter_saves["snap"] = {**snap, "scope": "prompt", "run_id": run_id}
+            saved = {**snap, "scope": "prompt", "run_id": run_id}
+            if is_child:
+                # The routed limit can differ from boot. Freeze this reading's
+                # effective trigger so later receipt renders need no settings.
+                enabled = context_meter.config().auto if auto_on is None else auto_on
+                saved["auto_at"] = context_meter.trigger_used(snap["limit"], auto_ratio=auto_at) if enabled else 0
+                saved["generation"] = str(agent.get("delivery_generation") or "")
+                saved["compacted"] = compacted_this_turn
+            meter_saves["snap"] = saved
             task = meter_saves["task"]
             if task is None or task.done():
                 task = meter_saves["task"] = asyncio.create_task(_save_meters())
@@ -1496,8 +1509,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
 
         boot = await asyncio.to_thread(_live_meter, estimated=True)
         yield _sse(context_meter.context_event(boot, phase="start"))
-        _persist_meter(boot)
         await refresh_auto(boot)
+        _persist_meter(boot)
         if context_meter.should_auto_compact(
             # Boot measures the exact payload about to be sent, not a
             # transient mid-turn estimate; the spike guard does not apply.
@@ -1686,6 +1699,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     compact_skip["on"] = True
                     yield _sse({"fuse": {"event": "notice", "message": ctxmod.COMPACT_CANCELLED_NOTICE}})
                 if kind in ctxmod.COMPACTED_KINDS:
+                    compacted_this_turn = True
                     refresh_prompt()
                     last_compact_used = preflight["used"] if preflight["used"] >= int(before_compact_used * 0.95) else None
                     yield _sse(ctxmod.compact_handoff_event(ctxmod.handoff_text(current_messages)))
@@ -2410,8 +2424,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 # tool_msgs are already in current_messages: count once.
                 tool_meter = await asyncio.to_thread(_live_meter, usage=summary.get("usage"))
                 yield _sse(context_meter.context_event(tool_meter, phase="tools"))
-                _persist_meter(tool_meter)
                 await refresh_auto(tool_meter)
+                _persist_meter(tool_meter)
                 do_compact = context_meter.should_auto_compact(
                     tool_meter["used"],
                     tool_meter["limit"],
@@ -2450,7 +2464,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         plain=tools_off,
                     )
                     real = kind in ctxmod.COMPACTED_KINDS
-                    compacted_this_turn = real
+                    compacted_this_turn |= real
                     if ctxmod.summary_fell_back(context_meter.config().strategy, kind):
                         yield _sse({"fuse": {"event": "notice", "message": ctxmod.SUMMARY_FALLBACK_NOTICE}})
                     if kind == "cancelled":

@@ -699,7 +699,7 @@ def save_child_meter(run_id, meter):
         return
     with chat_tx.transaction() as conn:
         row = conn.execute("SELECT id,status,request,parent_run_id FROM chat_runs WHERE id=?", (run_id,)).fetchone()
-        if row is None or not row["parent_run_id"] or row["status"] not in chat_tx.ACTIVE:
+        if row is None or not row["parent_run_id"] or row["status"] not in chat_tx.ACTIVE or _leg_disowned(run_id):
             return
         try:
             req = json.loads(row["request"] or "{}")
@@ -708,7 +708,13 @@ def save_child_meter(run_id, meter):
         if not isinstance(req, dict):
             return
         agent = req.get("agent") if isinstance(req.get("agent"), dict) else {}
+        generation = str(agent.get("delivery_generation") or "")
+        if meter.get("generation", "") != generation:
+            return
         agent["meter"] = {
+            "generation": generation,
+            "auto_at": meter.get("auto_at"),
+            "compacted": bool(meter.get("compacted")),
             "used": int(meter.get("used") or 0),
             "limit": int(meter.get("limit") or 0),
             "model": str(meter.get("model") or ""),
@@ -770,8 +776,10 @@ def auto_compact_choice(user_id, thread_id, *, child=False):
     finish inside its window; the assistant's thread keeps the settings."""
     from . import context_compact as ctxmod
 
-    row = db.fetchone("""SELECT t.kind,t.compaction,u.chat_compact_at FROM chat_threads t JOIN users u ON u.id=t.user_id
-                         WHERE t.id=? AND t.user_id=?""", (thread_id, user_id))
+    # Child meters need the account setting even on short runs, never the thread's history.
+    fields = "t.kind,u.chat_compact_at" if child else "t.kind,t.compaction,u.chat_compact_at"
+    row = db.fetchone(f"""SELECT {fields} FROM chat_threads t JOIN users u ON u.id=t.user_id
+                          WHERE t.id=? AND t.user_id=?""", (thread_id, user_id))
     if row is None:
         return None, None
     account = None if row["kind"] == "assistant" else ctxmod.account_compact_at(row["chat_compact_at"])

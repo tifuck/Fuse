@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from fastapi import Request
 
-from . import chat_queue, chat_runtime, chat_snapshots, chat_store, chats, db, tool_stats
+from . import chat_queue, chat_runtime, chat_snapshots, chat_store, chat_views, chats, db, tool_stats
 from .async_work import durable_call
 from .chat_generation.tool_runner import CheckpointFailed
 from .chat_output import Output
@@ -862,6 +862,7 @@ async def _wake_parent(user_id: int, thread_id) -> None:
                 text=(item["summary"] or item["status"]).strip() or "Subagent finished without a report.",
                 description=item["description"],
                 generation=item.get("generation", ""),
+                context=item.get("context", ""),
             )
             for item in included
         ]
@@ -909,7 +910,7 @@ async def _wake_parent(user_id: int, thread_id) -> None:
             "current scope; do not revive cancelled or superseded tasks."
         )
         if any(item.get("has_transcript") for item in included):
-            closing += " Use spawn_subagent with task_id=<id> to continue a child from its saved transcript."
+            closing += " Only for closely related work, use task_id=<id> to continue a child from its saved transcript."
         lines.append(closing)
         text = "\n".join(lines)
         # A subagent resumed after the thread's Stop is explicit intent to
@@ -1635,6 +1636,7 @@ async def _run(request, user, run):
                             text=text,
                             description=str(child_agent.get("description") or ""),
                             generation=str(child_agent.get("delivery_generation") or ""),
+                            context=chat_views.child_context_label(current["request"], receipt=True),
                         )
                         try:
                             queued = await durable_call(chat_store.queue_child_result, str(current["parent_run_id"]), envelope, child_id=ident)

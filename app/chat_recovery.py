@@ -662,6 +662,8 @@ def resume_run(user_id, run_id):
                     text=f"This subagent was resumed by the user (resume {int(updated.get('resume_count') or 0)}). "
                     "A fresh report will arrive when it finishes.",
                     description=str((agent or {}).get("description") or ""),
+                    generation=generation,
+                    context=chat_views.child_context_label(updated["request"]),
                 )
                 chat_children.queue_child_result(parent_id, envelope, child_id=f"resume-{run_id}-{generation[:8]}")
         except Exception:

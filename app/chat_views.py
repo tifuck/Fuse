@@ -606,6 +606,7 @@ def render_task_output(
     text: str,
     description: str = "",
     generation: str = "",
+    context: str = "",
 ) -> str:
     """OpenCode-style parent-facing envelope. The parent sees this, not tool spam."""
     ident = str(child_id or "")
@@ -635,7 +636,11 @@ def render_task_output(
     lines.append(body)
     lines.append(f"</{tag}>")
     lines.append("</task>")
-    lines.append(f"task_id: {ident} (pass task_id to continue this subagent)")
+    if not context and label == "running":
+        context = "ctx pending"
+    # Keep old terminal receipts byte-identical. Both inbox parsers end at this line.
+    footer = f" | {context}" if context else " (pass task_id to continue this subagent)"
+    lines.append(f"task_id: {ident}{footer}")
     # No size cap: the parent must receive the child's full report. The child's
     # stored message is bounded by chats.ASSISTANT_CONTENT_MAX, and the parent's
     # context manager compacts when the relayed reports overflow the window.
@@ -1805,14 +1810,45 @@ def agent_current_activity(message, activity=None, status="running"):
 
 def _agent_context_chip(req, agent, row) -> dict | None:
     stored = agent.get("meter") if isinstance(agent.get("meter"), dict) else None
-    if stored and stored.get("used") is not None and stored.get("limit"):
-        try:
-            used = max(0, int(stored.get("used") or 0))
-            limit = max(1, int(stored.get("limit") or 0))
-        except (TypeError, ValueError):
-            return None
-        return {"used": used, "limit": limit, "ratio": round(used / limit, 4)}
-    return None
+    if not stored or (stored.get("model") and stored["model"] != req.get("model")):
+        return None
+    try:
+        used, limit = int(stored.get("used")), int(stored.get("limit"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if used < 0 or limit <= 0:
+        return None
+    return {"used": used, "limit": limit, "ratio": round(used / limit, 4)}
+
+
+def child_context_label(req, *, receipt=False) -> str:
+    """Last retained prompt, not cumulative usage. Receipts never consult live settings."""
+    agent = req.get("agent") if isinstance(req.get("agent"), dict) else {}
+    snap = _agent_context_chip(req, agent, None)
+    meter = agent.get("meter") or {}
+    if not snap or (receipt and "generation" not in meter):
+        return ""
+
+    def tokens(n):
+        if n >= 1_000_000:
+            return f"{n / 1_000_000:.3g}M"
+        return f"{n / 1000:.0f}k" if n >= 1000 else str(n)
+
+    used, limit = snap["used"], snap["limit"]
+    previous = meter.get("generation", "") != (agent.get("delivery_generation") or "")
+    pct = "<1%" if 0 < used * 100 < limit else f"{used / limit:.0%}"
+    approx = "~" if meter.get("estimated") else ""
+    label = f"ctx {approx}{pct} {tokens(used)}/{tokens(limit)}"
+    trigger = meter.get("auto_at")
+    if type(trigger) is int and 0 <= trigger <= limit:
+        label += f", auto {trigger / limit:.0%}" if trigger else ", auto off"
+    if meter.get("compacted"):
+        label += ", compacted"
+    # Advice only: never lower a small model's actual compaction threshold.
+    ceiling = trigger if type(trigger) is int and 0 < trigger <= limit else limit
+    if (limit >= 1_000_000 and used * 2 >= limit) or ceiling - used <= min(16_000, limit // 10):
+        label += "; prefer fresh"
+    return "previous " + label if previous else label
 
 
 def _message(message, message_id):

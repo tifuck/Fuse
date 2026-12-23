@@ -75,7 +75,7 @@ Constraints: do not spawn subagents; do not commit, push, deploy or restart serv
 Return: the worker report below
 ```
 
-Thin briefs cause duplicate work and gaps: two workers search the same thing, or both skip the same corner. Pass the decisions, not the history. Don't paste other slices' full results; pass only the interfaces or conclusions this slice depends on. Send the brief directly in `prompt`. Reference large inputs by accessible path and line range. For an existing worker, send `task_id` and only the new instruction in `prompt`.
+Thin briefs cause duplicate work and gaps: two workers search the same thing, or both skip the same corner. Pass the decisions, not the history. Don't paste other slices' full results; pass only the interfaces or conclusions this slice depends on. Send the brief directly in `prompt`. Reference large inputs by accessible path and line range. For a close follow-up with room before auto-compaction, send `task_id` and only the new instruction in `prompt`. For a new phase or a crowded context, give a fresh worker a short handoff instead of repeatedly resuming the same one.
 
 ## Worker report
 
@@ -106,7 +106,7 @@ Don't re-do a slice that checks out, and don't pull a whole diff into your conte
 
 Timeout, crash, an empty or malformed report, or coverage well short of the scope:
 
-1. Resend once, tighter: a smaller scope or the specific gap. Resume the same worker if the host allows it, so it keeps what it learned. A usage or quota failure is not a resend case: ask the user, as above.
+1. Resend once, tighter: a smaller scope or the specific gap. Resume the same worker only if its retained context helps and the retry fits. A usage or quota failure is not a resend case: ask the user, as above.
 2. If it fails again, do the slice yourself or report it as uncovered. Partial coverage is not success.
 
 Two workers in conflict means the slices overlapped: re-slice rather than resend the same briefs. A worker that starts planning the whole repo got too wide a brief: stop it and narrow the scope.
