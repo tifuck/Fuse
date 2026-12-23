@@ -358,3 +358,25 @@ test('a subagent\'s queue replaces the chat\'s while it is open, and Edit withdr
     assert.deepEqual([queue.shownQueue().map((item) => item.id), S.queuedTurns.length], [['f2'], 1]);
   } finally { Object.assign(S, { agentsOpen: false, agentViewId: '', agentRun: null }); }
 });
+
+test('a message too large for this browser\'s storage waits on the server, or returns to the box', async () => {
+  const image = { id: 'a', kind: 'image', name: 'shot.png', data: 'x'.repeat(100) };
+  const real = localStorage.setItem;
+  baseState({ activeRun: { id: 'r', status: 'running' }, input: { value: '', focus: noop }, pendingAttachments: [], drafts: new Map(), draftFiles: new Map() });
+  localStorage.setItem = (key, value) => { if (String(value).length > 100) throw new Error('QuotaExceededError'); real(key, value); };
+  try {
+    const server = sharedQueue();
+    const { queue } = makeTurns(server.api);
+    assert.equal(queue.enqueueTurn('look', [image]), true);
+    await tick();
+    assert.deepEqual([server.posts, texts()], [['look'], ['look']]);
+    queue.loadQueue();
+    assert.deepEqual(texts(), ['look'], 'kept without this browser\'s storage');
+
+    const refused = makeTurns(async (url, opts) => { if (opts?.method === 'POST') throw Object.assign(new Error('queue is full'), { status: 413 }); return {}; }).queue;
+    S.queuedTurns = [];
+    refused.enqueueTurn('again', [image]);
+    await tick();
+    assert.deepEqual([S.queuedTurns.length, S.input.value, S.pendingAttachments], [0, 'again', [image]]);
+  } finally { localStorage.setItem = real; }
+});

@@ -70,6 +70,7 @@ export function createAttachments(ctx) {
   }
 
     const ATTACH_CHARS = Number(S.config.limits && S.config.limits.attachment_chars) || 1500000;
+    const ATTACH_TOTAL = Number(S.config.limits && S.config.limits.attachment_total) || 18000000;
 
     function renderAttachList() {
     if (!S.attachList) return;
@@ -98,7 +99,7 @@ export function createAttachments(ctx) {
 
     // The image's url and mime, and its pixel size, which the transcript lays
     // it out with before it loads (themes' user-turn.js).
-    async function resizeImage(file) {
+    async function resizeImage(file, maxChars = ATTACH_CHARS) {
     const original = await readAsDataUrl(file);
     if (file.type === "image/gif" && original.length <= ATTACH_CHARS) {
       // Kept as sent (animated): decoded only for its size.
@@ -109,7 +110,7 @@ export function createAttachments(ctx) {
     const maxEdge = 1280;
     // PNG/WebP keep transparency and sharp text; re-encode only when too big.
     const keep = file.type === "image/png" || file.type === "image/webp";
-    if (keep && original.length <= ATTACH_CHARS && Math.max(img.width || 0, img.height || 0) <= maxEdge) {
+    if (keep && original.length <= maxChars && Math.max(img.width || 0, img.height || 0) <= maxEdge) {
       return { url: original, mime: file.type, width: img.width, height: img.height };
     }
     const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1));
@@ -126,7 +127,7 @@ export function createAttachments(ctx) {
     ctx.drawImage(img, 0, 0, width, height);
     let quality = 0.84;
     let url = canvas.toDataURL("image/jpeg", quality);
-    while (url.length > ATTACH_CHARS && quality > 0.5) {
+    while (url.length > maxChars && quality > 0.5) {
       quality -= 0.08;
       url = canvas.toDataURL("image/jpeg", quality);
     }
@@ -134,11 +135,11 @@ export function createAttachments(ctx) {
     return { url, mime: "image/jpeg", width, height };
   }
 
-    async function fileToAttachment(file) {
+    async function fileToAttachment(file, maxImageChars) {
     const mime = (file.type || "").toLowerCase();
     const name = (file.name || "attachment").slice(0, 200);
     if (mime.startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
-      const data = await resizeImage(file);
+      const data = await resizeImage(file, maxImageChars);
       const att = { id: newSession(), name, mime: data.mime, kind: "image", data: data.url };
       if (data.width > 0 && data.height > 0) Object.assign(att, { width: data.width, height: data.height });
       return att;
@@ -182,8 +183,12 @@ export function createAttachments(ctx) {
     for (const file of files) {
       if (full()) break;
       try {
-        const att = await fileToAttachment(file);
+        // The first few images keep their full size; a big batch is shrunk so all of it fits.
+        const att = await fileToAttachment(file, target().length < 4 ? ATTACH_CHARS : ATTACH_CHARS / 2);
         if (full()) break;
+        if (target().reduce((sum, item) => sum + (item.data || "").length, att.data.length) > ATTACH_TOTAL) {
+          throw new Error("One message holds up to " + Math.floor(ATTACH_TOTAL / 1e6) + " MB of attachments");
+        }
         target().push(att);
       } catch (error) {
         sync.showFailure("Could not attach file", error);

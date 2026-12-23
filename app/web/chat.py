@@ -79,6 +79,7 @@ async def chat_page(request: Request):
                     "context": chats.CONTEXT_MAX,
                     "attachments": chats.ATTACH_MAX,
                     "attachment_chars": chats.ATTACH_DATA_MAX,
+                    "attachment_total": chats.ATTACH_TOTAL_MAX,
                 },
                 "compaction": context_meter.public_config(),
                 "skills": skills.index_for_chat(user["id"]),

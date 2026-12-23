@@ -162,10 +162,11 @@ export function createQueue(ctx) {
         if (data.held) holdQueued(item.id, origin);
         if (!data.sent) {
           if (data.ok) markMirrored(origin, item.id);
-          return;
+          return data;
         }
         acknowledgeQueuedTurn(origin, item.id);
         if (origin === S.currentId) sync.reconcileThread().catch(() => {});
+        return data;
       });
     mirroring.set(item.id, write);
     write.catch((error) => {
@@ -472,17 +473,46 @@ export function createQueue(ctx) {
       immediate: Boolean(opts && opts.immediate),
     };
     S.queuedTurns.push(item);
-    // Storage full or blocked: a queued item that is not persisted vanishes
-    // on reload or thread switch, so refuse it and leave the text in place.
-    if (!persistQueue(item)) {
-      S.queuedTurns.pop();
-      renderQueue();
-      return false;
-    }
     // Offline: the drain sends it through the same route later.
-    mirror(S.currentId, item).catch(() => {});
+    if (persistQueue(item)) mirror(S.currentId, item).catch(() => {});
+    else queueOnServer(S.currentId, item);
     renderQueue();
     return true;
+  }
+
+    // This browser's storage cannot hold it (several images, or storage is
+    // blocked): only the server keeps it, as another device's message. Not
+    // taken there, it goes back to the message box.
+    async function queueOnServer(origin, item) {
+    item.remote = true;
+    if (remote.thread !== origin) remote = { thread: origin, items: [] };
+    remote.items.push(item);
+    let failure = null;
+    const data = await mirror(origin, item).catch((error) => { failure = error; });
+    if (data?.ok) return;
+    if (origin === S.currentId) S.queuedTurns = S.queuedTurns.filter((entry) => entry.id !== item.id);
+    try { dropItem(origin, item.id, true); } catch (_) {}
+    unmirror(origin, item.id);
+    renderQueue();
+    returnToBox(origin, item);
+    sync.showFailure("Could not queue this message", failure || new Error("An earlier message is not confirmed yet."));
+  }
+
+    // A queued message back in the composer it was typed in, after what is there now.
+    function returnToBox(key, item) {
+    const files = item.attachments || [];
+    if (key !== draftKey()) {
+      S.drafts.set(key, [S.drafts.get(key), item.text].filter(Boolean).join("\n\n"));
+      if (files.length) S.draftFiles.set(key, [...(S.draftFiles.get(key) || []), ...files]);
+      return;
+    }
+    S.input.value = [S.input.value, item.text].filter(Boolean).join("\n\n");
+    S.pendingAttachments = [...S.pendingAttachments, ...files];
+    composer.renderAttachList();
+    S.drafts.set(key, S.input.value);
+    S.input.focus();
+    composer.resizeInput();
+    composer.syncComposer();
   }
 
     // A subagent's queued message lives on its run: it is gone once the server
@@ -597,18 +627,7 @@ export function createQueue(ctx) {
     else if (!(await recallFollowup(item))) return;
     // Another chat may have opened, or something been typed, while the
     // subagent's copy was withdrawn.
-    if (key !== draftKey()) {
-      S.drafts.set(key, [S.drafts.get(key), item.text].filter(Boolean).join("\n\n"));
-      if (item.attachments?.length) S.draftFiles.set(key, [...(S.draftFiles.get(key) || []), ...item.attachments]);
-      return;
-    }
-    S.input.value = [S.input.value, item.text].filter(Boolean).join("\n\n");
-    S.pendingAttachments = [...S.pendingAttachments, ...(item.attachments || [])];
-    composer.renderAttachList();
-    S.drafts.set(key, S.input.value);
-    S.input.focus();
-    composer.resizeInput();
-    composer.syncComposer();
+    returnToBox(key, item);
   }
 
     function queueIncomingTurn() {
@@ -618,10 +637,7 @@ export function createQueue(ctx) {
     if ((!text && !attachments.length) || !S.modelId) return;
     if (window.FuseComposerSpell && FuseComposerSpell.isOpen()) return;
     transcript.dismissRecaps();
-    if (!enqueueTurn(text, attachments)) {
-      picker.setHint("Could not queue this message: browser storage is full or blocked. It is still in the box.", true);
-      return;
-    }
+    enqueueTurn(text, attachments);
     window.fuseSound?.play("queue");
     S.input.value = "";
     S.drafts.delete(draftKey());
