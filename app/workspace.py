@@ -1687,10 +1687,12 @@ def _fuse_temp_mkdir_cmd(path: str, windows: bool) -> str:
     folder below it on the way to `path` must be a real directory of this
     account that no one else may write to, or another local user could swap
     files Fuse put there (prints _TEMP_UNSAFE and the folder). On POSIX /tmp
-    is shared; the check ends at the first folder only this account may enter. On Windows %TEMP%\\fuse is rewritten to the profile's
-    AppData\\Local\\Temp, private to its account, but an elevated connector
-    runs as SYSTEM and C:\\Windows\\Temp (accepted as temp too) lets any user
-    create folders."""
+    is shared; the check ends at the first folder only this account may enter,
+    and a folder a umask 002 shell made (775, this account's private group)
+    loses its group write instead of being refused. On Windows %TEMP%\\fuse is
+    rewritten to the profile's AppData\\Local\\Temp, private to its account, but
+    an elevated connector runs as SYSTEM and C:\\Windows\\Temp (accepted as temp
+    too) lets any user create folders."""
     if windows:
         dirs = ", ".join(f"({_ps_path_expr(d)})" for d in _win_fuse_temp_dirs(path))
         return (_WIN_TEMP_MKDIR_PS.replace("__DIRS__", dirs).replace("__RIGHTS__", hex(_WIN_WRITE_RIGHTS))
@@ -1700,14 +1702,22 @@ def _fuse_temp_mkdir_cmd(path: str, windows: bool) -> str:
     # Past a folder of this account's with no group or other bits (no ACL "+"),
     # no one else can reach what is below it: folders that git or a umask 002
     # shell made group-writable there are no risk, so they are not checked.
+    # `g` is set only when the primary group is the account's own (same name): no
+    # one else could have written to a folder of that group, so g-w makes it safe.
+    # A shared group, an ACL ("+") or world write is still refused.
     return (
         "umask 077\n"
         "u=$(id -u)\n"
         "p=0\n"
+        "g=\n"
+        'n=$(id -un 2>/dev/null) && [ "$n" = "$(id -gn 2>/dev/null)" ] && g=$(id -g)\n'
         f"for d in {dirs}; do\n"
         '  mkdir -- "$d" 2>/dev/null || :\n'
         '  [ "$p" = 1 ] && continue\n'
         '  set -- $(ls -ldn -- "$d" 2>/dev/null)\n'
+        '  case "$1" in d????w??[!w]?|d????w??[!w]?.)\n'
+        '    [ "$3" = "$u" ] && [ "$4" = "$g" ] && chmod g-w -- "$d" 2>/dev/null && set -- $(ls -ldn -- "$d" 2>/dev/null) ;;\n'
+        '  esac\n'
         '  case "$1" in d????w*|d???????w*) ok=0 ;; d*) ok=1 ;; *) ok=0 ;; esac\n'
         f'  [ "$ok" = 1 ] && [ "$3" = "$u" ] || {{ echo "{_TEMP_UNSAFE}$d"; exit 3; }}\n'
         '  case "$1" in d???------|d???------.) p=1 ;; esac\n'

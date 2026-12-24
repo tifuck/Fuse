@@ -400,6 +400,8 @@ class FakeShell:
                 if private:
                     continue
                 node = self.fs.nodes.get(path)
+                if node is not None and node.kind == "dir" and node.mode & 0o022 == 0o020 and node.uid == node.gid == 1000:
+                    node.mode &= ~0o020  # the account's private group
                 if node is None or node.kind != "dir" or node.mode & 0o022 or node.uid != 1000:
                     return Reply(f"fuse-temp-unsafe:{path}\n", code=3)
                 private = not node.mode & 0o077

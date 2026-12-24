@@ -479,6 +479,9 @@ def test_the_posix_temp_dir_checks_each_folder_before_creating_its_child():
     loop = script.split("for d in ", 1)[1]
     assert "mkdir -p" not in script
     assert loop.index('mkdir -- "$d"') < loop.index('ls -ldn -- "$d"') < loop.index("exit 3") < loop.index("done")
+    # Group write goes only from this account's folder in its private group, and the mode is read again.
+    heal = '[ "$3" = "$u" ] && [ "$4" = "$g" ] && chmod g-w -- "$d" 2>/dev/null && set -- $(ls -ldn'
+    assert '[ "$n" = "$(id -gn 2>/dev/null)" ] && g=$(id -g)' in script and loop.index(heal) < loop.index("exit 3")
     # Below a folder only this account may enter (drwx------, no ACL), checks stop.
     assert loop.index("exit 3") < loop.index("d???------|d???------.) p=1") < loop.index("done")
 
@@ -495,9 +498,23 @@ def test_a_group_writable_folder_under_a_private_temp_dir_is_used(ssh_host):
     _, rec = run_async(tool(h, "run_terminal_command", command="git status"))
     assert rec["state"] == "completed" and h.shell.reached == ["git status"]
 
-    h.fs.chmod("/tmp/fuse", 0o755)  # others may enter: what is below is checked again
-    text, rec = run_async(tool(h, "run_terminal_command", command="git status"))
-    assert rec["status"] == "error" and "refusing to use the Fuse temp dir: /tmp/fuse/c-1 " in text
+
+def test_a_umask_002_temp_dir_loses_group_write_unless_the_group_is_shared(ssh_host):
+    cwd = "/tmp/fuse/c-1/wt"
+    h = SimpleNamespace(**{**vars(ssh_host), "root": cwd})
+    h.shell.on("git status", out="clean\n")
+    h.fs.makedirs(cwd, 0o775)  # /tmp/fuse too: others may enter, so every folder is checked
+
+    _, rec = run_async(tool(h, "run_terminal_command", command="git status"))
+    assert rec["state"] == "completed" and h.shell.reached == ["git status"]
+    assert [h.fs.mode(d) for d in ("/tmp/fuse", "/tmp/fuse/c-1", cwd)] == [0o755] * 3
+
+    for mode, gid in ((0o775, 100), (0o777, 1000)):  # a shared group, everyone
+        h.fs.chmod("/tmp/fuse/c-1", mode)
+        h.fs.nodes["/tmp/fuse/c-1"].gid = gid
+        text, rec = run_async(tool(h, "run_terminal_command", command="git status"))
+        assert rec["status"] == "error" and "refusing to use the Fuse temp dir: /tmp/fuse/c-1 " in text
+        assert h.fs.mode("/tmp/fuse/c-1") == mode
 
 
 def test_the_windows_temp_dir_script_makes_private_folders_and_checks_each_one():
