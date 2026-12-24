@@ -34,17 +34,36 @@
     return new Date(t).toLocaleDateString();
   }
 
-  function hostOf(p) {
-    return bundle.hosts.find((h) => Number(h.id) === Number(p.host_id)) || null;
-  }
+  const byKey = new Map();
+  let rows = [];
+  let frame;
 
-  function paintMachines() {
+  function indexBundle() {
+    const hosts = new Map(bundle.hosts.map((h) => [String(h.id), h]));
+    const counts = { active: 0, archived: 0 };
+    byKey.clear();
+    rows = bundle.projects.map((p) => {
+      const hostId = String(p.host_id);
+      const host = hosts.get(hostId);
+      const key = `${hostId}:${p.id}`;
+      const group = p.archived ? "archived" : "active";
+      counts[group]++;
+      byKey.set(key, p);
+      const text = [p.name, p.remote_path, p.host_alias || host?.alias].join("\n").toLowerCase();
+      return { p, key, host, hostId, group, text, time: p.last_active_at || p.updated_at || "", el: null };
+    }).sort((a, b) => b.time.localeCompare(a.time));
+    root.querySelectorAll("[data-proj-count]").forEach((el) => {
+      const n = counts[el.getAttribute("data-proj-count")];
+      el.textContent = n ? String(n) : "";
+    });
     const current = machine.value;
     machine.innerHTML =
       `<option value="">All machines</option>` +
       bundle.hosts.map((h) => `<option value="${esc(h.id)}">${esc(h.alias)}</option>`).join("");
-    machine.value = bundle.hosts.some((h) => String(h.id) === current) ? current : "";
+    machine.value = hosts.has(current) ? current : "";
     machine.hidden = bundle.hosts.length < 2;
+    grid.innerHTML = HEAD;
+    paint();
   }
 
   function machineState(host) {
@@ -57,11 +76,9 @@
   // One Console row per project: what it is and where (name, folder), which
   // machine and whether it is up, how much work it holds, and the two
   // actions. The whole name cell opens the latest chat.
-  function card(p) {
-    const key = `${p.host_id}:${p.id}`;
-    const host = hostOf(p);
+  function card({ p, key, host, time }) {
     const sessions = Number(p.sessions || 0);
-    const when = ago(p.last_active_at || p.updated_at);
+    const when = ago(time);
     const alias = p.host_alias || (host && host.alias) || "machine";
     const state = machineState(host);
     const badges =
@@ -89,28 +106,42 @@
   const HEAD =
     '<li class="proj-row proj-head" aria-hidden="true"><span>Project</span><span>Machine</span><span>Chats</span><span>Last active</span><span></span></li>';
 
+  const template = document.createElement("template");
   function paint() {
     closeMenu();
-    const q = (search.value || "").trim().toLowerCase();
+    cancelAnimationFrame(frame);
+    const q = search.value.trim().toLowerCase();
     const hostFilter = machine.value;
-    const counts = { active: 0, archived: 0 };
-    bundle.projects.forEach((p) => { counts[p.archived ? "archived" : "active"] += 1; });
-    root.querySelectorAll("[data-proj-count]").forEach((el) => {
-      const n = counts[el.getAttribute("data-proj-count")];
-      el.textContent = n ? String(n) : "";
-    });
     root.querySelectorAll("[data-proj-tab]").forEach((el) => {
       const on = el.getAttribute("data-proj-tab") === tab;
       el.setAttribute("aria-selected", String(on));
       el.classList.toggle("is-on", on);
     });
-    const items = bundle.projects
-      .filter((p) => Boolean(p.archived) === (tab === "archived"))
-      .filter((p) => !hostFilter || String(p.host_id) === hostFilter)
-      .filter((p) => !q || [p.name, p.remote_path, p.host_alias].some((v) => String(v || "").toLowerCase().includes(q)))
-      .sort((a, b) => String(b.last_active_at || b.updated_at || "").localeCompare(String(a.last_active_at || a.updated_at || "")));
+    const items = rows.filter((row) => {
+      const match = row.group === tab && (!hostFilter || row.hostId === hostFilter) && (!q || row.text.includes(q));
+      if (!match) row.el?.remove();
+      return match;
+    });
     if (items.length) {
-      grid.innerHTML = HEAD + items.map(card).join("");
+      if (!grid.firstElementChild.classList.contains("proj-head")) grid.innerHTML = HEAD;
+      // Filtering never reorders surviving rows. Fill the gaps in small batches
+      // so the first screen is usable while the rest becomes keyboard-searchable.
+      let next = grid.firstElementChild.nextElementSibling;
+      let i = 0;
+      function batch() {
+        const end = Math.min(i + 40, items.length);
+        for (; i < end; i++) {
+          const row = items[i];
+          if (!row.el) {
+            template.innerHTML = card(row);
+            row.el = template.content.firstElementChild;
+          }
+          if (row.el === next) next = next.nextElementSibling;
+          else grid.insertBefore(row.el, next);
+        }
+        if (i < items.length) frame = requestAnimationFrame(batch);
+      }
+      batch();
       return;
     }
     let empty;
@@ -133,13 +164,7 @@
     } catch (err) {
       showError(err.message || "Could not load projects");
     }
-    paintMachines();
-    paint();
-  }
-
-  function find(key) {
-    const [hid, pid] = String(key || "").split(":");
-    return bundle.projects.find((p) => String(p.host_id) === hid && String(p.id) === pid);
+    indexBundle();
   }
 
   async function startChat(p, btn) {
@@ -167,7 +192,7 @@
   }
 
   async function edit(p) {
-    const saved = await P.openEditor({ hostId: p.host_id, project: { ...p } });
+    const saved = await P.openEditor({ hosts: bundle.hosts, hostId: p.host_id, project: { ...p } });
     if (saved) await reload();
   }
 
@@ -252,7 +277,7 @@
     const tabBtn = event.target.closest("[data-proj-tab]");
     try {
       if (add) {
-        const saved = await P.openEditor({});
+        const saved = await P.openEditor({ hosts: bundle.hosts });
         if (saved) {
           tab = "active";
           await reload();
@@ -261,21 +286,21 @@
         tab = tabBtn.getAttribute("data-proj-tab") === "archived" ? "archived" : "active";
         paint();
       } else if (more) {
-        const p = find(more.getAttribute("data-proj-more"));
+        const p = byKey.get(more.getAttribute("data-proj-more"));
         if (p) {
           if (menu && menu.anchor === more) closeMenu();
           else openMenu(more, p);
         }
       } else if (restore) {
-        const p = find(restore.getAttribute("data-proj-restore"));
+        const p = byKey.get(restore.getAttribute("data-proj-restore"));
         if (p) await setArchived(p, false);
       } else if (chat) {
         if (chat.disabled) return;
-        const p = find(chat.getAttribute("data-proj-chat"));
+        const p = byKey.get(chat.getAttribute("data-proj-chat"));
         if (p) await startChat(p, chat);
       } else if (open) {
         if (open.disabled) return;
-        const p = find(open.getAttribute("data-proj-open"));
+        const p = byKey.get(open.getAttribute("data-proj-open"));
         if (!p) return;
         if (p.thread_id) location.href = "/chat?t=" + encodeURIComponent(p.thread_id);
         else await startChat(p, open);
@@ -287,6 +312,5 @@
   search.addEventListener("input", paint);
   machine.addEventListener("change", paint);
 
-  paintMachines();
-  paint();
+  indexBundle();
 })();

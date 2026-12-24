@@ -152,6 +152,25 @@ def test_removing_a_machine_leaves_its_sessions_as_plain_chats(uid):
 
 # -- projects --------------------------------------------------------------
 
+def test_projects_bundle_lists_sidebar_projects_and_only_host_summaries(uid):
+    agent = make_host(uid, "alpha", default_cwd="/srv")
+    ssh(uid, "beta")
+    make_host(quick_user("other@core.test"), "theirs")
+    session(uid, agent, hosts.add_project(uid, agent, {"name": "api", "remote_path": "/srv/api"}))
+    with patch("app.agent_hub.is_online", return_value=True), patch.object(hosts, "list_bundle", side_effect=AssertionError):
+        bundle = hosts.projects_bundle(uid)
+    assert bundle["vault"] == "unlocked"
+    assert bundle["projects"] == chats.list_sidebar_projects(uid)
+    assert [(h["alias"], h["kind"], h["online"], h["pinned"]) for h in bundle["hosts"]] == [
+        ("alpha", "agent", True, True), ("beta", "ssh", False, False)]
+    assert bundle["hosts"][0]["default_cwd"] == "/srv"
+    for host in bundle["hosts"]:
+        assert set(host) == {"id", "alias", "label", "default_cwd", "auth_type", "kind", "online", "pinned",
+                             "last_error", "last_ok_at", "last_seen_at"}
+    vault.lock(uid)
+    assert hosts.projects_bundle(uid)["vault"] == "locked"
+
+
 def test_listed_projects_carry_their_session_count_and_last_activity(uid):
     host = make_host(uid)
     busy = hosts.add_project(uid, host, {"name": "busy", "remote_path": "/srv/busy"})
