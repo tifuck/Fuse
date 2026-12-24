@@ -54,6 +54,7 @@ function ageInfo(item, unread = false) {
 
 export function createSpinners(ctx) {
   const { agents, render, threads, ui } = ctx;
+  const history = S.root?.querySelector("[data-history]") || S.root;
   let runSpinNodes = [];
     function pickRandomSpin() {
     const pool = S.ACTIVITY_SPINNERS.filter((s) => !S.recentSpinIds.includes(s.id));
@@ -112,11 +113,10 @@ export function createSpinners(ctx) {
 
   }
 
-    function setSpinVisible(el, on, stamp) {
-    if (!el) return;
+    function setSpinVisible(el, on) {
+    if (!el || el.hidden === !on) return;
     el.hidden = !on;
-    if (on) fillSpinEl(el, stamp, false);
-    else {
+    if (!on) {
       el.replaceChildren();
       delete el.dataset.spinSet;
     }
@@ -186,11 +186,11 @@ export function createSpinners(ctx) {
     const chatBusy = anyRunningOfKind("chat");
     const projectBusy = anyRunningOfKind("project");
     const headingBusy = S.historyTab === "projects" ? projectBusy : chatBusy;
-    setSpinVisible(S.root.querySelector("[data-run-spin='heading']"), headingBusy, "heading");
+    setSpinVisible(history.querySelector("[data-run-spin='heading']"), headingBusy);
     // The open tab's rows already spin; only the other tab carries a mark.
-    setSpinVisible(S.root.querySelector("[data-run-spin='chats']"), chatBusy && S.historyTab !== "chats", "chats");
-    setSpinVisible(S.root.querySelector("[data-run-spin='projects']"), projectBusy && S.historyTab !== "projects", "projects");
-    S.root.querySelectorAll("[data-history-tab]").forEach((btn) => {
+    setSpinVisible(history.querySelector("[data-run-spin='chats']"), chatBusy && S.historyTab !== "chats");
+    setSpinVisible(history.querySelector("[data-run-spin='projects']"), projectBusy && S.historyTab !== "projects");
+    history.querySelectorAll("[data-history-tab]").forEach((btn) => {
       const tab = btn.getAttribute("data-history-tab");
       const busy = tab === "projects" ? projectBusy : chatBusy;
       btn.classList.toggle("is-busy", busy);
@@ -198,7 +198,7 @@ export function createSpinners(ctx) {
       if (btn.getAttribute("aria-busy") !== String(busy)) btn.setAttribute("aria-busy", String(busy));
     });
     // Every list paint ends here, so the clock's targets stay current.
-    runSpinNodes = [...S.root.querySelectorAll("[data-run-spin]")];
+    runSpinNodes = [...history.querySelectorAll("[data-run-spin]")];
     runSpinNodes.forEach((el) => {
       if (!el.hidden) fillSpinEl(el, el.getAttribute("data-run-spin") || "run", false);
     });
