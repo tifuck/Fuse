@@ -765,10 +765,11 @@ test('a split snapshot paints its tail, joins the rest, and opens again from the
   try {
     const net = createNet({ picker: stub(), sync: stub(), turns: stub() });
     const partials = [];
-    replies = [ndjson([head, rest])];
+    replies = [ndjson([{ ...head, compaction: { meter: null } }, { ...rest, meter: { used: 1000 } }])];
     const full = await net.fetchThreadSnapshot('t', (data) => partials.push(data));
     assert.deepEqual(partials.map((data) => data.messages.map((m) => m.id)), [['m2']], 'the tail paints first');
     assert.deepEqual(full.messages.map((m) => m.id), ['m0', 'm1', 'm2']);
+    assert.equal(full.compaction.meter.used, 1000);
     assert.equal(full.partial, undefined);
     assert.equal(full.message_count, undefined);
     assert.notEqual(full.messages[2], partials[0].messages[0], 'the joined tail is not the object the view was given');
@@ -778,7 +779,11 @@ test('a split snapshot paints its tail, joins the rest, and opens again from the
 
     S.cursor = 70;
     replies = [jsonReply({ unchanged: true, event_cursor: 48, thread_cursor: 48 })];
-    const again = await net.fetchThreadSnapshot('t', (data) => partials.push(data));
+    let preview;
+    const validating = net.fetchThreadSnapshot('t', (data) => partials.push(data), undefined, (value) => { preview = value; });
+    assert.deepEqual(preview, { revision: 4, text: 'text m2' });
+    const again = await validating;
+    assert.equal(again.compaction.meter.used, 1000);
     assert.match(asked[1], /observed_thread_cursor=48/);
     assert.deepEqual(again.messages.map((m) => [m.id, m.content]), [['m0', 'text m0'], ['m1', 'text m1'], ['m2', 'text m2']]);
     assert.equal(again.event_cursor, 70, 'current up to what the socket had consumed when asked');

@@ -198,6 +198,18 @@ test('a row in a subagent transcript holds that transcript, not the main one', (
   assert.deepEqual(pinned, [true]);
 });
 
+test('an anchor near the end skips hidden rows without measuring the whole log', () => {
+  mainThread();
+  let reads = 0;
+  S.log.children = Array.from({ length: 2000 }, (_, i) => ({
+    hidden: i === 1000 || i === 1950, dataset: { messageId: String(i) },
+    getBoundingClientRect() { reads++; return { top: i - 1950, bottom: i - 1949 }; },
+  }));
+  const f = createFollow({ ui: {}, agents: {} });
+  assert.equal(f.captureThreadViewport().anchorId, '1951');
+  assert.ok(reads < 20);
+});
+
 test('a shell about to be drawn never holds the reading place: the reply after it does', () => {
   mainThread();
   const at = (id, top, bottom) => ({ dataset: { messageId: id }, getBoundingClientRect: () => ({ top, bottom }) });

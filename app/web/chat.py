@@ -762,6 +762,14 @@ async def chat_thread_get(request: Request, thread_id: str):
     # split: the second line holds only the messages before the first's.
     split = request.query_params.get("stream") == "split"
     stream = split or request.query_params.get("stream") == "1"
+    early = split and request.query_params.get("early") == "1"
+    loop = asyncio.get_running_loop()
+    first = loop.create_future()
+
+    def send_tail(pk, tail):
+        public = _chat_public_thread(tail, user, pack, pk=pk)
+        public["compacting"] = chat_runtime.compacting(user["id"], pk)
+        loop.call_soon_threadsafe(first.set_result, _json_line(public))
 
     def _load():
         # Opening a thread is what clears its finished-run badge; get_thread
@@ -769,9 +777,17 @@ async def chat_thread_get(request: Request, thread_id: str):
         thread = chats.get_thread(
             user["id"], thread_id,
             observed_cursor=observed, observed_thread_cursor=observed_thread, queued=queued, mark_read=mark_read,
+            tail_size=THREAD_TAIL, on_tail=send_tail if early else None,
         )
         if not thread:
             raise HTTPException(404, "Chat not found")
+        if early and len(thread.get("messages", ())) > THREAD_TAIL:
+            older = chat_images.link_attachments(chats.resolve_thread_pk(user["id"], thread_id), thread["messages"][:-THREAD_TAIL])
+            rest = {key: thread[key] for key in ("id", "revision", "event_cursor", "thread_cursor")}
+            if pack:
+                older = chats.pack_segment_text(older)
+                rest["segments_packed"] = True
+            return _json_line({**rest, "rest": True, "messages": older, "meter": thread["compaction"]["meter"]})
         pk = chats.resolve_thread_pk(user["id"], thread_id)
         # Not in the stored view: a summary this process is writing now.
         compacting = chat_runtime.compacting(user["id"], pk)
@@ -785,7 +801,24 @@ async def chat_thread_get(request: Request, thread_id: str):
         # Serialized here too: even the last messages can be megabytes.
         return _thread_stream(public, split) if stream else _json(public, headers={"Cache-Control": "no-store"})
 
-    return await asyncio.to_thread(_load)
+    if not early:
+        return await asyncio.to_thread(_load)
+
+    # Never hold the read transaction open on network backpressure. The same
+    # worker completes the older rows while the client paints the first line.
+    load = asyncio.create_task(asyncio.to_thread(_load))
+    await asyncio.wait((load, first), return_when=asyncio.FIRST_COMPLETED)
+    if not first.done():
+        return await load  # short, unchanged or missing
+
+    async def body():
+        try:
+            yield first.result()
+            yield await load
+        finally:
+            load.cancel()
+
+    return StreamingResponse(body(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
 # Messages in the first line of a streamed thread snapshot. Enough to fill the

@@ -233,6 +233,39 @@ def test_a_split_snapshot_sends_its_tail_once_and_the_rest_joins_it(fresh_db):
     assert older == whole
 
 
+def test_early_tail_precedes_a_cold_meter_and_rejoins_the_same_read(fresh_db):
+    from tests.core.auth._support import sign_in, web_client
+    from app import chat_history
+
+    uid = make_user()
+    thread = _long_thread(uid)
+    url = f"/chat/threads/{thread['id']}?pack=1"
+    with web_client() as web:
+        sign_in(web, uid)
+        whole = web.get(url).json()
+        order = []
+        build, line = chat_history.build, chat_web._json_line
+
+        def measure(*args, **kwargs):
+            order.append("meter")
+            return build(*args, **kwargs)
+
+        def send(data):
+            order.append("tail" if data.get("partial") else "rest")
+            return line(data)
+
+        with patch.object(chat_threads, "_cached_meter", return_value=None), patch.object(chat_history, "build", measure), patch.object(chat_web, "_json_line", send):
+            response = web.get(url + "&stream=split&early=1")
+        assert order == ["tail", "meter", "rest"]
+        head, rest = map(json.loads, response.text.splitlines())
+        assert head["compaction"]["meter"] is None
+        assert rest["meter"] == whole["compaction"]["meter"]
+        assert rest["messages"] + head["messages"] == whole["messages"]
+        assert all(head[key] == rest[key] for key in ("id", "revision", "thread_cursor", "event_cursor"))
+        hit = web.get(url + f"&stream=split&early=1&observed_thread_cursor={head['thread_cursor']}")
+        assert hit.json()["unchanged"] is True
+
+
 def test_a_thread_unchanged_at_the_cursor_a_page_kept_answers_unchanged(fresh_db):
     from tests.core.auth._support import sign_in, web_client
 

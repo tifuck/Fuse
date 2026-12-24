@@ -29,11 +29,11 @@ export function createSnapshotCache({ entries = 8, chars = 12_000_000, ttl = 300
     return entry;
   }
 
-  function put(id, lines, cursor) {
+  function put(id, lines, cursor, preview) {
     drop(id);
     const size = lines.reduce((sum, line) => sum + line.length, 0);
     if (size > chars) return;
-    kept.set(id, { lines, cursor, at: now(), size });
+    kept.set(id, { lines, cursor, preview, at: now(), size });
     total += size;
     for (const key of kept.keys()) {
       if (kept.size <= entries && total <= chars) break;

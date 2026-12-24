@@ -77,8 +77,27 @@ export function createInput(ctx) {
     menu.style.bottom = Math.round(origin.bottom - bottom) + "px";
   }
 
-    // `typed`: called for a keystroke, which moves nothing else in the dock.
+  let typedFrame = 0;
+  let atFloor = false;
+
   function resizeInput(typed) {
+    if (typed) {
+      if (!typedFrame) typedFrame = requestAnimationFrame(() => {
+        typedFrame = 0;
+        const input = S.input;
+        if (atFloor && input.value && !input.value.includes("\n") && input.clientHeight &&
+            input.scrollHeight <= input.clientHeight) return;
+        measureInput(true);
+      });
+      return;
+    }
+    if (typedFrame) cancelAnimationFrame(typedFrame);
+    typedFrame = 0;
+    measureInput(false);
+  }
+
+  function measureInput(typed) {
+    atFloor = false;
     // Hidden behind the code-block fields, which fit themselves (blocks.js).
     if (S.input.closest("[data-chat-compose]")?.classList.contains("is-blocks")) {
       // Expanding moves the fields' padding: they refit on the metrics event.
@@ -92,9 +111,7 @@ export function createInput(ctx) {
     if (!S.input.dataset.placeholder) S.input.dataset.placeholder = ph;
     const wanted = S.input.dataset.placeholder;
     if (ph !== wanted) S.input.placeholder = wanted;
-    S.input.placeholder = "";
-    // Reads before writes, so a keystroke costs two layouts: this one and the
-    // height:auto measure.
+    if (!S.input.value) S.input.placeholder = "";
     const followGap = S.thread ? S.thread.scrollHeight - S.thread.scrollTop - S.thread.clientHeight : Infinity;
     const threadTop = S.thread ? S.thread.scrollTop : 0;
     const previousHeight = S.input.style.height;
@@ -118,7 +135,8 @@ export function createInput(ctx) {
     const clamped = Boolean(S.thread) && S.thread.scrollTop !== threadTop;
     S.input.style.height = nextHeight;
     dockSpaceLocked = false;
-    S.input.placeholder = wanted;
+    if (!S.input.value) S.input.placeholder = wanted;
+    atFloor = !flipped && parseFloat(nextHeight) <= Math.max(min, line + pad) + 1;
     if (clamped) S.thread.scrollTop = threadTop;
     // A keystroke that kept the height kept the dock's: no third layout to
     // measure it. Anything else (a chat opened, a draft restored) measures.
