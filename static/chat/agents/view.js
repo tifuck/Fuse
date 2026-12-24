@@ -2,12 +2,31 @@
 import { S } from '../state.js';
 import { fromHtml } from '../core.js';
 import { muteScroll } from '../transcript/follow.js';
+import { createSnapshotCache } from '../snapshots.js';
 
 let _agentViewQueued = false;
-// Reads of the open subagent in the order they started: a slow earlier one
-// never puts its older history over a later one's.
-let readsStarted = 0;
-let readShown = 0;
+const previews = createSnapshotCache({ entries: 4, chars: 4_000_000 });
+let historyObserver;
+let loadingTimer;
+let loadingLabel;
+
+function clearLoading() {
+  clearTimeout(loadingTimer);
+  loadingLabel?.remove();
+  loadingLabel = null;
+  S.agentBodyEl?.removeAttribute("aria-busy");
+}
+
+export function resetAgentView(clearCache = false) {
+  S.agentsViewGen += 1;
+  S.agentPollRequest?.controller.abort();
+  S.agentPollRequest = null;
+  S.agentPollAgain = false;
+  S.agentPendingEvents = [];
+  historyObserver?.disconnect();
+  clearLoading();
+  if (clearCache) previews.clear();
+}
 
 // A timer poll of the agents list waits while the open thread's agent events
 // keep coming (each lifecycle event reads the list itself), unless the rows
@@ -17,7 +36,8 @@ const AGENTS_STALE_MS = 6000;
 
 export function createView(ctx) {
   const { artifacts, context, images, jobs, live: agentLiveUi, net, overlays, picker, sync, traces, transcript, turns, ui } = ctx;
-    function scheduleAgentView() {
+  function scheduleAgentView({ tracesChanged = false } = {}) {
+    if (tracesChanged) previews.drop(S.agentViewId);
     if (_agentViewQueued) return;
     _agentViewQueued = true;
     requestAnimationFrame(() => {
@@ -112,18 +132,75 @@ export function createView(ctx) {
     S.agentTailInitialized = true;
   }
 
-    function renderAgentView() {
-    if (!S.agentRun || !S.agentLogEl || !S.agentBodyEl) return;
+  // Snapshots and in-place trace corrections (traces/merge.js) give the
+  // seed a new array. Streaming the live reply leaves this work untouched.
+  const seeds = new WeakMap();
+  function prepareSeed(seed, cached = null) {
+    if (seeds.has(seed)) return seeds.get(seed);
+    if (!cached) traces.foldAutoCommandResults(seed);
+    const last = seed.findLastIndex(item => item.compaction || item.kind === "compaction");
+    let kept = null;
+    // A user row after a marker opens a later leg (a resume).
+    if (last >= 0 && !seed.slice(last + 1).some(item => item.role === "user")) {
+      kept = new Set();
+      seed.forEach(item => (item.tools || []).forEach(tool => tool?.id && kept.add(tool.id)));
+    }
+    const info = { kept, signatures: cached || seed.map(item => JSON.stringify(item)) };
+    seeds.set(seed, info);
+    return info;
+  }
+
+  function hydrate(shells) {
+    const ready = shells.filter(shell => shell.parentNode === S.agentBodyEl);
+    if (!ready.length || !S.agentsOpen) return;
+    const log = S.agentLogEl;
+    const top = log.scrollTop;
+    const edge = log.getBoundingClientRect().top;
+    const above = ready.filter(shell => shell.getBoundingClientRect().bottom <= edge);
+    const anchor = above.at(-1);
+    const before = anchor?.getBoundingClientRect().bottom;
+    let replacement;
+    for (const shell of ready) {
+      historyObserver.unobserve(shell);
+      const article = agentSeedArticle(shell._item, shell._index);
+      if (shell === anchor) replacement = article;
+      shell.replaceWith(article);
+    }
+    if (S.agentStick) pinAgentLog();
+    else if (replacement) restoreAgentScroll(false, top + replacement.getBoundingClientRect().bottom - before);
+  }
+
+  function historyArticle(item, index, length) {
+    // Keep job targets mounted: clicking a command jumps straight to its row.
+    if (index >= length - 8 || item.role !== "assistant" || item.compaction || item.kind === "compaction" ||
+        item.tools?.some(traces.executionIdentity) || typeof IntersectionObserver !== "function") return agentSeedArticle(item, index);
+    historyObserver ||= new IntersectionObserver(entries => {
+      hydrate(entries.filter(entry => entry.isIntersecting).map(entry => entry.target));
+    }, { root: S.agentLogEl, rootMargin: "600px 0px" });
+    const shell = fromHtml(ui.deferredShellHtml());
+    shell._item = item;
+    shell._index = index;
+    shell.querySelector("[data-load-earlier]")?.addEventListener("click", () => hydrate([shell]));
+    historyObserver.observe(shell);
+    return shell;
+  }
+
+  function renderAgentView(preview = null) {
+    const run = preview || S.agentRun;
+    if (!run || !S.agentLogEl || !S.agentBodyEl) return;
     if ([...S.toolMotions.keys()].some(owner => S.agentBodyEl.contains(owner))) { S.pendingAgentPaint = true; return; }
     if (S.toolGestureOwner && S.agentBodyEl.contains(S.toolGestureOwner)) { S.pendingAgentPaint = true; return; }
-    agentLiveUi.renderAgentHead();
-    agentLiveUi.renderAgentsList();
-    picker.syncAgentPicker();
-    const live = agentLiveUi.agentLive(S.agentRun.status);
+    if (!preview) {
+      agentLiveUi.renderAgentHead();
+      agentLiveUi.renderAgentsList();
+      picker.syncAgentPicker();
+    }
+    const live = agentLiveUi.agentLive(run.status);
     const wasAtBottom = S.agentStick;
     const savedTop = S.agentLogEl.scrollTop;
+    let article = S.agentBodyEl._current;
     const savedPeeks = new Map(
-      [...S.agentBodyEl.querySelectorAll("[data-reason-preview]")].map((el) => [
+      [...(article?.querySelectorAll("[data-reason-preview]") || [])].map((el) => [
         el.getAttribute("data-reason-preview"),
         ui.thinkingPosition(el),
       ])
@@ -131,10 +208,11 @@ export function createView(ctx) {
     // Arm before mutating: clearing the log clamps scrollTop and fires a
     // scroll event that must not flip agentStick back on.
     muteScroll("agentIgnoreScroll");
-    const raw = S.agentRun.message || {};
-    const id = S.agentRun.message_id;
-    S.agentMsgState = S.agentMsgState && S.agentMsgState.id === id ? S.agentMsgState : { id, role: "assistant", noActions: true };
-    Object.assign(S.agentMsgState, {
+    const raw = run.message || {};
+    const id = run.message_id;
+    const msg = S.agentMsgState && S.agentMsgState.id === id ? S.agentMsgState : { id, role: "assistant", noActions: true };
+    if (!preview) S.agentMsgState = msg;
+    Object.assign(msg, {
       content: raw.content || "",
       reasoning: raw.reasoning || "",
       error: raw.error || "",
@@ -147,83 +225,69 @@ export function createView(ctx) {
       elapsedMs: raw.elapsedMs ?? null,
     });
     // Before compaction prunes the traces: the list the child works from.
-    transcript.latestTodoState(S.agentMsgState);
+    transcript.latestTodoState(msg);
     // Output before the last delivered parent follow-up is history above it.
-    if (S.agentRun.live_start) Object.assign(S.agentMsgState, liveLegTail(S.agentMsgState, S.agentRun.live_start));
-    const seed = Array.isArray(S.agentRun.messages) ? S.agentRun.messages : [];
-    // A subagent's own background-command handoffs fold into step rows here
-    // exactly as the thread's auto wake rows do, instead of a raw report blob.
-    traces.foldAutoCommandResults(seed);
-    const lastCompaction = seed.findLastIndex((item) => item && (item.compaction || item.kind === "compaction"));
-    // A user row after the marker opens a later leg (a resume): its live
-    // bubble never held the tools from before that handoff.
-    if (lastCompaction >= 0 && !seed.slice(lastCompaction + 1).some((item) => item && item.role === "user")) {
+    if (run.live_start) Object.assign(msg, liveLegTail(msg, run.live_start));
+    const seed = Array.isArray(run.messages) ? run.messages : [];
+    const { kept, signatures } = prepareSeed(seed);
+    if (kept) {
       // The seed is the post-handoff provider transcript. A live bubble that
       // still lists tools from before that handoff is not part of the session.
-      const kept = new Set();
-      seed.forEach((item) => (item.tools || []).forEach((tool) => tool && tool.id && kept.add(tool.id)));
-      const handoffAt = (S.agentMsgState.segments || []).findLastIndex((part) => part && part.type === "marker" && part.kind !== "prune" && part.summary);
+      const handoffAt = (msg.segments || []).findLastIndex((part) => part && part.type === "marker" && part.kind !== "prune" && part.summary);
       if (handoffAt >= 0) {
-        S.agentMsgState.segments = S.agentMsgState.segments.slice(handoffAt);
-        const liveIds = new Set(S.agentMsgState.segments.filter((part) => part && part.type === "tool" && part.id).map((part) => part.id));
-        S.agentMsgState.tools = (S.agentMsgState.tools || []).filter((tool) => tool && liveIds.has(tool.id));
+        msg.segments = msg.segments.slice(handoffAt);
+        const liveIds = new Set(msg.segments.filter((part) => part && part.type === "tool" && part.id).map((part) => part.id));
+        msg.tools = (msg.tools || []).filter((tool) => tool && liveIds.has(tool.id));
       } else if (kept.size) {
-        S.agentMsgState.tools = (S.agentMsgState.tools || []).filter((tool) => tool && kept.has(tool.id));
-        if (Array.isArray(S.agentMsgState.segments)) {
-          S.agentMsgState.segments = S.agentMsgState.segments.filter((part) => !part || part.type !== "tool" || kept.has(part.id));
+        msg.tools = (msg.tools || []).filter((tool) => tool && kept.has(tool.id));
+        if (Array.isArray(msg.segments)) {
+          msg.segments = msg.segments.filter((part) => !part || part.type !== "tool" || kept.has(part.id));
         }
       } else {
-        S.agentMsgState.tools = [];
-        if (Array.isArray(S.agentMsgState.segments)) {
-          S.agentMsgState.segments = S.agentMsgState.segments.filter((part) => part && part.type !== "tool");
+        msg.tools = [];
+        if (Array.isArray(msg.segments)) {
+          msg.segments = msg.segments.filter((part) => part && part.type !== "tool");
         }
       }
     }
-    // Historical rows can receive corrected status/output. Include their
-    // contents so an unchanged identity cannot leave stale details mounted.
-    const seedSig = seed.map((item) => {
-      if (!item || typeof item !== "object") return "";
-      return JSON.stringify(item);
-    }).join("\u001e");
-    let article = S.agentBodyEl.querySelector("[data-agent-current]");
-    const sameRun = article && article.dataset.messageId === String(id || "");
-    if (!article || !sameRun) {
-      ui.disposeThinking(S.agentBodyEl);
-      S.agentBodyEl.innerHTML = "";
-      seed.forEach((item, index) => S.agentBodyEl.appendChild(agentSeedArticle(item, index)));
-      article = ui.renderAssistant(S.agentMsgState, live);
+    const body = S.agentBodyEl;
+    if (!article || article.dataset.messageId !== String(id || "")) {
+      historyObserver?.disconnect();
+      ui.disposeThinking(body);
+      article = body._current = ui.renderAssistant(msg, live);
       article.dataset.messageId = id || "";
       article.dataset.agentCurrent = "true";
-      S.agentBodyEl.appendChild(article);
-      S.agentBodyEl._seedSig = seedSig;
-      S.agentBodyEl._waitingSig = "";
-    } else {
-      if (S.agentBodyEl._seedSig !== seedSig) {
-        const prior = S.agentBodyEl._seedSig ? S.agentBodyEl._seedSig.split("\u001e") : [];
-        const grown = seedSig.startsWith(S.agentBodyEl._seedSig) && seed.length >= prior.length;
-        if (!grown) {
-          [...S.agentBodyEl.children].forEach((node) => { if (node !== article) { ui.disposeThinking(node); node.remove(); } });
-          seed.forEach((item, index) => S.agentBodyEl.insertBefore(agentSeedArticle(item, index), article));
-          S.agentBodyEl._waitingSig = "";
-        } else {
-          seed.slice(prior.length).forEach((item, offset) => {
-            S.agentBodyEl.insertBefore(agentSeedArticle(item, prior.length + offset), article);
-          });
+      body.replaceChildren(article);
+      body._seedSig = [];
+      body._waitingSig = "";
+    } else ui.updateAssistant(article, msg, live);
+
+    // Keep mounted rows (and disclosures) when a snapshot appends history or
+    // corrects just one call's output under the same message id.
+    const prior = body._seedSig;
+    if (prior !== signatures) {
+      const rows = [...body.children];
+      for (let i = 0; i < Math.max(prior.length, signatures.length); i++) {
+        if (signatures[i] === prior[i]) continue;
+        if (i < seed.length) body.insertBefore(historyArticle(seed[i], i, seed.length), i < prior.length ? rows[i] : article);
+        if (i < prior.length) {
+          historyObserver?.unobserve(rows[i]);
+          ui.disposeThinking(rows[i]);
+          rows[i].remove();
         }
-        S.agentBodyEl._seedSig = seedSig;
       }
-      ui.updateAssistant(article, S.agentMsgState, live);
+      body._seedSig = signatures;
     }
     // What the main agent sent and the subagent has not read yet comes after
     // all it has done so far.
-    const waiting = S.agentRun.waiting || [];
-    const waitingSig = JSON.stringify(waiting);
+    const waiting = run.waiting || [];
+    const waitingSig = run._waitingSig ??= JSON.stringify(waiting);
     if (S.agentBodyEl._waitingSig !== waitingSig) {
       while (article.nextSibling) article.nextSibling.remove();
       waiting.forEach((item, index) => S.agentBodyEl.appendChild(agentSeedArticle(item, seed.length + index)));
       S.agentBodyEl._waitingSig = waitingSig;
     }
-    // A poll rebuilds every node, so carry live think previews over: pinned
+    // Carry live think previews over an update: pinned
     // ones stay glued to the newest line, scrolled-up ones keep their spot.
     article.querySelectorAll("[data-reason-preview]").forEach((el) => {
       const saved = savedPeeks.get(el.getAttribute("data-reason-preview"));
@@ -231,53 +295,73 @@ export function createView(ctx) {
       else if (el._thinking?.follow) ui.followThinking(el, !saved?.initialized);
     });
     restoreAgentScroll(wasAtBottom, savedTop);
+    if (preview) return;
+    if (body.inert) body.inert = false;
     agentLiveUi.leaveFinishedAgent(false);
     agentLiveUi.syncAgentLiveDock();
-    images.sync();
-    artifacts.syncToggle();
+    // Text deltas do not change the header's image and artifact lists.
+    const media = msg.tools.filter(tool => tool?.image || tool?.name?.endsWith("_artifact"));
+    if (prior !== signatures || media.length !== body._media?.length || media.some((tool, i) => tool !== body._media[i])) {
+      body._media = media;
+      images.sync();
+      artifacts.syncToggle();
+    }
     context.syncContextMeter();
     if (transcript.agentClockLive()) transcript.startLiveClock();
   }
 
-    async function showAgent(id) {
+  async function showAgent(id) {
     if (!id) { closeAgentView(); return; }
-    // Clicking the open child again re-reads it.
-    if (S.agentsOpen && S.agentViewId === id) { pollAgentView(); return; }
-    const gen = ++S.agentsViewGen;
-    S.agentPollAgain = false;
+    if (S.agentsOpen && S.agentViewId === id) return pollAgentView({ poll: true });
+    resetAgentView();
     S.agentLastEventAt = 0;
     S.agentViewId = id;
     net.sendSyncView(id);
     S.agentRun = null;
     S.agentMsgState = null;
-    S.agentPendingEvents = [];
     S.agentViewFailCount = 0;
     S.agentWatchedBusy = "";
     S.agentStick = true;
     S.agentTailInitialized = false;
     if (S.agentFollowFrame) cancelAnimationFrame(S.agentFollowFrame);
     S.agentFollowFrame = 0;
-    if (S.agentBodyEl) { ui.disposeThinking(S.agentBodyEl); S.agentBodyEl.innerHTML = ""; }
+    if (S.agentBodyEl) {
+      ui.disposeThinking(S.agentBodyEl);
+      S.agentBodyEl.replaceChildren();
+      S.agentBodyEl._current = null;
+      S.agentBodyEl.inert = false;
+    }
     if (S.agentLogEl) S.agentLogEl.scrollTop = 0;
     const errorBox = S.root.querySelector("[data-agent-error]");
     if (errorBox) errorBox.hidden = true;
     agentLiveUi.setAgentsOpen(true, { syncView: false });
     agentLiveUi.syncAgentLiveDock();
-    const read = ++readsStarted;
-    try {
-      const run = await net.api("/chat/runs/" + encodeURIComponent(id));
-      if (gen !== S.agentsViewGen || read < readShown) return;
-      readShown = read;
-      S.agentViewFailCount = 0;
-      acceptAgentSnapshot(run);
-      renderAgentView();
-    } catch (error) {
-      // A poll may have opened it meanwhile.
-      if (gen !== S.agentsViewGen || String(S.agentRun?.id) === id) return;
-      S.agentViewFailCount = 3;
-      sync.showFailure("Could not open subagent", error);
-      markAgentViewUnavailable(error);
+    // A cached transcript is only a preview. Even the same cursor can hide
+    // a resume, a new queue or changed command output. Always read afresh.
+    const cached = previews.get(id);
+    const opening = pollAgentView({ opening: true });
+    if (cached && S.agentBodyEl) {
+      const row = S.agentLifecycle.get(id) || S.agentsRows.find(row => String(row.id) === id);
+      const preview = JSON.parse(cached.lines[0]);
+      if (row && row.status === preview.status && row.updated_at === preview.updated_at &&
+          row.resume_count === preview.resume_count && !S.jobsRows.some(job => job.agent_run_id === id)) {
+        const signatures = cached.lines.slice(1);
+        preview.messages = signatures.map(line => JSON.parse(line));
+        prepareSeed(preview.messages, signatures);
+        S.agentBodyEl.inert = true;
+        renderAgentView(preview);
+      }
     }
+    if (S.agentBodyEl && !S.agentBodyEl.firstChild) {
+      loadingTimer = setTimeout(() => {
+        S.agentBodyEl.setAttribute("aria-busy", "true");
+        loadingLabel = document.createElement("p");
+        loadingLabel.setAttribute("role", "status");
+        S.agentBodyEl.before(loadingLabel);
+        loadingLabel.textContent = "Loading subagent…";
+      }, 150);
+    }
+    return opening;
   }
 
     function markAgentViewUnavailable(error) {
@@ -289,32 +373,56 @@ export function createView(ctx) {
     agentLiveUi.syncAgentLiveDock();
   }
 
-    async function pollAgentView() {
+  async function pollAgentView({ poll = false, opening = false } = {}) {
     if (!S.agentViewId || !S.agentsOpen) return;
     const id = S.agentViewId;
-    const gen = S.agentsViewGen;
-    if (S.agentPollRequest?.id === id && S.agentPollRequest.gen === gen) { S.agentPollAgain = true; return; }
-    const ticket = S.agentPollRequest = { id, gen };
-    const read = ++readsStarted;
+    const flying = S.agentPollRequest;
+    if (flying) {
+      if (poll) return;
+      // A lifecycle event or mutation invalidates the opening read. Replace
+      // it once, then coalesce further changes into one trailing read.
+      if (!flying.opening) { S.agentPollAgain = true; return; }
+      flying.controller.abort();
+    }
+    previews.drop(id);
+    const controller = new AbortController();
+    const ticket = S.agentPollRequest = { opening, controller };
     try {
-      const run = await net.api("/chat/runs/" + encodeURIComponent(id));
-      if (id !== S.agentViewId || gen !== S.agentsViewGen || !S.agentsOpen || read < readShown) return;
-      readShown = read;
+      const run = await net.api("/chat/runs/" + encodeURIComponent(id), { signal: controller.signal });
+      if (S.agentPollRequest !== ticket) return;
       S.agentViewFailCount = 0;
-      const next = agentLiveUi.agentLive(run.status);
       if (!acceptAgentSnapshot(run)) return;
       const errorBox = S.root.querySelector("[data-agent-error]");
       if (errorBox) errorBox.hidden = true;
+      clearLoading();
       renderAgentView();
-      if (!next) refreshAgents();
+      if (!agentLiveUi.agentLive(run.status)) {
+        if (!opening) refreshAgents();
+        if (run === S.agentRun && !run.restarted && !run.queue?.length && !run.waiting?.length && !S.agentPollAgain &&
+            !S.jobsRows.some(job => job.agent_run_id === id)) {
+          // The signatures are already immutable JSON, one line per history row.
+          const { message, message_id, live_start, status, updated_at, resume_count } = run;
+          const head = JSON.stringify({ message, message_id, live_start, status, updated_at, resume_count });
+          previews.put(id, [head, ...prepareSeed(run.messages || []).signatures], run.event_cursor);
+        }
+      }
     } catch (error) {
-      if (id !== S.agentViewId || gen !== S.agentsViewGen || !S.agentsOpen) return;
-      S.agentViewFailCount += 1;
+      if (S.agentPollRequest !== ticket) return;
+      if (!S.agentRun) {
+        clearLoading();
+        if (S.agentBodyEl?.inert) {
+          ui.disposeThinking(S.agentBodyEl);
+          S.agentBodyEl.replaceChildren();
+          S.agentBodyEl.inert = false;
+        }
+        S.agentViewFailCount = 3;
+        sync.showFailure("Could not open subagent", error);
+      } else S.agentViewFailCount += 1;
       if (S.agentViewFailCount >= 3) markAgentViewUnavailable(error);
     } finally {
       if (S.agentPollRequest === ticket) {
         S.agentPollRequest = null;
-        if (S.agentPollAgain) { S.agentPollAgain = false; if (id === S.agentViewId && gen === S.agentsViewGen && S.agentsOpen) pollAgentView(); }
+        if (S.agentPollAgain) { S.agentPollAgain = false; return pollAgentView(); }
       }
     }
   }
@@ -333,7 +441,7 @@ export function createView(ctx) {
       // Its reply is behind the patches this view holds, but its history and
       // queue are current: a message queued or delivered mid-stream shows now.
       if (!run.queue || run.message_id !== S.agentRun.message_id) return false;
-      Object.assign(S.agentRun, { messages: run.messages, live_start: run.live_start, queue: run.queue, waiting: run.waiting });
+      Object.assign(S.agentRun, { messages: run.messages, live_start: run.live_start, queue: run.queue, waiting: run.waiting, _waitingSig: null });
       turns.renderQueue();
       return true;
     }

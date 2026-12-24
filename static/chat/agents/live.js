@@ -1,5 +1,6 @@
 // Agents list, badges, live dock, open/reset.
 import { S } from '../state.js';
+import { resetAgentView } from './view.js';
 
 function agentLive(status) {
   return status === "queued" || status === "running";
@@ -421,7 +422,7 @@ export function createLive(ctx) {
     if (document.hidden) return;
     const wsHealthy = net.isLive() && Date.now() - S.agentLastEventAt < 3000;
     // A view that failed three times in a row waits to be opened again.
-    if (S.agentViewId && S.agentViewFailCount < 3 && (!S.agentRun || agentLive(S.agentRun.status) || S.agentViewFailCount) && (!wsHealthy || S.agentRun?.restarted)) view.pollAgentView();
+    if (S.agentViewId && S.agentViewFailCount < 3 && (!S.agentRun || agentLive(S.agentRun.status) || S.agentViewFailCount) && (!wsHealthy || S.agentRun?.restarted)) view.pollAgentView({ poll: true });
     // A live socket reports every start and end; the rows only need reading
     // while one of them is still moving.
     if (!net.isLive() || S.agentsRows.some((row) => agentLive(row.status))) view.refreshAgents({ poll: true });
@@ -456,8 +457,7 @@ export function createLive(ctx) {
       if (syncView) net.sendSyncView(S.agentViewId);
       if (S.agentRun) view.pollAgentView();
     } else {
-      S.agentsViewGen += 1;
-      S.agentPollAgain = false;
+      resetAgentView();
       // Progress for a hidden view is discarded; stop the server streaming it.
       if (syncView) net.sendSyncView("");
       S.agentViewId = "";
@@ -494,11 +494,10 @@ export function createLive(ctx) {
   function resetAgents(load = true) {
     // A new thread keeps its own scroll, not the one saved for the old thread.
     S.mainScroll = null;
-    S.agentsViewGen += 1;
+    resetAgentView(true);
     S.agentLifecycle.clear();
     S.agentLifecycleEpoch += 1;
     S.agentsRefreshAgain = false;
-    S.agentPollAgain = false;
     S.agentsRows = [];
     S.agentsLoadedFor = "";
     S.agentsFold = null;
