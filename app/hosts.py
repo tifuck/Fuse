@@ -310,7 +310,7 @@ def _projects(conn, user_id: int, host_id: int) -> list[dict]:
     return _projects_by_host(conn, user_id, int(host_id)).get(int(host_id), [])
 
 
-def _public_host(row, projects=None) -> dict:
+def _host_summary(row) -> dict:
     auth = row["auth_type"] or ""
     uid = int(_row_get(row, "user_id") or 0)
     hid = int(row["id"])
@@ -319,29 +319,34 @@ def _public_host(row, projects=None) -> dict:
         from . import agent_hub
 
         online = agent_hub.is_online(uid, hid)
-    version = _row_get(row, "agent_version") or ""
     return {
         "id": hid,
         "alias": row["alias"],
         "label": row["label"] or "",
-        "hostname": row["hostname"],
-        "port": int(row["port"] or 0),
-        "username": row["username"],
         "auth_type": auth,
         "kind": "agent" if auth == "agent" else "ssh",
         "default_cwd": row["default_cwd"] or "",
-        "key_algo": row["key_algo"] or "",
-        "fingerprint": row["fingerprint"] or "",
         "pinned": bool(row["fingerprint"]) or auth == "agent",
-        "disabled": bool(row["disabled"]),
         "online": online,
-        "agent_version": version,
-        "agent_os": _row_get(row, "agent_os") or "",
-        "agent_arch": _row_get(row, "agent_arch") or "",
-        "sort_order": int(_row_get(row, "sort_order") or 0),
         "last_seen_at": _row_get(row, "last_seen_at"),
         "last_ok_at": row["last_ok_at"],
         "last_error": row["last_error"] or "",
+    }
+
+
+def _public_host(row, projects=None) -> dict:
+    return {
+        **_host_summary(row),
+        "hostname": row["hostname"],
+        "port": int(row["port"] or 0),
+        "username": row["username"],
+        "key_algo": row["key_algo"] or "",
+        "fingerprint": row["fingerprint"] or "",
+        "disabled": bool(row["disabled"]),
+        "agent_version": _row_get(row, "agent_version") or "",
+        "agent_os": _row_get(row, "agent_os") or "",
+        "agent_arch": _row_get(row, "agent_arch") or "",
+        "sort_order": int(_row_get(row, "sort_order") or 0),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "projects": projects if projects is not None else [],
@@ -354,6 +359,24 @@ def has_ssh_hosts(user_id: int) -> bool:
         (user_id,),
     )
     return row is not None
+
+
+def projects_bundle(user_id: int) -> dict:
+    """The Projects page needs sidebar projects once, not another list per host."""
+    from .chat_threads import list_sidebar_projects
+
+    with db.tx() as conn:
+        conn.execute("BEGIN")
+        rows = conn.execute(
+            """SELECT id, user_id, alias, label, auth_type, default_cwd, fingerprint,
+                      last_seen_at, last_ok_at, last_error
+               FROM user_hosts WHERE user_id=? ORDER BY sort_order, alias""", (user_id,)
+        ).fetchall()
+        return {
+            "projects": list_sidebar_projects(user_id, conn),
+            "hosts": [_host_summary(row) for row in rows],
+            "vault": "unlocked" if unlocked(user_id) else "locked",
+        }
 
 
 def list_bundle(user_id: int) -> dict:

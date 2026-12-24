@@ -7,7 +7,7 @@ import re
 
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from .. import chats, hosts
+from .. import hosts
 from ..security import limiter
 from .deps import (
     _chat_auth,
@@ -35,22 +35,7 @@ def projects_page(request: Request):
     user, redir = require_user(request)
     if redir:
         return redir
-    return render(request, "projects.html", user, projects_bundle=_projects_bundle(user["id"]))
-
-
-def _projects_bundle(user_id: int) -> dict:
-    bundle = hosts.list_bundle(user_id)
-    return {
-        "projects": chats.list_sidebar_projects(user_id),
-        "hosts": [
-            {"id": h["id"], "alias": h["alias"], "label": h.get("label") or "", "default_cwd": h.get("default_cwd") or "",
-             "auth_type": h.get("auth_type") or "", "kind": h.get("kind") or "", "online": h.get("online"),
-             "pinned": h.get("pinned"), "last_error": h.get("last_error") or "", "last_ok_at": h.get("last_ok_at"),
-             "last_seen_at": h.get("last_seen_at")}
-            for h in bundle["hosts"]
-        ],
-        "vault": bundle["vault"],
-    }
+    return render(request, "projects.html", user, projects_bundle=hosts.projects_bundle(user["id"]))
 
 
 @router.get("/projects/api")
@@ -58,7 +43,7 @@ def projects_api(request: Request):
     user, err = _chat_auth(request)
     if err:
         return err
-    return JSONResponse(_projects_bundle(user["id"]), headers={"Cache-Control": "no-store"})
+    return JSONResponse(hosts.projects_bundle(user["id"]), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/projects/{project_id}/logo")
