@@ -78,6 +78,14 @@ def test_message_count_limit_and_its_retained_budget(uid):
     assert result.status == 200
 
 
+def test_part_count_limit_does_not_apply_to_retained_history(uid, upstream):
+    many = [{"type": "text", "text": "label"}, {"type": "image_url", "image_url": {"url": PNG}}] * 64
+    assert "too many parts" in _rejected(uid, {"messages": _user(many)}).detail
+    assert not upstream.requests
+    *_, result = _invoke(uid, {"messages": _user(many)}, retained=True)
+    assert result.status == 200
+
+
 def test_image_data_is_not_counted_as_text(uid, upstream):
     huge = "data:image/png;base64," + "A" * (api._MAX_MESSAGE_CHARS + 4)
     *_, result = _invoke(uid, {"messages": _user([{"type": "image_url", "image_url": {"url": huge}}])})

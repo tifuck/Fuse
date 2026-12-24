@@ -230,7 +230,9 @@ def _validate_messages(messages, *, retained=False) -> None:
         if isinstance(content, str):
             total += len(content)
         elif isinstance(content, list):
-            if len(content) > 100:
+            # Retained history is Fuse's own: one step that read 51+ images is
+            # over 100 parts, and refusing it would end that chat for good.
+            if len(content) > 100 and not retained:
                 raise HTTPException(400, f"messages[{index}].content has too many parts (max 100)")
             for part_index, part in enumerate(content):
                 if not isinstance(part, dict) or not isinstance(part.get("type"), str):
