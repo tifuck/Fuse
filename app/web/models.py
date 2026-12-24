@@ -4,10 +4,10 @@ import asyncio
 import re
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
-from .. import context_meter as ctxmod, db
-from ..sources import TYPES, grok as grok_mod, models_by_source, reasoning_efforts
+from .. import code_mode, context_meter as ctxmod, db, model_caps
+from ..sources import TYPES, grok as grok_mod, models_by_source, picker_models, reasoning_efforts
 from ..sources import chatgpt_catalog as chatgpt_catalog_mod
 from ..sources import devin as devin_mod
 from ..sources import devin_catalog as devin_catalog_mod
@@ -27,7 +27,7 @@ from ..sources import zai as zai_mod
 from ..sources import pool_policy
 from ..providers import registry
 from ..providers.access import Access
-from .deps import render, require_user
+from .deps import _chat_auth, provider_logo_url, render, require_user
 
 router = APIRouter()
 
@@ -468,6 +468,53 @@ def _families(user, groups: list[dict], access: dict, or_state: dict, catalog: d
                 }
             )
     return available, locked
+
+
+async def chat_picker(user, *, refresh: bool = False) -> dict:
+    from .chat import _pool_family
+
+    uid = user["id"]
+    gates = Access(uid)
+    or_state, access = await asyncio.to_thread(_access_states, uid, gates)
+    groups, pending = await picker_models(user_id=uid, access=gates, refresh=refresh)
+
+    def build():
+        available, locked = _families(user, groups, access, or_state, openrouter_mod.cached_catalog(),
+                                      explabs_mod.cached_catalog(uid))
+        families = [
+            {
+                "type": group["type"],
+                "title": group["title"],
+                "shared_by": group.get("shared_by", ""),
+                "logo": provider_logo_url(group["type"]),
+                "pool": _pool_family(group["type"]),
+                "models": [
+                    {
+                        "id": m["id"],
+                        "name": m.get("name") or m["id"],
+                        "reasoning": list(_reasoning_efforts(group["type"], m["id"], user_id=uid)),
+                        "reasoning_default": _reasoning_default(group["type"], m["id"], user_id=uid),
+                        "context_window": m.get("context_window"),
+                        "image": model_caps.image_input(group["type"], m["id"], user_id=uid),
+                        # Whether "Code only" gives this model run_code alone (static/chat/panels.js says when not).
+                        "code_only": code_mode.code_only(m["id"], "main"),
+                    }
+                    for m in group["models"]
+                ],
+            }
+            for group in available
+        ]
+        return {"families": families, "locked": [group["title"] for group in locked], "models_refreshing": pending}
+
+    return await asyncio.to_thread(build)
+
+
+@router.get("/chat/models")
+async def chat_models(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    return JSONResponse(await chat_picker(user, refresh=True), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/models", response_class=HTMLResponse)

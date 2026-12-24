@@ -264,9 +264,13 @@ class EndpointSource:
         only = lent_models(self.cfg) if self.borrowed(user_id) else []
         return [name for name in names if name in only] if only else names
 
-    def cached_models(self, user_id: int | None) -> list[str]:
+    def cached_models(self, user_id: int | None, *, fresh: bool = False) -> list[str] | None:
         which = self.version(user_id)
-        hit = _catalogs.get((self.source_id, which)) if which else None
+        if not which:
+            return []
+        hit = _catalogs.get((self.source_id, which))
+        if fresh and (not hit or time.time() >= hit[0]):
+            return None
         return self._lent(list(hit[1]), user_id) if hit else []
 
     def _refuse(self, public: str, user_id: int | None) -> ChatResult | None:

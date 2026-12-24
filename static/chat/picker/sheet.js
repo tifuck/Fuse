@@ -103,7 +103,11 @@ export function createSheet(ctx) {
     // A new chat starts clean: the last chat's toasts leave with it.
     function defaultHint() {
     [...toasts.keys()].forEach(drop);
-    if (!S.allModels.length) {
+    modelsHint();
+  }
+
+    function modelsHint() {
+    if (!S.allModels.length && !S.config.models_refreshing) {
       show("no-models", "pin", "No models are unlocked yet.", {
         kind: "warn",
         ttl: 0,
@@ -216,7 +220,7 @@ export function createSheet(ctx) {
     btn.setAttribute("aria-expanded", S.pickerOpen ? "true" : "false");
     if (!model && !S.allModels.length) {
       btn.disabled = true;
-      btn.innerHTML = "<span>No models</span>";
+      btn.innerHTML = S.config.models_refreshing ? "<span>Loading models…</span>" : "<span>No models</span>";
       S.pickerHost.appendChild(btn);
       return;
     }
@@ -354,6 +358,7 @@ export function createSheet(ctx) {
     heldHints,
     holdHint,
     innerScrolls,
+    modelsHint,
     pinHint,
     placePicker,
     releaseHint,
