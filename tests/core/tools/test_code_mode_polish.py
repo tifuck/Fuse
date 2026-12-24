@@ -154,6 +154,7 @@ def test_a_grep_regex_error_from_code_says_how_to_write_a_parenthesis():
 def test_a_call_without_a_path_pattern_or_command_is_named_by_its_description():
     assert code_mode.subject({"code": "return 1;", "description": "Check the build"}) == "Check the build"
     assert code_mode.subject({"path": "a.py", "description": "Edit it"}) == "a.py"
+    assert code_mode.subject({"queries": ["one", "two"]}) == "one; two"
 
 
 def test_refusals_name_only_what_code_takes_and_background_false_runs():

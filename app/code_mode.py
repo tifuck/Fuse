@@ -568,7 +568,7 @@ def schema_for(code_only: bool, kind: str, *, web: bool = True, spawn: bool = Tr
 
 def _timeout_ms(raw) -> int:
     try:
-        value = int(raw)
+        value = int(float(raw))
     except (TypeError, ValueError, OverflowError):
         return DEFAULT_TIMEOUT_MS
     if value <= 0:
@@ -580,8 +580,10 @@ def _timeout_ms(raw) -> int:
 
 def subject(args: dict) -> str:
     """A call's path, pattern, command or description, short, for summaries of what ran."""
+    queries = args.get("queries")
     text = " ".join(str(args.get("path") or args.get("pattern") or args.get("command") or args.get("query")
-                        or args.get("url") or args.get("description") or "").split())
+                        or ("; ".join(map(str, queries)) if isinstance(queries, list) else "") or args.get("url")
+                        or args.get("description") or "").split())
     return text[:80] + ("…" if len(text) > 80 else "")
 
 

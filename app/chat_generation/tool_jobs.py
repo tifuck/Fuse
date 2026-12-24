@@ -864,7 +864,12 @@ def _running_event(job: ToolJob) -> dict:
             model = str(parsed.get("model") or "")
             if model:
                 event["model"] = model[:200]
-        ident = str(parsed.get("id") or parsed.get("task_id") or parsed.get("child_id") or "")
+        if job.name in ("get_subagent_output", "kill_subagent"):
+            from ..agents import child_arg
+
+            ident = child_arg(parsed)
+        else:
+            ident = str(parsed.get("id") or parsed.get("child_id") or "")
         if ident and job.name in ("get_subagent_output", "kill_subagent", "get_command_output", "kill_command"):
             event["child_id"] = ident[:80]
             if job.name in ("get_subagent_output", "get_command_output"):

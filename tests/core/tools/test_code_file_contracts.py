@@ -42,6 +42,20 @@ def test_grep_literal_is_escaped_for_both_posix_backends(ssh_host):
     assert f'-- {escaped} "$TGT"' in command and f"-e {escaped} --" in command
 
 
+def test_unlisted_argument_names_still_work(ssh_host):
+    from app import chat_tools
+
+    grep, search = (s["function"]["parameters"] for s in (agent_catalog.SCHEMAS["grep"], chat_tools.SCHEMAS["web_search"]))
+    assert "glob" not in grep["properties"] and "query" not in search["properties"] and search["required"] == ["queries"]
+    assert chat_tools.merge_queries({"query": "one"}) == chat_tools.merge_queries({"queries": ["one"]}) == ["one"]
+    commands = []
+    for key in ("include", "glob"):
+        answer(ssh_host, "./a.py:1:x\n")
+        run(ssh_host, "grep", pattern="x", **{key: "*.py"})
+        commands.append(ssh_host.shell.asked[-1])
+    assert commands[0] == commands[1] and "*.py" in commands[0]
+
+
 def test_grep_defaults_to_regex(ssh_host):
     answer(ssh_host, "./a:1:print\n")
     _, rec = run(ssh_host, "grep", pattern="pr.*t")

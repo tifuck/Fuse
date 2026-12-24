@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app import agents, chat_children, chat_runs, chat_store, chats, db
+from app.chat_generation.tool_jobs import ToolJob, _running_event
 from app.chat_store import SpawnCapError
 from tests.core.agents._support import (
     agent_host, agent_of, bind_parent, child, coding_user, parent_and_thread, routed_provider, tool_names, tool_result,
@@ -424,7 +425,22 @@ def test_id_and_task_id_name_a_child_in_every_subagent_tool(fresh_db):
             assert trace["child_id"] == done["id"] and trace["status"] == "done"
         _, trace = _spawn(uid, thread, parent, **{key: live["id"]}, prompt=f"by {key}", background=True)
         assert trace["child_id"] == live["id"]
-    assert _child_count(uid, parent["thread_id"]) == 2
+    # A blank name is skipped, and of two children task_id's is meant, as spawn_subagent reads them.
+    for args in ({"id": "  ", "task_id": live["id"]}, {"id": done["id"], "task_id": live["id"]}):
+        for name in ("get_subagent_output", "kill_subagent"):
+            assert _running_event(ToolJob(0, "c", name, json.dumps(args), "ts_0_0"))["child_id"] == live["id"]
+        _, trace = run_async(agents.get_output(user_id=uid, arguments=json.dumps({**args, "timeout_ms": 0}), thread_id=thread["id"]))
+        assert trace["child_id"] == live["id"] and trace["status"] == "running"
+    _, trace = _spawn(uid, thread, parent, id=done["id"], prompt="again", background=True)
+    assert trace["child_id"] == done["id"] and _child_count(uid, parent["thread_id"]) == 2
+    run_async(agents.kill(user_id=uid, arguments=json.dumps({"id": " ", "task_id": live["id"]}), thread_id=thread["id"]))
+    assert chat_store.get_run(uid, live["id"])["status"] not in chat_store.ACTIVE
+
+
+def test_a_command_row_takes_no_task_id():
+    for name in ("get_command_output", "kill_command"):
+        assert "child_id" not in _running_event(ToolJob(0, "c", name, json.dumps({"task_id": "job"}), "ts_0_0"))
+        assert _running_event(ToolJob(0, "c", name, json.dumps({"id": "job"}), "ts_0_0"))["child_id"] == "job"
 
 
 def test_a_resume_keeps_the_childs_title_and_is_marked_resumed(fresh_db):

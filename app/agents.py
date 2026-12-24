@@ -22,6 +22,11 @@ _RESUME_ARGS = ("task_id", "id", "resume_from")
 _SPAWN_ARGS = frozenset(agent_catalog.SCHEMAS["spawn_subagent"]["function"]["parameters"]["properties"]).union(_RESUME_ARGS)
 
 
+def child_arg(args: dict) -> str:
+    """The child a subagent call names: the first of its names that is not blank, task_id before id."""
+    return next(filter(None, (str(args.get(key) or "").strip() for key in (*_RESUME_ARGS, "child_id"))), "")
+
+
 BACKGROUND_STARTED = (
     "The task is working in the background. You will be notified automatically when it finishes. "
     "Do not sleep, poll for progress, ask the task for status, or duplicate this task's work. "
@@ -477,7 +482,7 @@ async def spawn(
     prompt = prompt.strip()
     if not prompt:
         return invalid("prompt is required: " + agent_catalog.SPAWN_PROMPT_HINT)
-    raw_resume = next(filter(None, (args.get(key, "").strip() for key in _RESUME_ARGS)), "")
+    raw_resume = child_arg(args)
     if not raw_resume and any(key in args for key in _RESUME_ARGS):
         return invalid("task_id must identify an existing child; omit it to start a new one")
     description = args.get("description", "").strip()[:200]
@@ -865,7 +870,7 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
             args = {}
     except json.JSONDecodeError:
         args = {}
-    child_id = str(args.get("id") or args.get("task_id") or args.get("child_id") or "")
+    child_id = child_arg(args)
     # Join blocks until the child finishes. The old 60s default forced the
     # model into a re-poll loop against long background agents; tools run
     # concurrently in the parent's TaskGroup now, so a long join is cheap
@@ -950,7 +955,7 @@ async def kill(*, user_id: int, arguments: str, thread_id=None, parent_run_id: s
             args = {}
     except json.JSONDecodeError:
         args = {}
-    child_id = str(args.get("id") or args.get("task_id") or args.get("child_id") or "")
+    child_id = child_arg(args)
     row = await asyncio.to_thread(chat_store.resolve_child_run, user_id, child_id, thread_id=thread_id, parent_run_id=parent_run_id)
     if row is not None and scope_run_id and not await asyncio.to_thread(_descends_from, user_id, row, scope_run_id):
         row = None

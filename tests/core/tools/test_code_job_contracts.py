@@ -100,8 +100,9 @@ def test_stopping_a_nested_spawn_stops_only_a_foreground_worker(monkeypatch, mod
 
 
 def test_timeouts_under_1000_are_seconds_as_for_run_terminal_command():
-    values = (10, 300, 999, 1000, 1001)
-    assert [code_mode._timeout_ms(n) for n in values] == [10_000, 300_000, 600_000, 1000, 1001]
+    values = (1, 10, 300, 999, 1000, 1001, 700_000, "30", "30.5")
+    assert [code_mode._timeout_ms(n) for n in values] == [1000, 10_000, 300_000, 600_000, 1000, 1001, 600_000, 30_000, 30_000]
+    assert {code_mode._timeout_ms(n) for n in (None, "", 0, -1, "soon", float("inf"))} == {code_mode.DEFAULT_TIMEOUT_MS}
     assert [workspace._command_timeouts({"timeout": n}, False)[1] for n in values] == [code_mode._timeout_ms(n) for n in values]
 
 
