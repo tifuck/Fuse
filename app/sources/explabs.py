@@ -101,7 +101,7 @@ def cached_catalog(user_id: int | None) -> dict | None:
     return None
 
 
-def cached_models(user_id: int | None) -> list[str] | None:
+def cached_models(user_id: int | None, *, fresh: bool = False) -> list[str] | None:
     """The current key's model ids without waiting on the network, or None
     before the first fetch. A stale catalog refreshes in the background:
     every page that lists models used to wait on two upstream round trips."""
@@ -109,7 +109,10 @@ def cached_models(user_id: int | None) -> list[str] | None:
     if catalog is None:
         return None
     hit = _catalogs.get(user_id)
-    if hit and time.monotonic() - hit[1] >= CATALOG_TTL and user_id not in _refreshing:
+    stale = hit and time.monotonic() - hit[1] >= CATALOG_TTL
+    if stale and fresh:
+        return None
+    if stale and user_id not in _refreshing:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:

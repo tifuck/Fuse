@@ -887,6 +887,63 @@ def ensure_chatgpt_source_row() -> int:
 async def models_by_source(*, user_id: int | None = None, access: Access | None = None) -> list[dict]:
     sources = await _listed(access or Access(user_id))
     results = await _user_models(sources, user_id)
+    return _groups(sources, results, user_id)
+
+
+def _picker_snapshot(sources: list[Source], user_id: int) -> tuple[list[list[str]], list[tuple[int, bool]]]:
+    """A local listing and the indexes that need a fetch. A private miss
+    must never fall through to a shared or another credential's catalog."""
+    from . import explabs
+
+    results, missing = [], []
+    for i, s in enumerate(sources):
+        spec = registry.get(s.type_id)
+        if s.type_id == "explabs":
+            names = explabs.cached_models(user_id, fresh=True) if explabs.user_has_explabs(user_id) else []
+        elif spec.user_catalog and spec.user_catalog(user_id):
+            names = s.cached_models(user_id, fresh=True)
+        elif s.type_id == "openrouter" and not user_has_openrouter(user_id):
+            names = []
+        elif s.type_id in ("ollama", "openai") and not s.creds:
+            names = []
+        else:
+            key = _cache_key(s, user_id)
+            hit = _model_cache.get(key) or _stored(s)
+            names = hit[1] if hit else _fallback_models(s)
+            if not hit or key not in _live or time.time() - hit[0] >= _ttl(s):
+                missing.append((i, False))
+        if names is None:
+            missing.append((i, True))
+        results.append(names or [])
+    return results, missing
+
+
+async def picker_models(*, user_id: int, access: Access, refresh: bool) -> tuple[list[dict], bool]:
+    from .explabs import CatalogError
+
+    sources = await _listed(access)
+    results, missing = await asyncio.to_thread(_picker_snapshot, sources, user_id)
+
+    async def load(i: int, private: bool):
+        s = sources[i]
+        if private:
+            try:
+                results[i] = await s.models(user_id=user_id)
+            except CatalogError:
+                results[i] = []
+        else:
+            # Join the boot/periodic fetch, even when we could show seeds.
+            await asyncio.shield(_schedule_model_refresh(s, user_id))
+            hit = _model_cache.get(_cache_key(s, user_id))
+            results[i] = hit[1] if hit else []
+
+    if refresh:
+        await asyncio.gather(*(load(i, private) for i, private in missing))
+    visible = await asyncio.to_thread(_visible, sources, user_id, results)
+    return _groups(sources, visible, user_id), bool(missing) and not refresh
+
+
+def _groups(sources: list[Source], results: list[list[str]], user_id: int | None) -> list[dict]:
     several_local = sum(s.type_id == "llama" for s in sources) > 1
     groups = [
         {

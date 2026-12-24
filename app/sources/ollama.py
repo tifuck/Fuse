@@ -368,6 +368,15 @@ class OllamaSource:
     def _own(self, user_id: int | None) -> list:
         return [c for c in self.personal if user_id and int(c["donated_by"]) == int(user_id)]
 
+    def cached_models(self, user_id: int | None, *, fresh: bool = False) -> list[str] | None:
+        own = self._own(user_id)
+        if not own:
+            return []
+        hit = _own_tags.get((self.source_id, own[0]["id"]))
+        if fresh and (not hit or time.time() - hit[0] >= _TAGS_TTL):
+            return None
+        return list(hit[1]) if hit else []
+
     async def _tags(self, cred=None) -> list[str]:
         cred = cred or (self.creds[0] if self.creds else None)
         if cred is None:
