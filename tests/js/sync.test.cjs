@@ -1096,6 +1096,19 @@ test('acceptThread fast path records S.log._threadId and runTitleRegen pins its 
   assert.deepEqual(hints, ['title:t1']);
 });
 
+test('saving settings while a private catalog loads preserves the stored model and effort', async () => {
+  baseState({ currentId: 't', serverRevision: 3, revision: 1, saveChain: Promise.resolve(),
+    modelId: '', config: { models_refreshing: true }, dirty: true, settingsDirty: true, threadContext: 'note' });
+  let patch;
+  const persist = createPersist(deps({
+    net: stub({ isLive: () => true, api: async (_, opts) => { patch = JSON.parse(opts.body); return { revision: 4 }; } }),
+    panels: stub({ enabledTools: () => [] }),
+  }));
+  await persist.flushSave();
+  assert.equal(patch.context, 'note');
+  assert.equal('model' in patch || 'reasoning_effort' in patch, false);
+});
+
 test('persist retries a 409 settings-only save once, clears pendingCreate on 4xx, clears settingsDirty on 404, and saves history stacks', async () => {
   baseState({
     currentId: 't', serverRevision: 3, historyRevision: 3, revision: 1,
