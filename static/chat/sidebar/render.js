@@ -22,6 +22,17 @@ function splitPinned(items) {
   };
 }
 
+// Page the ordered inputs, not the sync lists or the theme's blocks. Pins,
+// drafts and live/current rows stay in place without spending the page budget.
+const PAGE_SIZE = 80;
+function historyPage(items, limit, currentId, keep) {
+  if (items.length <= limit) return items;
+  const required = keep || ((item) => item.pinned || item.running || item.waiting ||
+    item.draft !== undefined || item.id === currentId);
+  let used = 0;
+  return items.filter((item) => required(item) || used++ < limit);
+}
+
 // A query's distinct words, lowercased, as the server reads it
 // (chat_threads.search_words): a hit holds every one, in any order.
 const SEARCH_WORDS = 8;
@@ -68,6 +79,18 @@ function rowKey(block) {
   return block.type === "draft" ? `draft:${item.draft}` : `thread:${item.id}`;
 }
 
+// Only theme inputs, not the whole sync record. The key covers the IDs,
+// refreshAgeChips owns age.text, and the icon is already a string (often SVG).
+function rowSignature({ item, row }) {
+  const age = row.age;
+  return JSON.stringify([
+    item.title, item.snippet, item.pinned, item.schedule_id, item.project_color,
+    item.name, item.host_alias, item.remote_path, item.thread_id, item.color,
+    row.on, row.project, row.running, row.unread, row.grouped, row.title, row.waiting,
+    row.chip, row.meta, row.archived, row.spin, age?.at, age?.unread, age?.title,
+  ]) + (row.icon || "");
+}
+
 // The list as the theme lays it out, in its order: each row keyed by what it
 // is and signed by everything it is drawn from, and the markup the theme puts
 // between rows (headings, separators) keyed by that markup. No row is drawn
@@ -78,8 +101,7 @@ function listUnits(blocks, historyListHtml) {
   const units = [];
   between.forEach((html, k) => {
     if (html) units.push({ key: "html:" + html, sig: "", draw: () => html });
-    // The age clock keeps a drawn row's age text current (refreshAgeChips).
-    if (k < rows.length) units.push({ key: rowKey(rows[k].block), sig: JSON.stringify(rows[k].block, (key, value) => (key === "age" && value ? { ...value, text: "" } : value)), draw: rows[k].draw });
+    if (k < rows.length) units.push({ key: rowKey(rows[k].block), sig: rowSignature(rows[k].block), draw: rows[k].draw });
   });
   return units;
 }
@@ -129,6 +151,38 @@ export function createRender(ctx) {
   // Rows rewritten outside a paint (rename); the next paint redraws them.
   const forgotten = new WeakSet();
   let historyFrame = 0;
+  let pageScope = "";
+  let limit = PAGE_SIZE;
+  let remaining = 0;
+  let more;
+  let focusNext = false;
+
+  function page(items, keep) {
+    const shown = historyPage(items, limit, S.currentId, keep);
+    remaining += items.length - shown.length;
+    return shown;
+  }
+
+  function moreButton() {
+    if (!more) {
+      more = document.createElement("button");
+      more.type = "button";
+      more.dataset.historyMore = "";
+      // Reuse the theme's sidebar action styling, without its archive hooks.
+      more.className = S.archivedBtn?.className || "";
+      more.classList.remove("is-on");
+      more.style.flexShrink = "0";
+      more.addEventListener("click", () => {
+        if (Date.now() < S.pinDragClickBlock) return;
+        limit += PAGE_SIZE;
+        focusNext = true;
+        renderHistory();
+      });
+    }
+    setText(more, `Show more (${remaining} remaining)`);
+    return more;
+  }
+
   // The chrome is synced on every history paint (typing a draft paints):
   // only a change is written. Even a same-value write is a mutation, and the
   // tabs' aria-selected wakes app.js's tablist observer, which rewrites the
@@ -161,14 +215,14 @@ export function createRender(ctx) {
     }
   }
 
-    function syncHistoryChrome() {
+    function syncHistoryChrome(painting = false) {
     S.root.querySelectorAll("[data-history-tab]").forEach((btn) => {
       const on = btn.getAttribute("data-history-tab") === S.historyTab;
       setAttr(btn, "aria-selected", String(on));
       btn.classList.toggle("is-on", on);
     });
     syncHistoryUnread();
-    spinners.syncRunSpinners();
+    if (!painting) spinners.syncRunSpinners();
     const heading = S.root.querySelector("[data-history-heading]");
     if (heading) setText(heading, S.historyTab === "projects" ? "Projects" : "Chats");
     const newLabel = S.root.querySelector("[data-chat-new-label]");
@@ -257,14 +311,14 @@ export function createRender(ctx) {
   function draftItems(projectTab) {
     const items = [];
     new Set([...S.drafts.keys(), ...S.draftFiles.keys()]).forEach((key) => {
+      if (projectTab ? !String(key).startsWith("p:") : key !== null) return;
       const text = String(S.drafts.get(key) || "").trim();
       if (!text && !(S.draftFiles.get(key) || []).length) return;
       const title = text.split("\n")[0] || "Attachment";
       if (key === null) {
-        if (!projectTab) items.push({ draft: "", title, updated_at: DRAFT_AT });
+        items.push({ draft: "", title, updated_at: DRAFT_AT });
         return;
       }
-      if (!projectTab || !String(key).startsWith("p:")) return;
       const [, hostId, projectId] = key.split(":");
       const info = projects.resolveProjectInfo(hostId, projectId);
       if (!info) return;
@@ -336,8 +390,7 @@ export function createRender(ctx) {
     }
     const footer = S.root.querySelector("[data-history-footer]");
     if (!footer) return;
-    footer.hidden = false;
-    spinners.syncRunSpinners();
+    setHidden(footer, false);
   }
 
     // Every caller in a frame shares one paint.
@@ -346,6 +399,7 @@ export function createRender(ctx) {
     historyFrame = requestAnimationFrame(() => {
       historyFrame = 0;
       drawHistory();
+      spinners.syncRunSpinners();
     });
   }
 
@@ -361,7 +415,15 @@ export function createRender(ctx) {
     // handler re-renders from the saved order.
     if (S.pinDrag && S.pinDrag.dragging) return;
     const searching = Boolean(S.historyQuery.trim());
-    syncHistoryChrome();
+    syncHistoryChrome(true);
+    const scope = searching ? `search:${S.historyQuery.trim()}` : S.showArchived ? `archive:${S.historyTab}`
+      : S.historyTab === "projects" ? `projects:${S.projectSort}:${S.projectFilter}` : "chats";
+    if (scope !== pageScope) {
+      pageScope = scope;
+      limit = PAGE_SIZE;
+      focusNext = false;
+    }
+    remaining = 0;
     if (S.historyKicker) {
       if (searching || S.showArchived) {
         setText(S.historyKicker, searching ? "Results" : "Archived");
@@ -371,17 +433,18 @@ export function createRender(ctx) {
       }
     }
     const archived = archivedForTab();
+    const shelvedProjects = archivedProjects();
     if (S.archivedBtn) {
       // Until the archive list is loaded, the counts the sync carried stand in for it.
       const shelved = S.archiveLoaded || !S.archivedCounts ? archived.length : Number(S.archivedCounts[S.historyTab === "projects" ? "project" : "chat"]) || 0;
-      setHidden(S.archivedBtn, searching || (shelved === 0 && archivedProjects().length === 0 && !S.showArchived));
+      setHidden(S.archivedBtn, searching || (shelved === 0 && shelvedProjects.length === 0 && !S.showArchived));
       S.archivedBtn.classList.toggle("is-on", S.showArchived);
       setAttr(S.archivedBtn, "aria-pressed", String(S.showArchived));
       const label = S.archivedBtn.querySelector("[data-history-archived-label]");
       const count = S.archivedBtn.querySelector("[data-history-archived-count]");
       if (label) setText(label, S.showArchived ? (S.historyTab === "projects" ? "Back to projects" : "Back to chats") : "Archived");
       if (label && S.archivedBtn.title !== label.textContent) S.archivedBtn.title = label.textContent;
-      if (count) setText(count, S.showArchived ? "" : String(shelved + archivedProjects().length));
+      if (count) setText(count, S.showArchived ? "" : String(shelved + shelvedProjects.length));
     }
     if (searching) {
       const words = searchWords(S.historyQuery);
@@ -393,27 +456,26 @@ export function createRender(ctx) {
         chats.filter((item) => item.kind === "project").map((item) => projects.projectKey(item.host_id, item.project_id))
       );
       const unusedHits = nativeHits.filter((item) => !threadProjectKeys.has(projects.projectKey(item.host_id, item.id)));
-      const blocks = chats.map((item) => threadBlock(item));
+      const blocks = page(chats).map((item) => threadBlock(item));
       if (unusedHits.length) {
         if (chats.length) blocks.push(kicker("Projects"));
-        blocks.push(...unusedHits.map(projects.projectBlock));
+        blocks.push(...projects.projectBlocks(unusedHits, page));
       }
       paint(blocks.length ? blocks : [empty("No chats or projects match.")]);
       return;
     }
     if (S.showArchived) {
-      const shelved = archivedProjects();
       const blocks = [];
-      if (shelved.length) {
-        blocks.push(kicker("Projects"), ...shelved.map(projects.projectBlock));
+      if (shelvedProjects.length) {
+        blocks.push(kicker("Projects"), ...projects.projectBlocks(shelvedProjects, page));
         if (archived.length) blocks.push(kicker("Sessions"));
       }
-      blocks.push(...archived.map((item) => threadBlock(item)));
+      blocks.push(...page(archived).map((item) => threadBlock(item)));
       paint(blocks.length ? blocks : [empty(S.historyTab === "projects" ? "No archived projects or sessions." : "No archived chats.")]);
       return;
     }
     if (S.historyTab === "projects") {
-      const sessions = projects.projectSessionList(draftItems(true));
+      const sessions = page(projects.projectSessionList(draftItems(true)));
       const { pinned, rest } = splitPinned(sessions);
       if (!sessions.length) {
         paint([empty("No project sessions yet. Use New project session to start one.")]);
@@ -435,7 +497,7 @@ export function createRender(ctx) {
       paint(blocks);
       return;
     }
-    const items = filteredHistory();
+    const items = page(filteredHistory());
     const drafts = draftItems(false).map((item) => draftBlock(item));
     if (!items.length && !drafts.length && !S.historyLoaded) {
       paint([{ type: "loading" }]);
@@ -492,8 +554,11 @@ export function createRender(ctx) {
         } else if (node.nodeType === Node.COMMENT_NODE && node.data === "row") k += 1;
       }
     }
+    const firstNew = focusNext && fresh.find((unit) => unit.nodes[0]?.hasAttribute("data-history-item"));
+    focusNext = false;
     paintedUnits = units;
     const next = units.flatMap((unit) => unit.nodes);
+    if (remaining) next.push(moreButton());
     const kids = list.childNodes;
     if (!fresh.length && next.length === kids.length && next.every((node, i) => kids[i] === node)) return;
     // Drop what goes, then move only the nodes outside the longest run
@@ -508,6 +573,7 @@ export function createRender(ctx) {
       ref = next[i];
     }
     syncHistoryFooter();
+    if (firstNew) firstNew.nodes[0].querySelector("[data-row-open]")?.focus();
   }
 
     function resetSearchLists() {
@@ -617,4 +683,4 @@ export function createRender(ctx) {
   };
 }
 
-export { historyIcons, listUnits, longestRun, runningFirst, searchMatches };
+export { historyIcons, historyPage, listUnits, longestRun, runningFirst, searchMatches };
