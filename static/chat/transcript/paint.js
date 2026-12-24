@@ -261,11 +261,11 @@ export function createPaint(ctx) {
     // One measure before and one after the whole batch: every shell rendered
   // detached first, then all swapped in.
   function hydrateHistoricalMessages(shells) {
-    const shown = viewMessages();
+    const shown = new Map(viewMessages().map(msg => [msg.id, msg]));
     const ready = [];
     for (const shell of shells) {
       if (!shell.isConnected || !shell.hasAttribute("data-deferred-message")) { historyObserver?.unobserve(shell); continue; }
-      const msg = shown.find(item => item.id === shell.dataset.messageId);
+      const msg = shown.get(shell.dataset.messageId);
       if (msg) ready.push([shell, msg]);
     }
     if (!ready.length) return [];
@@ -560,9 +560,10 @@ export function createPaint(ctx) {
     const keep = new Set();
     let cursor = S.log.firstElementChild;
     const shown = viewMessages();
+    const positions = shown === S.messages ? null : new Map(S.messages.map((msg, i) => [msg, i]));
     shown.forEach((msg, shownIndex) => {
       // Actions and edits address S.messages, which a compacted view starts partway into.
-      const index = S.messages.indexOf(msg);
+      const index = positions ? positions.get(msg) ?? -1 : shownIndex;
       const live = msg.role === "assistant" && messageRunLive(msg);
       const signature = msg.role === "user" ? JSON.stringify([index, "console", live, msg.content, msg.attachments, msg.auto, msg.autoSteps, msg.noActions])
         : msg.role === "marker" ? msg.summary : "";

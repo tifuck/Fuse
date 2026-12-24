@@ -1092,7 +1092,7 @@ def _thread_view_columns(conn, messages=True) -> str:
     return _view_columns[messages]
 
 
-def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None):
+def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0, on_tail=None):
     from . import chat_checkpoint
     from . import chats
 
@@ -1109,12 +1109,14 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None):
     if row is None:
         return None
     from . import hosts
-    result = chats._view(row, include_messages=True, coding=bool(hosts.settings_for(user_id, conn).get("agent_coding")), conn=conn)
     # active_parent_thread (generated, unique) is set exactly on live root runs.
     run = run_view(conn.execute(
         f"SELECT {RUN_COLUMNS} FROM chat_runs WHERE active_parent_thread=? AND user_id=?",
         (thread_id, user_id),
     ).fetchone())
+    later = []
+    result = chats._view(row, include_messages=True, coding=bool(hosts.settings_for(user_id, conn).get("agent_coding")),
+                         conn=conn, defer_meter=later if on_tail and not run else None, tail_size=tail_size)
     result["run"] = run
     # "running" means any active run or background command, subagents included
     # (same as the list); "run" stays the root turn the composer streams.
@@ -1136,9 +1138,12 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None):
         latest = (state.get("checkpoints") or [{}])[-1]
         if not result.get("context_cut") and latest.get("display_through_id") == run["message_id"]:
             result["context_cut"] = compaction_cut(result["messages"], state)
-    result["messages"] = settle_spawn_traces(conn, user_id, result["messages"])
-    result["messages"] = settle_command_traces(conn, user_id, thread_id, result["messages"])
-    result["messages"] = settle_artifact_traces(conn, user_id, result["messages"])
+    # A resumed child's newest spawn can be on the other side of the split.
+    messages = settle_spawn_traces(conn, user_id, result["messages"])
+    split = on_tail and 0 < tail_size < len(messages)
+    recent = messages[-tail_size:] if split else messages
+    settle_command_traces(conn, user_id, thread_id, recent)
+    settle_artifact_traces(conn, user_id, recent)
     if result["messages"] and not run:
         from . import chat_questions
 
@@ -1150,7 +1155,7 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None):
             result["dismissed_question"] = last["id"]
     from .skill_proposals import settle_cards
 
-    settle_cards(conn, user_id, thread_id, result["messages"])
+    settle_cards(conn, user_id, thread_id, recent)
     # Lets reconnecting senders retire locally queued items after a lost HTTP
     # acknowledgment. The command ledger remains the idempotency authority.
     result["accepted_queue_ids"] = accepted_commands(conn, user_id, thread_id, queued)
@@ -1160,7 +1165,17 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None):
     _stamp_cursors(result, user_id, thread_id, int(high[0]) if high else 0, stamps)
     from . import chat_recaps
 
-    return chat_recaps.attach(conn, user_id, thread_id, result)
+    chat_recaps.attach(conn, user_id, thread_id, result)
+    if split:
+        on_tail(thread_id, {**result, "messages": recent, "partial": True, "message_count": len(messages)})
+    if later:
+        result["compaction"]["meter"] = later[0]()
+    if split:
+        older = messages[:-tail_size]
+        settle_command_traces(conn, user_id, thread_id, older)
+        settle_artifact_traces(conn, user_id, older)
+        settle_cards(conn, user_id, thread_id, older)
+    return result
 
 
 def _live_message(run):

@@ -79,6 +79,7 @@ export function createMerge(ctx) {
     function reconcileAgentTraces(rows, allowRestart = false) {
     const byId = new Map(rows.map((row) => [String(row.child_id || row.run_id || row.id), row]));
     let childChanged = false;
+    let historyChanged = false;
     const targets = [...S.messages, ...(S.agentRun?.messages || []), ...(S.agentRun?.message ? [S.agentRun.message] : [])];
     const newest = new Map();
     targets.forEach((msg) => (msg.tools || []).forEach((trace) => {
@@ -191,9 +192,14 @@ export function createMerge(ctx) {
         const article = articleFor(msg);
         if (article) ui.updateAssistant(article, msg, messageRunLive(msg));
       }
-      if (changed && index >= S.messages.length) childChanged = true;
+      if (changed && index >= S.messages.length) {
+        childChanged = true;
+        if (msg !== S.agentRun.message) historyChanged = true;
+      }
     });
-    if (childChanged && S.agentsOpen) agents.scheduleAgentView();
+    // A new array invalidates the child view's memoized history, not its live reply.
+    if (historyChanged) S.agentRun.messages = S.agentRun.messages.slice();
+    if (childChanged && S.agentsOpen) agents.scheduleAgentView({ tracesChanged: true });
     ui.syncLiveDock();
     if (ui.workClocksLive()) transcript.startLiveClock();
   }
@@ -539,8 +545,9 @@ export function createMerge(ctx) {
         if (Object.keys({ ...before, ...trace }).some((key) => before[key] !== trace[key])) touched.add(msg);
       });
     });
+    if (touched.size && S.agentRun?.messages?.some(msg => touched.has(msg))) S.agentRun.messages = S.agentRun.messages.slice();
     if (touched.size && repaint) {
-      if (S.agentsOpen && S.agentRun && agentMessages.some((msg) => touched.has(msg))) agents.scheduleAgentView();
+      if (S.agentsOpen && S.agentRun && agentMessages.some((msg) => touched.has(msg))) agents.scheduleAgentView({ tracesChanged: true });
       const articles = new Map([...S.log.children].map((el) => [el.dataset.messageId, el]));
       S.messages.forEach((msg) => {
         const article = msg.id && touched.has(msg) ? articles.get(msg.id) : null;

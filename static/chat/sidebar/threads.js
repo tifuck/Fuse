@@ -278,12 +278,42 @@ export function createThreads(ctx) {
     opening = null;
   }
 
+    function markOpening(id, signal) {
+    const panel = S.root.querySelector("[data-opening-chat]");
+    if (!panel) return {};
+    const row = S.historyList?.querySelector(`[data-thread="${CSS.escape(id)}"]`);
+    row?.setAttribute("data-opening", "");
+    const item = threadById(id);
+    const show = (text = "") => {
+      panel.firstElementChild.textContent = item?.title ? "Opening " + item.title + "…" : "Opening chat…";
+      panel.lastElementChild.textContent = text;
+      panel.hidden = false;
+    };
+    const timer = window.setTimeout(show, 150);
+    const preview = ({ revision, text }) => {
+      if (!signal.aborted && !item?.running && item?.revision === revision && id !== S.currentId) {
+        window.clearTimeout(timer);
+        show(text);
+      }
+    };
+    const clear = () => {
+      window.clearTimeout(timer);
+      signal.removeEventListener("abort", clear);
+      row?.removeAttribute("data-opening");
+      panel.hidden = true;
+      panel.lastElementChild.textContent = "";
+    };
+    signal.addEventListener("abort", clear, { once: true });
+    return { clear, preview };
+  }
+
     async function openThread(id, opts) {
     const gone = Boolean(opts && opts.gone);
     if (S.sending && !gone) return;
     const nav = ++S.navigation;
     abortOpen();
     const abort = opening = new AbortController();
+    const pending = markOpening(id, abort.signal);
     S.loading = true;
     composer.syncComposer();
     try {
@@ -303,16 +333,18 @@ export function createThreads(ctx) {
     try {
       data = await net.fetchThreadSnapshot(id, (partial) => {
         if (opened || !current()) return;
+        pending.clear?.();
         opened = true;
         workLeft = !snapshotWork(partial).agents;
         showOpenedThread(partial, gone);
-      }, abort.signal);
+      }, abort.signal, pending.preview);
     } catch (error) {
       // A replaced navigation is not a chat that failed to open.
       if (abort.signal.aborted) return;
       throw error;
     }
     if (!current()) return;
+    pending.clear?.();
     if (opening === abort) opening = null;
     if (!opened) showOpenedThread(data, gone);
     else {
@@ -341,6 +373,7 @@ export function createThreads(ctx) {
     S.loading = false;
     if (S.viewCursor < Math.max(S.cursor, S.replayedThrough)) sync.reconcileThread(true).catch(sync.syncFailure);
     } finally {
+      if (!abort.signal.aborted && opening === abort) { pending.clear?.(); opening = null; }
       if (nav === S.navigation) {
         S.loading = false;
         composer.syncComposer();

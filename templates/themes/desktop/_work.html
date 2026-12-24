@@ -1,6 +1,7 @@
 {#- Desktop theme: the transcript and the subagent view with their live
     docks (agents, commands and todos live in _inspector.html). Every data-*
     hook but data-theme-* is a runtime contract (tests/chat_theme_markup.test.cjs). -#}
+  <div data-opening-chat hidden><span role="status"></span><div inert></div></div>
   <div class="chat-thread" data-chat-thread role="region" aria-label="Conversation" tabindex="0">
     <div class="dk-hero" aria-hidden="true"><i class="dk-mark"></i></div>
     <div class="chat-log" data-chat-log hidden></div>

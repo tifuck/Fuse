@@ -84,7 +84,10 @@ export function createPersist(ctx) {
     };
     if (S.transcriptDirty && !traces.runIsActive(S.activeRun)) payload.messages = traces.serialMessages();
     if (targetId) {
-      payload.reasoning_effort = picker.currentEffort();
+      // A private catalog still loading is not a request to clear the
+      // thread's saved model and effort when another setting changes.
+      if (!S.modelId && S.config?.models_refreshing) delete payload.model;
+      else payload.reasoning_effort = picker.currentEffort();
       payload.expected_revision = S.serverRevision;
       if (!S.pendingSave || S.pendingSave.id !== targetId || S.pendingSave.revision !== S.serverRevision) {
         S.pendingSave = { id: targetId, revision: S.serverRevision, command_id: newSession() };

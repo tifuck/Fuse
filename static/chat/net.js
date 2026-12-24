@@ -57,6 +57,7 @@ function joinSnapshot(lines, last) {
   if (!head.partial || head.id !== last.id || head.revision !== last.revision || head.event_cursor !== last.event_cursor ||
       head.message_count !== last.messages.length + head.messages.length) throw new Error("Chat snapshot lines do not match.");
   const { partial: _partial, message_count: _count, ...full } = head;
+  if (last.meter && full.compaction) full.compaction.meter = last.meter;
   full.messages = last.messages.concat(head.messages);
   return full;
 }
@@ -228,14 +229,15 @@ export function createNet(ctx) {
 
     // `signal` ends the download when the navigation it serves is replaced;
   // the caller then gets the abort as the rejection, never a second request.
-  async function fetchThreadSnapshot(id, onPartial, signal) {
+  async function fetchThreadSnapshot(id, onPartial, signal, onPreview) {
     const queued = queuedParam(id);
     // Queued sends need this read's accepted_queue_ids: neither the boot
     // download (its address names none) nor a kept copy answers that.
     const boot = takeBootThread(id, !queued);
     const kept = !queued && !boot ? snapshots.get(id) : null;
+    if (kept?.preview) onPreview?.(kept.preview);
     const seen = S.cursor;
-    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split" +
+    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1" +
       (kept ? "&observed_thread_cursor=" + kept.cursor : "") + queued, {
       headers: { "X-CSRF-Token": csrfToken() },
       signal,
@@ -268,8 +270,13 @@ export function createNet(ctx) {
   // up to its stamp, and its permission asks and background work move on.
   function keepSnapshot(data, lines, keep) {
     const live = data.running !== false || ["queued", "running"].includes(data.run?.status);
-    if (keep && !live && Number.isSafeInteger(data.thread_cursor)) snapshots.put(data.id, lines, data.thread_cursor);
-    else snapshots.drop(data.id);
+    if (!keep || live || !Number.isSafeInteger(data.thread_cursor)) return snapshots.drop(data.id);
+    // Never hydrate an unvalidated copy into the live view. A plain excerpt
+    // has no tools, links, permission controls or effect on the sync cursor.
+    const last = data.messages?.at(-1);
+    const preview = last?.role === "assistant" && last.content
+      ? { revision: data.revision, text: last.content.slice(-1600) } : null;
+    snapshots.put(data.id, lines, data.thread_cursor, preview);
   }
 
     function isLive() {

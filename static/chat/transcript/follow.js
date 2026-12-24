@@ -135,7 +135,19 @@ export function createFollow(ctx) {
     // restoreThreadViewport), so do not force a layout to measure it.
     if (threadId !== S.currentId) return { threadId, top: S.lastThreadScrollTop || 0, following: S.stickToBottom };
     const edge = S.thread.getBoundingClientRect().top;
-    const anchor = [...S.log.children].find(el => !el.hidden && !skip?.has(el) && el.getBoundingClientRect().bottom > edge);
+    const rows = S.log.children;
+    // Hidden turns have no geometry. Probe the next visible one and keep
+    // the original midpoint as the upper bound when it crosses the edge.
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      let i = mid;
+      while (i < hi && rows[i].hidden) i++;
+      if (i === hi || rows[i].getBoundingClientRect().bottom > edge) hi = mid;
+      else lo = i + 1;
+    }
+    while (lo < rows.length && (rows[lo].hidden || skip?.has(rows[lo]))) lo++;
+    const anchor = rows[lo];
     return { threadId, top: S.thread.scrollTop, following: S.stickToBottom,
       anchorId: anchor?.dataset.messageId, offset: anchor ? anchor.getBoundingClientRect().top - edge : 0 };
   }

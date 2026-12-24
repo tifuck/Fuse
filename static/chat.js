@@ -11,7 +11,6 @@ import { createPerms } from './chat/perms.js';
 import { createSecrets } from './chat/secrets.js';
 import { createImages } from './chat/images.js';
 import { createHeadMenu } from './chat/headmenu.js';
-import { createWebSetup } from './chat/websetup.js';
 import { createArtifacts } from './chat/artifacts.js';
 import { createTranscript } from './chat/transcript.js';
 import { createSidebar } from './chat/sidebar.js';
@@ -22,13 +21,14 @@ import { createAgents } from './chat/agents.js';
 import { createComposer } from './chat/composer.js';
 import { createTurns } from './chat/turns.js';
 import { createBoot } from './chat/boot.js';
-import { createDictation } from './chat/dictation.js';
-import { createSpeak } from './chat/speak.js';
 import { createHostStats } from './chat/hoststats.js';
-import { createTerminal } from './chat/terminal.js';
 import { bindPool, closePool, placePool } from './chat/poolbadge.js';
 import { linkMisleads, parseBlocks, parseInline, stableBoundary } from './chat/markdown.js';
 import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js';
+
+// When enabled, bind the mic before the first press: both the button and the
+// keyboard shortcut distinguish a tap from a hold starting on the down event.
+const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
 
 // Composition root. Everything that remains here is irreducible orchestration:
 // the theme seam (createTheme destructuring with its fixture anchor),
@@ -472,14 +472,37 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     ui,
   });
 
-  const webSetup = createWebSetup({
-    composer: { persist: (...args) => composer.persist(...args) },
-    net,
-    panels,
-    ui,
+  // Share one instance even when a second action arrives during the import.
+  function onDemand(load) {
+    let pending;
+    return () => pending ??= load().catch((error) => {
+      pending = null;
+      picker.setHint(error.message || "Could not load this feature.", true);
+      return null;
+    });
+  }
+
+  const webSetup = onDemand(async () => {
+    const { createWebSetup } = await import('./chat/websetup.js');
+    return createWebSetup({ composer, net, panels, ui });
   });
 
-  const terminal = createTerminal({ net, picker, sidebar });
+  let terminal, restoring;
+  const loadTerminal = onDemand(async () => {
+    const { createTerminal } = await import('./chat/terminal.js');
+    terminal = createTerminal({ net, picker, sidebar });
+    return terminal;
+  });
+  // Once mounted, the dock handles these events itself. Until then the first
+  // request can come from the menu, Tail's pane, the quick dial or a reload.
+  const toggleTerminal = async () => (await loadTerminal())?.toggle();
+  root.addEventListener("click", (event) => {
+    if (!terminal && event.target.closest?.("[data-terminal-toggle]")) toggleTerminal();
+  });
+  document.addEventListener("fuse-terminal-set", async (event) => {
+    if (terminal || !event.detail?.open) return;
+    (await loadTerminal())?.open({ focus: false });
+  });
 
   const boot = createBoot({
     agents,
@@ -488,19 +511,34 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     picker,
     sidebar,
     sync,
-    terminal,
+    terminal: {
+      snapshot: () => terminal ? terminal.snapshot() : restoring || null,
+      async resume(saved) {
+        restoring = saved;
+        (await loadTerminal())?.resume(saved);
+      },
+    },
     transcript,
   });
 
-  const dictation = S.config.speech ? createDictation({ picker }) : null;
+  const dictation = mic?.createDictation({ picker });
   // Read aloud, for every view: Desktop's reply action calls it, Console and
   // Tail draw a [data-speak] button in the reply's foot.
-  const speak = S.config.tts ? createSpeak({ picker }) : null;
-  if (speak) {
-    window.FuseChatSpeak = speak;
+  if (S.config.tts) {
+    let speak;
+    const loadSpeak = onDemand(async () => {
+      const { createSpeak } = await import('./chat/speak.js');
+      speak = createSpeak({ picker });
+      return speak;
+    });
+    window.FuseChatSpeak = {
+      toggle: async (...args) => (await loadSpeak())?.toggle(...args),
+      playing: (id) => speak?.playing(id) || false,
+      stop: () => speak?.stop(),
+    };
     S.root.addEventListener("click", (event) => {
       const btn = event.target.closest("[data-speak]");
-      if (btn) speak.toggle(btn, btn.closest("article")?._message?.content || "");
+      if (btn) window.FuseChatSpeak.toggle(btn, btn.closest("article")?._message?.content || "");
     });
   }
 
@@ -563,7 +601,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
     });
   }
 
-    webSetup.start();
+    if (S.config.web === false) webSetup().then((setup) => setup?.start());
 
     if (sync.recapsToggle) {
     sync.recapsToggle.checked = S.recapsEnabled;
@@ -1536,7 +1574,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
       if (!net.requireLive()) return;
       // Off for want of a machine: the button opens the setup instead.
       if (S.config.web === false) {
-        webSetup.open();
+        webSetup().then((setup) => setup?.open());
         return;
       }
       S.searchOn = !S.searchOn;
@@ -1939,7 +1977,7 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
         if (!S.messages.length) picker.setHint("Nothing to rewind.");
         else turns.openRewind();
       } else if (action === "agents") agents.setAgentsOpen(true);
-      else if (action === "terminal") terminal.toggle();
+      else if (action === "terminal") toggleTerminal();
       else if (action === "fork" || action === "pin") {
         if (!S.currentId) picker.setHint("Nothing to " + action + " yet.");
         else (action === "fork" ? sidebar.forkThread(S.currentId) : sidebar.togglePin(S.currentId))

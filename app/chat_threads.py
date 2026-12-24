@@ -327,7 +327,7 @@ def _store_meter(key, meter: dict, preamble: bool) -> None:
             _meters.pop(next(iter(_meters)))
 
 
-def _view(row, *, include_messages: bool = False, coding: bool = False, conn=None) -> dict:
+def _view(row, *, include_messages: bool = False, coding: bool = False, conn=None, defer_meter=None, tail_size=0) -> dict:
     keys = row.keys() if hasattr(row, "keys") else []
     kind = row["kind"] if "kind" in keys and row["kind"] else "chat"
     if kind not in ("chat", "project", ASSISTANT_KIND):
@@ -377,12 +377,12 @@ def _view(row, *, include_messages: bool = False, coding: bool = False, conn=Non
         retained = row["retained_history"] if "retained_history" in keys else None if "retained_digest" in keys else "{}"
         retained_key = row["retained_digest"] if "retained_digest" in keys else _digest(retained)
         meter_key = (row["id"], row["user_id"], model, _digest(row["messages"]), _digest(raw_comp), retained_key)
-        cached = _cached_meter(meter_key)
-        if cached is None:
+
+        def measure(messages):
             # Measure the validated replay projection, including saved tool pairs,
             # rather than display previews or summed multi-request billing.
             from . import chat_history
-            replay, history_info = chat_history.build(conn if conn is not None else db.connect(), row["user_id"], row["id"], data["messages"], state,
+            replay, history_info = chat_history.build(conn if conn is not None else db.connect(), row["user_id"], row["id"], messages, state,
                 retained=retained, model=model)
             preamble = any(isinstance(msg, dict) and ctxmod.is_compact_preamble(str(msg.get("content") or "")) for msg in replay)
             rebuilt = context_meter.standing_meter(
@@ -406,9 +406,21 @@ def _view(row, *, include_messages: bool = False, coding: bool = False, conn=Non
             meter = rebuilt
             meter["history_info"] = history_info
             _store_meter(meter_key, meter, preamble)
-        else:
+            return meter, preamble
+
+        cached = _cached_meter(meter_key)
+        if cached is not None:
             meter, preamble = cached
-        _open_fields(data, row, state, meter, preamble, data["messages"])
+        elif defer_meter is not None and len(data["messages"]) > tail_size and not state.get("checkpoints"):
+            # Settlement edits tool/card dictionaries in place. Replay must
+            # measure their stored form, not the later display projection.
+            source = [{**msg, **{k: [dict(t) for t in msg[k]] for k in ("tools", "permissions") if msg.get(k)}}
+                      for msg in data["messages"]]
+            defer_meter.append(lambda: measure(source)[0])
+            meter, preamble = None, False
+        else:
+            meter, preamble = measure(data["messages"])
+        _open_fields(data, row, state.copy(), meter, preamble, data["messages"])
     return data
 
 
@@ -737,7 +749,7 @@ def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
         out[1 if row["archived"] else 0].append(view)
     return out
 def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, observed_thread_cursor: int | None = None,
-               queued=(), mark_read=False):
+               queued=(), mark_read=False, tail_size=0, on_tail=None):
     """mark_read: the page is showing the thread, which clears its finished-run
     badge. That write comes first, so a full view built after it already covers
     its thread.updated and the page has nothing to fetch again for it."""
@@ -768,13 +780,14 @@ def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, o
             if cursor == observed_cursor:
                 unchanged = {"unchanged": True, "event_cursor": cursor}
         if unchanged is None and not unread:
-            return chat_store.thread_view(conn, user_id, pk, queued=queued, stamps=stamps)
+            return chat_store.thread_view(conn, user_id, pk, queued=queued, stamps=stamps,
+                                          tail_size=tail_size, on_tail=on_tail)
     # The page that saw a turn finish here reconciles, and that read is
     # answered unchanged: it still reads the badge. The read leaves the
     # thread's watermark alone, so other tabs' reads stay unchanged too.
     if unread:
         mark_thread_read(user_id, pk)
-    return unchanged or get_thread(user_id, thread_id, queued=queued)
+    return unchanged or get_thread(user_id, thread_id, queued=queued, tail_size=tail_size, on_tail=on_tail)
 def create_thread(
     user_id: int,
     *,

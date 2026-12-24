@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from .. import artifacts, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, model_caps, permissions as permissions_mod, skills, vault, context_meter, zai_start
+from .. import artifacts, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, permissions as permissions_mod, skills, vault, context_meter, zai_start
 from ..config import settings
 from ..search import egress
 from ..security import limiter
@@ -17,11 +17,10 @@ from .deps import (
     _chat_auth,
     _chat_validation_error,
     _json_object,
-    provider_logo_url,
     render,
     require_user,
 )
-from .models import _models_page_families, _reasoning_default, _reasoning_efforts
+from .models import chat_picker
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -31,43 +30,19 @@ async def chat_page(request: Request):
     user, redir = await asyncio.to_thread(require_user, request)
     if redir:
         return redir
-    available, locked = await _models_page_families(user)
+    picker_data = await chat_picker(user)
 
     def _context():
         from .. import push
 
         agent_settings = hosts.settings_for(user["id"])
         web = egress.available(user["id"])
-        families = [
-            {
-                "type": group["type"],
-                "title": group["title"],
-                "shared_by": group.get("shared_by", ""),
-                "logo": provider_logo_url(group["type"]),
-                "pool": _pool_family(group["type"]),
-                "models": [
-                    {
-                        "id": m["id"],
-                        "name": m.get("name") or m["id"],
-                        "reasoning": list(_reasoning_efforts(group["type"], m["id"], user_id=user["id"])),
-                        "reasoning_default": _reasoning_default(group["type"], m["id"], user_id=user["id"]),
-                        "context_window": m.get("context_window"),
-                        "image": model_caps.image_input(group["type"], m["id"], user_id=user["id"]),
-                        # Whether "Code only" gives this model run_code alone (static/chat/panels.js says when not).
-                        "code_only": code_mode.code_only(m["id"], "main"),
-                    }
-                    for m in group["models"]
-                ],
-            }
-            for group in available
-        ]
         return {
             # The Skills sheet is hidden until opened; static/skills.js reads
             # the full list from /skills/api then (the slash menu has chat_config.skills).
             "skills_bundle": {"lazy": True},
             "chat_config": {
-                "families": families,
-                "locked": [group["title"] for group in locked],
+                **picker_data,
                 "favorites": model_favorites.list_favorites(user["id"]),
                 "preselect": (request.query_params.get("model") or "").strip()[:200],
                 "tools": chat_tools.AVAILABLE,
@@ -762,6 +737,14 @@ async def chat_thread_get(request: Request, thread_id: str):
     # split: the second line holds only the messages before the first's.
     split = request.query_params.get("stream") == "split"
     stream = split or request.query_params.get("stream") == "1"
+    early = split and request.query_params.get("early") == "1"
+    loop = asyncio.get_running_loop()
+    first = loop.create_future()
+
+    def send_tail(pk, tail):
+        public = _chat_public_thread(tail, user, pack, pk=pk)
+        public["compacting"] = chat_runtime.compacting(user["id"], pk)
+        loop.call_soon_threadsafe(first.set_result, _json_line(public))
 
     def _load():
         # Opening a thread is what clears its finished-run badge; get_thread
@@ -769,9 +752,17 @@ async def chat_thread_get(request: Request, thread_id: str):
         thread = chats.get_thread(
             user["id"], thread_id,
             observed_cursor=observed, observed_thread_cursor=observed_thread, queued=queued, mark_read=mark_read,
+            tail_size=THREAD_TAIL, on_tail=send_tail if early else None,
         )
         if not thread:
             raise HTTPException(404, "Chat not found")
+        if early and len(thread.get("messages", ())) > THREAD_TAIL:
+            older = chat_images.link_attachments(chats.resolve_thread_pk(user["id"], thread_id), thread["messages"][:-THREAD_TAIL])
+            rest = {key: thread[key] for key in ("id", "revision", "event_cursor", "thread_cursor")}
+            if pack:
+                older = chats.pack_segment_text(older)
+                rest["segments_packed"] = True
+            return _json_line({**rest, "rest": True, "messages": older, "meter": thread["compaction"]["meter"]})
         pk = chats.resolve_thread_pk(user["id"], thread_id)
         # Not in the stored view: a summary this process is writing now.
         compacting = chat_runtime.compacting(user["id"], pk)
@@ -785,7 +776,24 @@ async def chat_thread_get(request: Request, thread_id: str):
         # Serialized here too: even the last messages can be megabytes.
         return _thread_stream(public, split) if stream else _json(public, headers={"Cache-Control": "no-store"})
 
-    return await asyncio.to_thread(_load)
+    if not early:
+        return await asyncio.to_thread(_load)
+
+    # Never hold the read transaction open on network backpressure. The same
+    # worker completes the older rows while the client paints the first line.
+    load = asyncio.create_task(asyncio.to_thread(_load))
+    await asyncio.wait((load, first), return_when=asyncio.FIRST_COMPLETED)
+    if not first.done():
+        return await load  # short, unchanged or missing
+
+    async def body():
+        try:
+            yield first.result()
+            yield await load
+        finally:
+            load.cancel()
+
+    return StreamingResponse(body(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
 # Messages in the first line of a streamed thread snapshot. Enough to fill the

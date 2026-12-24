@@ -45,24 +45,39 @@ export function createProjects(ctx) {
     return window.FuseProjects.icon(project || {}, { size: size || 13, className: "chat-history-glyph" });
   }
 
-    function projectBlock(item) {
+  function projectState() {
     const bound = threads.sessionProject();
-    const on = Boolean(bound &&
-      Number(bound.project_id) === Number(item.id) &&
-      Number(bound.host_id) === Number(item.host_id));
-    // The project list is read once; its sessions' rows are kept live.
-    const sessions = S.threads.filter((thread) => thread.kind === "project" &&
-      Number(thread.project_id) === Number(item.id) && Number(thread.host_id) === Number(item.host_id));
-    const running = sessions.some(spinners.threadIsRunning);
-    // A session of this project with a permission card waiting.
-    const waiting = sessions.some((thread) => thread.waiting);
+    const current = bound && projectKey(bound.host_id, bound.project_id);
+    // The project list is read once; its sessions' rows are kept live. Scan
+    // them once per paint, not once per project, before paging the projects.
+    const running = new Set();
+    const waiting = new Set();
+    for (const thread of S.threads) {
+      if (thread.kind !== "project") continue;
+      if (spinners.threadIsRunning(thread)) running.add(projectKey(thread.host_id, thread.project_id));
+      if (thread.waiting) waiting.add(projectKey(thread.host_id, thread.project_id));
+    }
+    return { current, running, waiting };
+  }
+
+  function projectBlock(item, { current, running, waiting } = projectState()) {
+    const key = projectKey(item.host_id, item.id);
     return { type: "project", item, row: {
-      on, running, waiting,
+      on: key === current, running: running.has(key), waiting: waiting.has(key),
       archived: Boolean(item.archived && !S.showArchived),
       spin: "p-" + item.host_id + "-" + item.id,
       age: spinners.ageInfo(item),
       icon: projectIcon(item),
     } };
+  }
+
+  function projectBlocks(items, page) {
+    const state = projectState();
+    const shown = page(items, (item) => {
+      const key = projectKey(item.host_id, item.id);
+      return key === state.current || state.running.has(key) || state.waiting.has(key);
+    });
+    return shown.map((item) => projectBlock(item, state));
   }
 
     // Every project the filter can narrow to, as [key, label], by label.
@@ -388,6 +403,7 @@ export function createProjects(ctx) {
     projectIcon,
     projectMenu,
     projectBlock,
+    projectBlocks,
     projectSessionList,
     resolveProjectInfo,
     sidebarProject,

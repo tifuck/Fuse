@@ -155,24 +155,7 @@ function initState() {
   S.STORE_PROJECT_FILTER = "fuse.chat.projectFilter";
   S.STORE_UNDO = "fuse.chat.undo.";
   S.HISTORY_WIDTH = { min: 14 * 16, max: 30 * 16, default: 19 * 16 };
-  S.families = Array.isArray(S.config.families) ? S.config.families : [];
-  S.logoByType = new Map(S.families.map((family) => [family.type, family.logo]));
-  S.allModels = S.families.flatMap((family) =>
-    (family.models || []).map((model) => ({
-      id: model.id,
-      name: model.name || model.id,
-      type: family.type,
-      title: family.title,
-      reasoning: Array.isArray(model.reasoning)
-        ? model.reasoning
-        : defaultReasoningFor(family.type),
-      reasoningDefault: model.reasoning_default || "",
-      contextWindow: Number(model.context_window) || 0,
-      image: typeof model.image === "boolean" ? model.image : null,
-      codeOnly: typeof model.code_only === "boolean" ? model.code_only : null,
-    }))
-  );
-  S.modelsById = new Map(S.allModels.map((model) => [model.id, model]));
+  indexModels();
   // Starred model ids, saved per account (PUT /chat/favorites).
   S.favorites = new Set(Array.isArray(S.config.favorites) ? S.config.favorites : []);
   S.favoritesPending = 0;
@@ -186,6 +169,12 @@ function initState() {
   // Choose a model first (Settings › Chat defaults): an unsent chat has no
   // model until the user picks one.
   S.pickModel = S.config.context?.pick_model === true;
+  // A thread can arrive before its catalog. Keep its choice and effort,
+  // but never send an id absent from the authorized list.
+  Object.defineProperty(S, "modelId", {
+    get: () => S.modelsById.has(S.requestedModel) ? S.requestedModel : "",
+    set: (id) => { S.requestedModel = id; },
+  });
   S.modelId = pickInitialModel();
   // The open chat's saved effort ({model, value}), or null.
   S.threadEffort = null;
@@ -492,6 +481,37 @@ function initState() {
   S.searchOpen = false;
 }
 
+function indexModels() {
+  S.families = Array.isArray(S.config.families) ? S.config.families : [];
+  S.logoByType = new Map(S.families.map((family) => [family.type, family.logo]));
+  S.allModels = S.families.flatMap((family) =>
+    (family.models || []).map((model) => ({
+      id: model.id,
+      name: model.name || model.id,
+      type: family.type,
+      title: family.title,
+      reasoning: Array.isArray(model.reasoning)
+        ? model.reasoning
+        : defaultReasoningFor(family.type),
+      reasoningDefault: model.reasoning_default || "",
+      contextWindow: Number(model.context_window) || 0,
+      image: typeof model.image === "boolean" ? model.image : null,
+      codeOnly: typeof model.code_only === "boolean" ? model.code_only : null,
+    }))
+  );
+  S.modelsById = new Map(S.allModels.map((model) => [model.id, model]));
+}
+
+export function applyModels({ families, locked }) {
+  Object.assign(S.config, { families, locked, models_refreshing: false });
+  indexModels();
+  const listed = resolveListedModel(S.requestedModel);
+  if (S.threadEffort?.model === S.requestedModel) {
+    S.threadEffort = listed ? { ...S.threadEffort, model: listed } : null;
+  }
+  S.modelId = listed || (S.pickModel ? "" : pickInitialModel());
+}
+
     function defaultReasoningFor(type) {
     if (type === "grok") return ["low", "medium", "high", "xhigh"];
     if (type === "zai") return ["none", "high"];
@@ -505,7 +525,8 @@ function initState() {
     const wanted = String(id || "").trim();
     if (!wanted) return "";
     if (S.modelsById.has(wanted)) return wanted;
-    if (!wanted.startsWith("devin/")) return "";
+    const pending = S.config?.models_refreshing ? wanted : "";
+    if (!wanted.startsWith("devin/")) return pending;
     const parts = wanted.slice("devin/".length).split("-").filter(Boolean);
     while (parts.length && (parts[parts.length - 1] === "usa" || parts[parts.length - 1] === "priority")) {
       parts.pop();
@@ -523,7 +544,7 @@ function initState() {
     }
     if (familyTail) parts.push(familyTail);
     const base = "devin/" + parts.join("-");
-    if (!S.modelsById.has(base)) return "";
+    if (!S.modelsById.has(base)) return pending;
     if (effort) {
       const model = S.modelsById.get(base);
       const efforts = (model && model.reasoning) || [];

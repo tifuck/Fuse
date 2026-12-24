@@ -384,10 +384,14 @@ class KeyedSource(OpenAICompatSource):
         _catalogs[key] = (time.time() + ttl, names)
         return list(names)
 
-    def cached_models(self, user_id: int | None) -> list[str]:
-        """This user's per-key catalog as last read, without a fetch."""
+    def cached_models(self, user_id: int | None, *, fresh: bool = False) -> list[str] | None:
+        """This user's per-key catalog as last read, or None if a fetch is due and fresh was requested."""
         creds = self.usable(user_id)
-        hit = _catalogs.get((self.source_id, int(creds[0]["id"]))) if creds else None
+        if not creds:
+            return []
+        hit = _catalogs.get((self.source_id, int(creds[0]["id"])))
+        if fresh and (not hit or time.time() >= hit[0]):
+            return None
         return list(hit[1]) if hit else []
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None, affinity_id: str | None = None) -> ChatResult:
