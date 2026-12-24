@@ -591,7 +591,7 @@ const helpers = (run, shells) => {
   // The results of this run's tool calls as they finish: kept as lastCalls when the code then throws, so the
   // retry reuses them instead of calling again. Values past LAST_CALLS_CHARS are not kept.
   const subject = (a) => String(typeof a === "string" ? a : !plain(a) ? "" : a.path || a.pattern || a.command || a.query
-    || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.id || a.prompt || "").slice(0, 200);
+    || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.task_id || a.id || a.prompt || "").slice(0, 200);
   const send = async (name, args, st = activeState(), slot) => {
     let bad;
     let raw = JSON.stringify(args === undefined ? {} : args, (k, v) => isThenable(v) ? (bad ??= k || "argument", undefined) : v);

@@ -8,6 +8,7 @@ import logging
 import re
 from collections.abc import Callable
 
+from . import chat_questions
 from .config import settings
 from .search import (
     MAX_QUERY,
@@ -145,12 +146,8 @@ SCHEMAS = {
                             "query for a simple question; several for comparisons or multi-hop that does "
                             "not depend on earlier results. Good: [\"jellyfin NVENC hardware acceleration\", "
                             "\"emby HLS segment length\"]. Bad: [\"Emby Jellyfin Plex transcoder HLS DASH "
-                            "NVENC QSV architecture 2025\"]. Prefer this over query."
+                            "NVENC QSV architecture 2025\"]."
                         ),
-                    },
-                    "query": {
-                        "type": "string",
-                        "description": "Single-query form. If queries is also supplied, this query is prepended unless duplicated. Prefer queries alone. Supply queries or query.",
                     },
                     "recency_days": {
                         "type": "integer",
@@ -160,6 +157,7 @@ SCHEMAS = {
                         ),
                     },
                 },
+                "required": ["queries"],
                 "additionalProperties": False,
             },
         },
@@ -440,16 +438,12 @@ ASK_USER_SCHEMA = {
             "decision to make: a follow-up beyond what they asked (other bugs you found, a riskier fix, the next "
             "phase), a choice between approaches, or something you cannot do without them. Do not call it when the "
             "work is done and needs nothing more, to ask whether there is anything else, or for a routine step you "
-            "should just take. Write the question in one or two sentences, each option a reply of at most 5 words in "
-            "the user's voice (\"Fix those too\", \"Leave them\"), with one option that declines any optional work. Do not repeat "
-            "the question or options in your text. The turn ends when this returns."
+            "should just take. Write each option as a short reply in the user's voice, with one option that declines "
+            "any optional work. Do not repeat the question or options in your text. The turn ends when this returns."
         ),
         "parameters": {
             "type": "object",
-            "properties": {
-                "question": {"type": "string", "maxLength": 200},
-                "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "string", "maxLength": 40}},
-            },
+            "properties": chat_questions.PARAMETERS,
             "required": ["question", "options"],
         },
     },
@@ -1105,8 +1099,6 @@ async def execute_tool(
         return await assistant_tools.run_tool(name, args, user_id=user_id, session=session)
     if name == "ask_user" and (session or {}).get("ask_user"):
         # The runtime offers it to main chats and says whether the call came alone (chat_runtime).
-        from . import chat_questions
-
         mode = session["ask_user"]
         if mode not in ("alone", "need_reply"):
             return chat_questions.ALONE_ERROR, {"name": name, "status": "error", "kind": "not_alone",

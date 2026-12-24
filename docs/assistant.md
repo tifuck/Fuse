@@ -290,7 +290,7 @@ The assistant is a relay and a steward, not a second user.
 
 ## Cards
 
-- **Question card.** Tool `ask_user` `{question (<= 200 chars), options (2-4 strings, <= 40 chars each), chat?}`
+- **Question card.** Tool `ask_user` `{question (<= 200 chars), options (2-4 strings, <= 60 chars each), chat?}`
   (`chat`: a chat's public id). It returns at once with a short ack and stays
   a normal tool call in the assistant thread's transcript; its trace's
   `output` holds `{question, options, chat, source_ack?}` as JSON. A mirrored
@@ -453,14 +453,16 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
 
 - **Tool.** Every main chat (not subagents, not the assistant's thread, which
   has its own `ask_user`) is offered `ask_user` `{question (<=200),
-  options (2-4, each <=5 words and 40 characters)}`, search on or off; it is a direct tool, not a
+  options (2-4 plain strings, each <=60 characters)}`, search on or off; it is a direct tool, not a
   `run_code` helper. Its description limits it to the last step of a turn
   with a real decision for the user, with a declining option.
 - **It ends the turn.** Alone in its step and valid, it ends the run after
   the tool round: no further model round, whatever the model would write
   (`chat_runtime`; its trace gets `ends_turn`). A message the user sent
   meanwhile wins: the round goes on and there is no question. Sharing its
-  step, it is refused (`not_alone`) and the turn goes on.
+  step, it is refused (`not_alone`) and the turn goes on. Called with no reply
+  text, it is held for one text-only round, unless the step before was a
+  refused `ask_user` that came with the reply.
 - **One per chat.** `chat_questions` keeps the chat's one open question for
   the board: `finish_run` of a completed root turn writes it (or clears it
   when the turn did not end on one), starting any turn and editing the

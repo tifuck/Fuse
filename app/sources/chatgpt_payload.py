@@ -164,8 +164,8 @@ def build_responses_payload(body: dict, model: str, session_id: str | None = Non
                 continue
             # Responses function tools default to strict, which makes every
             # property required: the model then fills optional arguments with
-            # placeholders (both edits and old_string, include and glob, a
-            # dummy edit). Codex itself sends strict=false.
+            # placeholders (both edits and old_string, a dummy edit). Codex
+            # itself sends strict=false.
             mapped.append(
                 {
                     "type": "function",

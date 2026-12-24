@@ -394,7 +394,7 @@ SCHEMA = {
                          "description": "JavaScript: its last expression (or return) is the value."},
                 "timeout": {
                     "type": "integer",
-                    "description": "Milliseconds (minimum 1000).",
+                    "description": "Milliseconds; values under 1000 are seconds.",
                 },
                 "background": {
                     "type": "boolean",
@@ -568,18 +568,22 @@ def schema_for(code_only: bool, kind: str, *, web: bool = True, spawn: bool = Tr
 
 def _timeout_ms(raw) -> int:
     try:
-        value = int(raw)
+        value = int(float(raw))
     except (TypeError, ValueError, OverflowError):
         return DEFAULT_TIMEOUT_MS
     if value <= 0:
         return DEFAULT_TIMEOUT_MS
-    return max(1000, min(value, MAX_TIMEOUT_MS))
+    if value < 1000:
+        value *= 1000  # seconds, as run_terminal_command and monitor read it
+    return min(value, MAX_TIMEOUT_MS)
 
 
 def subject(args: dict) -> str:
     """A call's path, pattern, command or description, short, for summaries of what ran."""
+    queries = args.get("queries")
     text = " ".join(str(args.get("path") or args.get("pattern") or args.get("command") or args.get("query")
-                        or args.get("url") or args.get("description") or "").split())
+                        or ("; ".join(map(str, queries)) if isinstance(queries, list) else "") or args.get("url")
+                        or args.get("description") or "").split())
     return text[:80] + ("…" if len(text) > 80 else "")
 
 
@@ -758,6 +762,11 @@ _EXAMPLE_ARGS = {
 }
 
 
+# Arguments a helper's tool takes besides those its schema shows, and the one each stands for.
+_ALIASES = {"grep": {"glob": "include"}, "web_search": {"query": "queries"},
+            "spawn_subagent": {"id": "task_id"}, "get_subagent_output": {"task_id": "id"}}
+
+
 def _schema(name: str) -> dict:
     from .agent_catalog import schema
 
@@ -782,8 +791,10 @@ def _bad_args(name: str, args: dict) -> str:
     known, required = list(params.get("properties") or {}), params.get("required") or []
     if not known:
         return ""
-    unknown = [key for key in args if key not in known]
-    missing = [key for key in required if key not in args]
+    aliases = _ALIASES.get(name, {})
+    given = {aliases.get(key, key) for key in args}
+    unknown = [key for key in args if key not in known and key not in aliases]
+    missing = [key for key in required if key not in given]
     if not unknown and not missing:
         return ""
     what = f"has no argument {', '.join(unknown)}" if unknown else f"needs {', '.join(missing)}"

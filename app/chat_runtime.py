@@ -1685,6 +1685,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         last_call_sig: tuple | None = None
         extra_wrap = False
         pending_ask = None
+        # The last step was a refused ask_user under the model's reply: a retry need not write it again.
+        ask_replied = False
         while True:
             from . import chat_store as store
             current_messages = transcript
@@ -1734,6 +1736,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     extra_wrap = False
                     dropped_tools = tools_off
                     pending_ask = None
+                    ask_replied = False
                     stall_fails = same_calls = length_salvages = empty_retries = 0
                     last_call_sig = None
                     budgets.update(search_queries=0, fetches=0, fetch_attempts=0)
@@ -2452,7 +2455,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             if not is_child and not assistant_ctx:
                 # ask_user ends the turn, so it only counts alone (app/chat_questions.py).
                 if len(run_calls) == 1 and not truncated_calls:
-                    session["ask_user"] = "alone" if str(summary.get("content") or "").strip() else "need_reply"
+                    session["ask_user"] = "alone" if ask_replied or str(summary.get("content") or "").strip() else "need_reply"
                 else:
                     session["ask_user"] = "shared"
             await persist_jobs(preview)
@@ -2601,6 +2604,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         }
                     )
                 top = [job for job in jobs if not job.parent]
+                ask_replied = bool(top) and all(
+                    job.name == "ask_user" and job.trace.get("status") == "error" for job in top
+                ) and (ask_replied or bool(str(summary.get("content") or "").strip()))
                 if (session.get("ask_user") in ("alone", "need_reply") and len(top) == 1 and top[0].name == "ask_user"
                         and top[0].trace.get("status") == "done"):
                     if session["ask_user"] == "need_reply":
