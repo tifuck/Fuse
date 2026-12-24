@@ -1,8 +1,11 @@
 """OpenCode Go's per-request list price and first-use five-hour window."""
+from datetime import timedelta
+
 import pytest
 
 from app import db, proxy
 from app.plan_usage import cycles, reports, views
+from . import _support
 from ._support import account, at, epoch, event, reading
 
 
@@ -15,7 +18,12 @@ def _cycles(cred):
     return db.fetchall("SELECT * FROM quota_cycles WHERE credential_id=? ORDER BY start_at", (cred,))
 
 
-def test_go_list_cost_replaces_only_auto_estimates_on_covered_requests(fresh_db):
+@pytest.mark.parametrize("hour, total_usd", [(12, 0.004), (8, 0.006)], ids=["off-peak", "peak"])
+def test_go_list_cost_replaces_only_auto_estimates_on_covered_requests(fresh_db, monkeypatch, hour, total_usd):
+    # Only the balance estimate doubles at weekday peak hours. Keep both
+    # cases on a recent Monday so they also fall inside the monthly report.
+    monday = _support.T0 - timedelta(days=_support.T0.weekday())
+    monkeypatch.setattr(_support, "T0", monday.replace(hour=hour, minute=0, second=0))
     uid, cred = account("opencode_go")
     model = "deepseek-v4-pro"
     db.save_model_price("opencode_go", model, 2_000_000, None, 0, None, origin="auto")
@@ -31,7 +39,7 @@ def test_go_list_cost_replaces_only_auto_estimates_on_covered_requests(fresh_db)
     assert (cycle["events"], cycle["cost_clean"]) == (2, 2000)
     plan = reports.breakdown(cred, at(0), at(5), plan_only=True)
     assert plan["totals"]["cost_usd"] == plan["models"][0]["cost_usd"] == plan["daily"][0]["cost_usd"] == 0.002
-    assert reports.breakdown(cred, at(0), at(5))["totals"]["cost_usd"] == 0.004
+    assert reports.breakdown(cred, at(0), at(5))["totals"]["cost_usd"] == total_usd
     (acct,) = views.page(uid, False)["accounts"]
     assert acct["month"]["realized_usd"] == 0.002
     detail = views.account(uid, False, cred, at(0), at(5))
