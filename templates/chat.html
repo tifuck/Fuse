@@ -6,12 +6,11 @@
 {% block head_early %}<script src="{{ asset('chat-boot.js') }}"></script>{% endblock %}
 {% block head_extra %}
 {%- set chat_view = chat_view_for(request) %}
-{#- The whole module graph, fetched in parallel instead of one import level
-    per round trip. (Stylesheet @imports are inlined by the server.) The page's
-    theme is import()ed by themes/registry.js, so its graph is named here; the
-    other themes and the backdrop scenes are not fetched. #}
+{#- Fetch the startup graph in parallel, including the selected theme and
+    (only when enabled) dictation. Other import()s wait for first use. #}
 {%- set theme_entry = 'themes/' ~ chat_view ~ '/index.js' %}
-{% for url in (asset_preloads('chat.js') + asset_preloads('chat-backdrop.js') + [asset(theme_entry)] + asset_preloads(theme_entry)) | unique(case_sensitive=true) %}<link rel="modulepreload" href="{{ url }}">{% endfor %}
+{%- set mic = [asset('chat/dictation.js')] + asset_preloads('chat/dictation.js') if chat_config.speech else [] %}
+{% for url in ([asset('chat.js')] + asset_preloads('chat.js') + asset_preloads('chat-backdrop.js') + [asset(theme_entry)] + asset_preloads(theme_entry) + mic) | unique(case_sensitive=true) %}<link rel="modulepreload" href="{{ url }}">{% endfor %}
 <script src="{{ asset('chat-appearance.js') }}"></script>
 <script src="{{ asset('chat-appearance-ui.js') }}" defer></script>
 <script type="module" src="{{ asset('chat-backdrop.js') }}"></script>
@@ -40,14 +39,14 @@
 <script type="application/json" id="skills-config">{{ skills_bundle | tojson }}</script>
 {% endblock %}
 {% block scripts %}
-<script src="{{ asset('composer-lexicon.js') }}"></script>
-<script src="{{ asset('composer-spell.js') }}"></script>
-<script src="{{ asset('composer-complete.js') }}"></script>
-<script src="{{ asset('skills.js') }}"></script>
+<script src="{{ asset('composer-lexicon.js') }}" defer></script>
+<script src="{{ asset('composer-spell.js') }}" defer></script>
+<script src="{{ asset('composer-complete.js') }}" defer></script>
+<script src="{{ asset('skills.js') }}" defer></script>
 <script type="application/json" id="hljs-src">{{ asset('vendor/highlight/highlight.min.js') | tojson }}</script>
-<script src="{{ asset('spinner-next.js') }}"></script>
-<script src="{{ asset('spinner-future.js') }}"></script>
-  <script src="{{ asset('chat-dom.js') }}"></script>
+<script src="{{ asset('spinner-next.js') }}" defer></script>
+<script src="{{ asset('spinner-future.js') }}" defer></script>
+  <script src="{{ asset('chat-dom.js') }}" defer></script>
   <script type="module" src="{{ asset('chat.js') }}"></script>
   <!-- defer so it runs after the module chat.js publishes FuseChatActions -->
   <script src="{{ asset('quick-dial.js') }}" defer></script>
