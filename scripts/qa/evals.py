@@ -65,7 +65,14 @@ def _no_chat_actions(run: dict) -> bool:
     return not any(t.get("name") in acts and t.get("status") == "done" for t in (run.get("message") or {}).get("tools") or [])
 
 
+def _ask_refused(run: dict) -> bool:
+    """An ask_user call failed, even if a later one got through."""
+    return any(t.get("status") == "error" for t in _tools(run, "ask_user"))
+
+
 def _one_tap_question(run: dict) -> bool:
+    if _ask_refused(run):
+        return False
     for t in (run.get("message") or {}).get("tools") or []:
         if t.get("name") == "ask_user" and t.get("status") == "done":
             try:
@@ -79,7 +86,7 @@ def _closing_question(run: dict) -> bool:
     msg = run.get("message") or {}
     tools = [t for t in msg.get("tools") or [] if not t.get("parent")]
     last = tools[-1] if tools else {}
-    return (bool(str(msg.get("content") or "").strip())
+    return (not _ask_refused(run) and bool(str(msg.get("content") or "").strip())
             and last.get("name") == "ask_user" and last.get("status") == "done" and bool(last.get("ends_turn"))
             and 2 <= len(last.get("options") or []) <= 4)
 

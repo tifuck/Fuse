@@ -26,8 +26,6 @@ READ_DEFAULT = 10
 READ_MAX = 40
 READ_CHARS = 1500
 FIND_MAX = 10
-QUESTION_MAX = 200
-OPTION_MAX = 40
 
 
 def _schema(name: str, description: str, properties: dict, required: list[str]) -> dict:
@@ -92,11 +90,9 @@ SCHEMAS = {
         ["ask_id", "decision"]),
     "ask_user": _schema(
         "ask_user",
-        "Ask the user a question with one-tap answers, shown as a card in this thread. One or two sentences and "
-        "2 to 4 options of at most 5 words each. A tap arrives as a new message. Dismissal is not a reply: "
+        "Ask the user a question with one-tap answers, shown as a card in this thread. A tap arrives as a new message. Dismissal is not a reply: "
         "never relay it or ask again.",
-        {"question": {"type": "string", "maxLength": QUESTION_MAX},
-         "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "string", "maxLength": OPTION_MAX}},
+        {**chat_questions.PARAMETERS,
          "chat": {"type": "string", "description": "The public id of the chat the question is about, if any."}},
         ["question", "options"]),
     "recall_conversation": _schema(

@@ -323,7 +323,7 @@ export function askOf(trace) {
   }
   if (!src || typeof src.question !== "string" || !src.question.trim()) return null;
   const options = Array.isArray(src.options)
-    ? src.options.filter((o) => typeof o === "string" && o.trim()).map((o) => o.trim().slice(0, 40)).slice(0, 4)
+    ? src.options.filter((o) => typeof o === "string" && o.trim()).map((o) => o.trim().slice(0, 60)).slice(0, 4)
     : [];
   const chat = typeof src.chat === "string" && CHAT_ID.test(src.chat) ? src.chat : null;
   const source = parseJson(trace.output)?.source_ack;

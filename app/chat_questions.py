@@ -16,11 +16,19 @@ from datetime import datetime, timedelta, timezone
 from . import chat_tx, db
 
 QUESTION_MAX = 200
-OPTION_MAX = 40
-# Options fill the composer's one line, so they stay a few words.
-OPTION_WORDS = 5
+OPTION_MAX = 60
 OPTIONS_MIN = 2
 OPTIONS_MAX = 4
+# The arguments of both ask_user tools (chat_tools, assistant_tools). The limits are
+# in words too: some providers never show the model maxLength, minItems or maxItems.
+PARAMETERS = {
+    "question": {"type": "string", "maxLength": QUESTION_MAX,
+                 "description": f"One or two sentences, at most {QUESTION_MAX} characters."},
+    "options": {"type": "array", "minItems": OPTIONS_MIN, "maxItems": OPTIONS_MAX,
+                "items": {"type": "string", "maxLength": OPTION_MAX},
+                "description": f"{OPTIONS_MIN} to {OPTIONS_MAX} plain strings, not objects, each a few words and at most "
+                               f"{OPTION_MAX} characters. Example: [\"Fix those too\", \"Leave them\"]"},
+}
 # Older questions leave the board (and the header's count); the chat keeps them.
 STALE_DAYS = 14
 
@@ -31,15 +39,23 @@ ALONE_ERROR = ("ask_user must be the only call in its step. Finish the other wor
 def validate(args: dict) -> tuple[str, list[str]] | str:
     """(question, options), or the error the model gets."""
     question = " ".join(str(args.get("question") or "").split())
-    if not question or len(question) > QUESTION_MAX:
-        return f"question must be 1 to {QUESTION_MAX} characters"
+    if not question:
+        return "question is empty"
+    if len(question) > QUESTION_MAX:
+        return f"question is {len(question)} characters; the limit is {QUESTION_MAX}"
     options = args.get("options")
-    if not isinstance(options, list) or not OPTIONS_MIN <= len(options) <= OPTIONS_MAX or not all(
-            isinstance(o, str) and o.strip() and len(" ".join(o.split())) <= OPTION_MAX and len(o.split()) <= OPTION_WORDS
-            for o in options):
-        return (f"options must be {OPTIONS_MIN} to {OPTIONS_MAX} short answers, each at most {OPTION_WORDS} words "
-                f"and {OPTION_MAX} characters")
+    if not isinstance(options, list):
+        return f"options must be a list of {OPTIONS_MIN} to {OPTIONS_MAX} plain strings"
+    if not OPTIONS_MIN <= len(options) <= OPTIONS_MAX:
+        return f"options needs {OPTIONS_MIN} to {OPTIONS_MAX} answers, not {len(options)}"
+    if not all(isinstance(o, str) for o in options):
+        return 'each option must be a plain string, not an object, like ["Fix those too", "Leave them"]'
     options = [" ".join(o.split()) for o in options]
+    # Every bad option at once, so one retry can fix them all.
+    faults = [f"option {n} is {f'{len(o)} characters; the limit is {OPTION_MAX}' if o else 'empty'}"
+              for n, o in enumerate(options, 1) if not 0 < len(o) <= OPTION_MAX]
+    if faults:
+        return ", ".join(faults)
     if len({o.lower() for o in options}) != len(options):
         return "options must differ from each other"
     return question, options

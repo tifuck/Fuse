@@ -11,11 +11,18 @@ from ._support import split_frames
 ASK = {"question": "I also found two flaky tests. Fix them too?", "options": ["Fix them too", "Leave them"]}
 
 
-def test_ask_user_refuses_an_option_over_five_words():
+def test_ask_user_says_which_argument_is_wrong():
     from app import chat_questions
 
-    assert "5 words" in chat_questions.validate({"question": "Fix them?", "options": ["Yes, fix both of them now", "No"]})
-    assert chat_questions.validate(ASK) == (ASK["question"], ASK["options"])
+    def check(*options, question="Fix them?"):
+        return chat_questions.validate({"question": question, "options": list(options)})
+
+    assert check("Different alias — I'll type it", "No") == ("Fix them?", ["Different alias — I'll type it", "No"])
+    assert check("a" * 60, "No")[1] == ["a" * 60, "No"]
+    assert check("a" * 61, "No", " ") == "option 1 is 61 characters; the limit is 60, option 3 is empty"
+    assert "plain string, not an object" in check({"label": "Yes"}, {"label": "No"})
+    assert check("Yes") == "options needs 2 to 4 answers, not 1"
+    assert check("Yes", "No", question="q" * 201) == "question is 201 characters; the limit is 200"
 
 
 def _call(cid, args):
@@ -85,7 +92,7 @@ def test_ask_user_without_text_takes_a_text_only_wrap_round(fresh_db):
 def test_ask_user_after_earlier_tool_with_no_final_text_still_requires_reply(fresh_db):
     uid = quick_user()
     first = split_frames({"content": "Checking."}, {"tool_calls": [
-        {"index": 0, "id": "c0", "type": "function", "function": {"name": "ask_user", "arguments": json.dumps({"question": "", "options": ["A", "B"]})}}
+        {"index": 0, "id": "c0", "type": "function", "function": {"name": "read_artifact", "arguments": json.dumps({"identifier": "none"})}}
     ]}, finish="tool_calls")
     second = tool_call_frames([("c1", "ask_user", ASK)])
     with fake_provider(first, second, text_frames("Yes, they can be removed.")) as provider:
@@ -97,6 +104,22 @@ def test_ask_user_after_earlier_tool_with_no_final_text_still_requires_reply(fre
     assert "Yes, they can be removed." in reply["content"]
     trace = reply["tools"][-1]
     assert (trace["name"], trace["status"], trace["ends_turn"]) == ("ask_user", "done", True)
+
+
+def test_ask_user_retried_after_a_refusal_keeps_the_reply_already_written(fresh_db):
+    uid = quick_user()
+    bad = {"question": ASK["question"], "options": [{"label": "Yes"}, {"label": "No"}]}
+    first = split_frames({"content": "Fixed the login bug."}, {"tool_calls": [_call("c0", bad)]}, finish="tool_calls")
+    again = tool_call_frames([("c1", "ask_user", bad)])
+    with fake_provider(first, again, tool_call_frames([("c2", "ask_user", ASK)])) as provider:
+        thread_id, run = run_async(run_turn(uid, "fix the login bug"))
+
+    assert run["status"] == "completed" and len(provider.bodies) == 3
+    reply = chats.get_thread(uid, thread_id)["messages"][-1]
+    assert reply["content"].strip() == "Fixed the login bug."
+    assert [t["status"] for t in reply["tools"]] == ["error", "error", "done"] and reply["tools"][-1]["ends_turn"]
+    [row] = _questions(uid)
+    assert row["question"] == ASK["question"]
 
 
 def test_ask_user_superseded_by_steer_does_not_end_turn(fresh_db, monkeypatch):
