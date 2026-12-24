@@ -90,8 +90,8 @@ SCHEMAS = {
         ["ask_id", "decision"]),
     "ask_user": _schema(
         "ask_user",
-        "Ask the user a question with one-tap answers, shown as a card in this thread. A tap arrives as a new message. Dismissal is not a reply: "
-        "never relay it or ask again.",
+        "Ask the user a question with one-tap answers, shown as a card in this thread. A tap arrives as a "
+        "new message. Dismissal is not a reply: never relay it or ask again.",
         {**chat_questions.PARAMETERS,
          "chat": {"type": "string", "description": "The public id of the chat the question is about, if any."}},
         ["question", "options"]),
