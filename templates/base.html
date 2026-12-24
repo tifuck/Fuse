@@ -25,8 +25,10 @@
   {#- A page's network work that cannot wait for the stylesheets and preloads
       below (chat's sync request). -#}
   {% block head_early %}{% endblock %}
-  {#- Before every other script that formats a time: sets the display time zone. -#}
-  <script src="{{ asset('time.js') }}"></script>
+  {#- Chat's scripts run in order before its module. Other pages still have
+      synchronous callers, including ones that format times with time.js. -#}
+  {% set defer_chat = ' defer' if is_chat else '' %}
+  <script src="{{ asset('time.js') }}"{{ defer_chat }}></script>
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
@@ -49,8 +51,8 @@
   {% for font in page_fonts | unique if font in font_files %}
   <link rel="preload" href="{{ asset('fonts/' ~ font_files[font] ~ '.woff2') }}" as="font" type="font/woff2" crossorigin>
   {% endfor %}
-  {#- /chat takes app.css without the chunks written only for other pages (static/app-chat.css). -#}
-  <link rel="stylesheet" href="{{ asset('app-chat.css' if is_chat else 'app.css') }}">
+  {#- Ordered subsets of app.css for pages that don't need the full dashboard. -#}
+  <link rel="stylesheet" href="{{ asset('app-chat.css' if is_chat else 'app-projects.css' if path == '/projects' else 'app.css') }}">
   {#- Every rule in it is for a page outside chat (html:not(.is-chat-root)); a chat theme carries its own copy. -#}
   {% if not is_chat %}
   <link rel="stylesheet" href="{{ asset('projects-ui.css') }}">
@@ -134,11 +136,11 @@
   </dialog>
   <p class="visually-hidden" role="status" data-announce></p>
   <p class="visually-hidden" role="alert" data-announce-alert></p>
-  <script src="{{ asset('sounds.js') }}"></script>
-  <script src="{{ asset('back.js') }}"></script>
-  <script src="{{ asset('app.js') }}"></script>
-  <script src="{{ asset('projects-ui.js') }}"></script>
-  <script src="{{ asset('notifications.js') }}"></script>
+  <script src="{{ asset('sounds.js') }}"{{ defer_chat }}></script>
+  <script src="{{ asset('back.js') }}"{{ defer_chat }}></script>
+  <script src="{{ asset('app.js') }}"{{ defer_chat }}></script>
+  <script src="{{ asset('projects-ui.js') }}"{{ defer_chat }}></script>
+  <script src="{{ asset('notifications.js') }}"{{ defer_chat }}></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>
