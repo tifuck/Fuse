@@ -454,7 +454,6 @@ SCHEMAS = {
                             "\"*.{js,ts}\" or \"web/**/*.py\". Not a way to pick one file: set path for that."
                         ),
                     },
-                    "glob": {"type": "string", "maxLength": 200, "description": "Alias for include."},
                     "path": {
                         "type": "string",
                         "description": (

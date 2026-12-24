@@ -504,7 +504,8 @@ holding multi-line text shares that budget across keys, each capped at
 `PART_CHARS` (50,000). Arrays and other JSON results keep the 50,000-character
 limit for the whole result. Longer results keep the head and tail with a marker
 for the missing range; `read_result` can retrieve the full text as before.
-The timeout is in milliseconds (positive values clamp to 1,000–600,000).
+The timeout is in milliseconds, at most 600,000; values under 1,000 are seconds, as
+`run_terminal_command` and `monitor` read them.
 A run still going at its deadline, or started with
 `background: true`, moves to the background (`code_mode._detach`) once the
 worker said V8 took its code (`parsed`, waited for up to `PARSE_S`), so code

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app import agents, chat_runs, chat_store, code_mode, command_render, tool_stats
+from app import agents, chat_runs, chat_store, code_mode, command_render, tool_stats, workspace
 from tests.core.tools.test_code_mode_fixes import FakeKernel, Recorder, msg
 
 
@@ -99,8 +99,10 @@ def test_stopping_a_nested_spawn_stops_only_a_foreground_worker(monkeypatch, mod
     asyncio.run(go())
 
 
-def test_short_positive_timeouts_are_milliseconds_not_seconds():
-    assert [code_mode._timeout_ms(n) for n in (10, 500, 999, 1000, 1001)] == [1000, 1000, 1000, 1000, 1001]
+def test_timeouts_under_1000_are_seconds_as_for_run_terminal_command():
+    values = (10, 300, 999, 1000, 1001)
+    assert [code_mode._timeout_ms(n) for n in values] == [10_000, 300_000, 600_000, 1000, 1001]
+    assert [workspace._command_timeouts({"timeout": n}, False)[1] for n in values] == [code_mode._timeout_ms(n) for n in values]
 
 
 @pytest.mark.parametrize("out", ["", "  building\n", "x" * 1500 + "\n"])

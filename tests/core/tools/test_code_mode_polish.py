@@ -189,7 +189,7 @@ def test_the_description_example_reads_before_it_edits_and_the_timeout_is_in_mil
     example = desc[desc.index("Example ("):]
     assert example.index("await read_file(path)") < example.index("await edit(") and ".catch(" in example
     assert "timeout in ms, default 300000, max 600000" in desc and "so do not poll it" in desc
-    assert "under 1000" not in code_mode.SCHEMA["function"]["parameters"]["properties"]["timeout"]["description"]
+    assert "under 1000 are seconds" in code_mode.SCHEMA["function"]["parameters"]["properties"]["timeout"]["description"]
     # A code-only agent runs its commands with $ and sh; run_terminal_command is for background ones.
     assert "// for background: true (other commands: $ or sh)" in code_mode.SCHEMA_ONLY["function"]["description"]
 

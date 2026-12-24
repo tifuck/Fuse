@@ -145,12 +145,8 @@ SCHEMAS = {
                             "query for a simple question; several for comparisons or multi-hop that does "
                             "not depend on earlier results. Good: [\"jellyfin NVENC hardware acceleration\", "
                             "\"emby HLS segment length\"]. Bad: [\"Emby Jellyfin Plex transcoder HLS DASH "
-                            "NVENC QSV architecture 2025\"]. Prefer this over query."
+                            "NVENC QSV architecture 2025\"]."
                         ),
-                    },
-                    "query": {
-                        "type": "string",
-                        "description": "Single-query form. If queries is also supplied, this query is prepended unless duplicated. Prefer queries alone. Supply queries or query.",
                     },
                     "recency_days": {
                         "type": "integer",
@@ -160,6 +156,7 @@ SCHEMAS = {
                         ),
                     },
                 },
+                "required": ["queries"],
                 "additionalProperties": False,
             },
         },

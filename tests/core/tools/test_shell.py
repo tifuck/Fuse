@@ -232,6 +232,13 @@ def test_a_host_list_is_one_shell_family_of_known_hosts(ssh_host):
             workspace.host_list(ssh_host.uid, raw)
 
 
+def test_one_host_may_be_a_plain_string(ssh_host):
+    make_host(ssh_host.uid, "box2", default_cwd="/srv")
+    ssh_host.shell.on("uptime", out="up\n")
+    _, rec = run_async(tool(ssh_host, "run_terminal_command", command="uptime", host="box2"))
+    assert rec["host"] == "box2" and rec["state"] == "completed"
+
+
 def test_a_valid_host_list_inside_run_code_is_told_to_make_one_call_per_host(ssh_host):
     # The runner splits a direct call's list; only run_code's calls arrive whole.
     make_host(ssh_host.uid, "box2", default_cwd="/srv")

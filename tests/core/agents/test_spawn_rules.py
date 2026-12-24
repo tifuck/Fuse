@@ -413,6 +413,20 @@ def test_unknown_spawn_arguments_are_refused_but_legacy_resume_from_still_resume
     assert trace["child_id"] == worker["id"] and _child_count(uid, parent["thread_id"]) == 1
 
 
+def test_id_and_task_id_name_a_child_in_every_subagent_tool(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    done, live = _finished_with_transcript(uid, thread, parent), child(uid, thread, parent)
+    for key in ("id", "task_id"):
+        args = json.dumps({key: done["id"], "timeout_ms": 0})
+        for call in (agents.get_output, agents.kill):
+            _, trace = run_async(call(user_id=uid, arguments=args, thread_id=thread["id"]))
+            assert trace["child_id"] == done["id"] and trace["status"] == "done"
+        _, trace = _spawn(uid, thread, parent, **{key: live["id"]}, prompt=f"by {key}", background=True)
+        assert trace["child_id"] == live["id"]
+    assert _child_count(uid, parent["thread_id"]) == 2
+
+
 def test_a_resume_keeps_the_childs_title_and_is_marked_resumed(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)
