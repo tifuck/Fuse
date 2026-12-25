@@ -202,6 +202,7 @@ function activityKind(msg, groups, live) {
     if (status.phase === "building") return "building";
     if (status.phase === "writing") return "writing";
     if (status.phase === "thinking") return "thinking";
+    if (status.phase === "calling" && status.tool === "search_replace") return "preparing-edit";
     if (status.phase === "calling") return deps.isSearchTool(status.tool) ? "searching" : "working";
     if (status.phase === "starting" || status.phase === "stopping") return "waiting";
     if (status.current) return "working";
