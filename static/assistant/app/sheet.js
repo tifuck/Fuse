@@ -8,6 +8,7 @@ import { mountPicker } from "./picker.js";
 import { featuresField, involvementField, levelField, quietField, readSettings, toggle } from "./forms.js";
 import { esc } from "./md.js";
 import { ICONS } from "./cards.js";
+import { sep } from "../../chat/sep.js";
 
 const label = (list, id) => (list.find((x) => x.id === id) || {}).label || id;
 
@@ -166,7 +167,7 @@ export function openSheet(ctx, start = "root") {
       const row = (id, head, sub) => '<button type="button" class="as-srow" data-go="' + id + '"><span><b>' + esc(head) + "</b><small>" + esc(sub) + "</small></span>" + ICONS.next + "</button>";
       return '<div class="as-sheet-id"><span class="as-av is-md">' + render(p().avatar, "idle", { uid: "sheet-id" }) + "</span><div><b>" + esc(p().name) + "</b><small>" + esc(ASSISTANT_LABEL) + "</small></div></div>" +
         '<nav class="as-srows">' +
-        row("look", "Name and look", lookLabel(p().avatar)) +
+        row("look", "Name and look", lookLabel(p().avatar).replace(" · ", sep())) +
         row("model", "Model", modelName(ctx.models, ctx.model())) +
         row("reach", "Reach", label(LEVELS, s.level) + ": " + (LEVELS.find((l) => l.id === s.level) || LEVELS[2]).line) +
         row("involve", "Involvement", label(INVOLVEMENTS, s.involvement) + (s.quiet ? ", quiet " + s.quiet.from + " to " + s.quiet.to : ", no quiet hours")) +

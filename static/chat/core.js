@@ -1,5 +1,6 @@
 // Shared helpers: formatting plus run predicates over S. No factories.
 import { S } from './state.js';
+import { sep } from './sep.js';
 import { runIsActive } from './traces/semantics.js';
 
 // Packed snapshots (?pack=1) carry each text/reasoning segment's length in
@@ -14,12 +15,6 @@ function untimed(segment) {
   if (!segment || typeof segment !== "object" || !("ms" in segment)) return segment;
   const { ms, ...rest } = segment;
   return rest;
-}
-
-// What stands between two facts on one line: Console prints a slash (or what
-// the line needs there instead), the other views a middle dot.
-function sep(slash = " / ") {
-  return globalThis.document?.documentElement?.dataset?.chatView === "console" ? slash : " · ";
 }
 
 function escapeHtml(value) {

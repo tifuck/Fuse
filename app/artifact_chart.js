@@ -26,6 +26,8 @@
   var prefix = typeof spec.prefix === "string" ? spec.prefix : "";
   var P = {};
   var uid = 0;
+  // Between two facts on one line: a slash in Console, a dot in the other views.
+  var SEP = /[?&]view=console(?:&|$)/.test(location.search) ? " / " : " · ";
   // The chat's text size (--fuse-scale): every size below is at 100%.
   var K = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--fuse-scale")) || 1;
 
@@ -227,14 +229,14 @@
     var parts = [];
     if (h.label) parts.push([String(h.label), P.muted]);
     if (h.delta) parts.push([String(h.delta), h.good === true ? P.ok : h.good === false ? P.err : P.muted]);
-    var whole = parts.map(function (p) { return p[0]; }).join(" · ");
+    var whole = parts.map(function (p) { return p[0]; }).join(SEP);
     var beside = !value || vw + width(svg, whole, 12.5) <= W;
     if (value) text(svg, 0, big * K, value, { fill: P.text, "font-size": big, "font-weight": 600 });
     if (!parts.length) return (big + 14) * K;
     var x = beside ? vw : 0, y = beside ? big * K : (big + 18) * K, room = W - x;
     var line = text(svg, x, y, "", { "font-size": 12.5 });
     parts.forEach(function (p, i) {
-      var s = (i ? " · " : "") + p[0];
+      var s = (i ? SEP : "") + p[0];
       var cut = fit(svg, s, room, 12.5);
       room -= width(svg, cut, 12.5);
       if (cut) el("tspan", { fill: p[1] }, line).textContent = cut;
@@ -320,9 +322,9 @@
       var r = svg.getBoundingClientRect(), i = n > 1 ? Math.round((e.clientX - r.left - x0) / (x1 - x0) * (n - 1)) : 0;
       i = Math.max(0, Math.min(n - 1, i));
       rule.setAttribute("x1", X(i)); rule.setAttribute("x2", X(i)); rule.setAttribute("visibility", "visible");
-      var vals = series.map(function (s, si) { return (multi ? f.y[si] + " " : "") + full(s[i]); }).join(" · ");
+      var vals = series.map(function (s, si) { return (multi ? f.y[si] + " " : "") + full(s[i]); }).join(SEP);
       var ys = series.map(function (s) { return isFinite(s[i]) ? Y(s[i]) : y1; });
-      place(hint, X(i), Math.min.apply(null, ys), label(list[i][f.x]) + " · " + vals);
+      place(hint, X(i), Math.min.apply(null, ys), label(list[i][f.x]) + SEP + vals);
     });
     svg.addEventListener("pointerleave", function () { rule.setAttribute("visibility", "hidden"); hint.hidden = true; });
   }
@@ -505,7 +507,7 @@
         return "<th" + (c.kind === "number" ? ' class="num"' : "") + ' title="' + esc(c.label) + '">' + esc(c.label) + "</th>";
       }).join("") + "</tr></thead><tbody>" + list.map(function (r) {
         return "<tr>" + cols.map(function (c) { return cell(c, r[c.key]); }).join("") + "</tr>";
-      }).join("") + "</tbody></table>" + (notes.length ? '<p class="fc-more">' + notes.join(" · ") + "</p>" : "");
+      }).join("") + "</tbody></table>" + (notes.length ? '<p class="fc-more">' + notes.join(SEP) + "</p>" : "");
   }
 
   // ---- heatmap ----
@@ -539,7 +541,7 @@
     var H = top + rowsShown * ch + 18 * K;
     size(svg, W, H);
     var parts = best.split("\u0000"), head = text(svg, 0, 13 * K, "", { "font-size": 12.5 }), room = W;
-    [["Highest  ", P.muted, 400], [label(parts[0]) + " " + label(parts[1]), P.text, 600], [" · " + full(cells[best]), P.muted, 400]].forEach(function (p) {
+    [["Highest  ", P.muted, 400], [label(parts[0]) + " " + label(parts[1]), P.text, 600], [SEP + full(cells[best]), P.muted, 400]].forEach(function (p) {
       var cut = fit(svg, p[0], room, 12.5, p[2]);
       room -= width(svg, cut, 12.5, p[2]);
       if (cut) el("tspan", { fill: p[1], "font-weight": p[2] }, head).textContent = cut;

@@ -1,6 +1,7 @@
 import { api } from "./net.js";
 import { CHAT_ID, chatUrl, esc } from "./md.js";
 import { ICONS } from "./cards.js";
+import { sep } from "../../chat/sep.js";
 
 const ROLES = { user: "You", assistant: "Final answer", tool: "Tool call" };
 
@@ -56,12 +57,12 @@ export function createSearch(root, projects, attach) {
         const date = Number.isFinite(at) ? new Date(at).toLocaleDateString() : "";
         const url = chatUrl(hit.chat) + "&message=" + encodeURIComponent(hit.message_id);
         card.innerHTML = '<a href="' + esc(url) + '">' + esc([hit.project_name, hit.title || "New chat"].filter(Boolean).join(" / ")) + ' ' + ICONS.open + '</a>' +
-          '<small>' + esc([ROLES[hit.role], date, hit.archived && "Archived"].filter(Boolean).join(" · ")) + '</small>' +
+          '<small>' + esc([ROLES[hit.role], date, hit.archived && "Archived"].filter(Boolean).join(sep())) + '</small>' +
           '<p dir="auto">' + esc(hit.text) + '</p><button class="as-act is-ghost" data-use="' + n + '">Use as context</button>';
         results.append(card);
       }
       status.textContent = matches.length + (matches.length === 1 ? " match" : " matches") +
-        (cursor ? " so far" : "") + (limited ? " · Partial coverage. Some messages could not be searched." : "");
+        (cursor ? " so far" : "") + (limited ? sep(". ") + "Partial coverage. Some messages could not be searched." : "");
       more.hidden = !cursor;
     } catch (error) {
       if (token !== version) return;

@@ -10,6 +10,7 @@ import { ICONS, delegationCard, handoffLine, messageBody, waitingCard, workRow }
 import { activityGroups, handoffState, railHtml, summarizes, windowStart, workspaceWindow } from "./workspace.js";
 import { createSearch } from "./search.js";
 import { buzz, createToast, fitViewport, holdable, portrait, reducedMotion } from "./controls.js";
+import { sep } from "../../chat/sep.js";
 import { FROM_KEY, backTarget, isAssistantKey } from "../../chat/assistant-core.js";
 
 const config = JSON.parse(document.getElementById("assistant-config").textContent);
@@ -300,7 +301,7 @@ function paintThread(needs) {
         if (!d.summarize) return delegationCard(item, needs);
         if (d.summary_status === "completed" || (d.summary_status === "running" && running())) return "";
         if (d.summary_status === "failed") {
-          const reason = d.status === "completed" ? "Summary unavailable · View report" : "Work " + d.status + " · Review";
+          const reason = d.status === "completed" ? "Summary unavailable" + sep() + "View report" : "Work " + d.status + sep() + "Review";
           return handoffLine(id, reason, false);
         }
         const blocker = d.status === "held" || needs.some((i) => d.chat && i.public_id === d.chat && ["ask", "question"].includes(i.kind));
@@ -357,7 +358,7 @@ function paintThread(needs) {
     host.prepend(el.avatar);
   }
   el.history.classList.toggle("is-unread", freshUnread);
-  el.history.title = freshUnread ? "New answer · Show history" : "History";
+  el.history.title = freshUnread ? "New answer" + sep() + "Show history" : "History";
   el.history.setAttribute("aria-label", el.history.title);
   el.older.hidden = !app.more || !visible.length || !session.expanded;
   const status = { session: "Signed out. Refresh to sign in.", reconnecting: "Reconnecting…", offline: "Offline" }[app.status];
