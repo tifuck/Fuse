@@ -1,5 +1,7 @@
 /* —— API reference —— */
 .stage-inner:has(> :where(main) > .api-docs, > :where(.settings-shell) > :where(.settings-stage) > :where(.settings-scroll) > :where(main) > .api-docs) { max-width: 92rem; }
+/* Size the sticky contents list against its scroll pane, below the settings bar. */
+.settings-scroll:has(> main > .api-docs) { container-type: size; }
 .api-docs {
   display: grid;
   grid-template-columns: 12.5rem minmax(0, 1fr);
@@ -9,6 +11,8 @@
 .docs-toc {
   position: sticky;
   top: 0.75rem;
+  max-height: 100cqh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;

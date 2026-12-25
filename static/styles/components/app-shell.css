@@ -110,11 +110,13 @@ body.is-auth .stage-inner {
   margin: 0;
   padding: 0;
 }
+body.is-auth .stage-inner { container: auth / inline-size; }
 .auth-main {
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
   grid-template-columns: 1.05fr 1fr;
+  overflow-wrap: anywhere;
 }
 .auth-brand {
   display: flex;
@@ -142,7 +144,7 @@ body.is-auth .stage-inner {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 1.75rem 1.75rem 1.5rem;
+  padding: 1.75rem min(1.75rem, 10vw) 1.5rem;
 }
 .auth-card h2 {
   margin: 0 0 1.1rem;
