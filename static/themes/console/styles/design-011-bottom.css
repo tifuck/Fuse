@@ -232,19 +232,36 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-que
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-queue-menu .chat-queue-action { padding: 0 0.55rem; }
 }
 
-/* Machine stats (static/chat/hoststats.js): at the right end of the live
-   status line, so they show only while a turn runs. Still one row on a
-   phone: the stats give way before the clock and tokens, ram first (a slice
-   that does not fit wraps out of the one-row box). */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-live-dock .chat-host-stats {
-  display: flex; flex-wrap: wrap; flex: 0 1000 auto; min-width: min-content; height: var(--console-row);
-  margin-left: auto; padding-left: 1ch; column-gap: 1ch; overflow: hidden;
-  font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap;
-  color: var(--mute); cursor: default; user-select: none;
+/* Machine stats (static/chat/hoststats.js): a thin row of its own under the
+   composer, at every width, for as long as the chat has a machine. Its name
+   at the left, its load at the right; dashes while it reports nothing. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats {
+  display: flex;
+  align-items: center;
+  gap: 2ch;
+  height: 1.625rem;
+  margin-inline: calc(-1 * var(--console-gutter));
+  padding-inline: calc(var(--console-gutter) + 0.3rem);
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--ink);
+  color: var(--mute);
+  font: calc(var(--console-type) * 0.92)/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-host-stats[hidden], .chat-host-stats.is-squeezed, .chat-host-stats .is-dropped, .chat-host-stats [hidden]) { display: none; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice { display: inline-flex; align-items: center; gap: 1ch; height: var(--console-row); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice b { min-width: 4ch; font-weight: 400; text-align: right; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-host { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice { display: flex; flex: none; gap: 1ch; }
+/* Widths for the usual longest value, so a new sample moves nothing. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice b { display: inline-block; min-width: 4ch; font-weight: 400; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-net > :last-child b { min-width: 3ch; }
+@container composer (max-width: 25rem) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats { gap: 1ch; justify-content: space-between; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-host { display: none; }
+}
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn:has(> .chat-console-turn-peak) { grid-template-columns: var(--console-col) minmax(0, 1fr) auto; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn-peak { padding-left: 4ch; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A phone has no room beside the line: the peak takes its own row under it,

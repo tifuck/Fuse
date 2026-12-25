@@ -213,8 +213,8 @@ test('desktop status line: one word between calls, each line held long enough to
   assert.equal(line().verb, 'Stopping…', 'a stop shows at once');
 });
 
-test('console status line: the token count keeps its place between rounds', async () => {
-  for (const theme of ['console', 'tail']) {
+test('tail status line: the token count keeps its place between rounds', async () => {
+  for (const theme of ['tail']) {
     let activity = { phase: 'writing' };
     const status = (await import(`../../static/themes/${theme}/live-status.js`)).create({
       currentActivity: () => activity, liveElapsedSeconds: () => 5, ccDuration: (ms) => `${ms / 1000}s`,
@@ -231,6 +231,106 @@ test('console status line: the token count keeps its place between rounds', asyn
     msg.tools.push(activity.current);
     assert.equal(meta(), '(5s, ↑ 0 tokens)', `${theme}: a new round starts at 0 instead of dropping the count`);
   }
+});
+
+async function consoleStatus(t) {
+  const { ccGenSpeed } = (await import('../../static/themes/console/call-semantics.js')).create({});
+  const at = { now: 1_000_000, activity: { phase: 'waiting' }, seconds: 5 };
+  t.mock.method(Date, 'now', () => at.now);
+  const status = (await import('../../static/themes/console/live-status.js')).create({
+    ccGenSpeed, currentActivity: () => at.activity, liveElapsedSeconds: () => at.seconds, isSearchTool: (name) => name === 'web_search',
+  });
+  return { at, line: (msg) => status.formatConsoleLiveStatus(msg) };
+}
+
+test('console status line: one plain word for whatever the turn does', async (t) => {
+  const { at, line } = await consoleStatus(t);
+  const call = (name, extra) => ({ phase: 'working', current: { id: 'c', name, ...extra } });
+  const cases = [[{ phase: 'thinking' }, 'Thinking'], [{ phase: 'writing' }, 'Writing'], [{ phase: 'calling', tool: 'grep' }, 'Writing'],
+    [{ phase: 'starting' }, 'Waiting'], [{ phase: 'queued' }, 'Queued'], [{ phase: 'asking' }, 'Needs you'], [{ phase: 'stopping' }, 'Stopping'],
+    [call('run_code', { description: 'Build and test connectors' }), 'Running code'], [call('run_terminal_command'), 'Running code'],
+    [call('web_search'), 'Searching'], [call('fetch_url'), 'Searching'], [call('spawn_subagent'), 'Waiting'], [call('read_file'), 'Working'],
+    [call('web_search', { parent: 'script' }), 'Running code'], [{ phase: 'working' }, 'Working']];
+  for (const [activity, word] of cases) {
+    at.activity = activity;
+    assert.equal(line({ tools: [{ id: 'script', name: 'run_code' }] }).verb, word, JSON.stringify(activity));
+  }
+});
+
+test('console status line: a word holds long enough to read, short steps never show, a prompt or a stop shows at once', async (t) => {
+  const { at, line } = await consoleStatus(t);
+  const msg = {};
+  const after = (ms, phase, current) => { at.now += ms; at.activity = { phase, current }; return line(msg).verb; };
+  const code = { id: 'c', name: 'run_code' };
+  assert.equal(after(0, 'thinking'), 'Thinking');
+  assert.equal(after(3000, 'working', code), 'Thinking', 'a step that just began');
+  assert.equal(after(300, 'thinking'), 'Thinking', 'and was gone in 300ms');
+  assert.equal(after(100, 'working', code), 'Thinking');
+  assert.equal(after(400, 'working', code), 'Running code');
+  assert.equal(after(1500, 'waiting'), 'Running code', 'held for its 2s');
+  assert.equal(after(1500, 'waiting'), 'Running code', 'a gap between steps is no news');
+  assert.equal(after(500, 'waiting'), 'Waiting', 'until it lasts');
+  assert.equal(after(50, 'asking'), 'Needs you');
+  assert.equal(after(50, 'working', code), 'Running code', 'answered: back at once');
+  assert.equal(after(50, 'stopping'), 'Stopping');
+  // Steps faster than the hold: one change each 2s at most, never a stale word for good.
+  const flips = [];
+  const busy = {};
+  for (let i = 0; i < 200; i += 1) {
+    at.now += 100;
+    at.activity = i % 12 < 6 ? { phase: 'writing' } : { phase: 'working', current: { id: 'r', name: 'read_file' } };
+    const { verb } = line(busy);
+    if (flips.at(-1)?.verb !== verb) flips.push({ verb, now: at.now });
+  }
+  assert.ok(flips.length > 1);
+  flips.slice(1).forEach((flip, i) => assert.ok(flip.now - flips[i].now >= 2000, JSON.stringify(flips)));
+});
+
+test('console status line: the speed shows only while tokens arrive', async (t) => {
+  const { at, line } = await consoleStatus(t);
+  const msg = { streamGen: 900, streamMs: 9000, usage: { gen_chars: 1 } };
+  const speed = (ms, phase, out, took, current) => {
+    at.now += ms;
+    at.activity = { phase, current };
+    Object.assign(msg, { streamGen: out, streamMs: took });
+    return line(msg).meta.speed;
+  };
+  assert.equal(speed(0, 'writing', 900, 9000), '', 'a count from before the page opened says nothing about now');
+  assert.equal(speed(200, 'writing', 1000, 10_000), '100 tok/s');
+  assert.equal(speed(200, 'writing', 1100, 10_000), '100 tok/s', 'redrawn once a second');
+  assert.equal(speed(900, 'writing', 1200, 10_000), '120 tok/s');
+  assert.equal(speed(200, 'working', 1200, 10_000, { id: 'c', name: 'run_code' }), '', 'gone the moment code runs, under a held word too');
+  assert.equal(speed(3000, 'writing', 0, 0), '');
+  assert.equal(speed(500, 'writing', 40, 400), '100 tok/s', 'the next call has its own speed');
+  assert.equal(speed(999, 'writing', 40, 400), '100 tok/s');
+  assert.equal(speed(1, 'writing', 40, 400), '', 'gone a second after the last token');
+});
+
+test('console status line: the clock keeps its width', async (t) => {
+  const { at, line } = await consoleStatus(t);
+  for (const [seconds, text] of [[null, '0s'], [59.9, '59s'], [60, '1m 00s'], [549, '9m 09s'], [3599, '59m 59s'], [3600, '1h 00m'], [93_600, '1d 02h']]) {
+    at.seconds = seconds;
+    assert.equal(line({}).meta.clock, text);
+  }
+});
+
+test('console: a call waiting on a permission reads as the user\'s turn until it is answered or runs out', async (t) => {
+  const had = globalThis.window;
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  t.after(() => { globalThis.window = had; });
+  let left = 30;
+  const run = { id: 'r', message_id: 'm', status: 'running' };
+  const dock = (await import('../../static/themes/console/live-dock.js')).create({
+    activeRun: run, groupTraces: () => [], runIsStopping: () => false, lastCurrentTrace: () => null, assistantSegments: () => [], permLeftS: () => left,
+  });
+  const ask = { id: 'p', kind: 'tool_permission', status: 'pending' };
+  const phase = () => dock.currentActivity({ id: 'm', tools: [], segments: [], permissions: [ask] }, [], true).phase;
+  assert.equal(phase(), 'asking');
+  left = 0;
+  assert.equal(phase(), 'waiting');
+  left = 30;
+  ask.status = 'allowed';
+  assert.equal(phase(), 'waiting');
 });
 
 test('an auto-compaction mid-turn is the status line in every view', async (t) => {
@@ -250,8 +350,11 @@ test('an auto-compaction mid-turn is the status line in every view', async (t) =
     compacting = false;
     assert.equal(dock.currentActivity(msg, [], true).phase, 'waiting', `${theme}: then the turn goes on`);
     assert.equal(dock.currentActivity({ id: 'cm', tools: [], segments: [] }, [], true).phase, 'compacting', `${theme}: a subagent by its own meter`);
-    const status = (await import(`../../static/themes/${theme}/live-status.js`)).create({});
-    assert.equal(status.ccSpinnerState({ phase: 'compacting' }), 'compacting', theme);
+    const status = (await import(`../../static/themes/${theme}/live-status.js`)).create({
+      currentActivity: () => ({ phase: 'compacting' }), liveElapsedSeconds: () => 0,
+    });
+    if (theme === 'console') assert.equal(status.formatConsoleLiveStatus({}).verb, 'Compacting', theme);
+    else assert.equal(status.ccSpinnerState({ phase: 'compacting' }), 'compacting', theme);
   }
 });
 

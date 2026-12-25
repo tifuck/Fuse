@@ -87,6 +87,11 @@ export function createHostStats() {
   // A theme may keep the card when samples stop (data-host-stats-keep): it
   // greys out in place instead of leaving, so nothing around it moves.
   const keep = Boolean(card?.hasAttribute("data-host-stats-keep"));
+  // "always": a row of its own, there from the moment the chat has a machine,
+  // so the first sample does not move the page. Machines that report nothing
+  // (SSH, disabled) are remembered: their row does not come back to go again.
+  const always = card?.dataset.hostStatsKeep === "always";
+  const mute = new Set();
   // A theme may give the card a second place for narrow screens: the
   // element with data-host-stats-narrow, whose value is the media query.
   const narrow = S.root?.querySelector("[data-host-stats-narrow]");
@@ -122,7 +127,8 @@ export function createHostStats() {
 
   // No sample for a while: a kept card greys out with dashes, others hide.
   function stall() {
-    if (!keep || card.hidden) { hide(); return; }
+    if (always ? !hostId || mute.has(hostId) : !keep || card.hidden) { hide(); return; }
+    card.hidden = false;
     window.cancelAnimationFrame(frame);
     frame = 0;
     shown = null;
@@ -141,7 +147,8 @@ export function createHostStats() {
     const sock = ws;
     ws = null;
     sock?.close();
-    hide();
+    if (always) stall();
+    else hide();
   }
 
   function open() {
@@ -157,6 +164,7 @@ export function createHostStats() {
       try { data = JSON.parse(event.data); } catch (_) { return; }
       if (data?.type === "stats") {
         attempts = 0;
+        mute.delete(id);
         paint(data);
       }
     };
@@ -164,10 +172,10 @@ export function createHostStats() {
       if (ws !== sock) return;
       ws = null;
       // Not a connector, not this user's, signed out: no point asking again.
-      if ([4401, 4403, 4404].includes(event.code)) { hide(); refused.add(id); return; }
+      if ([4401, 4403, 4404].includes(event.code)) { hide(); refused.add(id); mute.add(id); return; }
       // Other tabs hold every stats socket this account may have: none until
       // the page is shown again or the chat moves to another machine.
-      if (event.code === 4429) { hide(); return; }
+      if (event.code === 4429) { if (!always) hide(); return; }
       // A kept card greys out once its samples are overdue, not on every reconnect.
       if (!keep) hide();
       const base = event.code === 1012 ? 1000 : 5000;
@@ -375,6 +383,7 @@ export function createHostStats() {
     hostId = next;
     attempts = 0;
     refused.clear();
+    if (always) { set(el.alias, alias || "machine"); stall(); }
     open();
   }
 

@@ -157,11 +157,11 @@ html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="tru
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"][data-chat-scheme="light"] body.is-chat .chat[data-view="console"] {
   --dock-veil: color-mix(in srgb, var(--ink) 88%, transparent);
 }
-html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box,
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-box, .chat-host-stats),
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:not(:has(> .dictation:not([hidden]))) {
   background: var(--dock-veil);
 }
-html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock :is(.chat-box, .chat-queue) {
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock :is(.chat-box, .chat-queue, .chat-host-stats) {
   background: none;
 }
 /* The dictation strip grows the dock but stays on the transcript's veil:
@@ -172,12 +172,12 @@ html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="tru
   background-size: 100% 2.6rem;
   background-repeat: no-repeat;
 }
-html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:has(> .dictation:not([hidden])) > :is(.chat-box, .chat-queue) {
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:has(> .dictation:not([hidden])) > :is(.chat-box, .chat-queue, .chat-host-stats) {
   background: var(--dock-veil);
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { background: var(--ink); }
-  html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box {
+  html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-box, .chat-host-stats) {
     background: var(--ink);
   }
 }

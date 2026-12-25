@@ -93,9 +93,6 @@
   :where(html.is-chat-root[data-chat-view="console"]) .chat-shimmer,
   :where(html.is-chat-root[data-chat-view="console"]) .chat-count.is-bump { animation: none; }
   :where(html.is-chat-root[data-chat-view="console"]) .chat-shimmer,
-  :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer,
-  :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-status-verb,
-  :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-status-verb.is-swap,
   :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-dock-dots i,
   :where(html.is-chat-root[data-chat-view="console"]) .chat-activity.is-live .chat-activity-text,
   :where(html.is-chat-root[data-chat-view="console"]) .chat-step.is-running .chat-step-label,
