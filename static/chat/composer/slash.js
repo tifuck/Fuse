@@ -241,14 +241,10 @@ export function createSlash(ctx) {
     if (!entry.ok || project(sidebar.sessionProject()) !== project(bound)) return;
     S.projectListingCache = entry.listing;
     // The palette the word under the caret asked for, now with the folder.
-    if (S.form.contains(document.activeElement) && wantsListing()) renderComposerSuggestions();
-  }
-
-    // An @, or a word with a "/" (a path the folder may complete); not a URL.
-    function wantsListing() {
-    const before = S.input.value.slice(0, S.input.selectionStart);
-    const word = before.slice(before.search(/\S*$/));
-    return /[@/]/.test(word) && !word.includes("://");
+    if (S.form.contains(document.activeElement) && window.FuseComposerComplete) {
+      const word = FuseComposerComplete.wordAt(S.input.value, S.input.selectionStart);
+      if (/[@/]/.test(word) && !word.includes("://")) renderComposerSuggestions();
+    }
   }
 
     function acceptPaletteItem(item) {
@@ -415,15 +411,20 @@ export function createSlash(ctx) {
     }
     const palettesOn = composerPrefs().palettes;
     if (palettesOn && window.FuseComposerComplete) {
-      if (wantsListing()) loadProjectListing();
-      const t = FuseComposerComplete.trigger(S.input.value, S.input.selectionStart, getComposerContext());
+      const text = S.input.value;
+      const caret = S.input.selectionStart;
+      const word = FuseComposerComplete.wordAt(text, caret);
+      if (!/[@/]/.test(word)) return closeSlash();
+      if (!word.includes("://")) loadProjectListing();
+      const ctx = getComposerContext();
+      const t = FuseComposerComplete.trigger(text, caret, ctx, word);
       if (t && t.kind === "at") {
         S.slashIndex = 0;
-        renderPalette("at", FuseComposerComplete.items(t, getComposerContext()), t);
+        renderPalette("at", FuseComposerComplete.items(t, ctx), t);
         return;
       }
       if (t && t.kind === "path") {
-        const rows = FuseComposerComplete.items(t, getComposerContext());
+        const rows = FuseComposerComplete.items(t, ctx);
         if (rows.length) {
           S.slashIndex = 0;
           renderPalette("path", rows, t);

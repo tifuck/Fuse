@@ -36,6 +36,12 @@ _TEXT = (".js", ".mjs", ".css")
 _JS_REFS = re.compile(
     r"""(\bfrom\s*|\bimport\s*\(\s*|(?<![\w$.])import\s*)(["'])([^"'\n]+)\2"""
 )
+# A theme entry imports a set of private, self-contained renderer factories.
+# Only inline that exact source shape. Modules with helpers, extra exports,
+# imports or import.meta keep their own scope and URL.
+_THEME_ENTRY = re.compile(r"themes/[^/]+/index\.js")
+_RENDERER = re.compile(r"^import \{ create as (\w+) \} from '(\./[\w-]+\.js)';$", re.M)
+_FACTORY = re.compile(r"(?://[^\n]*\n|\n)*export (function create\(deps\) \{.*\n\})\s*", re.S)
 _CSS_IMPORT = re.compile(r"""(@import\s+)(["'])([^"'\n]+)\2""")
 # A plain "@import url(x);" (no media or layer list) is inlined in place: the
 # cascade is identical, and the stylesheet entries are long ordered import
@@ -157,6 +163,10 @@ def _entry(rel: str) -> dict | None:
                     (lazy if pattern is _JS_REFS and "(" in match.group(1) else refs).add(target)
     entry = {"stamp": stamp, "checked": now, "hash": hashlib.sha256(data).hexdigest(),
              "refs": sorted(refs | lazy), "lazy": lazy - refs, "data": data if rel.endswith(_TEXT) else None}
+    if rel.startswith("themes/") and rel.endswith(".js") and not entry["refs"]:
+        factory = _FACTORY.fullmatch(text)
+        if factory and text.count("\n}") == 1 and not re.search(r"\b(import|export)\b", factory[1]):
+            entry["factory"] = factory[1]
     if _files.get(rel, {}).get("hash") != entry["hash"]:
         # Any content change can move the version of every importer.
         _versions.clear()
@@ -200,6 +210,8 @@ def version(rel: str) -> str | None:
             return cached
         digest = hashlib.sha256()
         for member in sorted(members):
+            if _THEME_ENTRY.fullmatch(member):
+                digest.update(b"theme-bundle-v1:")
             digest.update(member.encode())
             digest.update(_files[member]["hash"].encode())
         value = digest.hexdigest()[:12]
@@ -211,6 +223,16 @@ def asset_url(rel: str) -> str:
     rel = _norm(rel)
     value = version(rel)
     return f"/static/{rel}?v={value}" if value else f"/static/{rel}"
+
+
+def _theme_factories(rel: str) -> dict[str, str]:
+    """Leaf renderers included in the entry, not fetched a second time by preload."""
+    parts = {}
+    for match in _RENDERER.finditer(_files[rel]["data"].decode()):
+        target = posixpath.join(posixpath.dirname(rel), match[2][2:])
+        if target in _files[rel]["refs"] and (factory := _files.get(target, {}).get("factory")):
+            parts[target] = factory
+    return parts
 
 
 def rewritten(rel: str) -> tuple[str, bytes] | None:
@@ -260,6 +282,16 @@ def rewritten(rel: str) -> tuple[str, bytes] | None:
                     text = _CSS_INLINE.sub(inline, text)
                 finally:
                     _inlining.discard(rel)
+        if _THEME_ENTRY.fullmatch(rel):
+            parts = _theme_factories(rel)
+
+            def renderer(match):
+                target = posixpath.join(posixpath.dirname(rel), match[2][2:])
+                if target not in parts:
+                    return match[0]
+                return f"// {target}\nconst {match[1]} = {parts[target]};"
+
+            text = _RENDERER.sub(renderer, text)
         for pattern in _patterns(rel):
             text = pattern.sub(swap, text)
         body = (value, text.encode("utf-8"))
@@ -340,6 +372,9 @@ def preloads(entry: str) -> list[str]:
         if _entry(entry) is None:
             return []
         members = [rel for rel in _closure(entry, lazy=False) if rel != entry and rel.endswith(kind)]
+        if _THEME_ENTRY.fullmatch(entry):
+            bundled = _theme_factories(entry)
+            members = [rel for rel in members if rel not in bundled]
     urls = [asset_url(rel) for rel in sorted(members)]
     if _frozen:
         _preload_lists[entry] = urls
