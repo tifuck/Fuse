@@ -20,7 +20,7 @@ from ..proxy import UsageStream, openai_chat
 from ..security import safe_verify_url
 from .base import ChatResult
 from .grok import apply_usage_guard, is_held
-from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
+from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release
 from . import http_pool, pool_policy, pool_refresh
 from .pool_session import bind, drop_cache_routing_fields
 from .token_store import (
@@ -989,19 +989,14 @@ class KimiSource:
         self.cfg = cfg
         self.creds = list(creds)
 
-    def _pick(self, exclude: set[int] | None = None, prefer_id: int | None = None, owner_id: int | None = None, hint_id: int | None = None, primary_id: int | None = None, why: list | None = None):
+    def _pick(self, *, creds=None, **options):
         now = datetime.now(timezone.utc)
         return pick_account(
-            self.creds,
+            self.creds if creds is None else creds,
             kind="kimi",
-            exclude=exclude,
             is_held=lambda c: is_held(c, now),
             is_authed=credential_is_authed,
-            prefer_id=prefer_id,
-            owner_id=owner_id,
-            hint_id=hint_id,
-            primary_id=primary_id,
-            why=why,
+            **options,
         )
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
@@ -1018,21 +1013,19 @@ class KimiSource:
         return list(KIMI_MODELS)
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None, affinity_id: str | None = None) -> ChatResult:
-        rows = await pool_refresh.pool_rows(self.source_id, refresh_due)
         pool_refresh.start("kimi", refresh_pool_quota)
         with db.read_memo():
-            self.creds = await asyncio.to_thread(pool_policy.filter_credentials, rows, "kimi", user_id)
             tried: set[int] = set()
             attempts: list[dict] = []
             last = ChatResult(status=503, body={"error": "No Kimi accounts in the pool"})
             model = body.get("model") or KIMI_MODELS[0]
             prepared = _chat_payload(body, session_id)
-            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+            routing_ids = await asyncio.to_thread(
                 pool_refresh.pins, "kimi", session_id, affinity_id, user_id)
         failover = Failover()
         why: list = []
         while True:
-            picked = self._pick(exclude=tried, prefer_id=prefer_id, owner_id=user_id, hint_id=hint_id, primary_id=primary_id, why=why)
+            picked = await pool_refresh.admit(self, user_id, routing_ids, tried, why, refresh_due=refresh_due)
             if not picked:
                 if not tried:
                     last = explain_empty("kimi", why, user_id=user_id)
@@ -1041,18 +1034,17 @@ class KimiSource:
                 last.attempts = attempts
                 return last
             cred, extra = picked
-            tried.add(int(cred["id"]))
-            pool_refresh.note_invoke(note_pool_invoke, cred["id"])
-            payload = pool_policy.lent_payload(prepared, cred, user_id)
-            token = _bearer(cred, extra)
-            region = extra.get("region") or "global"
-            if region not in _REGIONS:
-                region = "global"
-            _, base = _endpoints(region)
-            client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
             stream_reserved = False
             try:
-                reserve(cred["id"])
+                tried.add(int(cred["id"]))
+                pool_refresh.note_invoke(note_pool_invoke, cred["id"])
+                payload = pool_policy.lent_payload(prepared, cred, user_id)
+                token = _bearer(cred, extra)
+                region = extra.get("region") or "global"
+                if region not in _REGIONS:
+                    region = "global"
+                _, base = _endpoints(region)
+                client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
                 status, obj, stream, usage, response_headers = await openai_chat(
                     client,
                     base + "/chat/completions",
@@ -1077,9 +1069,10 @@ class KimiSource:
                             reasoning_separate=False,
                         )
                 if stream is not None:
-                    stream_reserved = True
                     failover.served()
-                    return self._stream_result(stream, usage, cred, session_id, model, attempts)
+                    wrapped = self._stream_result(stream, usage, cred, session_id, model, attempts)
+                    stream_reserved = True
+                    return wrapped
                 last = ChatResult(status=status, body=obj, usage=usage, credential_id=cred["id"], model=model)
                 if usage.get("failure_phase") in ("request_sent", "response_received"):
                     last.response_headers = response_headers
@@ -1122,13 +1115,10 @@ class KimiSource:
                         attempts.append({"credential_id": cred["id"], "status": status, "usage": usage or {}})
                         last.attempts = attempts
                         continue
-                    try:
-                        await refresh_quota(cred, force=True)
-                    except Exception:
-                        pass
                     # 403 is both the 5-hour/weekly/monthly quota and the
                     # concurrency cap; only a spent quota earns a long hold.
                     note_failure(cred["id"], cooldown_seconds=provider_errors.cooldown(info, 60), limit=True)
+                    pool_refresh.start("kimi-limit", lambda cred=cred: refresh_quota(cred, force=True))
                     last.response_headers = response_headers
                     attempts.append({"credential_id": cred["id"], "status": status, "usage": usage or {}})
                     last.attempts = attempts

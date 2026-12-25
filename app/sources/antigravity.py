@@ -70,7 +70,7 @@ from .antigravity_stream import (
 from .antigravity_version import GO_USER_AGENT, user_agent
 from .base import ChatResult, UnsupportedInput
 from .grok import apply_usage_guard, is_held as credential_is_held
-from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
+from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release
 from .pool_session import bind
 from .token_store import (
     dead_grant, oauth_reason, persist_rotated, reread, revoked_grant, shield_refresh,
@@ -1138,27 +1138,14 @@ class AntigravitySource:
         self.cfg = cfg
         self.creds = credentials
 
-    def _pick(
-        self,
-        exclude: set[int] | None = None,
-        prefer_id: int | None = None,
-        owner_id: int | None = None,
-        hint_id: int | None = None,
-        primary_id: int | None = None,
-        why: list | None = None,
-    ):
+    def _pick(self, *, creds=None, **options):
         now = datetime.now(timezone.utc)
         return pick_account(
-            self.creds,
+            self.creds if creds is None else creds,
             kind="antigravity",
-            exclude=exclude,
             is_held=lambda c: is_held(c, now),
             is_authed=credential_is_authed,
-            prefer_id=prefer_id,
-            owner_id=owner_id,
-            hint_id=hint_id,
-            primary_id=primary_id,
-            why=why,
+            **options,
         )
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
@@ -1176,9 +1163,7 @@ class AntigravitySource:
         user_id: int | None = None,
         affinity_id: str | None = None,
     ) -> ChatResult:
-        rows = await pool_refresh.pool_rows(self.source_id, refresh_due)
         with db.read_memo():
-            self.creds = await asyncio.to_thread(pool_policy.filter_credentials, rows, "antigravity", user_id)
             tried: set[int] = set()
             attempts: list[dict] = []
             last = ChatResult(status=503, body={"error": {"message": "No Antigravity accounts in the pool"}})
@@ -1186,7 +1171,7 @@ class AntigravitySource:
             upstream = upstream_id(requested)
             public_id = fuse_id(upstream)
             want_stream = bool(body.get("stream"))
-            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+            routing_ids = await asyncio.to_thread(
                 pool_refresh.pins, "antigravity", session_id, affinity_id, user_id
             )
         failover = Failover()
@@ -1194,14 +1179,7 @@ class AntigravitySource:
         titled = False
 
         while True:
-            picked = self._pick(
-                exclude=tried,
-                prefer_id=prefer_id,
-                owner_id=user_id,
-                hint_id=hint_id,
-                primary_id=primary_id,
-                why=why,
-            )
+            picked = await pool_refresh.admit(self, user_id, routing_ids, tried, why, refresh_due=refresh_due)
             if not picked:
                 if not tried:
                     last = explain_empty("antigravity", why, user_id=user_id)
@@ -1212,14 +1190,13 @@ class AntigravitySource:
 
             cred, extra = picked
             cid = int(cred["id"])
-            tried.add(cid)
-            pool_refresh.note_invoke(note_pool_invoke, cid)
-            token = _bearer(cred, extra)
-            client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
             resp = None
             stream_reserved = False
             try:
-                reserve(cid)
+                tried.add(cid)
+                pool_refresh.note_invoke(note_pool_invoke, cid)
+                token = _bearer(cred, extra)
+                client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
                 req_body = pool_policy.lent_payload(body, cred, user_id)
                 project_id = str(extra.get("project_id") or "").strip()
                 # One chat keeps the CLI's per-conversation ids; where the request
@@ -1308,9 +1285,10 @@ class AntigravitySource:
                         collected,
                         cleanup=(resp.aclose,),
                     )
-                    stream_reserved = True
                     failover.served()
-                    return self._stream_result(stream, collected, reply, cred, session_id, public_id, attempts)
+                    wrapped = self._stream_result(stream, collected, reply, cred, session_id, public_id, attempts)
+                    stream_reserved = True
+                    return wrapped
 
                 try:
                     agg_status, agg_body, agg_usage = await _aggregate(resp, upstream, reply, public_id=public_id)

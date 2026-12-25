@@ -40,7 +40,7 @@ from .base import ChatResult
 from . import cursor_agent as agent
 from .cursor_agent import TurnError
 from .grok import apply_usage_guard, is_held
-from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
+from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release
 from . import http_pool, pool_policy, pool_refresh
 from .pool_session import bind
 from .token_store import dead_grant, oauth_reason, persist_rotated, reread, revoked_grant, shield_refresh
@@ -1078,19 +1078,14 @@ class CursorSource:
         self.cfg = cfg
         self.creds = list(creds)
 
-    def _pick(self, exclude: set[int] | None = None, prefer_id: int | None = None, owner_id: int | None = None, hint_id: int | None = None, primary_id: int | None = None, why: list | None = None):
+    def _pick(self, *, creds=None, **options):
         now = datetime.now(timezone.utc)
         return pick_account(
-            self.creds,
+            self.creds if creds is None else creds,
             kind="cursor",
-            exclude=exclude,
             is_held=lambda c: is_held(c, now),
             is_authed=credential_is_authed,
-            prefer_id=prefer_id,
-            owner_id=owner_id,
-            hint_id=hint_id,
-            primary_id=primary_id,
-            why=why,
+            **options,
         )
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
@@ -1103,13 +1098,6 @@ class CursorSource:
         if _models_cache and _models_cache[1]:
             return list(_models_cache[1])
         return list(CURSOR_MODELS)
-
-    def _load(self, user_id: int | None) -> None:
-        self.creds = pool_policy.filter_credentials(
-            db.fetchall("SELECT * FROM credentials WHERE source_id=? AND disabled=0", (self.source_id,)),
-            "cursor",
-            user_id,
-        )
 
     async def _open(self, extra: dict, cid: int, user_id, body: dict, sel: dict, plan: tuple) -> _Round:
         """Start this request's round: hand tool results to a parked run,
@@ -1164,9 +1152,7 @@ class CursorSource:
         return _Round(run, conv, messages, first, events)
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None, affinity_id: str | None = None) -> ChatResult:
-        rows = await pool_refresh.pool_rows(self.source_id, refresh_due)
         pool_refresh.start("cursor", refresh_pool_quota)
-        self.creds = await asyncio.to_thread(pool_policy.filter_credentials, rows, "cursor", user_id)
         reasoning = body.get("reasoning") if isinstance(body.get("reasoning"), dict) else {}
         sel = resolve(body.get("model") or "auto", body.get("reasoning_effort") or reasoning.get("effort"))
         model = PREFIX + upstream_id(body.get("model") or "auto")
@@ -1194,13 +1180,13 @@ class CursorSource:
         attempts: list[dict] = []
         last = ChatResult(status=503, body={"error": "No Cursor accounts in the pool"})
         with db.read_memo():
-            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+            routing_ids = await asyncio.to_thread(
                 pool_refresh.pins, "cursor", session_id, affinity_id, user_id, conv.cred_id if conv else None)
         failover = Failover()
         refreshed: set[int] = set()
         why: list = []
         while True:
-            picked = self._pick(exclude=tried, prefer_id=prefer_id, owner_id=user_id, hint_id=hint_id, primary_id=primary_id, why=why)
+            picked = await pool_refresh.admit(self, user_id, routing_ids, tried, why, refresh_due=refresh_due)
             if not picked:
                 if not tried:
                     last = explain_empty("cursor", why, user_id=user_id)
@@ -1210,14 +1196,13 @@ class CursorSource:
                 return last
             cred, extra = picked
             cid = int(cred["id"])
-            if plan[1] is not None and plan[1].cred_id != cid:
-                # That conversation lives on another account.
-                agent.drop(plan[1])
-                plan = ("fresh", None, [])
-            tried.add(cid)
-            pool_refresh.note_invoke(note_pool_invoke, cid)
-            reserve(cid)
             try:
+                if plan[1] is not None and plan[1].cred_id != cid:
+                    # That conversation lives on another account.
+                    agent.drop(plan[1])
+                    plan = ("fresh", None, [])
+                tried.add(cid)
+                pool_refresh.note_invoke(note_pool_invoke, cid)
                 rnd = await self._open(extra, cid, user_id, body, sel, plan)
             except TurnError as exc:
                 release(cid)
@@ -1235,7 +1220,6 @@ class CursorSource:
                     if cid not in refreshed and await refresh_one(cred):
                         refreshed.add(cid)
                         tried.discard(cid)
-                        self._load(user_id)
                         continue
                     if auth_failure_confirmed(cid):
                         disable_credential(cid, extra=cred.get("extra"))
@@ -1248,14 +1232,11 @@ class CursorSource:
                     last.body = {"error": {"message": _PLAN_DENIED}}
                     continue
                 if exc.status in (403, 429):
-                    try:
-                        await refresh_quota(cred, force=True)
-                    except Exception:
-                        pass
                     # ERROR_*_USAGE_LIMIT holds the account out for longer
                     # than a short ERROR_*_RATE_LIMIT_EXCEEDED.
                     info = provider_errors.classify("cursor", exc.status, last.body)
                     note_failure(cid, cooldown_seconds=provider_errors.cooldown(info, 60), limit=True)
+                    pool_refresh.start("cursor-limit", lambda cred=cred: refresh_quota(cred, force=True))
                     continue
                 if exc.status >= 500 and failover.server_error(cid, exc.status, 15):
                     continue
@@ -1264,9 +1245,13 @@ class CursorSource:
             except BaseException:
                 release(cid)
                 raise
-            failover.served()
-            if body.get("stream"):
-                return self._stream_result(rnd, cid, session_id, model, sel["slug"], attempts)
+            try:
+                failover.served()
+                if body.get("stream"):
+                    return self._stream_result(rnd, cid, session_id, model, sel["slug"], attempts)
+            except BaseException:
+                release(cid)
+                raise
             try:
                 obj, usage = await _collect(rnd, model)
             except TurnError as exc:

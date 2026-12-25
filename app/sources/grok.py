@@ -18,7 +18,7 @@ from ..config import settings
 from ..crypto import encrypt
 from ..proxy import UsageStream, openai_chat
 from .base import ChatResult
-from .pool_pick import Failover, busy_since, explain_empty, note_failure, pick_account, release, reserve
+from .pool_pick import Failover, busy_since, explain_empty, note_failure, pick_account, release
 from . import http_pool, pool_policy, pool_refresh
 from .grok_version import current_version, force_refresh
 from .pool_session import bind, drop_cache_routing_fields
@@ -500,20 +500,15 @@ class GrokSource:
     def _headers(self, token: str, model: str, conv_id: str | None = None) -> dict:
         return _auth_headers(token, model, conv_id)
 
-    def _pick(self, exclude: set[int] | None = None, prefer_id: int | None = None, owner_id: int | None = None, hint_id: int | None = None, primary_id: int | None = None, why: list | None = None):
+    def _pick(self, *, creds=None, **options):
         now = datetime.now(timezone.utc)
         return pick_account(
-            self.creds,
+            self.creds if creds is None else creds,
             kind="grok",
-            exclude=exclude,
             is_held=lambda c: is_held(c, now),
             is_authed=credential_is_authed,
             no_plan=known_unsubscribed,
-            prefer_id=prefer_id,
-            owner_id=owner_id,
-            hint_id=hint_id,
-            primary_id=primary_id,
-            why=why,
+            **options,
         )
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
@@ -527,10 +522,8 @@ class GrokSource:
         return list(GROK_MODELS)
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None, affinity_id: str | None = None) -> ChatResult:
-        rows = await pool_refresh.pool_rows(self.source_id, refresh_due)
         pool_refresh.start("grok", refresh_pool_billing)
         with db.read_memo():
-            self.creds = await asyncio.to_thread(pool_policy.filter_credentials, rows, "grok", user_id)
             tried: set[int] = set()
             attempts: list[dict] = []
             last = ChatResult(status=503, body={"error": "No Grok accounts in the pool"})
@@ -538,12 +531,12 @@ class GrokSource:
             prepared = chat_payload(body)
             if isinstance(prepared.get("messages"), list):
                 prepared["messages"] = await jpeg_png_images(prepared["messages"])
-            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+            routing_ids = await asyncio.to_thread(
                 pool_refresh.pins, "grok", session_id, affinity_id, user_id)
         failover = Failover()
         why: list = []
         while True:
-            picked = self._pick(exclude=tried, prefer_id=prefer_id, owner_id=user_id, hint_id=hint_id, primary_id=primary_id, why=why)
+            picked = await pool_refresh.admit(self, user_id, routing_ids, tried, why, refresh_due=refresh_due)
             if not picked:
                 if not tried:
                     last = explain_empty("grok", why, user_id=user_id)
@@ -552,14 +545,13 @@ class GrokSource:
                 last.attempts = attempts
                 return last
             cred, extra = picked
-            tried.add(int(cred["id"]))
-            pool_refresh.note_invoke(note_pool_invoke, cred["id"])
-            payload = pool_policy.lent_payload(prepared, cred, user_id)
-            token = extra.get("access_token") or accounts.cred_secret(cred)
-            client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
             stream_reserved = False
             try:
-                reserve(cred["id"])
+                tried.add(int(cred["id"]))
+                pool_refresh.note_invoke(note_pool_invoke, cred["id"])
+                payload = pool_policy.lent_payload(prepared, cred, user_id)
+                token = extra.get("access_token") or accounts.cred_secret(cred)
+                client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
                 status, obj, stream, usage, response_headers = await openai_chat(
                     client,
                     settings.grok_proxy + "/chat/completions",
@@ -594,9 +586,10 @@ class GrokSource:
                         reasoning_separate=True,
                     )
                 if stream is not None:
-                    stream_reserved = True
                     failover.served()
-                    return self._stream_result(stream, usage, cred, session_id, model, attempts)
+                    wrapped = self._stream_result(stream, usage, cred, session_id, model, attempts)
+                    stream_reserved = True
+                    return wrapped
                 last = ChatResult(status=status, body=obj, usage=usage, credential_id=cred["id"], model=model)
                 if usage.get("failure_phase") in ("request_sent", "response_received"):
                     last.response_headers = response_headers

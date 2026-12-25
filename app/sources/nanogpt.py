@@ -41,7 +41,7 @@ from ..proxy import UsageStream, openai_chat
 from . import http_pool, pool_policy, pool_refresh
 from .base import EFFORTS, ChatResult, map_effort
 from .grok import apply_usage_guard, is_held
-from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
+from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release
 from .pool_session import bind, drop_cache_routing_fields
 
 PUBLIC_PREFIX = "nanogpt/"
@@ -973,33 +973,15 @@ class NanoGPTSource:
         rec = catalog["by_id"].get(upstream)
         if rec is None:
             return ChatResult(status=404, body={"error": {"message": "That model is not in NanoGPT's catalog."}}, model=upstream)
-        # Not throttled: a lent key waits on this refresh for a recent reading.
-        refresh = pool_refresh.start("nanogpt", refresh_pool_usage, min_interval=0)
+        refresh = pool_refresh.start("nanogpt", refresh_pool_usage)
         uid = int(user_id) if user_id is not None else None
 
-        def candidates():
-            # filter_credentials already drops other users' keys that can spend
-            # their owner's balance; paid models also skip every shared key.
-            return pool_policy.filter_credentials(
-                db.fetchall("SELECT * FROM credentials WHERE source_id=? AND disabled=0", (self.source_id,)),
-                "nanogpt",
-                user_id,
-            )
-
         with db.read_memo():
-            rows = await asyncio.to_thread(candidates)
-            if any(_stale_loan(row, uid) for row in rows):
-                # A lent key serves only on a recent reading: wait for the
-                # refresh rather than refuse the request.
-                await pool_refresh.wait(refresh)
-                rows = await asyncio.to_thread(candidates)
-
             def usable(cred, extra) -> bool:
                 # NanoGPT's own advice that this key can route nothing right now.
                 if not credential_is_authed(cred, extra) or _billing(extra).get("recommended") == "unavailable":
                     return False
-                # A lent key's reading must also be recent: the refresh above
-                # was awaited for a stale one unless it failed.
+                # Never lend against a stale snapshot, even if refresh times out.
                 return pool_policy.donated_by(cred) == uid or (
                     rec["subscription"] and shareable(extra) and reading_recent(extra)
                 )
@@ -1015,28 +997,26 @@ class NanoGPTSource:
                 body={"error": {"message": "No NanoGPT account can serve this model for you.", "type": "permission_error"}},
                 model=upstream,
             )
-            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+            routing_ids = await asyncio.to_thread(
                 pool_refresh.pins, "nanogpt", session_id, affinity_id, uid)
         failover = Failover()
         now = datetime.now(timezone.utc)
         why: list = []
         while True:
-            picked = pick_account(
-                rows,
-                kind="nanogpt",
-                exclude=tried,
-                is_held=lambda c: is_held(c, now),
-                is_authed=usable,
-                prefer_id=prefer_id,
-                owner_id=uid,
-                hint_id=hint_id,
-                primary_id=primary_id,
-                why=why,
+            picked = await pool_refresh.admit(
+                self, user_id, routing_ids, tried, why,
+                picker=pick_account, kind="nanogpt",
+                is_held=lambda c: is_held(c, now), is_authed=usable,
             )
+            if not picked and refresh is not None and any(_stale_loan(c, uid) for c, reason in why if reason == "unauthed"):
+                # A stale loan is a last resort: never hold up a usable key.
+                await asyncio.wait([refresh], timeout=pool_refresh.REFRESH_WAIT)
+                refresh = None
+                continue
             if not picked:
                 # `usable` also refuses keys that cannot serve this model, so
                 # only a benched account explains more than the refusal above.
-                if not tried and any(reason in ("cooling", "held") for _, reason in why):
+                if not tried and any(reason in ("cooling", "held", "busy", "limited") for _, reason in why):
                     last = explain_empty("nanogpt", why, model=upstream, user_id=user_id)
                 if attempts and last.credential_id == attempts[-1].get("credential_id"):
                     attempts.pop()
@@ -1044,26 +1024,25 @@ class NanoGPTSource:
                 return last
             cred, extra = picked
             cid = int(cred["id"])
-            tried.add(cid)
-            await asyncio.to_thread(note_pool_invoke, cid)
-            owner = pool_policy.donated_by(cred) == uid
-            covered = rec["subscription"] and billing_has_subscription(_billing(extra))
-            steered = owner and (not covered or prefs["providers"].get(upstream)) and "provider" not in body
-            if order is None and steered and prefs["routing"]["sort"] == "quality":
-                found = await routing.bounded(fetch_model_providers(upstream))
-                order = quality_order(found, prefs, upstream) if found else []
-            payload = chat_payload(body, upstream, rec, owner=owner, prefs=prefs, covered=covered, order=order)
-            request_ids: list[str] = []
-
-            def capture(response, request_ids=request_ids):
-                rid = response.headers.get("x-request-id") or ""
-                if rid and all(32 <= ord(ch) < 127 for ch in rid):
-                    request_ids.append(rid[:128])
-
-            client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
             stream_reserved = False
             try:
-                reserve(cid)
+                tried.add(cid)
+                await asyncio.to_thread(note_pool_invoke, cid)
+                owner = pool_policy.donated_by(cred) == uid
+                covered = rec["subscription"] and billing_has_subscription(_billing(extra))
+                steered = owner and (not covered or prefs["providers"].get(upstream)) and "provider" not in body
+                if order is None and steered and prefs["routing"]["sort"] == "quality":
+                    found = await routing.bounded(fetch_model_providers(upstream))
+                    order = quality_order(found, prefs, upstream) if found else []
+                payload = chat_payload(body, upstream, rec, owner=owner, prefs=prefs, covered=covered, order=order)
+                request_ids: list[str] = []
+
+                def capture(response, request_ids=request_ids):
+                    rid = response.headers.get("x-request-id") or ""
+                    if rid and all(32 <= ord(ch) < 127 for ch in rid):
+                        request_ids.append(rid[:128])
+
+                client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
                 status, obj, stream, usage, headers = await openai_chat(
                     client, _api() + "/v1/chat/completions", _headers(accounts.cred_secret(cred)), payload, on_response=capture
                 )
@@ -1074,9 +1053,10 @@ class NanoGPTSource:
                 if request_ids:
                     usage["provider_request_id"] = request_ids[-1]
                 if stream is not None:
-                    stream_reserved = True
                     failover.served()
-                    return self._stream_result(stream, usage, cid, session_id, upstream, attempts)
+                    wrapped = self._stream_result(stream, usage, cid, session_id, upstream, attempts)
+                    stream_reserved = True
+                    return wrapped
                 last = ChatResult(status=status, body=obj, usage=usage, credential_id=cid, model=upstream, response_headers=headers)
                 if usage.get("failure_phase") in ("request_sent", "response_received"):
                     last.attempts = attempts

@@ -707,7 +707,8 @@ def over_cap(caps: dict, used: dict, scope, owner: int, user_id: int) -> bool:
     return bool(caps["person"] and theirs >= caps["person"] or caps["total"] and lent >= caps["total"])
 
 
-def filter_credentials(rows, kind: str, user_id: int | None, *, chosen: bool = True, member: bool | None = None):
+def filter_credentials(rows, kind: str, user_id: int | None, *, chosen: bool = True, member: bool | None = None,
+                       single: bool = False):
     """Keep only the donated accounts this user may be routed onto.
 
     The caller's own accounts always stay. Everyone else's stay only when
@@ -721,7 +722,7 @@ def filter_credentials(rows, kind: str, user_id: int | None, *, chosen: bool = T
     model asked for, or whose caps the caller reached, goes too.
     With chosen, the accounts the caller left out of their rotation go too.
     """
-    out = _reachable(rows, kind, user_id, member)
+    out = _reachable(rows, kind, user_id, member, single=single)
     if chosen and user_id is not None:
         skip = account_choice(user_id, kind)["skip"]
         if skip:
@@ -729,7 +730,7 @@ def filter_credentials(rows, kind: str, user_id: int | None, *, chosen: bool = T
     return out
 
 
-def _reachable(rows, kind: str, user_id: int | None, member: bool | None = None):
+def _reachable(rows, kind: str, user_id: int | None, member: bool | None = None, *, single: bool = False):
     rows = list(rows)
     uid = int(user_id) if user_id is not None else None
     if uid is not None and not uses_shared_pool(uid, kind):
@@ -795,6 +796,12 @@ def _reachable(rows, kind: str, user_id: int | None, member: bool | None = None)
             if uid is not None and (rule["caps"]["person"] or rule["caps"]["total"]):
                 if used is None:
                     used = used_today(source_id(kind))
+                # A pin reads just one account. A pool-wide cap still counts
+                # every enabled sibling governed by the same lending rule.
+                if single and cid not in lending["accounts"]:
+                    owned[donor] = [int(c["id"]) for c in db.fetchall(
+                        "SELECT id FROM credentials WHERE source_id=? AND donated_by=? AND disabled=0",
+                        (row["source_id"], donor))]
                 scope = {cid} if cid in lending["accounts"] else {
                     c for c in owned.get(donor, ()) if c not in lending["accounts"]}
                 if over_cap(rule["caps"], used, scope, donor, uid):
@@ -834,10 +841,29 @@ def shared_models(kind: str, user_id: int | None) -> frozenset | None:
     return frozenset(allowed) if allowed else None
 
 
-def load_credentials(source_id: int, kind: str, user_id: int | None, *, member: bool | None = None):
-    """Enabled credentials this user may be routed onto."""
-    rows = db.fetchall(
-        "SELECT * FROM credentials WHERE source_id=? AND disabled=0 ORDER BY id",
-        (source_id,),
-    )
-    return filter_credentials(rows, kind, user_id, member=member)
+_ROUTING_FIELDS = ("id, source_id, donated_by, disabled, pool_held_until, last_usage_percent, "
+                   "week_tokens, week_start, extra, secret")
+
+
+def load_credentials(source_id: int, kind: str, user_id: int | None, *, member: bool | None = None,
+                     only_id: int | None = None):
+    """Read a pin directly. For a cold pick, check sharing before loading
+    encrypted fields. NanoGPT needs the actual billing snapshot to lend."""
+    where = "FROM credentials WHERE source_id=? AND disabled=0"
+    if only_id is not None:
+        rows = db.fetchall(f"SELECT {_ROUTING_FIELDS} {where} AND id=?", (source_id, only_id))
+        return filter_credentials(rows, kind, user_id, member=member, single=True)
+    if user_id is not None and not uses_shared_pool(user_id, kind):
+        rows = db.fetchall(f"SELECT {_ROUTING_FIELDS} {where} AND donated_by=? ORDER BY id", (source_id, user_id))
+        return filter_credentials(rows, kind, user_id, member=member)
+    if kind == "nanogpt":
+        rows = db.fetchall(f"SELECT {_ROUTING_FIELDS} {where} ORDER BY id", (source_id,))
+        return filter_credentials(rows, kind, user_id, member=member)
+    identities = db.fetchall(f"SELECT id, donated_by {where}", (source_id,))
+    allowed = {r["id"]: r["donated_by"] for r in filter_credentials(identities, kind, user_id, member=member)}
+    if not allowed:
+        return []
+    marks = ",".join("?" for _ in allowed)
+    rows = db.fetchall(f"SELECT {_ROUTING_FIELDS} {where} AND id IN ({marks}) ORDER BY id", (source_id, *allowed))
+    # A disabled row could have been re-linked under a different owner.
+    return [r for r in rows if r["donated_by"] == allowed[r["id"]]]
