@@ -102,8 +102,9 @@ function trimFence(code) {
     const lines = String(code || "").replace(/^\n+/, "").replace(/\n+$/, "").split("\n");
     let pad = null;
     for (const line of lines) {
-      if (!line.trim()) continue;
-      const n = (line.match(/^[ \t]*/) || [""])[0].length;
+      // Only spaces are shared padding: tabs can be Makefile recipe markers.
+      const n = line.search(/[^ ]/);
+      if (n < 0) continue;
       pad = pad === null ? n : Math.min(pad, n);
       if (pad === 0) break;
     }

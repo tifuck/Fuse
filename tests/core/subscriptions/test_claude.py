@@ -62,6 +62,18 @@ def build(body, model="claude-sonnet-5-5"):
     return claude_payload.build_messages_payload(body, model)
 
 
+@pytest.mark.parametrize("part", [
+    {"type": "file", "file": {"file_data": "YWJj"}},
+    {"type": "input_file", "file_id": "f1"},
+])
+def test_claude_refuses_unsupported_attachments_before_posting_the_text(pool, monkeypatch, part):
+    body = {"messages": [{"role": "user", "content": [{"type": "text", "text": "inspect"}, part]}]}
+    with http([], monkeypatch) as calls:
+        result, _ = chat(pool, body)
+    assert result.status == 400 and result.body["error"]["message"]
+    assert not calls.requests
+
+
 def test_payload_is_claude_code_shaped_with_tools_images_and_paired_foreign_tool_ids(pool, monkeypatch):
     foreign = "functions.grep:0"
     body = {"messages": [
@@ -97,6 +109,19 @@ def test_payload_is_claude_code_shaped_with_tools_images_and_paired_foreign_tool
     assert result_block.get("cache_control")  # the rolling breakpoint is on the newest block
     # Effort models reject sampling; stop sequences still go.
     assert "temperature" not in payload and payload["stop_sequences"] == ["END"]
+
+
+@pytest.mark.parametrize("stop", ["a" * 64 + "b", ["a" * 64 + "b", "two", "three", "four", "five"]])
+def test_claude_stop_sequences_preserve_length_and_count(fresh_db, stop):
+    payload = build({"messages": [{"role": "user", "content": "go"}], "stop": stop})
+    assert payload["stop_sequences"] == ([stop] if isinstance(stop, str) else stop)
+
+
+def test_invalid_stop_is_refused_instead_of_sending_a_partial_list(pool, monkeypatch):
+    with http([], monkeypatch) as calls:
+        result, _ = chat(pool, {"messages": [{"role": "user", "content": "go"}], "stop": ["END", ""]})
+    assert result.status == 400 and "stop" in result.body["error"]["message"]
+    assert not calls.requests
 
 
 def test_signed_thinking_replays_in_received_order_and_unsigned_text_is_dropped(fresh_db):

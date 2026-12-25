@@ -1,8 +1,14 @@
 """In-chat task drafts: nothing is created until the user confirms, the
 draft is validated like a task, and only its owner resolves it once."""
-import pytest
+import asyncio
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from app import chats, db, schedules, task_proposals
+import pytest
+from starlette.requests import Request
+
+from app import chat_runs, chat_store, chat_tools, chats, db, schedules, stats, task_proposals
 from app.schedules import ScheduleError
 from tests.core.helpers import quick_user
 
@@ -31,6 +37,68 @@ def test_a_draft_creates_nothing_until_confirmed(fresh_db):
     assert item["public_id"] == saved["schedule_id"] and item["cron_expr"] == "0 9 * * *"
     with pytest.raises(ScheduleError, match="not pending"):
         task_proposals.confirm(uid, card["id"])
+
+
+@pytest.mark.parametrize("finish_first", [True, False])
+def test_confirmation_refreshes_the_saved_and_chat_card_fire_times(fresh_db, monkeypatch, finish_first):
+    uid = quick_user()
+    pk = thread(uid)
+    run = chat_store.start_turn(uid, pk, "make a task", None, None)["run"]
+    now = datetime.fromisoformat("2027-01-01T09:00:00Z")
+    monkeypatch.setattr(schedules, "utcnow", lambda: now)
+    card = draft(uid, pk, trigger={"kind": "every", "every_minutes": 15})
+    assert card["next_fires"][0] == "2027-01-01T09:15:00Z"
+    reply = {"content": "Here", "permissions": [card]}
+    if finish_first:
+        chat_store.finish_run(run["id"], reply, "completed")
+    now = datetime.fromisoformat("2027-01-01T09:07:00Z")
+    saved = task_proposals.confirm(uid, card["id"])
+    if not finish_first:
+        chat_store.finish_run(run["id"], reply, "completed")
+    [item] = schedules.list_schedules(uid)
+    fires = schedules.preview_fires(item)
+    assert fires[0] == "2027-01-01T09:22:00Z"
+    assert saved["next_fires"] == task_proposals.get(uid, card["id"])["card"]["next_fires"] == fires
+    permission = chats.get_thread(uid, pk)["messages"][-1]["permissions"][0]
+    assert permission["status"] == "saved" and permission["next_fires"] == fires
+
+
+def test_draft_uses_the_selected_zone_not_the_last_schedule(fresh_db):
+    uid = quick_user()
+    pk = thread(uid)
+    daily = {"kind": "daily", "at": "09:00"}
+    token = stats.display_zone.set(ZoneInfo("America/Denver"))
+    try:
+        prior = draft(uid, pk, trigger={**daily, "timezone": "Asia/Tokyo"})
+        assert "Asia/Tokyo" in prior["when"]
+        task_proposals.confirm(uid, prior["id"])
+        card = draft(uid, pk, trigger=daily)
+    finally:
+        stats.display_zone.reset(token)
+    saved = task_proposals.confirm(uid, card["id"])
+    assert schedules.get_schedule(uid, saved["schedule_id"])["timezone"] == "America/Denver"
+    assert "UTC" in draft(uid, pk, trigger=daily)["when"]
+
+
+def test_task_tool_uses_the_browser_zone_or_requires_one_on_recovery(fresh_db):
+    uid = quick_user()
+    pk = thread(uid)
+    body = {"name": "standup", "prompt": "Summarize", "trigger": {"kind": "daily", "at": "09:00"}}
+
+    def propose(request):
+        return asyncio.run(chat_tools.execute_tool(
+            "propose_task", json.dumps(body), user_id=uid, thread_id=pk, coding=True, allowed_urls=set(),
+            session={"allow_skill_author": True}, http_request=request))
+
+    browser = Request({"type": "http", "headers": [(b"cookie", b"fuse_tz=Europe/Berlin")]})
+    _, trace = propose(browser)
+    assert "Europe/Berlin" in trace["card"]["when"]
+    worker = chat_runs.internal_request(uid)
+    text, trace = propose(worker)
+    assert trace["status"] == "error" and "trigger.timezone" in text
+    body["trigger"]["timezone"] = "UTC"
+    _, trace = propose(worker)
+    assert "UTC" in trace["card"]["when"]
 
 
 def test_a_rejected_or_foreign_draft_cannot_be_confirmed(fresh_db):

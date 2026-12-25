@@ -500,7 +500,10 @@
       const activeSeries = series.filter((x) => points.some((p) => segValue(p, x.id) > 0));
       renderLegend(activeSeries, points);
       if (!max) {
-        el.innerHTML = `<p class="uz-empty">${state.mode === "cost" && s.tokens ? "No rates set for these models." : "No requests in this range."}</p>`;
+        const empty = state.mode === "cost" && (s.tokens || s.requests)
+          ? (s.priced ? "No cost in this range." : "No rates set for these models.")
+          : s.requests ? "No tokens in this range." : "No requests in this range.";
+        el.innerHTML = `<p class="uz-empty">${empty}</p>`;
         return;
       }
       const minStep = w < 560 ? 3 : 5;
@@ -789,8 +792,11 @@
     const el = $("[data-heat]");
     const grid = Array.from({ length: 7 }, () => new Array(24).fill(0));
     const reqs = Array.from({ length: 7 }, () => new Array(24).fill(0));
-    (data.activity || []).forEach(([epoch, tokens, requests]) => {
-      const { weekday: day, hour } = window.fuseTime.parts(epoch * 1000);
+    const cells = data.local_activity || (data.activity || []).map(([epoch, tokens, requests]) => {
+      const { weekday, hour } = window.fuseTime.parts(epoch * 1000);
+      return [weekday, hour, tokens, requests];
+    });
+    cells.forEach(([day, hour, tokens, requests]) => {
       grid[day][hour] += tokens;
       reqs[day][hour] += requests;
     });
@@ -798,7 +804,8 @@
     const tz = window.fuseTime.zone();
     $("[data-heat-sub]").innerHTML = facts([data.activity_days === 1 ? "Last day" : `Last ${data.activity_days} days`, tz]);
     if (!max) {
-      el.innerHTML = '<p class="uz-empty">No requests in these days.</p>';
+      const count = cells.reduce((n, cell) => n + cell[3], 0);
+      el.innerHTML = `<p class="uz-empty">${count ? `${plural(count, "request")}, zero tokens.` : "No requests in these days."}</p>`;
       return;
     }
     const heat = cssVar("--uz-heat");

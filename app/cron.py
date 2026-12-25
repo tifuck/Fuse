@@ -183,9 +183,10 @@ def next_fire(expr: str, tz_name: str, after_utc: datetime) -> datetime | None:
         if local.month not in month or not _date_ok(local, dom, dow, date_or):
             wall = datetime(local.year, local.month, local.day) + timedelta(days=1)
         elif local.hour not in hour:
-            # Step to the next local hour boundary in real time: a wall-clock
-            # jump can leap over a repeated slot (a 2-hour fall-back).
-            cursor += timedelta(minutes=60 - local.minute)
+            # A shift can start partway through this hour (e.g. Chatham
+            # at 02:45). Walk the transition so neither gap nor fold is skipped.
+            nxt = cursor + timedelta(minutes=60 - local.minute)
+            cursor = nxt if nxt.astimezone(tz).utcoffset() == local.utcoffset() else cursor + timedelta(minutes=1)
             continue
         elif local.minute not in minute:
             cursor += timedelta(minutes=1)

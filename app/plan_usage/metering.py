@@ -88,7 +88,8 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
         if not prev.busy:
             boundary = account_meter and not pending and prev.pct == round(level, 3)
             if boundary and burst is not None and _settled(points[burst:j + 1], times, blocked):
-                part = parts[c.iso(prev.t)[:10]]
+                day = c.iso(prev.t)[:10]
+                part = parts[day, day]
                 part["uncertain_pct"] = round(part["uncertain_pct"] - (level - points[burst].pct), 3)
             burst = j - 1 if boundary and b.busy else None
         anomaly |= b.pct < prev.pct - c.NOISE_PCT
@@ -180,6 +181,7 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
         # by its final event and keep the lower bound for range clipping.
         day = c.iso(times[pending[-1]])[:10]
         from_day = c.iso(times[pending[0]])[:10]
+        part = parts.get((from_day, day))
         for i in pending:
             ev = events[i]
             micros = int(ev["estimated_cost_micros"])
@@ -191,16 +193,17 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
                 peak += micros
                 multiplier = rules.PEAK[provider][1]
             retained += micros
-            if day not in parts:
-                parts[day] = {"day": day, "from_day": from_day, "pct": 0.0, "uncertain_pct": 0.0,
-                              "cost": 0.0, "tok": [0.0] * 4, "mix": {}, "offer": 0.0,
-                              "factor": factor, "long_cost": 0.0, "requests": 0, "accounted_missing": 0}
-            reasoning += _charge(parts[day], ev, micros, factor, multiplier)
-        parts[day]["pct"] += rise
+            if part is None:
+                part = {"day": day, "from_day": from_day, "pct": 0.0, "uncertain_pct": 0.0,
+                        "cost": 0.0, "tok": [0.0] * 4, "mix": {}, "offer": 0.0,
+                        "factor": factor, "long_cost": 0.0, "requests": 0, "accounted_missing": 0}
+                parts[from_day, day] = part
+            reasoning += _charge(part, ev, micros, factor, multiplier)
+        part["pct"] += rise
         if pending_uncertain or from_day != day:
-            parts[day]["uncertain_pct"] += rise
+            part["uncertain_pct"] += rise
             if round(rise, 3):
-                parts[day]["accounted_missing"] += pending_missing
+                part["accounted_missing"] += pending_missing
         pending.clear()
         pending_uncertain = False
         pending_missing = 0

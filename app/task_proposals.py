@@ -8,7 +8,7 @@ import math
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import cron, db, schedules
+from . import cron, db, schedules, stats
 from .schedules import ScheduleError
 from .security import limiter
 
@@ -55,12 +55,6 @@ def _weekdays(raw) -> int:
     return mask
 
 
-def _default_tz(user_id: int) -> str:
-    row = db.fetchone(
-        "SELECT timezone FROM chat_schedules WHERE user_id=? ORDER BY updated_at DESC LIMIT 1", (user_id,))
-    return (row["timezone"] if row else "") or "UTC"
-
-
 def _project_id(user_id: int, ref) -> int:
     rows = db.fetchall(
         """SELECT p.id, p.name, h.alias FROM user_projects p JOIN user_hosts h ON h.id=p.host_id
@@ -88,7 +82,7 @@ def _host_id(user_id: int, alias) -> int:
     raise ScheduleError(f"watch.host {text!r} is not one of your connector machines: {names}")
 
 
-def to_schedule(user_id: int, spec: dict, *, thread_id: int) -> dict:
+def to_schedule(user_id: int, spec: dict, *, thread_id: int, default_timezone: str | None = None) -> dict:
     """propose_task arguments -> the /schedules create body."""
     if not isinstance(spec, dict):
         raise ScheduleError("arguments must be an object")
@@ -96,11 +90,16 @@ def to_schedule(user_id: int, spec: dict, *, thread_id: int) -> dict:
     kind = str(trig.get("kind") or "")
     if kind not in KINDS:
         raise ScheduleError("trigger.kind must be one of " + ", ".join(KINDS))
+    zone = str(trig.get("timezone") or "").strip()
+    if not zone:
+        zone = str(stats.display_zone.get()) if default_timezone is None else default_timezone.strip()
+        if not zone:
+            raise ScheduleError("User time zone unavailable; ask the user and supply trigger.timezone (IANA zone).")
     thread = db.fetchone("SELECT model, tools FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id))
     raw = {
         "name": spec.get("name"),
         "prompt": spec.get("prompt"),
-        "timezone": str(trig.get("timezone") or "") or _default_tz(user_id),
+        "timezone": zone,
         "model": str(spec.get("model") or "") or (thread["model"] if thread else ""),
     }
     if thread is not None:
@@ -186,10 +185,11 @@ def build_card(item: dict, raw: dict, *, proposal_id: str, status: str = "pendin
     }
 
 
-def create(user_id: int, *, thread_id: int, run_id: str = "", message_id: str = "", spec: dict) -> dict:
+def create(user_id: int, *, thread_id: int, run_id: str = "", message_id: str = "", spec: dict,
+           default_timezone: str | None = None) -> dict:
     if not limiter.allow(f"task-propose:{user_id}", 10, 60):
         raise ScheduleError("too many task drafts", 429)
-    raw = to_schedule(user_id, spec, thread_id=thread_id)
+    raw = to_schedule(user_id, spec, thread_id=thread_id, default_timezone=default_timezone)
     item = _validate(user_id, raw)
     proposal_id = str(uuid4())
     card = build_card(item, raw, proposal_id=proposal_id)
@@ -229,20 +229,22 @@ def get(user_id: int, proposal_id: str) -> dict | None:
             "status": row["status"]}
 
 
-def _finish(conn, user_id: int, prop: dict, proposal_id: str, status: str, *, schedule_id: str = "", error: str = "") -> dict:
+def _finish(conn, user_id: int, prop: dict, proposal_id: str, status: str, *, schedule: dict | None = None,
+            error: str = "") -> dict:
     from .skill_proposals import _patch_permission
 
+    extra = {"schedule_id": schedule["public_id"] if schedule else "", "error": error[:400]}
+    if schedule:
+        extra["next_fires"] = schedules.preview_fires(schedule)
+    card = dict(prop["card"], status=status, **extra)
     done = conn.execute(
-        """UPDATE task_proposals SET status=?, schedule_id=?, error=?, resolved_at=?
+        """UPDATE task_proposals SET status=?, schedule_id=?, error=?, card=?, resolved_at=?
            WHERE id=? AND user_id=? AND status='pending'""",
-        (status, schedule_id, error[:400], db.now(), proposal_id, user_id),
+        (status, extra["schedule_id"], extra["error"], json.dumps(card, ensure_ascii=False), db.now(), proposal_id, user_id),
     ).rowcount
     if not done:
         raise ScheduleError("task draft is not pending")
-    _patch_permission(user_id, prop["thread_id"], proposal_id, status,
-                      {"schedule_id": schedule_id, "error": error[:400]}, conn)
-    card = dict(prop["card"])
-    card.update(status=status, schedule_id=schedule_id, error=error[:400])
+    _patch_permission(user_id, prop["thread_id"], proposal_id, status, extra, conn)
     return card
 
 
@@ -263,7 +265,7 @@ def confirm(user_id: int, proposal_id: str) -> dict:
     try:
         with chat_store.transaction() as conn:
             created = schedules.create_schedule(user_id, prop["spec"], conn)
-            return _finish(conn, user_id, prop, proposal_id, "saved", schedule_id=created["public_id"])
+            return _finish(conn, user_id, prop, proposal_id, "saved", schedule=created)
     except (ScheduleError, cron.CronError) as exc:
         if getattr(exc, "status_code", 400) == 429:
             raise

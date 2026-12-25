@@ -5,7 +5,7 @@ import json
 import pytest
 
 from app import db
-from app.plan_usage import catalog, cycles, windows
+from app.plan_usage import catalog, cycles, views, windows
 from ._support import account, at, epoch, event, read, reading
 
 DAY = 1440
@@ -145,6 +145,20 @@ def test_last_capped_reading_still_blocks_unmoving_sibling(fresh_db):
     reading(cred, 20, [week])
     (cycle,) = _cycles(cred, "7d")
     assert (cycle["pct_clean"], cycle["cost_clean"]) == (20, 1000)
+
+
+@pytest.mark.parametrize("deadline, next_deadline, expected", [(30, None, 30), (300, 330, 30), (300, 300, 20)])
+def test_sibling_cap_excludes_the_reset_second_but_includes_an_ordinary_poll(fresh_db, deadline, next_deadline, expected):
+    uid, cred = account()
+    week = _win(0, 7 * DAY, "7d", 604800)
+    reading(cred, 0, [_win(100, deadline), week])
+    event(uid, cred, 30 - 1 / 60, 9_000_000)
+    event(uid, cred, 30, 1_000_000)
+    reading(cred, 30, [week, _win(0, next_deadline)] if next_deadline else [week])
+    event(uid, cred, 35, 2_000_000)
+    reading(cred, 40, [{**week, "pct": 10}])
+    (cycle,) = _cycles(cred, "7d")
+    assert views.capacity([cycle])["usd"] == expected
 
 
 def test_incremental_pass_sees_a_long_meter_missing_from_the_latest_read(fresh_db):

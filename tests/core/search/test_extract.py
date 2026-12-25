@@ -187,6 +187,11 @@ def test_find_returns_a_phrase_cut_by_the_passage_split_whole():
     assert phrase in find_windows("# Heading\n\n" + body + "\n", phrase), "the space at the cut is kept"
 
 
+def test_find_keeps_a_split_amount_even_if_its_suffix_already_appeared():
+    text = "Ticket 000. " + "x" * 1178 + " Total: $1000"
+    assert text in find_windows(text, "$1000")
+
+
 def test_query_selects_the_relevant_section_with_an_offset_to_read_on():
     text = ("# Gardening\n\nTomatoes need sunlight and water.\n\n# Setup\n\n" + "Install the package. " * 40
             + "\n\n# Database recovery\n\nRestore the replica from a verified backup after corruption.")

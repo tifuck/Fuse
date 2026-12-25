@@ -21,6 +21,7 @@ from .chat_run_state import (
     _provider_messages,
     _root_admission_lock,
     finish_run,
+    intent_time,
     seal_provider_messages,
     stop_token,
 )
@@ -459,8 +460,6 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         agent["wake_sent"] = False
         agent["wake_attempts"] = 0
         agent["delivery_generation"] = uuid4().hex
-        if by_user:
-            agent["user_resumed_at"] = db.now()
     agent.setdefault("allowed_urls", agent.get("allowed_urls") or [])
     raw_loaded = row["loaded_tools"] if "loaded_tools" in row.keys() else None
     if raw_loaded:
@@ -528,6 +527,8 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         if any(current[key] != row[key] for key in ("status", "request", "message", "message_delta", "cancel_requested", "provider_messages", "resume_count")):
             # A concurrent acceptance/checkpoint/Stop (or Continue) wins over stale recovery.
             return False
+        if by_user and row["parent_run_id"]:
+            agent["user_resumed_at"] = intent_time(conn, row["user_id"], row["thread_id"])
         if latest_root:
             # A turn started after resume_run checked but before it entered
             # admission would collide with this requeue (chat_runs_active_parent).

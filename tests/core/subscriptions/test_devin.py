@@ -255,6 +255,18 @@ def test_the_request_identifies_as_the_cli_with_a_stable_cascade_and_the_effort_
     assert prompts[2][7] == [b"t1"]
 
 
+@pytest.mark.parametrize("part", [
+    {"type": "file", "file": {"file_data": "YWJj"}},
+    {"type": "input_file", "file_id": "f1"},
+])
+def test_devin_refuses_unsupported_attachments_before_posting_the_text(pool, monkeypatch, part):
+    body = {"messages": [{"role": "user", "content": [{"type": "text", "text": "inspect"}, part]}]}
+    with http([], monkeypatch) as calls:
+        result, _ = chat(pool, body)
+    assert result.status == 400 and result.body["error"]["message"]
+    assert not calls.requests
+
+
 def test_remote_images_are_refused_before_any_call(pool, monkeypatch):
     body = {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://x/y.png"}}]}]}
     with http(Upstream(), monkeypatch) as calls:
