@@ -293,6 +293,11 @@ def test_early_snapshot_batches_older_messages_without_changing_the_wire_format(
         whole = web.get(url).json()
         with patch.object(chats, "pack_segment_text", wraps=chats.pack_segment_text) as pack:
             head, rest = map(json.loads, web.get(url + "&stream=split&early=1").text.splitlines())
+        first, *pages = map(json.loads, web.get(url + "&stream=split&early=1&pages=1").text.splitlines())
+    assert len(pages) > 1
+    assert [page["offset"] for page in pages] == list(range(0, len(rest["messages"]), chat_web.THREAD_TAIL))
+    assert [m for page in pages for m in page["messages"]] + first["messages"] == whole["messages"]
+    assert pages[-1]["meter"] == whole["compaction"]["meter"]
     assert rest["rest"] and rest["segments_packed"]
     assert rest["messages"] + head["messages"] == whole["messages"]
     assert all(len(call.args[0]) <= chat_web.THREAD_TAIL for call in pack.call_args_list)

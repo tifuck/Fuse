@@ -874,6 +874,16 @@ test('a split snapshot paints its tail, joins the rest, and opens again from the
     assert.doesNotMatch(asked[5], /observed_thread_cursor/, 'the live snapshot was not kept');
     assert.match(asked[6], /\?pack=1$/);
     assert.deepEqual(healed.messages.map((m) => m.id), ['m0', 'm1', 'm2']);
+
+    const pages = rest.messages.map((msg, offset) => ({ ...rest, messages: [msg], offset }));
+    replies = [ndjson([head, ...pages]), jsonReply({ unchanged: true })];
+    for (let i = 0; i < 2; i++) {
+      const paged = await net.fetchThreadSnapshot('t', noop);
+      assert.deepEqual(paged.messages.map(m => m.id), ['m0', 'm1', 'm2']);
+    }
+    replies = [ndjson([head, ...pages.reverse()]), jsonReply(healed)];
+    await net.fetchThreadSnapshot('t', noop);
+    assert.match(asked.at(-1), /\?pack=1$/, 'out-of-order pages require a fresh copy');
   } finally {
     delete global.fetch;
     delete global.document;

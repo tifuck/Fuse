@@ -738,6 +738,7 @@ async def chat_thread_get(request: Request, thread_id: str):
     split = request.query_params.get("stream") == "split"
     stream = split or request.query_params.get("stream") == "1"
     early = split and request.query_params.get("early") == "1"
+    pages = request.query_params.get("pages") == "1"
     loop = asyncio.get_running_loop()
     first = loop.create_future()
 
@@ -762,7 +763,7 @@ async def chat_thread_get(request: Request, thread_id: str):
             rest.update(rest=True, meter=thread["compaction"]["meter"])
             if pack:
                 rest["segments_packed"] = True
-            return _older_chunks(rest, older)
+            return _older_chunks(rest, older, pages)
         pk = chats.resolve_thread_pk(user["id"], thread_id)
         # Not in the stored view: a summary this process is writing now.
         compacting = chat_runtime.compacting(user["id"], pk)
@@ -811,21 +812,29 @@ def _json_line(value) -> bytes:
     return _json_bytes(value) + b"\n"
 
 
-def _older_chunks(rest, messages):
-    # Keep the two-line format for linked chats and cached snapshots. Pack
-    # and encode bounded batches as the network takes them, not one enormous
-    # string that holds the GIL and delays other requests (including Send).
+def _older_chunks(rest, messages, pages):
+    # Pack bounded batches off the event loop. Older clients expect one rest
+    # line; new ones can decode each page separately and yield between them.
     def rows(batch):
         return chats.pack_segment_text(batch) if rest.get("segments_packed") else batch
 
     if len(messages) <= THREAD_TAIL:
         yield _json_line({**rest, "messages": rows(messages)})
         return
-    yield _json_bytes(rest)[:-1] + b',"messages":['
+    if pages:
+        meter = rest.pop("meter")
+    else:
+        yield _json_bytes(rest)[:-1] + b',"messages":['
     for start in range(0, len(messages), THREAD_TAIL):
         batch = rows(messages[start:start + THREAD_TAIL])
-        yield (b"," if start else b"") + _json_bytes(batch)[1:-1]
-    yield b"]}\n"
+        if pages:
+            if start + len(batch) == len(messages):
+                rest["meter"] = meter
+            yield _json_line({**rest, "offset": start, "messages": batch})
+        else:
+            yield (b"," if start else b"") + _json_bytes(batch)[1:-1]
+    if not pages:
+        yield b"]}\n"
 
 
 def _json(value, status_code: int = 200, headers=None) -> Response:
