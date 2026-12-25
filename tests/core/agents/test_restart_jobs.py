@@ -56,7 +56,7 @@ class Box:
 
     async def restart(self, *, clean=True):
         """The old process ends, the new one recovers its jobs."""
-        old = [rec["task"] for rec in command_jobs._live.values()]
+        old = [rec["task"] for rec in command_jobs._live.values() if not rec["task"].done()]
         await self.drop()
         if clean:
             await command_jobs.detach()
@@ -67,7 +67,7 @@ class Box:
             held["task"].cancel()
         for state in (agent_hub._conns, agent_hub._held, agent_hub._cancel_replay, agent_hub._released):
             state.clear()
-        assert clean is all(task.done() for task in old)
+        assert all(task.done() is clean for task in old)
         command_jobs.recover()
         return stored
 
@@ -336,25 +336,129 @@ def test_a_kill_on_its_way_at_the_restart_still_reaches_the_connector(box):
     run_async(body())
 
 
-def test_time_goes_on_while_fuse_is_away(box, monkeypatch):
-    monkeypatch.setattr(agent_hub, "HOLD_SECONDS", -4.99)  # leaves 10 ms past a deadline that has gone by
+@pytest.mark.parametrize("connected", [True, False])
+def test_a_restart_never_extends_a_jobs_time(box, monkeypatch, connected):
+    monkeypatch.setattr(command_jobs, "_RUNNER_GRACE_S", 0)
 
     async def body():
         await box.connect()
         rec = await box.start()
-        monkeypatch.setattr(command_jobs, "_RUNNER_GRACE_S", 0)
-        await box.drop()
-        await command_jobs.detach()
-        command_jobs._live.clear()
-        agent_hub._held.clear()
+        # Moved to the background: the limit is Fuse's, the connector would run on.
+        command_jobs.arm_background(rec, 30_000)
+        await command_jobs.hand_off(rec)
         db.execute("UPDATE command_jobs SET started_at='2020-01-01T00:00:00Z' WHERE id=?", (rec["id"],))
-        monkeypatch.setattr(agent_hub, "_expire_held", lambda key, held: asyncio.sleep(0))
-        command_jobs.recover()
-        await settled(rec["id"])
+        await box.restart()
+        now = command_jobs._live[rec["id"]]
+        await wait_until_async(lambda: now.get("_deadline"))
+        loop = asyncio.get_running_loop()
+        away = now["_deadline"].when() - loop.time()
+        assert agent_hub.HOLD_SECONDS < away < agent_hub.HOLD_SECONDS + 10  # the connector may bring a result yet
+        if connected:
+            monkeypatch.setattr(command_jobs, "_COLLECT_S", 0)
+            await box.connect(jobs=[rec["id"]])
+            await settled(rec["id"])
+            await wait_until_async(lambda: box.ws.cancels() == [rec["id"]])
+            await box.drop()
+        else:
+            command_jobs.kill(rec["id"], box.uid)
+            await settled(rec["id"])
         return rec["id"]
 
     done = row(run_async(body()))
-    assert done["status"] == "timed_out" and done["termination_confirmed"] == 0
+    if connected:
+        assert done["status"] == "timed_out" and "background time limit" in done["error"]
+
+
+def test_a_job_with_time_left_keeps_exactly_that(box):
+    async def body():
+        await box.connect()
+        rec = await box.start(timeout_ms=600_000)
+        db.execute("UPDATE command_jobs SET started_at=? WHERE id=?", (_ago(500), rec["id"]))
+        await box.restart()
+        now = command_jobs._live[rec["id"]]
+        await box.connect(jobs=[rec["id"]])
+        left = now["_deadline"].when() - asyncio.get_running_loop().time()
+        assert 100 < left <= 100 + command_jobs._RUNNER_GRACE_S
+        command_jobs.kill(rec["id"], box.uid)
+        await settled(rec["id"])
+        await box.drop()
+
+    run_async(body())
+
+
+def _ago(seconds):
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_lines_saved_at_a_clean_restart_are_not_seen_again_after_a_crash(box, monkeypatch):
+    _, tid = new_thread(box.uid)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(kind="monitor", thread_id=tid, max_events=9)
+        monkeypatch.setattr(monitor, "BATCH_S", 3600)  # the restart finds the batch waiting
+        box.say(rec["id"], "whole\nhalf")
+        await wait_until_async(lambda: rec["batcher"].buf == "half")
+        monkeypatch.setattr(monitor, "BATCH_S", 0)
+        await box.restart()
+        await wait_until_async(lambda: command_jobs._live[rec["id"]]["pending_events"])
+        [event] = command_jobs.pending_envelopes(box.uid, tid)
+        assert "whole" in event["envelope"] and "half" not in event["envelope"]
+        command_jobs.mark_delivered([event["id"]], user_id=box.uid, thread_id=tid)
+        await box.connect(jobs=[rec["id"]])
+        await box.restart(clean=False)
+        await box.connect(jobs=[rec["id"]])
+        box.say(rec["id"], "later\n")
+        await wait_until_async(lambda: command_jobs._live[rec["id"]]["pending_events"])
+        last = command_jobs.pending_envelopes(box.uid, tid)
+        command_jobs.kill(rec["id"], box.uid)
+        await settled(rec["id"])
+        await box.drop()
+        return last
+
+    [last] = run_async(body())
+    assert "\nlater\n" in last["envelope"] and "whole" not in last["envelope"] and "half" not in last["envelope"]
+
+
+def test_a_watch_that_ended_before_the_restart_still_delivers_its_events(box):
+    _, tid = new_thread(box.uid)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(kind="monitor", thread_id=tid, max_events=1)
+        box.say(rec["id"], "matched\n")
+        await settled(rec["id"])
+        await box.restart(clean=True)
+        await box.drop() if (box.uid, box.hid) in agent_hub._conns else None
+        return rec["id"], command_jobs.pending_envelopes(box.uid, tid)
+
+    job_id, items = run_async(body())
+    assert [item["id"] for item in items] == [f"{job_id}:e1", job_id]
+    command_jobs.mark_delivered([item["id"] for item in items], user_id=box.uid, thread_id=tid)
+    command_jobs._live.clear()
+    command_jobs.recover()
+    assert command_jobs.pending_envelopes(box.uid, tid) == []
+
+
+@pytest.mark.parametrize("state", ["{", "[]", '{"seq":"x","events":[1,{"seq":"1"}],"lines":{"pending":4,"buf":7},"head":3}'])
+def test_a_damaged_saved_state_does_not_stop_the_start(box, state):
+    async def body():
+        await box.connect()
+        rec = await box.start(kind="monitor")
+        await box.restart(clean=False)
+        command_jobs._live.clear()
+        agent_hub._held.clear()
+        db.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (state, rec["id"]))
+        command_jobs.recover()
+        await box.connect(jobs=[rec["id"]])
+        box.ws.reply(rec["id"], ok=True, exit=0, truncated=False)
+        await settled(rec["id"])
+        await box.drop()
+        return rec["id"]
+
+    assert row(run_async(body()))["status"] == "completed"
 
 
 def test_a_running_background_command_keeps_its_row_in_a_resumed_reply(box):

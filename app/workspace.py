@@ -1463,7 +1463,7 @@ async def _agent_exec_stream(user_id, host_id, sink, payload: dict, on_chunk, at
     job_id = getattr(sink, "job_id", None)
     try:
         if attach is not None:
-            return await agent_hub.attach(user_id, host_id, job_id, on_chunk)
+            return await agent_hub.attach(user_id, host_id, job_id, on_chunk, sink.attached)
         return await agent_hub.call(user_id, host_id, "exec_stream", payload, timeout=payload["timeout_ms"] / 1000 + 10,
                                     on_chunk=on_chunk, **({"job_id": job_id} if job_id else {}))
     except agent_hub.AgentError as exc:
@@ -1475,11 +1475,11 @@ def attach_runner(row: dict, state: dict):
     connector (command_jobs.recover): waits for it and never sends it again."""
     make = _make_monitor_agent_runner if row["kind"] == "monitor" else _make_agent_runner
     return make(row["user_id"], row["host_id"], row["command"], row["cwd"], int(row["timeout_ms"]),
-                attach={"out": str(row["out"] or ""), "err": str(state.get("err_live") or "")})
+                attach={"out": str(row["out"] or ""), "err": state["stderr"], "err_len": state["stderr_len"]})
 
 
 def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int, env: dict | None = None, attach: dict | None = None):
-    from . import command_jobs
+    from . import agent_hub, command_jobs
 
     async def runner(sink) -> _ExecResult:
         if attach is None:
@@ -1495,7 +1495,7 @@ def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int
         streamed = {"out": False, "nl": True, "err_len": 0}
         if attach is not None:
             err_parts = [attach["err"]] if attach["err"] else []
-            streamed = {"out": bool(attach["out"]), "nl": attach["out"][-1:] in ("", "\n"), "err_len": len(attach["err"])}
+            streamed = {"out": bool(attach["out"]), "nl": attach["out"][-1:] in ("", "\n"), "err_len": attach["err_len"]}
         err_live = getattr(sink, "err_live", None)
 
         def on_chunk(stream: str, data: str) -> None:
@@ -1521,6 +1521,9 @@ def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int
 
         try:
             data = await _agent_exec_stream(user_id, host_id, sink, payload, on_chunk, attach)
+        except agent_hub.Released:
+            sink.keep_stderr("".join(err_parts), streamed["err_len"])
+            raise
         except asyncio.CancelledError:
             # Stopped (kill, background limit): keep the stderr held back so far.
             if err_parts:

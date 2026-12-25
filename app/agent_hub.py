@@ -354,13 +354,13 @@ def _take_held(key: tuple[int, int]) -> dict:
     return rec.get("pending") or {}
 
 
-async def attach(user_id: int, host_id: int, job_id: str, on_chunk) -> dict:
+async def attach(user_id: int, host_id: int, job_id: str, on_chunk, on_attached) -> dict:
     """Wait for a job an earlier Fuse process started, as call() would have.
 
     The job is registered before the first await, so recovery at boot is ahead
     of every connector. The connector's next hello must list it ("jobs"): one
     it does not hold, and one whose connector stays away for HOLD_SECONDS, is
-    lost. From that hello on it is a job like any other."""
+    lost. From that hello on (on_attached()) it is a job like any other."""
     key = (int(user_id), int(host_id))
     if key in _conns:
         raise AgentError(LOST)
@@ -372,7 +372,7 @@ async def attach(user_id: int, host_id: int, job_id: str, on_chunk) -> dict:
     fut: asyncio.Future = asyncio.get_running_loop().create_future()
     rec["pending"][job_id] = fut
     rec["chunks"][job_id] = on_chunk
-    rec.setdefault("attach", set()).add(job_id)
+    rec.setdefault("attach", {})[job_id] = on_attached
     try:
         return await fut
     except asyncio.CancelledError:
@@ -854,10 +854,12 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
             held = _held.get(key)
             if held:
                 rec.setdefault("chunks", {}).update(held.get("chunks") or {})
-            taken = _take_held(key)
-            for job_id in (held or {}).get("attach", set()) - _listed_jobs(msg):
-                rec["chunks"].pop(job_id, None)
-                if job_id in taken:
+            taken, listed = _take_held(key), _listed_jobs(msg)
+            for job_id, on_attached in (held or {}).get("attach", {}).items():
+                if job_id in taken and job_id in listed:
+                    on_attached()
+                elif job_id in taken:
+                    rec["chunks"].pop(job_id, None)
                     lost[job_id] = taken.pop(job_id)
             (rec["pending"] if _same_process(held, inst) else orphaned).update(taken)
             _conns[key] = rec

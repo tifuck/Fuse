@@ -62,6 +62,9 @@ MAX_TIMEOUT_MS = BACKGROUND_MAX_MS
 # terminal result (connectors return their buffered output right after their
 # deadline kill; the agent-call itself allows timeout_ms + 10s).
 _RUNNER_GRACE_S = 12.0
+# Once its connector is back after a restart, how long a job whose time ran out
+# meanwhile still has to bring a result that was waiting there.
+_COLLECT_S = 5.0
 USER_STOPPED = "Stopped by the user"
 # At shutdown, how long saving the jobs left on connectors may take.
 DETACH_S = 3.0
@@ -167,57 +170,81 @@ def recover() -> None:
             f" WHERE finished_at IS NULL AND status IN ('running','cancelling'){marks}",
             (db.now(), *kept),
         )
+    for row in db.fetchall(
+        "SELECT * FROM command_jobs WHERE notify=1 AND delivered=0 AND resume_state IS NOT NULL"
+        " AND status IN ('completed','timed_out','cancelled','interrupted','lost')"
+    ):
+        # A watch that ended before its last events were delivered.
+        if row["id"] not in _live and (events := _load_state(row)["events"]):
+            _live[row["id"]] = rec = dict(row)
+            _restore_events(rec, events)
     _requeue_results()
 
 
 def _load_state(row) -> dict:
+    """resume_state, every field present and of its type: a boot must not fail
+    on what a row holds."""
     try:
-        state = json.loads(row["resume_state"] or "{}")
+        raw = json.loads(row["resume_state"] or "{}")
     except (TypeError, ValueError):
-        return {}
-    return state if isinstance(state, dict) else {}
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    lines = raw.get("lines")
+    blank = {"head": "", "err": "", "err_live": "", "stderr": "", "stderr_len": 0, "seq": 0, "moved": False}
+    return {
+        **{key: raw[key] if type(raw.get(key)) is type(value) else value for key, value in blank.items()},
+        "events": [item for item in raw.get("events") or [] if isinstance(item, dict)
+                   and type(item.get("seq")) is int and isinstance(item.get("envelope"), str)],
+        "lines": monitor_mod.LineBatcher.checked(lines) if isinstance(lines, dict) else {},
+    }
+
+
+def _restore_events(rec: dict, events: list[dict]) -> None:
+    """Events no receipt had taken. Saved before they were queued: the process
+    may have ended in between, so a live run is given them again. A finished
+    one takes none; the thread's wake does."""
+    rec["queued_events" if rec.get("run_id") else "pending_events"] = events
+    if rec.get("run_id"):
+        for item in events:
+            _queue_again(rec["run_id"], item["envelope"], monitor_mod.event_receipt_id(rec["id"], item["seq"]))
 
 
 def _adopt(row: dict) -> None:
     """Supervise a job an earlier process started, from what its row holds.
     The command is never sent again: agent_hub.attach waits for the connector."""
-    from . import agent_hub, workspace
+    from . import workspace
 
     state = _load_state(row)
+    elapsed = row_elapsed_ms(row) or 0
+    held = {
+        "adopted": True, "notify": True, "started": time.monotonic() - elapsed / 1000,
+        "out": str(row["out"] or ""), "out_head": state["head"], "out_bytes": int(row["out_bytes"] or 0),
+        "out_chars": int(row["out_chars"] or 0), "err": state["err"], "err_live": state["err_live"],
+        # Output on its way when the last process ended is gone.
+        "output_incomplete": True,
+        "event_count": int(row["event_count"] or 0), "delivered_event_seq": int(row["delivered_event_seq"] or 0),
+        "event_seq": max(state["seq"], int(row["delivered_event_seq"] or 0)), "_held_lines": state["lines"],
+    }
+    if state["moved"]:
+        held["background_deadline"] = held["started"] + int(row["timeout_ms"]) / 1000
+    if state["lines"]:
+        # Taken up once: after a crash, a half line would join output it does
+        # not belong to. Whole lines stay until their event is saved.
+        kept = {key: value for key, value in state["lines"].items() if key in ("pending", "overflow", "skipped")}
+        db.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps({**state, "lines": kept}), row["id"]))
     rec = _start_rec(
         runner=workspace.attach_runner(row, state), job_id=row["id"], user_id=row["user_id"], host_id=row["host_id"],
         host=row["host"], thread_id=row["thread_id"], run_id=row["run_id"], command=row["command"], cwd=row["cwd"],
         background=True, timeout_ms=row["timeout_ms"], kind=row["kind"], source=row["source"], url=row["url"],
         pattern=row["pattern"], max_events=row["max_events"], description=row["description"],
     )
-    elapsed = row_elapsed_ms(row) or 0
-    events = [item for item in state.get("events") or [] if isinstance(item, dict)]
-    rec.update(
-        adopted=True, notify=True, started=time.monotonic() - elapsed / 1000,
-        out=str(row["out"] or ""), out_head=str(state.get("head") or ""), out_bytes=int(row["out_bytes"] or 0),
-        out_chars=int(row["out_chars"] or 0), err=str(state.get("err") or ""), err_live=str(state.get("err_live") or ""),
-        # Output on its way when the last process ended is gone.
-        output_incomplete=True,
-        event_count=int(row["event_count"] or 0), delivered_event_seq=int(row["delivered_event_seq"] or 0),
-        event_seq=max(int(state.get("seq") or 0), int(row["delivered_event_seq"] or 0)),
-        _held_lines=state.get("lines") or {},
-    )
-    if state.get("moved"):
-        left = int(row["timeout_ms"]) - elapsed
-        rec["background_deadline"] = time.monotonic() + max(left / 1000, agent_hub.HOLD_SECONDS + 5)
+    rec.update(held)
     if _is_monitor(rec) and rec["event_count"] >= rec["max_events"]:
         # Its last event was saved, its end was not. Cancelled once it waits,
         # so the connector is told as well.
         rec["_max_events_hit"] = True
         asyncio.get_running_loop().call_soon(rec["task"].cancel)
-    if not events:
-        return
-    rec["queued_events" if rec["run_id"] else "pending_events"] = events
-    if rec["run_id"]:
-        # Saved before it was queued: the process may have ended in between.
-        # A finished run takes none of them; the thread's wake does.
-        for item in events:
-            _queue_again(rec["run_id"], item["envelope"], monitor_mod.event_receipt_id(rec["id"], item["seq"]))
+    _restore_events(rec, state["events"])
 
 
 def _queue_again(run_id: str, envelope: str, child_id: str) -> None:
@@ -263,9 +290,10 @@ def _save_detached(rec: dict) -> None:
         if row is None or row["status"] != "running":
             return
         # The events in the row stay: they are the ones no receipt has taken.
+        stderr, stderr_len = rec.get("_stderr") or ("", 0)
         state = {
             **_load_state(row), "head": rec.get("out_head") or "", "err": rec.get("err") or "",
-            "err_live": rec.get("err_live") or "", "seq": int(rec.get("event_seq") or 0),
+            "err_live": rec.get("err_live") or "", "stderr": stderr, "stderr_len": stderr_len, "seq": int(rec.get("event_seq") or 0),
             "lines": rec.get("_held_lines") or {}, "moved": rec.get("background_deadline") is not None,
         }
         conn.execute(
@@ -656,7 +684,7 @@ def _is_monitor(rec: dict) -> bool:
     return str(rec.get("kind") or "") == "monitor"
 
 
-def _persist_monitor_event(rec: dict, envelope: str, seq: int) -> None:
+def _persist_monitor_event(rec: dict, envelope: str, seq: int, count: int) -> None:
     """Save the count and, for a watch that can outlive this process, the event
     itself until its receipt (_apply_delivery) takes it out."""
     ensure_schema()
@@ -664,7 +692,6 @@ def _persist_monitor_event(rec: dict, envelope: str, seq: int) -> None:
         with db.tx() as conn:
             # Only forward: this runs in a worker thread and can land after the
             # terminal write, which already stored a later count.
-            count = int(rec.get("event_count") or 0)
             conn.execute(
                 "UPDATE command_jobs SET event_count=? WHERE id=? AND event_count<?",
                 (count, rec["id"], count),
@@ -675,8 +702,9 @@ def _persist_monitor_event(rec: dict, envelope: str, seq: int) -> None:
             if row is None or row["status"] != "running":
                 return
             state = _load_state(row)
-            events = [*(state.get("events") or []), {"seq": int(seq), "envelope": envelope}]
-            state.update(seq=int(seq), events=events[-monitor_mod.MAX_PENDING_EVENTS:])
+            events = [*state["events"], {"seq": int(seq), "envelope": envelope}]
+            # The first batch after a restart holds the lines saved at it.
+            state.update(seq=int(seq), events=events[-monitor_mod.MAX_PENDING_EVENTS:], lines={})
             conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps(state), rec["id"]))
     except Exception:
         logger.exception("Failed to persist monitor event count %s", rec["id"])
@@ -708,7 +736,7 @@ def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
     # the per-job writer task instead of blocking the loop here.
     queue = rec.get("_write_queue")
     if queue is not None:
-        queue.put_nowait((envelope, seq))
+        queue.put_nowait((envelope, seq, int(rec["event_count"])))
     batcher = rec.get("batcher")
     if int(rec.get("event_count") or 0) >= cap:
         rec["_max_events_hit"] = True
@@ -744,6 +772,7 @@ def _wrap_monitor_sink(rec: dict, sink):
     wrapped.incomplete = incomplete
     wrapped.err = err
     wrapped.job_id = rec["id"]
+    wrapped.attached = sink.attached
     original_incomplete = getattr(sink, "incomplete", None)
     if original_incomplete:
         wrapped.incomplete = incomplete
@@ -757,9 +786,9 @@ async def _monitor_writer(rec: dict) -> None:
         item = await queue.get()
         if item is None:
             return
-        envelope, seq = item
+        envelope, seq, count = item
         try:
-            await asyncio.to_thread(_persist_monitor_event, rec, envelope, seq)
+            await asyncio.to_thread(_persist_monitor_event, rec, envelope, seq, count)
             await _deliver_monitor_event(rec, envelope, seq)
         except asyncio.CancelledError:
             raise
@@ -779,7 +808,19 @@ async def _supervise(rec: dict, runner) -> None:
         # A connector supplied only a prefix/partial output, not a stream tail.
         rec["output_incomplete"] = bool(value) or bool(rec.get("adopted"))
 
+    def attached() -> None:
+        # The connector is back: from here the job's own deadline counts.
+        deadline = rec.get("_deadline")
+        if deadline is not None and not deadline.expired():
+            left = max(rec["_ends"] - time.monotonic(), _COLLECT_S)
+            deadline.reschedule(asyncio.get_running_loop().time() + left)
+
+    def keep_stderr(text: str, length: int) -> None:
+        rec["_stderr"] = (text, length)
+
     sink.job_id = job_id
+    sink.attached = attached
+    sink.keep_stderr = keep_stderr
     sink.incomplete = incomplete
     sink.err_live = lambda text: _append_err_live(rec, text)
     batcher = None
@@ -821,11 +862,14 @@ async def _supervise(rec: dict, runner) -> None:
         limit = rec.get("background_deadline")
         outer = rec["timeout_ms"] / 1000 + grace
         if rec.get("adopted"):
-            # Its time went on while Fuse was away. Past it, the connector still
-            # gets its reconnect time to bring the result.
-            outer = max(outer - elapsed_ms(rec) / 1000, agent_hub.HOLD_SECONDS + 5)
+            outer -= elapsed_ms(rec) / 1000
         if limit is not None:
             outer = min(outer, max(0.0, limit - time.monotonic()))
+        if rec.get("adopted"):
+            # Its time went on while Fuse was away, but only the connector can
+            # say how it ended: wait for that first, then see attached().
+            rec["_ends"] = time.monotonic() + outer
+            outer = max(outer, agent_hub.HOLD_SECONDS + _COLLECT_S)
         async with asyncio.timeout(outer) as deadline:
             rec["_deadline"] = deadline  # arm_background may move it earlier
             result = await runner(sink)
@@ -952,12 +996,18 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
     ensure_schema()
     try:
         with db.tx() as conn:
+            left = None
+            if _is_monitor(rec) and rec.get("connector"):
+                # Its undelivered events outlast it, until their receipts.
+                row = conn.execute("SELECT resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
+                events = _load_state(row)["events"] if row is not None else []
+                left = json.dumps({"events": events}) if events else None
             # Cancellation is persisted as nonterminal until executor cleanup.
             # Accept legacy 'cancelled' rows too; retain produced output.
             conn.execute(
                 "UPDATE command_jobs SET status=?, exit_code=?, error=?, `out`=?, out_bytes=?,"
                 " duration_ms=?, finished_at=?, out_chars=?, output_incomplete=?, termination_confirmed=?,"
-                " event_count=?, max_events=?, background=?, description=?, notify=(notify OR ?), resume_state=NULL"
+                " event_count=?, max_events=?, background=?, description=?, notify=(notify OR ?), resume_state=?"
                 " WHERE id=? AND status IN ('running','cancelling','cancelled')",
                 (
                     status,
@@ -975,6 +1025,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
                     int(bool(rec.get("background"))),
                     monitor_mod.stored_description(rec),
                     int(bool(rec.get("notify"))),
+                    left,
                     rec["id"],
                 ),
             )
@@ -1213,7 +1264,7 @@ def _apply_delivery(conn, ids: list[str], scope: tuple[int, int] | None = None):
         if row is not None:
             # By exact number: a later, shorter batch can be taken first.
             state = _load_state(row)
-            state["events"] = [item for item in state.get("events") or [] if item["seq"] not in sequences]
+            state["events"] = [item for item in state["events"] if item["seq"] not in sequences]
             conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps(state), job_id))
 
     def settle():

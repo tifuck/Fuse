@@ -320,7 +320,15 @@ class LineBatcher:
         except Exception:
             logger.exception("monitor batch delivery failed")
 
-    _HELD = ("buf", "overlong", "nonempty", "pending", "overflow", "skipped")
+    _HELD = {"buf": str, "overlong": bool, "nonempty": bool, "pending": list, "overflow": int, "skipped": int}
+
+    @classmethod
+    def checked(cls, held: dict) -> dict:
+        """What freeze() returned, read back from storage."""
+        held = {name: held[name] for name, kind in cls._HELD.items() if type(held.get(name)) is kind}
+        if "pending" in held:
+            held["pending"] = [line for line in held["pending"] if isinstance(line, str)]
+        return held
 
     def freeze(self) -> dict:
         """Stop without emitting. restore() goes on from what this returns."""
