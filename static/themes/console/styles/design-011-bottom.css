@@ -239,7 +239,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-hos
   display: flex;
   align-items: center;
   gap: 2ch;
-  height: 1.625rem;
+  height: 1.375rem;
   margin-inline: calc(-1 * var(--console-gutter));
   padding-inline: calc(var(--console-gutter) + 0.3rem);
   overflow: hidden;
