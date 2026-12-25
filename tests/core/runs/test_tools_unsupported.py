@@ -70,6 +70,20 @@ def test_a_chat_that_used_tools_goes_on_as_text_with_a_model_that_refuses_them(f
     assert [m["content"] for m in provider_messages(run["id"]) if m["role"] == "tool"] == ["RESULT-7f3a"]
 
 
+def test_plain_replay_keeps_preloaded_skill_once_at_its_original_turn():
+    rows = [
+        {"role": "user", "content": "first task"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "skill_1", "type": "function", "function": {"name": "load_skill", "arguments": '{"name":"example"}'}}]},
+        {"role": "tool", "tool_call_id": "skill_1", "content": "skill body"},
+        {"role": "assistant", "content": "finished"},
+        {"role": "user", "content": "unrelated task"},
+    ]
+    plain = chat_runtime._plain_rows(rows)
+    assert str(plain).count("skill body") == 1
+    assert "skill body" in plain[0]["content"] and plain[-1] == rows[-1]
+
+
 def test_a_restarted_text_only_turn_stays_text_only(fresh_db):
     uid = quick_user()
     thread = chats.create_thread(uid, model="offline", tools=[])

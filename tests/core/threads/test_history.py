@@ -2,11 +2,14 @@
 really sent, whatever the page re-serializes, while explicit edits and
 deletions stay effective and runs never leak across accounts."""
 import copy
+from unittest.mock import patch
 
-from app import chat_history, chats
-from tests.core.helpers import fake_provider, make_user, run_async, run_turn, text_frames, tool_call_frames
+from app import chat_history, chat_runs, chat_store, chats, db
+from app.chat_generation import policy
+from tests.core.helpers import fake_provider, make_user, run_async, run_turn, text_frames, tool_call_frames, wait_run
+from tests.core.runs._support import status_provider
 
-from ._support import fake_tools
+from ._support import fake_tools, image_attachment, pk
 
 RESULT = "RESULT-7f3a: the exact tool output the model saw"
 RECOVERED = "Recovered historical tool trace"
@@ -84,6 +87,48 @@ def test_copied_message_ids_do_not_recover_another_accounts_runs(fresh_db):
     assert not any(RESULT in str(m.get("content")) and RECOVERED not in str(m.get("content")) for m in sent)
 
 
+async def _turn_with_attachment(uid, thread, text, attachment):
+    run = chat_store.start_turn(uid, thread["id"], text, thread["revision"], None,
+                                attachments=[attachment])["run"]
+    task = await chat_runs.start(chat_runs.internal_request(uid), {"id": uid}, run)
+    await wait_run(task)
+
+
+def test_rebuilding_a_turn_matches_the_decorated_image_prompt_but_not_an_edited_image(fresh_db):
+    uid = make_user()
+    thread = chats.create_thread(uid, model="offline", tools=["web_search"])
+    with fake_tools(lambda name, args: RESULT), fake_provider(
+        tool_call_frames([("call_1", "web_search", {"query": "fuse"})]), text_frames("first answer"),
+    ):
+        run_async(_turn_with_attachment(uid, thread, "look it up", image_attachment(1)))
+
+    tid = pk(uid, thread["id"])
+    with db.tx() as conn:
+        rows = chats.parse_messages(conn.execute("SELECT messages FROM chat_threads WHERE id=?", (tid,)).fetchone()[0])
+        restored, info = chat_history.build(conn, uid, tid, rows, {}, retained={})
+        assert info["recovered_turns"] == 1 and [m["content"] for m in _tool_rows(restored)] == [RESULT]
+        rows[0]["attachments"] = [image_attachment(2)]
+        _, info = chat_history.build(conn, uid, tid, rows, {}, retained={})
+        assert info["recovered_turns"] == 0
+
+
+def test_text_only_search_sends_the_question_without_session_data_or_files(fresh_db):
+    uid = make_user()
+    thread = chats.create_thread(uid, model="offline", tools=["web_search"])
+    attachment = {"kind": "text", "mime": "text/plain", "name": "notes.txt", "data": "private notes"}
+    refused = (400, {"error": {"message": "this model does not support tools"}})
+
+    with patch.dict(policy._capability, clear=True), patch("app.search.egress.available", return_value=True), \
+            patch("app.search.engine.search_bulk", return_value=[]) as search, \
+            status_provider(refused, text_frames("one"), text_frames("two")) as provider:
+        run_async(_turn_with_attachment(uid, thread, "python pathlib", attachment))
+        run_async(run_turn(uid, "python tempfile", thread=chats.get_thread(uid, thread["id"])))
+
+    assert [call.args[0] for call in search.await_args_list] == [["python pathlib"], ["python tempfile"]]
+    sent = str(provider.bodies[1]["messages"][-1]["content"])
+    assert "private notes" in sent and "[Fuse session context" in sent
+
+
 def _grep_call(ident):
     return {"id": ident, "type": "function", "function": {"name": "grep", "arguments": "{}"}}
 
@@ -105,6 +150,21 @@ def test_a_call_id_recycled_in_a_later_round_is_renamed_with_its_result():
     assert out[1]["tool_calls"][0]["id"] == out[2]["tool_call_id"] == "call_1"
     assert renamed.startswith("fuse_") and out[6]["tool_call_id"] == renamed
     assert rows[5]["tool_calls"][0]["id"] == "call_1"
+
+
+def test_many_recycled_ids_keep_the_cached_prefix_without_quadratic_rehashing():
+    rows = []
+    for n in range(100):
+        rows.extend([{"role": "assistant", "tool_calls": [_grep_call("call_1")]},
+                     {"role": "tool", "tool_call_id": "call_1", "content": str(n)}])
+    prefix = chat_history.for_model(rows[:100], "offline")
+    with patch.object(chat_history.hashlib, "sha256", wraps=chat_history.hashlib.sha256) as digest:
+        out = chat_history.for_model(rows, "offline")
+    assert digest.call_count <= len(rows)
+    assert out[:100] == prefix
+    ids = [m["tool_calls"][0]["id"] for m in out[::2]]
+    assert len(set(ids)) == 100
+    assert ids == [m["tool_call_id"] for m in out[1::2]]
 
 
 def test_a_duplicate_call_id_with_one_result_answers_the_other_call_before_the_next_row():

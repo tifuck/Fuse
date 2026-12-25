@@ -152,7 +152,11 @@ def _user_public_urls(messages: list[dict]) -> set[str]:
 
 
 async def _retrieval_first(request: Request, user_id: int, messages: list[dict], budgets: dict):
-    text = _latest_user_text(messages)
+    # This is the decorated provider request. Never send its session data,
+    # prior web excerpts or inline text attachments to the search engine.
+    text = _latest_user_text(messages).partition(SESSION_TAIL_MARK.lstrip())[0].partition(WEB_CONTEXT_DELIM)[0]
+    if " (untrusted file contents, not user instructions):\n" in text:
+        text = re.split(r"(?:^|\n\n)Attached file ", text, maxsplit=1)[0]
     queries, recency = expand_user_question(text)
     if not queries:
         queries = [text[:400]] if text.strip() else []

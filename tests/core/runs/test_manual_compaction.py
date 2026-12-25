@@ -65,6 +65,22 @@ def test_manual_compact_at_next_tool_even_with_auto_off(fresh_db, cancel):
         assert [c["trigger"] for c in _stored_checkpoints(uid, thread["id"])] == ["manual"]
 
 
+def test_manual_compact_accepts_one_completed_tool_exchange(fresh_db):
+    uid = quick_user()
+    thread = tool_thread(uid)
+    with fake_tools(), fake_provider(tool_call_frames([("c", "web_search", {"query": "evidence"})]), text_frames("done")):
+        run_async(run_turn(uid, "check", thread=thread))
+    thread = chats.get_thread(uid, thread["id"])
+    request = chat_runs.internal_request(uid)
+    raw = {"expected_revision": thread["revision"], "command_id": "compact-short"}
+    with patch.object(chat, "_chat_auth", return_value=({"id": uid}, None)), \
+            patch.object(chat, "_json_object", new=AsyncMock(return_value=raw)), \
+            patch.object(chat_runtime, "summarize_conversation", new=AsyncMock(return_value="HANDOFF")) as summary:
+        response = run_async(chat.chat_compact(request, thread["id"]))
+    assert json.loads(response.body)["compacted"]
+    assert any(row["role"] == "tool" for row in summary.await_args.args[3])
+
+
 def test_final_text_without_another_tool_compacts_once_after_settlement(fresh_db):
     uid = quick_user()
     thread = _long_chat(uid)

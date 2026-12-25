@@ -19,9 +19,16 @@ import asyncio
 import contextlib
 import logging
 import threading
+import time
+
+from .monitor import parse_event_receipt
 
 logger = logging.getLogger(__name__)
 
+# Only a monitor that actually interrupted a wait starts the cooldown.
+# The inbox still drains in full at every tool boundary.
+MONITOR_COOLDOWN_S = 5.0
+_monitor_until: dict[str, float] = {}
 _lock = threading.Lock()
 # run_id -> waiters: (loop, future, ids the waiter ignores)
 _waiters: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Future, frozenset[str]]]] = {}
@@ -45,11 +52,16 @@ def arrived(run_id, item_id: str = "") -> None:
     ident = str(item_id or "")
     with _lock:
         waiters = list(_waiters.get(key) or ())
+        delay = _monitor_until.get(key, 0) - time.monotonic() if parse_event_receipt(ident) else 0
     for loop, fut, ignore in waiters:
         if ident and ident in ignore:
             continue
         try:
-            loop.call_soon_threadsafe(_resolve, fut, ident)
+            if delay > 0:
+                # Only wake this wait, never a later one after the batch was read.
+                loop.call_soon_threadsafe(loop.call_later, delay, _resolve, fut, ident)
+            else:
+                loop.call_soon_threadsafe(_resolve, fut, ident)
         except RuntimeError:
             # The waiter's loop closed (shutdown); nothing is waiting anymore.
             pass
@@ -108,7 +120,14 @@ async def wait_or_arrival(awaitable, timeout: float, run_id, *, ignore=()):
     if task in done:
         return True, ""
     if inbox in done and not inbox.cancelled():
-        return False, str(inbox.result() or "") or "inbox"
+        ident = str(inbox.result() or "") or "inbox"
+        if parse_event_receipt(ident):
+            with _lock:
+                now = time.monotonic()
+                for key in [key for key, until in _monitor_until.items() if until <= now]:
+                    del _monitor_until[key]
+                _monitor_until[str(run_id)] = now + MONITOR_COOLDOWN_S
+        return False, ident
     return False, ""
 
 

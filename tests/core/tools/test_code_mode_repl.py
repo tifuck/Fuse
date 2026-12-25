@@ -554,6 +554,14 @@ def test_a_run_stopped_while_its_kernel_starts_frees_the_slot_and_a_run_waiting_
     assert len(procs) == 1 and procs[0].returncode == -9
 
 
+def test_serialization_errors_keep_call_results_until_a_successful_retry():
+    runner = Runner()
+    first, second, reused, after = runs("await read_file('a'); return () => 1;", "return () => 2;",
+                                        "lastCalls[0].value", "typeof lastCalls", runner=runner)
+    assert "not JSON-serializable" in first and "not JSON-serializable" in second
+    assert (reused, after) == ("ok", "undefined") and len(runner.calls) == 1
+
+
 def test_a_run_that_throws_after_its_reads_keeps_their_results_for_the_retry():
     runner = Runner(lambda name, args: (f"From host box:\nbody of {args['path']}", {"name": name, "status": "done", "host": "box"}))
 

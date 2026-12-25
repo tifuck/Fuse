@@ -50,6 +50,29 @@ def test_a_batch_keeps_bounded_lines_and_counts_what_it_drops():
     assert batch[-1] == f"… {61 - monitor.MAX_BATCH_LINES} more lines in this batch omitted"
 
 
+def test_large_watch_bounds_context_and_keeps_the_match_not_just_a_prefix():
+    async def body():
+        out = []
+        rec = {"_pattern": monitor.compile_pattern("FAILED"), "max_events": 50}
+        batcher = monitor.LineBatcher(rec, lambda lines, overflow: out.extend(lines))
+        batcher.feed(("x" * 3000 + "FAILED disk\n") * 40)
+        await batcher.close()
+        return out
+
+    lines = run_async(body())
+    assert len(lines) == 40 and all("FAILED disk" in line for line in lines)
+    assert sum(map(len, lines)) <= 16_000
+
+
+def test_unchecked_lines_do_not_keep_triggering_empty_alerts():
+    rec = {"id": "watch", "max_events": 10}
+    for _ in range(100):
+        command_jobs._on_monitor_batch(rec, ["… 1 lines not checked: line or pattern exceeded processing limits"])
+    assert rec["event_seq"] == 1 and rec["event_count"] == 0
+    command_jobs._on_monitor_batch(rec, ["FAILED"])
+    assert rec["event_seq"] == 2 and rec["event_count"] == 1
+
+
 def test_a_catastrophic_pattern_cannot_stall_the_loop():
     lines = batches_of(["a" * 40 + "!\n"], pattern=r"(a+)+$")
     # The match timed out: no event, and feed() returned instead of hanging.

@@ -1400,45 +1400,47 @@ def clip_to_fit(
         budget = max(512, budget - schema)
     original = messages or []
     rows = list(original)
-    clip_idx = [
-        i
-        for i, msg in enumerate(rows)
-        if i >= max(0, frozen)
-        and isinstance(msg, dict)
-        and msg.get("role") in ("user", "assistant", "tool")
-        and isinstance(msg.get("content"), str)
-        and msg["content"].strip()
-    ]
-    if not clip_idx:
+    # Text attachments are in a multipart row even without images. Copy
+    # only the containers whose text we may trim, not the media beside it.
+    targets = []
+    for i, msg in enumerate(rows):
+        if i < frozen or not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant", "tool"):
+            continue
+        content = msg.get("content")
+        if isinstance(content, str) and content.strip():
+            rows[i] = dict(msg)
+            targets.append((msg["role"], rows[i], "content"))
+        elif isinstance(content, list):
+            parts = list(content)
+            for j, part in enumerate(parts):
+                if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                    parts[j] = dict(part)
+                    targets.append((msg["role"], parts[j], "text"))
+            rows[i] = {**msg, "content": parts}
+    if not targets:
         return original, 0
     clipped = 0
     # A single message that cannot fit even alone gets one hard cut first.
-    for i in clip_idx:
-        if estimate_text(rows[i]["content"]) > budget:
-            keep = _chars_for_tokens(rows[i]["content"], budget)
-            rows[i] = {
-                **rows[i],
-                "content": _clip_text(str(rows[i].get("role") or "message"), rows[i]["content"], keep),
-            }
+    for role, obj, key in targets:
+        text = obj[key]
+        if estimate_text(text) > budget:
+            obj[key] = _clip_text(role, text, _chars_for_tokens(text, budget))
             clipped += 1
     # Then halve the largest remaining body until the payload fits.
+    total = estimate_messages(rows)
     floor_of = lambda text: _chars_for_tokens(text, CLIP_FLOOR_CHARS // CHARS_PER_TOKEN)
     for _ in range(64):
-        if estimate_messages(rows) <= budget:
+        if total <= budget:
             break
         # Only bodies above their floor: a long ASCII body already at its
         # floor must not stop the loop while CJK bodies are still whole.
-        open_idx = [i for i in clip_idx if len(rows[i]["content"]) > floor_of(rows[i]["content"])]
-        if not open_idx:
+        targets = [(role, obj, key) for role, obj, key in targets if len(obj[key]) > floor_of(obj[key])]
+        if not targets:
             break
-        largest = max(open_idx, key=lambda i: len(rows[i]["content"]))
-        text = rows[largest]["content"]
-        floor = floor_of(text)
-        keep = max(floor, len(text) // 2)
-        rows[largest] = {
-            **rows[largest],
-            "content": _clip_text(str(rows[largest].get("role") or "message"), text, keep),
-        }
+        role, obj, key = max(targets, key=lambda item: len(item[1][item[2]]))
+        text = obj[key]
+        obj[key] = _clip_text(role, text, max(floor_of(text), len(text) // 2))
+        total += estimate_text(obj[key]) - estimate_text(text)
         clipped += 1
     if not clipped:
         return original, 0

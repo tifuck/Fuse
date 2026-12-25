@@ -145,11 +145,15 @@ const render = (v, parts = textParts(v)) => {
 // (sliceable: the part is that text itself, not its JSON) gets exactly them.
 const cut = (s, n, key, sliceable) => {
   if (s.length <= n) return s;
-  const keep = Math.max(0, n - 210 - (key === undefined ? 0 : key.length)), head = Math.ceil(keep * 0.6), tail = keep - head;
-  const end = s.length - tail, from = key === undefined ? "" : ` from ${key}`;
+  const keep = Math.max(0, n - 210 - (key === undefined ? 0 : key.length));
+  let head = Math.ceil(keep * 0.6), end = s.length - (keep - head);
+  // Leave whole surrogate pairs inside the missing slice; the pipe replaces lone halves with U+FFFD.
+  if (head && s.codePointAt(head - 1) > 0xffff) head--;
+  if (s.codePointAt(end - 1) > 0xffff) end++;
+  const from = key === undefined ? "" : ` from ${key}`;
   const how = sliceable ? `a variable holding this text has them as .slice(${head}, ${end}); return that slice in one snippet`
     : "filter or slice the data in its variable and return less of it";
-  return s.slice(0, head) + `\n[… characters ${head}-${end} of ${s.length} cut${from}: ${how} instead of reading it again …]\n` + (tail ? s.slice(-tail) : "");
+  return s.slice(0, head) + `\n[… characters ${head}-${end} of ${s.length} cut${from}: ${how} instead of reading it again …]\n` + s.slice(end);
 };
 // Only a top-level string gets the whole budget to itself. Plain objects
 // with multi-line text share it fairly across keys, each capped at `part`.
@@ -981,13 +985,17 @@ const resolveNested = async (v, depth = 0) => {
 const settle = async (v, h, run, budget, part) => {
   v = await resolveNested(v, 0);
   __fuse_end(run);
-  if (globalThis.lastCalls !== undefined && globalThis.lastCalls === h.__prev) delete globalThis.lastCalls;
   const uh = h.__unhandled(), us = h.__unstarted();
   const notes = {
     unhandled: uh && uh.items, unhandled_total: uh && uh.total,
     unstarted_shells: us && us.items, unstarted_total: us && us.total,
   };
   let promise_text = coerced.delete(run) || undefined;
+  const success = (fields) => {
+    const result = JSON.stringify(Object.assign({ok: true, logs: h.__logs, promise_text}, notes, fields));
+    if (globalThis.lastCalls !== undefined && globalThis.lastCalls === h.__prev) delete globalThis.lastCalls;
+    return result;
+  };
   try {
     if (v === undefined) {
       const calls = h.__results();
@@ -998,19 +1006,19 @@ const settle = async (v, h, run, budget, part) => {
         const [value, full] = shape(fallback, budget, part || budget);
         if (settlingPromise) promise_text = true;
         if (value !== undefined) {
-          return JSON.stringify(Object.assign({ok: true, undef: true, recovered: true, value, full: full === value ? undefined : full,
-            logs: h.__logs, promise_text}, notes));
+          return success({undef: true, recovered: true, value, full: full === value ? undefined : full});
         }
       }
-      return JSON.stringify(Object.assign({ok: true, undef: true, value: "", logs: h.__logs, promise_text}, notes));
+      return success({undef: true, value: ""});
     }
     settlingPromise = false;
     const [value, full] = shape(v, budget, part || budget);
     if (settlingPromise) promise_text = true;
     if (value === undefined) throw new TypeError("a " + typeof v + " has no JSON form; return a string, number, array or object");
-    return JSON.stringify(Object.assign({ok: true, undef: false, value, full: full === value ? undefined : full, logs: h.__logs, promise_text}, notes));
+    return success({undef: false, value, full: full === value ? undefined : full});
   } catch (e) {
-    return JSON.stringify(Object.assign({ok: false, error: "the return value is not JSON-serializable: " + e, logs: h.__logs, promise_text}, notes));
+    return JSON.stringify(Object.assign({ok: false, error: "the return value is not JSON-serializable: " + e,
+      logs: h.__logs, promise_text, kept_calls: h.__keep()}, notes));
   }
 };
 

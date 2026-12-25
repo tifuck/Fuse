@@ -178,11 +178,14 @@ def _page(args: dict) -> tuple[int, int]:
     return max(0, whole("offset", 0)), max(1, whole("limit", READ_PAGE))
 
 
-def _read_kept(owner: tuple, raw: str) -> dict:
+def _read_kept(owner: tuple, raw: str, *, direct: bool = False) -> dict:
     try:
         args = json.loads(raw)
         ident = str(args.get("id") or "")
         offset, limit = _page(args)
+        if direct:
+            # Keep the continuation note within tool_jobs.TOOL_RESULT_CHARS. Code can filter larger pages itself.
+            limit = min(limit, READ_PAGE)
     except (ValueError, TypeError, AttributeError, RecursionError, OverflowError):
         return {"ok": False, "error": "read_result takes an id and optional {offset, limit} numbers."}
     _forget(_clock())
@@ -215,7 +218,7 @@ def read_direct(owner: tuple, arguments: str) -> tuple[str, dict]:
     if not isinstance(args, dict):
         args = {}
     args.setdefault("id", args.get("result_id") or "")
-    page = _read_kept(owner, json.dumps(args))
+    page = _read_kept(owner, json.dumps(args), direct=True)
     if not page["ok"]:
         return page["error"], {"name": "read_result", "status": "error", "kind": "not_found", "error": page["error"]}
     ident, text = str(args["id"]), page["value"]
@@ -1450,17 +1453,18 @@ class _Run:
     def phase(self) -> str:
         return "code_bg" if self.detached else "code"
 
-    def refuse(self, n: int, error: str, why: str = "", name: str = "", sig: str = "", *, host: str = "") -> None:
+    def refuse(self, n: int, error: str, why: str = "", name: str = "", sig: str = "", *, host: str | None = "") -> None:
         if name in MUTATING and not self.over:
-            # A validation failure has no task to wait for, but still gates calls sent beside it.
-            self.mutated.append((None, host, n))
+            # Validation failures need a gate entry; queued tasks already have one.
+            if host is not None:
+                self.mutated.append((None, host, n))
             self.failed[n] = f"{name} was refused"
         if why:
             # A helper call refused before it became a tool call: counted apart, by why.
             tool_stats.count(name, "refused", kind=why, sig=sig, phase=self.phase, **self.ctx)
         self.reply(n, {"ok": False, "error": error})
 
-    def over_budget(self, n: int, name: str, host: str = "") -> None:
+    def over_budget(self, n: int, name: str, host: str | None = "") -> None:
         self.refuse(n, f"this run has received {RESULT_BUDGET} characters of results, its limit; return what "
                        "you have and continue in another run_code call.", "over_result_budget", name, host=host)
 
@@ -1604,6 +1608,10 @@ class _Run:
             async with self.children:
                 # A queued change can wake before the waiter that winds down the run.
                 if self.abort.is_set() or (self.outcome.done() and (after or self.detached)):
+                    return
+                # A batch can queue hundreds of calls before the first result arrives.
+                if self.received >= RESULT_BUDGET:
+                    self.over_budget(n, name, host=None)
                     return
                 text, trace = await (call(name, call_args, probe=True) if probe else call(name, call_args))
         except Exception as exc:
@@ -2029,7 +2037,8 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
                 # full_cut: the worker kept only the first RESULT_CHARS of it.
                 whole = f"The first {RESULT_CHARS:,} characters of the value" if outcome.get("full_cut") else "The whole value"
                 text += (f"\n[Fuse: parts of the value were cut where marked. {whole}: `await read_result(\"{ident}\")` "
-                         f"in run_code, or read_result with {{id: \"{ident}\"}} as a call of its own (kept "
+                         f"in run_code (first {READ_PAGE:,} characters; pass {{offset, limit}} for a slice), or "
+                         f"read_result with {{id: \"{ident}\"}} as a call of its own (kept "
                          f"{KEEP_S // 60} minutes); or keep the data in a variable and return a slice of it.]")
         else:
             text = console or "(no value: end the code with an expression or `return …`)"
@@ -2062,7 +2071,7 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         lines.append(f"Calls that finished before the error ({len(done)}):")
         lines.extend(" ".join(f"- {c['name']} {c['subject']}".split()) + f": {c['status']}"
                      + (f", exit {c['exit_code']}" if "exit_code" in c else "") for c in done[-40:])
-        if isinstance(outcome.get("kept_calls"), int) and outcome["kept_calls"] > 0:
+        if isinstance(outcome.get("kept_calls"), int) and outcome["kept_calls"] > 0 and one.k.keeps:
             lines.append("[Fuse: their results are kept in lastCalls for your next run_code ({call, subject, value} each, "
                          "in the order they finished): reuse them instead of calling again.]")
     else:
