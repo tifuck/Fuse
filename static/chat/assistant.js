@@ -1,7 +1,7 @@
 // The assistant's entry points on /chat: a pinned row above the sidebar's
-// lists and an avatar in the header, just after its ⋯. The runtime places
-// them by the views' hooks ([data-history-top], [data-head-more-wrap]); the theme draws
-// them (assistantRowHtml, assistantHeadHtml) and keeps data-assistant-entry.
+// lists and an avatar in the header, just after its ⋯. The views reserve
+// both slots with data-assistant-entry, then draw them with assistantRowHtml
+// and assistantHeadHtml. Labels can arrive before the avatar modules.
 // GET /assistant/entry fills them without opening an assistant chat. The
 // socket's assistant.board invalidates the badges; assistant.updated sets
 // the profile (sync/stream.js). Ctrl/Cmd+J opens the
@@ -24,10 +24,10 @@ export function createAssistantEntry({ net, ui, state }) {
   const drawn = {};
 
   function paint() {
-    if (!profile || !board || !draw) return;
+    if (!profile || !board) return;
     const view = entryView(profile, board);
     const identity = JSON.stringify([profile.avatar, view.name]);
-    const sig = JSON.stringify([identity, view]);
+    const sig = JSON.stringify([identity, view, Boolean(draw)]);
     for (const slot of SLOTS) {
       const old = document.querySelector(`[data-assistant-entry="${slot.kind}"]`);
       if (!slot.html || (old && drawn[slot.kind] === sig)) continue;
@@ -36,7 +36,7 @@ export function createAssistantEntry({ net, ui, state }) {
       // Reparenting even the same SVG restarts its CSS animations. On a
       // board update, patch only the theme's labels and count around it.
       const sprite = old && lastIdentity === identity && old.querySelector('.av');
-      const avatar = sprite ? '' : draw(profile.avatar, view.state, { uid: 'chat-assistant-' + slot.kind, live: true });
+      const avatar = sprite || !draw ? '' : draw(profile.avatar, view.state, { uid: 'chat-assistant-' + slot.kind, live: true });
       const html = slot.html({ ...view, href: ASSISTANT_PATH, avatar });
       if (sprite) {
         const template = document.createElement('template');
@@ -154,8 +154,9 @@ export function createAssistantEntry({ net, ui, state }) {
       location.assign(ASSISTANT_PATH);
     });
     document.addEventListener("visibilitychange", refresh);
+    refresh();
     try {
-      const [avatar, pose] = await Promise.all([import('../assistant/avatar/render.js'), import('../assistant/avatar/pose.js'), refresh()]);
+      const [avatar, pose] = await Promise.all([import('../assistant/avatar/render.js'), import('../assistant/avatar/pose.js')]);
       draw = avatar.render;
       setPose = pose.setPose;
       paint();

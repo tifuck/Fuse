@@ -6,16 +6,16 @@
 {% block head_early %}<script src="{{ asset('chat-boot.js') }}"></script>{% endblock %}
 {% block head_extra %}
 {%- set chat_view = chat_view_for(request) %}
+<script src="{{ asset('chat-appearance.js') }}"></script>
+<link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/theme.css') }}">
+<link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/styles/design.css') }}">
 {#- Fetch the startup graph in parallel, including the selected theme and
     (only when enabled) dictation. Other import()s wait for first use. #}
 {%- set theme_entry = 'themes/' ~ chat_view ~ '/index.js' %}
 {%- set mic = [asset('chat/dictation.js')] + asset_preloads('chat/dictation.js') if chat_config.speech else [] %}
 {% for url in ([asset('chat.js')] + asset_preloads('chat.js') + asset_preloads('chat-backdrop.js') + [asset(theme_entry)] + asset_preloads(theme_entry) + mic) | unique(case_sensitive=true) %}<link rel="modulepreload" href="{{ url }}">{% endfor %}
-<script src="{{ asset('chat-appearance.js') }}"></script>
 <script src="{{ asset('chat-appearance-ui.js') }}" defer></script>
 <script type="module" src="{{ asset('chat-backdrop.js') }}"></script>
-  <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/theme.css') }}">
-  <link rel="stylesheet" href="{{ asset('themes/' ~ chat_view ~ '/styles/design.css') }}">
 {#- What no first paint draws (sheets, pickers, dialogs), right after design.css
     in the cascade. Print media keeps it from holding up first paint;
     deferred-css.js switches it on once it has loaded. Fuse Desktop links it

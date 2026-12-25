@@ -12,7 +12,7 @@ import { composePrompt, fillFields, firstBlank, hasBlank, listFields, shiftField
 const { icon, tilesHtml } = window.FusePromptTiles;
 
 // The catalog (80 KB) is not part of the page's module graph: it loads once
-// the page is idle or a tile is pointed at (mount), and whatever needs it
+// a tile is pointed at (mount), and whatever needs it
 // sooner waits for it. The tiles themselves need only prompt-tiles.js, and
 // on an empty chat chat-empty-boot.js has drawn them before first paint.
 let CATALOG = null;
@@ -401,10 +401,9 @@ export function createLibrary(ctx) {
 
     // An empty chat opens with the tiles (chat-empty-boot.js drew them before
     // first paint); a chat that is opening draws them after its own
-    // transcript. The catalog waits for an idle moment.
+    // transcript. Only opening the library needs the full catalog.
     const later = () => {
       if (!host?.childElementCount) renderTiles();
-      loadCatalog();
     };
     if (!new URLSearchParams(window.location.search).get("t") && !host?.childElementCount) renderTiles();
     if (window.requestIdleCallback) window.requestIdleCallback(later, { timeout: 3000 });

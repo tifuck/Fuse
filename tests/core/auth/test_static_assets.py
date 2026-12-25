@@ -67,6 +67,26 @@ def test_a_module_also_imported_statically_is_preloaded(tree):
     assert static_assets.preloads("both.js") == [static_assets.asset_url("shared.js")]
 
 
+def test_theme_bundles_only_plain_renderer_factories_and_versions_the_result(tree):
+    entry = "themes/test/index.js"
+    tree(entry, "import { create as row } from './row.js';\nimport { create as pane } from './pane.js';\n")
+    tree("themes/test/pane.js", "export function create(deps) {\n  return import.meta.url;\n}\n")
+    leaf = "themes/test/row.js"
+    tree(leaf, "// Renderer\nexport function create(deps) {\n  return deps.name;\n}\n")
+    version, body = static_assets.rewritten(entry)
+    assert b"const row = function create(deps)" in body
+    assert b"from './row.js" not in body
+    assert b"from './pane.js?v=" in body
+    assert static_assets.preloads(entry) == [static_assets.asset_url("themes/test/pane.js")]
+
+    tree(leaf, "import './lib.js';\nexport function create(deps) {\n  return deps.name;\n}\n")
+    tree("themes/test/lib.js", "export const x = 2;\n")
+    changed, body = static_assets.rewritten(entry)
+    assert changed != version
+    assert b"from './row.js?v=" in body
+    assert static_assets.asset_url(leaf) in static_assets.preloads(entry)
+
+
 def test_a_gz_file_is_served_as_it_is():
     """The spell dictionary is gzip on disk and the page inflates it itself:
     compressing it again cost a pass on the server and a second in the browser."""
