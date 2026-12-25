@@ -411,6 +411,7 @@
     const tip = $("[data-tip]");
     tip.style.inset = "0 auto auto 0";
     let hot = null;
+    let moveFrame = 0;
     let touched = false;
     let drawnW = 0;
     let geo = null;
@@ -418,6 +419,7 @@
     el.addEventListener("touchstart", () => (touched = true), { passive: true });
 
     function hide() {
+      cancelAnimationFrame(moveFrame);
       if (!hot) return;
       el.classList.remove("is-hovering");
       hot.classList.remove("is-hot");
@@ -493,7 +495,14 @@
       const col = target.closest(".col");
       col ? show(col, ev) : hide();
     }
-    el.addEventListener("mousemove", (ev) => !touched && point(ev.target, ev));
+    el.addEventListener("mousemove", (ev) => {
+      if (touched) return;
+      cancelAnimationFrame(moveFrame);
+      moveFrame = requestAnimationFrame(() => {
+        if (touched || !el.contains(ev.target)) return;
+        point(ev.target, ev);
+      });
+    });
     el.addEventListener("mouseleave", () => !touched && hide());
     el.addEventListener("click", (ev) => point(ev.target, ev));
     el.addEventListener("focusin", (ev) => point(ev.target));
