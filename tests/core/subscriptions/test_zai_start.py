@@ -98,6 +98,17 @@ def test_a_balance_names_the_bucket_that_serves_a_model_once_started_and_until_s
     assert zcode.upstream_model("glm-5.3-flash") == "GLM-5.3-Flash" and zcode.upstream_model("glm-5-turbo") == "GLM-5-Turbo"
 
 
+def test_start_plan_refuses_file_parts_without_retrying_on_the_coding_plan(pool, monkeypatch):
+    owner, source, coding_plan = pool
+    linked(owner, balance_payload())
+    parts = [{"type": "text", "text": "inspect"}, {"type": "file", "file": {"file_data": "abc"}}]
+    with http([], monkeypatch) as routed:
+        result = ask(source, owner, messages=[{"role": "user", "content": parts}])
+    assert result.status == 400 and "file" in result.body["error"]["message"]
+    assert not routed.requests
+    coding_plan.assert_not_awaited()
+
+
 def test_a_linked_account_spends_its_start_plan_first_with_its_jwt(pool, monkeypatch):
     owner, source, coding_plan = pool
     token = linked(owner, balance_payload())
