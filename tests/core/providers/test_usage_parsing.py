@@ -64,6 +64,8 @@ def test_every_usage_shape_normalizes_to_the_same_fields(usage, expected):
     ({"cost": "0.0000025"}, {}, 3),
     ({"cost": {"amount": 0.00025, "currency": "cents"}}, {}, 3),
     ({"cost_in_nano_usd": 2_500}, {}, 3),
+    ({"cost_in_nano_usd": False, "cost_in_usd_ticks": "25000"}, {}, 3),
+    ({"cost_micros": "8999999999999999"}, {}, 8_999_999_999_999_999),
     ({"cost": {"amount": 1, "currency": "USD"}}, {}, 1_000_000),
     # Another currency is not dollars: the cost is unknown, not 1 USD.
     ({"cost": {"amount": 1, "currency": "eur"}}, {}, None),
@@ -79,6 +81,14 @@ def test_every_usage_shape_normalizes_to_the_same_fields(usage, expected):
 ])
 def test_reported_cost_shapes_become_exact_micros(usage, top, micros):
     assert _u({"prompt_tokens": 1, **usage}, **top)["cost_micros"] == micros
+
+
+@pytest.mark.parametrize("key", ["cost_in_nano_usd", "cost_in_usd_ticks", "cost_micros"])
+def test_invalid_integer_costs_fall_through_but_zero_is_a_reported_cost(key):
+    for bad in (-1, -0.5, False, "bad", float("inf"), 10**400):
+        assert _u({key: bad})["cost_micros"] is None
+        assert _u({key: bad, "cost": 0.0021})["cost_micros"] == 2100
+    assert _u({key: 0, "cost": 0.0021})["cost_micros"] == 0
 
 
 def test_nanogpt_cost_is_read_from_its_pricing_block_and_zero_means_subscription():
@@ -110,11 +120,38 @@ def test_cache_status_tells_a_reported_zero_from_a_missing_field():
     assert _u({"prompt_tokens": 5})["cache_usage_status"] == "unknown"
 
 
+@pytest.mark.parametrize("nested,outer,anthropic,nanogpt,expected", [
+    (None, 7, 9, False, 7),
+    (None, None, 9, False, 9),
+    (0, 7, 9, False, 0),
+    (None, 0, 9, False, 0),
+    (5, 7, None, True, 5),
+    (5, 7, 0, True, 0),
+])
+def test_cache_counts_use_first_non_null_value(nested, outer, anthropic, nanogpt, expected):
+    usage = _u({"prompt_tokens": 100,
+                "prompt_tokens_details": {"cached_tokens": nested, "cache_write_tokens": nested},
+                "cached_tokens": outer, "cache_write_tokens": outer,
+                "cache_read_input_tokens": anthropic, "cache_creation_input_tokens": anthropic},
+               x_nanogpt_pricing={} if nanogpt else None)
+    assert (usage["cached_tokens"], usage["cache_write_tokens"]) == (expected, expected)
+    assert usage["cache_usage_status"] == "known"
+
+
 def test_no_usage_is_an_explicit_unknown_with_zero_tokens():
     empty = usage_from_obj({"choices": []})
     assert empty["usage_status"] == "unknown" and empty["cache_usage_status"] == "unknown"
     assert empty["cost_micros"] is None
     assert all(v == 0 for k, v in empty.items() if k.endswith("_tokens"))
+
+
+@pytest.mark.parametrize("completion,output,visible", [(30, 30, 10), (10, 30, 10), (30, 50, 30)])
+def test_stream_visible_tokens_follow_late_reasoning_breakdown(completion, output, visible):
+    early = _u({"prompt_tokens": 100, "completion_tokens": 30})
+    final = _u({"prompt_tokens": 100, "completion_tokens": completion, "total_tokens": 100 + output,
+                "completion_tokens_details": {"reasoning_tokens": 20}})
+    for merged in (merge_usage(early, final), merge_usage(final, early)):
+        assert (merged["visible_tokens"], merged["reasoning_tokens"], merged["output_tokens"]) == (visible, 20, output)
 
 
 def test_stream_snapshots_merge_as_cumulative_maxima_not_sums():

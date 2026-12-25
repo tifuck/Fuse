@@ -47,17 +47,6 @@ def _catalog_meta(token: str) -> dict:
     }
 
 
-def _has_remote_image(messages) -> bool:
-    for msg in messages or []:
-        content = msg.get("content") if isinstance(msg, dict) else None
-        for part in content if isinstance(content, list) else []:
-            img = part.get("image_url") if isinstance(part, dict) else None
-            url = img.get("url") if isinstance(img, dict) else img
-            if isinstance(url, str) and not url.startswith("data:"):
-                return True
-    return False
-
-
 def _cascade_id_for(session_id: str | None) -> str:
     if session_id:
         return str(uuid.uuid5(uuid.NAMESPACE_URL, f"devin-cascade:{session_id}"))

@@ -123,8 +123,9 @@ class PageExtract:
     # Complete extracted text, unwindowed; kept for cached find/query/offset
     # re-reads so callers never need the raw body again. Not serialized.
     full_text: str = field(default="", repr=False)
-    # Publication / last-modified date the page declares (ISO date when known).
+    # Dates the page declares (ISO dates when known).
     published: str = ""
+    modified: str = ""
     # The download stopped at the byte cap, so the page itself is incomplete.
     download_truncated: bool = False
     # (offset, level, heading) for every heading in full_text.
@@ -1159,15 +1160,19 @@ def _merge_passages(passages: list[_Passage]) -> list[_Passage]:
     for passage in sorted(passages, key=lambda item: item.start):
         if merged and passage.start <= merged[-1].end + 2:
             prior = merged[-1]
-            addition = passage.text if passage.text not in prior.text else ""
-            if addition and prior.heading and passage.heading == prior.heading:
+            # Several matches can select the same chunk; identical text at
+            # different offsets is still part of the source.
+            if passage.end <= prior.end:
+                continue
+            addition = passage.text
+            if prior.heading and passage.heading == prior.heading:
                 # Only the heading prefix _passage_chunks adds: a size-cut piece
                 # can itself start with the space that separates two words.
                 addition = addition.removeprefix(prior.heading + "\n\n")
             # end == start is one paragraph sliced by the size cut, not two paragraphs.
             gap = "" if passage.start <= prior.end else "\n\n"
-            text = prior.text + (gap if addition else "") + addition
-            merged[-1] = _Passage(prior.start, max(prior.end, passage.end), text, prior.heading)
+            text = prior.text + gap + addition
+            merged[-1] = _Passage(prior.start, passage.end, text, prior.heading)
         else:
             merged.append(passage)
     return merged
@@ -1369,7 +1374,7 @@ def extract_page(
     title = ""
     text = ""
     links: list[dict] = []
-    published = ""
+    meta: dict[str, str] = {}
 
     full = ""
     if "json" in ctype and "html" not in ctype:
@@ -1384,7 +1389,6 @@ def extract_page(
         full = _feed_text(raw)
     elif "html" in ctype or _looks_html(raw):
         title, picked, links, meta, structured = _html_extract(raw, url)
-        published = meta.get("published") or meta.get("modified") or ""
         if len(picked) < SPA_MIN_CHARS and not structured:
             kind = "spa"
             full = _spa_text(meta)
@@ -1437,7 +1441,8 @@ def extract_page(
         next_offset=window_end if paged and window_end < len(full) else None,
         paged=paged,
         full_text=full,
-        published=published,
+        published=meta.get("published", ""),
+        modified=meta.get("modified", ""),
         outline=_outline(full) if kind in ("html", "text") else [],
     )
     host = ""

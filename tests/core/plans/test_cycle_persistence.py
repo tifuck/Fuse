@@ -2,7 +2,7 @@
 import pytest
 
 from app import db
-from app.plan_usage import cycles
+from app.plan_usage import catalog, cycles, metering
 from tests.core.plans._support import account, at, epoch, event, reading
 
 DAY = 24 * 60
@@ -30,6 +30,36 @@ def test_only_changed_measurements_get_a_new_computation_time(fresh_db):
     assert new["7d"]["id"] == old["7d"]["id"]
     assert new["7d"]["computed_at"] != at(25)
     assert new["7d"]["cost_clean"] == 3000
+
+
+@pytest.mark.parametrize("tier, split, expected", [("max", None, [7000]), ("pro", 15, [1000, 4000])])
+def test_concurrent_plan_correction_discards_and_requeues_stale_measurement(fresh_db, monkeypatch, tier, split, expected):
+    catalog.ensure_seed()
+    uid, cred = account()
+    with db.tx() as conn:
+        catalog.note_plan(conn, cred, "claude", "pro", at(-10))
+    for t in (0, 10, 20, 30):
+        reading(cred, t, _meters(t)[:1])
+    event(uid, cred, 5, 1000)
+    event(uid, cred, 15, 2000, model="claude-fable-5-2")  # included only on Max
+    event(uid, cred, 25, 4000)
+    assert cycles.build_due() == 1
+    plan = db.fetchone("SELECT id FROM sub_plans WHERE provider='claude' AND tier=?", (tier,))["id"]
+    measure = metering.measure
+
+    def correct(*args):
+        stale = measure(*args)
+        monkeypatch.setattr(metering, "measure", measure)
+        catalog.set_account(cred, plan_id=plan, price_micros=None, period_months=None, fuse_only=False,
+                            changed_at=at(split) if split else None)
+        return stale
+
+    monkeypatch.setattr(metering, "measure", correct)
+    assert cycles.build(cred) is None
+    rows = db.fetchall("SELECT plan_id, cost_clean FROM quota_cycles WHERE credential_id=? ORDER BY start_at", (cred,))
+    assert [(r["plan_id"], r["cost_clean"]) for r in rows] == [(plan, cost) for cost in expected]
+    assert cycles.build_due() == 1
+    assert cycles.build_due() == 0
 
 
 def test_a_meter_no_longer_forming_a_cycle_is_removed(fresh_db):
