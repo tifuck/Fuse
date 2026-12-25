@@ -41,18 +41,15 @@ function ensureConsoleRound(msg, status, meter = deps.liveMeter) {
     // After a tool round the first new tokens are already on the message
     // when we notice the switch. Keep the origin snapshotted when tools began.
     const keepOrigin = prev && flow === "down" && String(prev.key).startsWith("up|");
-    // The server sends its count of the streaming call only once it is not
-    // zero: after a call (a new trace) the one on the message is the last
-    // call's until the next call's first tokens replace it.
-    const sameCall = prev && String(prev.key).split("|")[1] === key.split("|")[1];
+    // Reopening after a tool gives us the whole turn, not this call's text.
+    const hasPrior = prev || msg.tools?.length;
     const meterUsed = meter && typeof meter.used === "number" ? Math.max(0, Math.round(Number(meter.used) || 0)) : 0;
     msg._consoleRound = {
       key,
-      content: keepOrigin ? prev.content : (prev ? String((msg && msg.content) || "").length : 0),
-      reasoning: keepOrigin ? prev.reasoning : (prev ? String((msg && msg.reasoning) || "").length : 0),
-      usageOut: keepOrigin ? prev.usageOut : (prev && split ? split.out : 0),
+      content: keepOrigin ? prev.content : (hasPrior ? String(msg.content || "").length : 0),
+      reasoning: keepOrigin ? prev.reasoning : (hasPrior ? String(msg.reasoning || "").length : 0),
+      usageOut: keepOrigin ? prev.usageOut : (split?.out || 0),
       meterUsed: keepOrigin ? prev.meterUsed : meterUsed,
-      staleOut: !prev ? null : sameCall ? prev.staleOut : msg.streamOut,
     };
     return msg._consoleRound;
   }
@@ -66,15 +63,14 @@ function formatConsoleCount(n) {
   }
 
 function consoleDownTokens(msg, round) {
+    // The stream counts this call (including tool arguments); usage spans the turn.
+    if (msg.streamOut != null) return msg.streamOut;
     const grown = deps.estimateChars(
       String((msg && msg.content) || "").slice(round.content)
       + String((msg && msg.reasoning) || "").slice(round.reasoning)
     );
-    const fromServer = msg && msg.streamOut !== round.staleOut ? Math.max(0, Math.round(Number(msg.streamOut) || 0)) : 0;
-    let down = Math.max(grown, fromServer);
-    const split = deps.usageInOut(msg && msg.usage);
-    if (split && split.out > round.usageOut) down = Math.max(down, split.out - round.usageOut);
-    return down;
+    const split = deps.usageInOut(msg.usage);
+    return Math.max(grown, (split?.out || 0) - round.usageOut);
   }
 
 function consoleUpTokens(msg, round, meter) {
@@ -136,6 +132,7 @@ function ccSpinnerState(status) {
     else if (status.phase === "compacting") state = "compacting";
     else if (status.current) state = deps.executionState(status.current) === "cancelling" ? "cancelling"
       : deps.isSearchTool(status.current.name) ? "searching the web" : CC_SPINNER_STATES[status.current.name] || "running tool";
+    else if (status.phase === "calling" && status.tool === "search_replace") state = "preparing edit";
     else if (status.phase === "calling") state = !status.tool ? "calling tool"
       : deps.isSearchTool(status.tool) ? "searching the web" : CC_SPINNER_STATES[status.tool] || `calling ${status.tool}`;
     else if (status.phase === "waiting" || status.phase === "starting") state = "waiting";

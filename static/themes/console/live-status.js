@@ -30,11 +30,13 @@ function statusWord(msg, status) {
       const parent = status.current.parent && (Array.isArray(msg?.tools) ? msg.tools : []).find((t) => String(t?.id ?? "") === String(status.current.parent));
       const name = (parent || status.current).name;
       if (CODE_TOOLS.has(name)) return "Running code";
+      if (name === "search_replace") return status.phase === "queued" ? "Queued" : "Editing";
       if (AGENT_TOOLS.has(name)) return "Waiting";
       return name === "fetch_url" || deps.isSearchTool(name) ? "Searching" : "Working";
     }
     if (status.phase === "queued") return "Queued";
     if (status.phase === "thinking") return "Thinking";
+    if (status.phase === "calling" && status.tool === "search_replace") return "Preparing edit";
     if (status.phase === "writing" || status.phase === "calling") return "Writing";
     if (status.phase === "working") return "Working";
     return "Waiting";
@@ -67,15 +69,16 @@ function steadyWord(msg, want) {
 // no token came for STREAM_GAP_MS. The server repeats its last count while a
 // tool runs, so only a count that moved says tokens arrive.
 const STREAM_GAP_MS = 1000;
+const STREAM_WORDS = new Set(["Thinking", "Writing", "Preparing edit"]);
 
-function streamSpeed(msg, word) {
+function streamSpeed(msg, streaming) {
     const now = Date.now();
     const out = Math.max(0, Number(msg.streamGen) || 0);
     const ms = Math.max(0, Number(msg.streamMs) || 0);
     const seen = msg._consoleStream;
     const stream = (msg._consoleStream ||= { out, ms, movedAt: 0, drawnAt: 0, text: "" });
     if (seen && (seen.out !== out || seen.ms !== ms)) Object.assign(stream, { out, ms, movedAt: out ? now : 0 });
-    if ((word !== "Thinking" && word !== "Writing") || now - stream.movedAt >= STREAM_GAP_MS) return (stream.text = "");
+    if (!streaming || now - stream.movedAt >= STREAM_GAP_MS) return (stream.text = "");
     if (!stream.text || now - stream.drawnAt >= 1000) {
       stream.text = deps.ccGenSpeed(out, ms, !(Number(msg.usage?.gen_chars) > 0))?.text || "";
       stream.drawnAt = now;
@@ -106,7 +109,7 @@ function formatConsoleLiveStatus(msg, groups, opts) {
     const want = statusWord(msg, status);
     const word = steadyWord(msg, want);
     // A word held past its step (a call that just started) is not streaming.
-    const speed = streamSpeed(msg, want === "Thinking" || want === "Writing" ? word : "");
+    const speed = streamSpeed(msg, STREAM_WORDS.has(want) && STREAM_WORDS.has(word));
     return { verb: word, meta: { clock: statusClock(steadySeconds(msg, opts?.seconds ?? deps.liveElapsedSeconds(msg, true))), speed } };
   }
 

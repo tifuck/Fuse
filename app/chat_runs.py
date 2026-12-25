@@ -1163,9 +1163,8 @@ async def _run(request, user, run):
                 patch[field] = _text_patch(previous_text[field], stored.get(field, ""))
             patch["usage"] = stored.get("usage")
             patch["error"] = stored.get("error", "")
-            if output._stream_out:
-                patch["streamOut"] = int(output._stream_out)
-            # Sent as zeros too: a measured call's live share must drop at once.
+            # Explicit zeros clear the last call’s counts at each round boundary.
+            patch["streamOut"] = int(output._stream_out)
             patch["streamGen"], patch["streamMs"] = output.stream_gen()
             drafting = output.drafting()
             if drafting:

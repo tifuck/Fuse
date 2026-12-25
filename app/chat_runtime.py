@@ -2293,7 +2293,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             # dropped with a corrective note after their results land.
             truncated_calls = [c for c in calls if calls_incomplete([c])]
             run_calls = [c for c in calls if not calls_incomplete([c])] if truncated_calls else calls
-            incomplete_calls = truncated_calls and not run_calls
+            draft_stop = summary.get("draft_stop")
+            incomplete_calls = draft_stop or (truncated_calls and not run_calls)
             retry_call = _TOOL_CONTINUE
             for c in truncated_calls:
                 fn = c.get("function") or {}
@@ -2331,7 +2332,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 # A search chat's last round has none left to continue in:
                 # its cut-off text is the answer.
                 (incomplete_calls or (length_cut and (is_child or coding or completion_i < completion_limit - 1)))
-                and length_salvages < MAX_LENGTH_SALVAGES
+                and length_salvages < (1 if draft_stop else MAX_LENGTH_SALVAGES)
                 and not extra_wrap
                 and pending_ask is None
                 and not await request.is_disconnected()
@@ -2340,7 +2341,13 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 partial = str(summary.get("content") or "")
                 if partial:
                     transcript.append({"role": "assistant", "content": partial, **replay(summary)})
-                if incomplete_calls:
+                if draft_stop:
+                    transcript.append({"role": "user", "content": (
+                        f"[Fuse] {draft_stop} No calls from that response ran. Retry with smaller, "
+                        "complete calls, not a continuation. Server-added notice, not user input."
+                    )})
+                    notice = f"{draft_stop} Discarded the draft and requested smaller calls."
+                elif incomplete_calls:
                     # A response cut off mid-arguments must not be continued
                     # mid-string: the model would emit only the JSON tail and
                     # the executed fragments poison the transcript. Demand a
@@ -2362,7 +2369,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 completion_i += 1
                 extra_wrap = False
                 continue
-            if incomplete_calls and not extra_wrap and not dropped_tools and pending_ask is None:
+            if draft_stop or (incomplete_calls and not extra_wrap and not dropped_tools and pending_ask is None):
                 # Salvages are spent and nothing runnable came back. Re-sending
                 # the unchanged transcript would repeat the same cut-off call
                 # forever (coding turns have no round cap), burning quota.
@@ -2370,7 +2377,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 if partial:
                     transcript.append({"role": "assistant", "content": partial, **replay(summary)})
                 await persist_jobs()
-                message = _TRUNCATED_CALL_FAILURE.format(n=length_salvages + 1)
+                message = (f"{draft_stop} Fuse stopped without running the draft. Try a smaller step."
+                           if draft_stop else _TRUNCATED_CALL_FAILURE.format(n=length_salvages + 1))
                 if is_child:
                     message = "Subagent stopped: " + message[0].lower() + message[1:]
                 yield _sse(_error_obj(502, {"error": {"message": message}}))

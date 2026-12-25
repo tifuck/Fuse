@@ -114,6 +114,78 @@ def test_calls_the_step_gate_held_back_do_not_count_as_failing_calls(fresh_db):
     assert len(results) == skipped + 1 and all(r.startswith("[Fuse] Not run:") for r in results[1:])
 
 
+def test_runaway_edit_stops_before_execution_and_retries_smaller(fresh_db):
+    uid = quick_user()
+    now = 0
+    read_past_limit = False
+
+    def draft():
+        nonlocal now, read_past_limit
+        now = 600  # Time before the first tool delta does not count.
+        yield _raw_call_frames("c1", "search_replace", '{"path":"a","old_string":"')[0]
+        for i in range(1, 7):
+            now += 60
+            part = {"index": 0, "function": {"arguments": str(i) * 2000}}
+            yield frame({"choices": [{"delta": {"tool_calls": [part]}}]})
+        read_past_limit = True
+        yield b"data: [DONE]\n\n"
+
+    small = {"path": "a", "old_string": "one", "new_string": "two"}
+    with patch("app.chat_generation.consume._now", lambda: now), _notices() as notices, fake_tools() as tools, \
+            fake_provider(draft(), tool_call_frames([("c2", "search_replace", small)]), text_frames("done")) as provider:
+        _, run = run_async(run_turn(uid, "edit", thread=tool_thread(uid)))
+
+    assert not read_past_limit
+    assert run["status"] == "completed"
+    assert tools.calls == [("search_replace", small)]
+    assert any("5 minutes" in n for n in notices)
+    assert "smaller" in _last_user(provider.bodies[1])
+    assert not any(m.get("tool_calls") for m in provider.bodies[1]["messages"])
+
+
+def test_repeating_arguments_stop_after_one_recovery_without_running_siblings(fresh_db):
+    uid = quick_user()
+    calls = [{"index": 0, "id": "a", "function": {"name": "web_search", "arguments": '{"query":"ok"}'}},
+             {"index": 1, "id": "b", "function": {"name": "search_replace", "arguments": '{"path":"b","old_string":"'}}]
+    fragment = {"index": 1, "function": {"arguments": "abcde" * 1000}}
+    loop = split_frames({"tool_calls": calls}, {"tool_calls": [fragment]}, {"tool_calls": [fragment]}, finish="tool_calls")
+    with fake_tools() as tools, fake_provider(loop, loop) as provider:
+        thread_id, run = run_async(run_turn(uid, "edit", thread=tool_thread(uid)))
+
+    assert run["status"] == "failed" and not tools.calls
+    assert len(provider.bodies) == 2
+    assert "repeating" in chats.get_thread(uid, thread_id)["messages"][-1]["error"]
+
+
+def test_overflow_closes_the_stream_before_another_delta(fresh_db):
+    uid = quick_user()
+    read_after_overflow = False
+
+    def draft():
+        nonlocal read_after_overflow
+        yield _raw_call_frames("c1", "write_file", '{"content":"' + 'a' * 400_000)[0]
+        read_after_overflow = True
+        yield b"data: [DONE]\n\n"
+
+    with fake_tools() as tools, fake_provider(draft(), text_frames("done")) as provider:
+        _, run = run_async(run_turn(uid, "write", thread=tool_thread(uid)))
+    assert not read_after_overflow and not tools.calls
+    assert run["status"] == "completed"
+    assert "400,000" in _last_user(provider.bodies[1])
+
+
+def test_large_edit_with_similar_lines_is_not_a_repeating_draft(fresh_db):
+    uid = quick_user()
+    body = "".join(f"line {i};" for i in range(3000))
+    parts = ['{"path":"a","old_string":"one","new_string":"', body, '"}']
+    draft = split_frames(*({"tool_calls": [{"index": 0, "id": "c1", "function": {
+        "name": "search_replace", "arguments": part}}]} for part in parts), finish="tool_calls")
+    with fake_tools() as tools, fake_provider(draft, text_frames("done")):
+        _, run = run_async(run_turn(uid, "edit", thread=tool_thread(uid)))
+    assert run["status"] == "completed"
+    assert tools.calls == [("search_replace", {"path": "a", "old_string": "one", "new_string": body})]
+
+
 def test_a_cut_off_spawn_asks_for_a_shorter_brief(fresh_db):
     uid = quick_user()
     cut = _raw_call_frames("c1", "spawn_subagent", '{"description":"Audit","prompt":"large')

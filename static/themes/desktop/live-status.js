@@ -36,6 +36,7 @@ function ccSpinnerState(status) {
     else if (status.phase === "compacting") state = "compacting";
     else if (status.current) state = deps.executionState(status.current) === "cancelling" ? "cancelling"
       : deps.isSearchTool(status.current.name) ? "searching the web" : actionText(status.current) || CC_SPINNER_STATES[status.current.name] || "running tool";
+    else if (status.phase === "calling" && status.tool === "search_replace") state = "preparing edit";
     else if (status.phase === "calling") state = !status.tool ? "calling tool"
       : deps.isSearchTool(status.tool) ? "searching the web" : CC_SPINNER_STATES[status.tool] || `calling ${status.tool}`;
     // Between calls (one ended, the next request is out, no token yet) the
