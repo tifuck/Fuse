@@ -227,7 +227,7 @@ export function createPanels(ctx) {
       S.chatMemoryToggle.disabled = !S.memoryEnabled;
       S.chatMemoryNote.textContent = S.memoryEnabled
         ? "Saves and recalls notes across chats. Changes apply from the next message."
-        : "Off for your account. Turn it on in Settings › Chat defaults.";
+        : "Off for your account. Turn it on in Settings › Memory.";
     }
     if (S.memoryPanel) S.memoryPanel.hidden = !S.memoryOpen;
     if (S.memoryBackdrop) S.memoryBackdrop.hidden = !S.memoryOpen;

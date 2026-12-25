@@ -154,7 +154,7 @@ html[data-chat-view="desktop"] body.is-settings {
     border-radius: var(--dk-fill-r);
     box-shadow: none;
   }
-  & .settings-shell :is(.skills-main, .art-list, .proj-list, .hosts-empty, .uz-facts-box, .uz-key-create, .param-table, .error-grid, .dl-hero, .dl-list, .dl-alt) { border-color: var(--dk-card-line); border-radius: var(--dk-fill-r); background: var(--dk-card); overflow: clip; }
+  & .settings-shell :is(.skills-main, .art-list, .proj-list, .hosts-empty, .uz-facts-box, .uz-key-create, .dl-hero, .dl-list, .dl-alt) { border-color: var(--dk-card-line); border-radius: var(--dk-fill-r); background: var(--dk-card); overflow: clip; }
   & .settings-shell :is(.skills-find, .proj-search, .catalog-find) { border-color: var(--dk-card-line); border-radius: var(--dk-row-r); }
   & .settings-shell .skills-switch, & .settings-shell .skills-switch::after { border-radius: 999px; }
   /* Every section title on every page. */
@@ -169,7 +169,7 @@ html[data-chat-view="desktop"] body.is-settings {
   & .settings-shell .stack-y { gap: 1rem; }
 
   /* —— Tags: small rounded chips, like the sidebar's —— */
-  & .settings-shell :is(.badge, .pill, .hosts-chip, .set-state, .uz-tag, .fp-badge) {
+  & .settings-shell :is(.badge, .pill, .set-state, .uz-tag, .fp-badge) {
     height: auto;
     min-height: 1.25rem;
     padding: 0.05rem 0.45rem;
@@ -259,10 +259,6 @@ html[data-chat-view="desktop"] body.is-settings {
   & .settings-shell .panel > .aside { margin: 0.35rem 0 0.85rem; color: var(--mute); font-size: 0.78125rem; line-height: 1.55; }
   & .settings-shell .empty { font-size: 0.8125rem; }
   & .settings-shell :is(.proj-search, .skills-find) input[type="search"] { min-height: 0; padding: 0; border: 0; background-color: transparent; }
-  @media (max-width: 720px) {
-    & .settings-shell .api-docs .catalog-metrics .metric-card { border: 0; border-top: 1px solid var(--dk-card-line); border-radius: 0; background: transparent; }
-    & .settings-shell .api-docs .catalog-metrics .metric-card:first-child { border-top: 0; }
-  }
 }
 
 /* —— Controls and dialogs, on these pages and the dialogs chat shares —— */

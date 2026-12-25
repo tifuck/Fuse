@@ -118,20 +118,6 @@ html[data-chat-scheme="light"] .syn-num { color: #a8433a; }
 .model-list code { overflow: hidden; font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .model-list span { color: var(--mute); font-size: var(--fs-2xs); opacity: var(--model-list-hint, 0); }
 .model-empty { margin: 0; color: var(--mute); font-size: var(--fs-sm); }
-.docs-callout {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.65rem;
-  margin-top: 0.75rem;
-  padding: 0.75rem 0.9rem;
-  background: color-mix(in srgb, var(--brass) 7%, var(--panel));
-  border: 1px solid color-mix(in srgb, var(--brass) 22%, transparent);
-  border-radius: var(--radius);
-  font-size: var(--fs-sm);
-}
-.docs-callout strong { color: var(--brass); }
-.docs-callout span { color: var(--mute); }
-.docs-callout a { margin-left: auto; }
 .docs-panel .section-heading code { font-size: var(--fs-base); }
 .method {
   display: inline-flex;

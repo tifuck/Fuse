@@ -197,7 +197,7 @@ html[data-chat-view="tail"] body:is(.is-settings, .is-chat) dialog.modal :is(.ho
 }
 
 /* —— Badges, chips, pills: square tags —— */
-html[data-chat-view="tail"] body.is-settings .settings-shell :is(.badge, .pill, .hosts-chip, .set-state, .uz-tag, .fp-badge) {
+html[data-chat-view="tail"] body.is-settings .settings-shell :is(.badge, .pill, .set-state, .uz-tag, .fp-badge) {
   height: auto;
   min-height: 1.25rem;
   padding: 0.05rem 0.4rem;
@@ -377,10 +377,6 @@ html[data-chat-view="tail"] body.is-settings .settings-scroll { scroll-padding-t
    wrapping halfway across wide panels. */
 html[data-chat-view="tail"] body.is-settings .settings-shell :is(.usage-sub, .usage-note, .uz-note, .aside, .lede, .set-head p, .set-label span, .provider-meta p) { max-width: none; }
 html[data-chat-view="tail"] body.is-settings .settings-shell .docs-panel .usage-note { font-size: 0.8rem; line-height: 1.6; }
-@media (max-width: 720px) {
-  html[data-chat-view="tail"] body.is-settings .settings-shell .api-docs .catalog-metrics .metric-card { border: 0; border-top: 1px solid var(--line); background: transparent; }
-  html[data-chat-view="tail"] body.is-settings .settings-shell .api-docs .catalog-metrics .metric-card:first-child { border-top: 0; }
-}
 /* Panel descriptions (admin Providers and friends) at the sheet scale, with
    room before the first field. */
 html[data-chat-view="tail"] body.is-settings .settings-shell .panel > .aside { margin: 0.35rem 0 0.85rem; color: var(--mute); font-size: 0.78rem; line-height: 1.55; }

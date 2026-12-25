@@ -614,6 +614,7 @@ body.is-settings .panel.set { padding: 0; }
 .set-inline select { width: auto; }
 :where(html:not(.is-chat-root)) .set-control .is-off { opacity: 0.5; }
 .set-note { margin: 0 0 0.9rem; color: var(--mute); font-size: var(--fs-md); }
+.set-row.set-note { display: block; margin: 0; }
 .set-value { margin: 0; color: var(--mist); font-size: var(--fs-base); overflow-wrap: anywhere; }
 .set-foot {
   display: flex;
@@ -628,7 +629,7 @@ body.is-settings .panel.set { padding: 0; }
 .set-status:empty { display: none; }
 :where(html:not(.is-chat-root)) .set-status.is-ok { color: var(--ok); }
 :where(html:not(.is-chat-root)) .set-status.is-fault { color: var(--fault); }
-.set-link { display: inline-flex; align-items: center; gap: 0.35rem; }
+.set-link { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; }
 /* A details element's content sits in one anonymous box, so a memory row is
    a block, not the two-column grid of other rows. */
 /* Managed secrets: every row is the same three tracks (tick and name, value
@@ -709,10 +710,11 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"]:disab
   grid-row: 1 / span 2;
   padding: 0.3rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   color: var(--mist);
   font-size: var(--fs-sm);
 }
+html:is([data-chat-view="console"], [data-chat-view="tail"]) .set-mem > summary::after { border-radius: 0; }
 .set-mem[open] > summary::after { content: "Close"; color: var(--mute); }
 .set-mem > summary:hover::after { border-color: var(--mute); }
 .set-mem > summary span { overflow-wrap: anywhere; }
