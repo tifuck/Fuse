@@ -338,6 +338,22 @@ def test_a_translated_anthropic_stream_records_one_row_with_the_cache_inside_the
     assert (row["output_tokens"], row["usage_status"], row["request_status"]) == (3, "complete", "success")
 
 
+def test_anthropic_refuses_file_parts_before_posting_the_text(fresh_db, upstream):
+    uid = quick_user()
+    sid = keyed.ensure_source("anthropic")
+    key(sid, "sk-ant-personal-1", owner=uid)
+    parts = [{"type": "text", "text": "inspect"}, {"type": "input_file", "file_id": "f1"}]
+    result = _chat(sid, uid, {"model": "claude-x", "messages": [{"role": "user", "content": parts}]})
+    assert result.status == 400 and "file" in result.body["error"]["message"]
+    assert not upstream.requests
+
+
+def test_anthropic_stop_sequences_preserve_length_and_count():
+    stops = ["a" * 64 + "b", "two", "three", "four", "five"]
+    payload = anthropic_messages.build_payload({"messages": MSG, "stop": stops}, "claude-x")
+    assert payload["stop_sequences"] == stops
+
+
 def test_the_anthropic_payload_has_no_subscription_shaping():
     body = {
         "messages": [
