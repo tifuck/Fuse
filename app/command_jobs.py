@@ -26,7 +26,7 @@ import json
 import logging
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from . import db, monitor as monitor_mod
@@ -63,7 +63,8 @@ MAX_TIMEOUT_MS = BACKGROUND_MAX_MS
 # deadline kill; the agent-call itself allows timeout_ms + 10s).
 _RUNNER_GRACE_S = 12.0
 # Once its connector is back after a restart, how long a job whose time ran out
-# meanwhile still has to bring a result that was waiting there.
+# meanwhile has to bring a result that was waiting there. shortcut: a moved
+# command that is still running gets these seconds too; only its result tells.
 _COLLECT_S = 5.0
 USER_STOPPED = "Stopped by the user"
 # At shutdown, how long saving the jobs left on connectors may take.
@@ -170,11 +171,13 @@ def recover() -> None:
             f" WHERE finished_at IS NULL AND status IN ('running','cancelling'){marks}",
             (db.now(), *kept),
         )
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for row in db.fetchall(
-        "SELECT * FROM command_jobs WHERE notify=1 AND delivered=0 AND resume_state IS NOT NULL"
-        " AND status IN ('completed','timed_out','cancelled','interrupted','lost')"
+        "SELECT * FROM command_jobs WHERE finished_at>=? AND resume_state IS NOT NULL"
+        " AND status IN ('completed','timed_out','cancelled','interrupted','lost')", (since,)
     ):
-        # A watch that ended before its last events were delivered.
+        # A watch that ended before its last events were delivered. A join may
+        # have taken its result already: that is no receipt for them.
         if row["id"] not in _live and (events := _load_state(row)["events"]):
             _live[row["id"]] = rec = dict(row)
             _restore_events(rec, events)
@@ -189,11 +192,11 @@ def _load_state(row) -> dict:
     except (TypeError, ValueError):
         raw = {}
     raw = raw if isinstance(raw, dict) else {}
-    lines = raw.get("lines")
+    lines, events = raw.get("lines"), raw.get("events")
     blank = {"head": "", "err": "", "err_live": "", "stderr": "", "stderr_len": 0, "seq": 0, "moved": False}
     return {
         **{key: raw[key] if type(raw.get(key)) is type(value) else value for key, value in blank.items()},
-        "events": [item for item in raw.get("events") or [] if isinstance(item, dict)
+        "events": [item for item in (events if isinstance(events, list) else []) if isinstance(item, dict)
                    and type(item.get("seq")) is int and isinstance(item.get("envelope"), str)],
         "lines": monitor_mod.LineBatcher.checked(lines) if isinstance(lines, dict) else {},
     }
@@ -812,8 +815,8 @@ async def _supervise(rec: dict, runner) -> None:
         # The connector is back: from here the job's own deadline counts.
         deadline = rec.get("_deadline")
         if deadline is not None and not deadline.expired():
-            left = max(rec["_ends"] - time.monotonic(), _COLLECT_S)
-            deadline.reschedule(asyncio.get_running_loop().time() + left)
+            left = rec["_ends"] - time.monotonic()
+            deadline.reschedule(asyncio.get_running_loop().time() + (left if left > 0 else _COLLECT_S))
 
     def keep_stderr(text: str, length: int) -> None:
         rec["_stderr"] = (text, length)
@@ -1258,14 +1261,15 @@ def _apply_delivery(conn, ids: list[str], scope: tuple[int, int] | None = None):
             (int(seq), job_id, int(seq), *args),
         )
         row = conn.execute(
-            "SELECT resume_state FROM command_jobs WHERE id=? AND resume_state IS NOT NULL" + where + " FOR UPDATE",
+            "SELECT status,resume_state FROM command_jobs WHERE id=? AND resume_state IS NOT NULL" + where + " FOR UPDATE",
             (job_id, *args),
         ).fetchone()
         if row is not None:
             # By exact number: a later, shorter batch can be taken first.
             state = _load_state(row)
             state["events"] = [item for item in state["events"] if item["seq"] not in sequences]
-            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps(state), job_id))
+            left = json.dumps(state) if state["events"] or row["status"] not in TERMINAL else None
+            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (left, job_id))
 
     def settle():
         for job_id, sequences in events.items():

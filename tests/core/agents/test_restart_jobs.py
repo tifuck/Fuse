@@ -422,7 +422,8 @@ def test_lines_saved_at_a_clean_restart_are_not_seen_again_after_a_crash(box, mo
     assert "\nlater\n" in last["envelope"] and "whole" not in last["envelope"] and "half" not in last["envelope"]
 
 
-def test_a_watch_that_ended_before_the_restart_still_delivers_its_events(box):
+@pytest.mark.parametrize("joined", [False, True])
+def test_a_watch_that_ended_before_the_restart_still_delivers_its_events(box, joined):
     _, tid = new_thread(box.uid)
 
     async def body():
@@ -430,19 +431,22 @@ def test_a_watch_that_ended_before_the_restart_still_delivers_its_events(box):
         rec = await box.start(kind="monitor", thread_id=tid, max_events=1)
         box.say(rec["id"], "matched\n")
         await settled(rec["id"])
+        if joined:
+            await command_jobs.join(rec["id"], box.uid, 1, thread_id=tid)
         await box.restart(clean=True)
         await box.drop() if (box.uid, box.hid) in agent_hub._conns else None
         return rec["id"], command_jobs.pending_envelopes(box.uid, tid)
 
     job_id, items = run_async(body())
-    assert [item["id"] for item in items] == [f"{job_id}:e1", job_id]
+    assert [item["id"] for item in items] == ([f"{job_id}:e1"] if joined else [f"{job_id}:e1", job_id])
     command_jobs.mark_delivered([item["id"] for item in items], user_id=box.uid, thread_id=tid)
+    assert row(job_id)["resume_state"] is None
     command_jobs._live.clear()
     command_jobs.recover()
     assert command_jobs.pending_envelopes(box.uid, tid) == []
 
 
-@pytest.mark.parametrize("state", ["{", "[]", '{"seq":"x","events":[1,{"seq":"1"}],"lines":{"pending":4,"buf":7},"head":3}'])
+@pytest.mark.parametrize("state", ["{", "[]", '{"events":42,"lines":3}', '{"seq":"x","events":[1,{"seq":"1"}],"lines":{"pending":4,"buf":7},"head":3}'])
 def test_a_damaged_saved_state_does_not_stop_the_start(box, state):
     async def body():
         await box.connect()
@@ -456,6 +460,9 @@ def test_a_damaged_saved_state_does_not_stop_the_start(box, state):
         box.ws.reply(rec["id"], ok=True, exit=0, truncated=False)
         await settled(rec["id"])
         await box.drop()
+        db.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (state, rec["id"]))
+        command_jobs._live.clear()
+        command_jobs.recover()  # nor does an ended one's
         return rec["id"]
 
     assert row(run_async(body()))["status"] == "completed"
