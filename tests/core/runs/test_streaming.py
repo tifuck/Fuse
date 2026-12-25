@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from app import chat_output, chat_runtime, chat_schema, chats
+from app import chat_output, chat_runtime, chat_schema, chat_store, chats
 from app.chat_generation import parsing, stream
 from tests.core.helpers import fake_provider, frame, quick_user, run_async, run_turn, text_frames, tool_call_frames
 
@@ -74,6 +74,20 @@ def test_tool_call_deltas_split_across_frames_reach_the_executor_intact(fresh_db
     ]
     sent = next(m for m in provider.bodies[1]["messages"] if m.get("tool_calls"))
     assert [(c["id"], c["function"]["name"]) for c in sent["tool_calls"]] == [("call_a", "web_search"), ("call_b", "web_search")]
+
+
+def test_stream_count_resets_between_drafting_and_executing_a_tool(fresh_db):
+    uid = quick_user()
+    draft = tool_call_frames([("c1", "search_replace", {"path": "a", "old_string": "first", "new_string": "second"})])
+    with fake_tools(), fake_provider(draft, text_frames("done")):
+        _, run = run_async(run_turn(uid, "edit", thread=tool_thread(uid)))
+    assert run["status"] == "completed"
+    batches = [[entry["fuse"] for entry in row["payload"]["events"]]
+               for row in chat_store.events_after(uid, 0) if row["type"] == "run.progress"]
+    calling = next(batch for batch in batches if any(e.get("phase") == "calling" for e in batch))
+    running = next(batch for batch in batches if any(e["event"] == "tool" for e in batch))
+    assert calling[0]["streamOut"] > 0
+    assert running[0]["streamOut"] == 0
 
 
 def test_cumulative_usage_is_recorded_on_the_reply(fresh_db):
