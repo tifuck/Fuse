@@ -830,8 +830,8 @@ the safety rules; `--plan` prints what a start would do and changes nothing).
 An empty database gets `schema.sql`; an existing one gets what it lacks.
 
 1. Apply the change to `fuse_dev` and regenerate `scripts/sql/schema.sql` with
-   `scripts/dump_schema.sh` (`tests/core/schema/test_fresh_install.py` fails
-   while it is stale). A new column has a default or allows NULL: the previous
+   `scripts/dump_schema.sh` (no test notices a stale one; fresh installs would
+   get the old tables). A new column has a default or allows NULL: the previous
    release keeps running on the new schema during an update and after a
    rollback.
 2. Additions (tables, columns, indexes, unique keys, foreign keys) need nothing

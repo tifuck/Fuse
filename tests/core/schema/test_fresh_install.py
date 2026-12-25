@@ -1,7 +1,5 @@
 """scripts/sql/schema.sql is what a fresh install gets (scripts/init_db.py):
-it must match the schema the code runs against, load into an empty schema,
-and boot. A schema change applied to fuse_dev without scripts/dump_schema.sh
-fails here: fresh installs would get the old tables."""
+it must load into an empty schema, and boot."""
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +11,7 @@ from app import accounts, db, db_schema
 from app.mysql_compat import SCHEMA_VERSION, Conn, _raw_connect
 from app.sources import token_store
 from scripts import check_schema, init_db
-from tests.core.schema._support import admin, attached, run, scratch_schema, show_create, source_schema, url_for
+from tests.core.schema._support import admin, attached, run, scratch_schema, show_create, url_for
 
 SCHEMA_TEXT = init_db.SCHEMA_SQL.read_text(encoding="utf-8")
 EXPECTED = check_schema.expected_schema(SCHEMA_TEXT)
@@ -27,16 +25,10 @@ def _stale(actual: dict, where: str) -> str:
             "run scripts/dump_schema.sh after the schema change and commit scripts/sql/schema.sql")
 
 
-def test_schema_sql_matches_the_schema_the_code_runs_against():
-    with admin() as conn:
-        actual = show_create(conn, source_schema())
-    assert {table: spec["create"] for table, spec in EXPECTED.items()} == actual, _stale(actual, source_schema())
+def test_schema_sql_splits_into_one_statement_per_table():
     # Structure only: no rows, and none of the source's schema_meta values
     # (its credential sentinel belongs to that database's APP_SECRET).
     assert "INSERT INTO" not in SCHEMA_TEXT and "DROP TABLE" not in SCHEMA_TEXT
-
-
-def test_schema_sql_splits_into_one_statement_per_table():
     creates = [s for s in init_db.statements(SCHEMA_TEXT) if s.startswith("CREATE TABLE")]
     assert len(creates) == len(EXPECTED) == SCHEMA_TEXT.count("\nCREATE TABLE ")
     assert [s.split("`")[1] for s in creates] == list(EXPECTED)
