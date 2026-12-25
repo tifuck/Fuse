@@ -17,6 +17,8 @@ from ..sources.base import THINKING_MARK
 
 from .parsing import (
     SpecialTokenStream,
+    _ARG_LIMIT_FILE,
+    _ARG_OVERFLOW,
     _finalize_assistant_payload,
     _take_calls,
     _take_reasoning_details,
@@ -147,6 +149,34 @@ class GenClock:
             return None
         return {"gen_ms": round(span * 1000), "gen_out": tokens,
                 **self._calibration(tokens, self.chars - self.first_chars, unseen)}
+
+
+# A live stream can keep the idle timer satisfied indefinitely. Time edits
+# per call, not from the start of reasoning or the first parallel sibling.
+_EDIT_DRAFT_S = 300
+
+
+def _draft_stop(calls: dict, progress: dict, now: float) -> str:
+    for key, call in calls.items():
+        fn = call["function"]
+        args = fn["arguments"]
+        if args == _ARG_OVERFLOW:
+            return f"Tool arguments exceeded {_ARG_LIMIT_FILE:,} characters."
+        size = len(args)
+        start, previous = progress.get(key, (now, 0))
+        if size == previous:
+            continue
+        progress[key] = start, size
+        if fn["name"] == "search_replace" and now - start >= _EDIT_DRAFT_S:
+            return f"Preparing the edit took {_EDIT_DRAFT_S // 60} minutes."
+        # Sample every 1024 characters. A short period must span the entire
+        # window, not just match a repeated line or a common code prefix.
+        if previous and size >= 8192 and size // 1024 != previous // 1024:
+            tail = args[-8192:]
+            period = tail.find(tail[:4096], 1, 4096 + 512)
+            if period > 0 and tail[period:] == tail[:-period]:
+                return "The model kept repeating the same tool arguments."
+    return ""
 
 
 def _calling_name(calls: dict, hints) -> str:
@@ -292,6 +322,8 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
     # Announced name of the tool call being written ("" until known), so the
     # status line can name it while its arguments still stream.
     calling = None
+    draft_progress = {}
+    draft_stop = ""
     hints = getattr(result.stream, "hints", None)
     xml_at = -1
     xml_scan = 0
@@ -365,8 +397,13 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                     content += text
                     spoken = text
                     reasoning += thought
-                    clock.frame(now, text + _call_text(delta.get("tool_calls") or message.get("tool_calls")), thought)
-                    _take_calls(calls, delta.get("tool_calls") or message.get("tool_calls"))
+                    fragments = delta.get("tool_calls") or message.get("tool_calls")
+                    clock.frame(now, text + _call_text(fragments), thought)
+                    if fragments:
+                        _take_calls(calls, fragments)
+                        draft_stop = _draft_stop(calls, draft_progress, now)
+                        if draft_stop:
+                            break
                     _take_thinking(thinking, delta.get("claude_thinking") or message.get("claude_thinking"))
                     _take_thinking(thinking, [delta if delta.get("devin_signature") else message])
                     _take_reasoning_details(details, delta.get("reasoning_details") or message.get("reasoning_details"))
@@ -389,6 +426,8 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                             yield ("out", pending)
                         held_out.clear()
                         yield ("out", safe)
+            if draft_stop:
+                break
             if xml_at < 0 and len(content) > xml_scan:
                 # Text-format calls (Qwen/Hermes/GLM <tool_call>) carry no
                 # tool_calls delta; the opener is the first sign of one.
@@ -437,7 +476,7 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
             kind = "stalled" if "Timeout" in type(exc).__name__ else "interrupted"
             error = _error_obj(502, {"error": {"message": f"upstream stream failed ({type(exc).__name__})", "fuse_kind": kind}})
     finally:
-        round_state["failed"] = bool(error)
+        round_state["failed"] = bool(error or draft_stop)
         close = getattr(tapped, "aclose", None)
         if close:
             try:
@@ -445,7 +484,7 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
             except Exception:
                 pass
         usage = round_state.get("usage", {})
-    if not terminal and not finish and not error:
+    if not terminal and not finish and not error and not draft_stop:
         error = _error_obj(502, {"error": {"message": "Upstream stream ended without a terminal frame.", "fuse_kind": "interrupted"}})
     if details:
         thinking.append({"reasoning_details": details})
@@ -467,5 +506,11 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
         content = secret_guard.restore_text(secrets, content)
     if held and content:
         yield ("out", {"choices": [{"index": 0, "delta": {"content": held}}]})
+    if draft_stop:
+        # The round never settled. Even an apparently complete sibling can
+        # still change: replay no tool calls or partial arguments.
+        yield ("done", {"calls": [], "finish": "length", "draft_stop": draft_stop,
+                        "content": content, "reasoning": reasoning, "usage": usage, "error": error})
+        return
     yield ("done", {"calls": [] if error else native, "finish": finish, "content": content, "reasoning": reasoning, "thinking": thinking, "usage": usage, "error": error,
                     "gen": None if error else clock.result(usage)})
