@@ -159,7 +159,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-ste
    open or folded. */
 /* The summary line's own label only: its members are call rows with their own layout. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-console-group > .chat-step-main > .chat-step-head .chat-step-label {
-  display: block !important;
+  display: block;
   flex: 0 1 auto;
   width: auto;
   min-width: 0;

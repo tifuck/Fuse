@@ -30,8 +30,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   }
 }
 
-/* Turns sit close; the user bubble is the separator. */
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-log { gap: 0.5rem; }
+/* Space separates turns; the footer stays with its answer. */
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-log { gap: 1.25rem; padding-block: 1.25rem 2.5rem; }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-assistant { gap: 0.375rem; }
 
 /* You: a compact bubble on the right. Wake turns keep their rows. */
@@ -39,8 +39,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-tur
   align-self: flex-end;
   width: auto;
   max-width: 75%;
-  margin-block: 1rem 0.25rem;
-  padding: 0.5rem 0.9rem;
+  margin-block: 0.5rem 0.875rem;
+  padding: 0.75rem 1rem;
   border-radius: 1rem;
   background: var(--dk-bubble, var(--raise));
   box-shadow: var(--dk-shadow, none);
@@ -49,7 +49,9 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-tur
   display: block;
   color: var(--mist);
   font-size: var(--dk-prose);
-  line-height: 1.5;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-turn.is-user .chat-bubble::before { content: none; }
 
@@ -67,7 +69,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-tur
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-turn.is-user:has(> .chat-user-files) > .chat-bubble {
   width: auto;
   max-width: 100%;
-  padding: 0.5rem 0.9rem;
+  padding: 0.75rem 1rem;
   border-radius: 1rem;
   background: var(--dk-bubble, var(--raise));
   box-shadow: var(--dk-shadow, none);

@@ -9,6 +9,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   --console-type: calc(0.8125rem * var(--chat-text-scale, 1));
   --dk-status: var(--console-type);
   --dk-meta: var(--console-type);
+  --dk-summary: calc(0.875rem * var(--chat-text-scale, 1));
   --dk-code: calc(0.75rem * var(--chat-text-scale, 1));
   --dk-call-row: 22px;
   /* Two greys under the text colour's own mute. The faint one is for marks
@@ -32,10 +33,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
 }
 
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
-  /* ---- Rhythm: a work line sits with the sentence above it. What it takes
-     from the gap above it gives to the gap below: no height is added. ---- */
-  & .chat-flow > .chat-activity:not(:first-child) { margin-top: -4px; margin-bottom: 4px; }
-
+  /* Work belongs to the answer, with equal room on either side. */
+  & .chat-flow { gap: 0.875rem; }
   /* ---- The folded work line: a chevron, a step count, its tallies ---- */
   & .chat-step.is-console-group > .chat-step-main > .chat-step-head > .chat-step-toggle { justify-content: flex-start; gap: 8px; }
   & .chat-step.is-console-group:not(.is-console-agents) > .chat-step-main > .chat-step-head .chat-step-label {
@@ -43,7 +42,9 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     flex: 0 1 auto;
     align-items: center;
     gap: 6px;
-    color: var(--dk-mute, var(--mute));
+    color: inherit;
+    font-size: var(--dk-summary);
+    transition: color var(--dur-1) ease;
   }
   & .chat-step.is-console-group:is(*, .is-console-expanded):not(.is-console-agents) > .chat-step-main > .chat-step-head .chat-step-label b { color: inherit; }
   & .chat-step.is-console-group > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-chev {
@@ -52,12 +53,14 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     place-items: center;
     width: 12px;
     height: 12px;
-    margin: 0 5px 0 -3px;
+    order: 1;
+    margin: 0;
     color: var(--dk-faint);
     transition: transform var(--dur-2) var(--ease-snap);
   }
   & .chat-step.is-console-group > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-chev svg { width: 12px; height: 12px; }
   & .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-step-head .dk-row-chev { transform: rotate(90deg); }
+  & .dk-steps { overflow: hidden; text-overflow: ellipsis; }
   & .chat-step.is-console-group :is(.dk-diffstat, .dk-tallies) { margin-left: 0; padding-left: 0; }
   @media (prefers-reduced-motion: reduce) { & .chat-step.is-console-group .dk-row-chev { transition: none; } }
 
@@ -195,8 +198,11 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
 /* ---- Strays snapped to the scale: small text is the code size, labels and
    controls the work size, a reply's table its prose. ---- */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
-  & :is(.chat-console-more, .chat-web-domain, .dk-when, .dk-match-count, .dk-match-path, .dk-call-copy, .dk-kind, .dk-th, .dk-ar-sec, .chat-picker-thinking-label, .chat-picker-meta, .chat-todo-skip, .chat-console-bundle .chat-console-val, .chat-console-bundle .dk-pat, .chat-md th, .chat-perms-host, .chat-perms-here, .chat-perms-tag, .chat-perms-count, .chat-picker-kbd, .dk-tb, .dk-model .chat-picker-btn) { font-size: var(--dk-code); }
-  & :is(.chat-web-title, .dk-grp-sub, .dk-insp-count, .dk-insp-title, .dk-runbtn-label, .dk-title-btn, .dk-title-btn > span, .chat-perm-status, .chat-perm-head, .chat-skill-scope, .chat-skill-card :is(.btn, textarea, input), .chat-md .chat-code code) { font-size: var(--console-type); }
+  & :is(.chat-console-more, .chat-web-domain, .dk-match-count, .dk-match-path, .dk-call-copy, .dk-kind, .dk-th, .dk-ar-sec, .chat-picker-thinking-label, .chat-picker-meta, .chat-todo-skip, .chat-console-bundle .chat-console-val, .chat-console-bundle .dk-pat, .chat-md th, .chat-perms-host, .chat-perms-here, .chat-perms-tag, .chat-perms-count, .chat-picker-kbd) { font-size: var(--dk-code); }
+  & :is(.dk-tb, .dk-model .chat-picker-btn) { font-size: 0.8125rem; color: var(--dk-soft); }
+  & .dk-model .chat-picker-btn { color: var(--dk-text); }
+  & :is(.chat-web-title, .dk-grp-sub, .dk-insp-count, .dk-insp-title, .dk-runbtn-label, .chat-perm-status, .chat-perm-head, .chat-skill-scope, .chat-skill-card :is(.btn, textarea, input), .chat-md .chat-code code) { font-size: var(--console-type); }
+  & .dk-title { font-size: 0.875rem; }
   & .chat-md td { font-size: var(--dk-prose); }
   & :is(.chat-picker-menu, .chat-perms-menu):not(.is-sheet) :is(.chat-picker-search, .chat-perms-path) { font-size: var(--console-type); }
   & .chat-web-title { font-family: var(--sans); }
