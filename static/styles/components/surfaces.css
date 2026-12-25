@@ -18,6 +18,9 @@
 }
 .grid-2 > .panel { min-width: 0; }
 .stack-y { display: flex; flex-direction: column; gap: var(--gap); }
+/* Short facts side by side: "58.1K in   2.9K out". The gap separates them;
+   no glyph between, on any page. */
+.facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 1.1em; }
 .stack-y > *,
 .panel,
 .table-wrap,

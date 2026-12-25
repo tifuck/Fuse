@@ -519,7 +519,6 @@ html[data-chat-theme="ivory"] .uz {
 }
 
 /* —— Usage dashboard (.uz-dash) —— */
-html[data-chat-view] body.is-settings:has(.uz-dash, .pl) { --dk-col: 80rem; }
 .uz-dash { max-width: 80rem; }
 .uz-dash [hidden] { display: none !important; }
 .uz-dash-bar { gap: 0.5rem 0.65rem; }

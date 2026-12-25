@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Sources · Fuse{% endblock %}
 {% block page_title %}Sources{% endblock %}
-{% block page_lead %}<p>Link a subscription to unlock its models, or add a personal key. Personal keys are never shared; see what each unlocks on <a href="/models">Models</a>.</p>{% endblock %}
 {% block body %}
 {% macro source_identity(a) -%}
   {%- if a.email %}<span class="source-email">{{ a.email }}</span>{% else %}{{ a.label }}{% endif -%}

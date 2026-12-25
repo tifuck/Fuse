@@ -1262,7 +1262,7 @@ if (artifactPage) {
     versionSelect.replaceChildren(...history.map(({ version, note }) => {
       const latest = version === meta.version ? " (latest)" : "";
       const publicLabel = shared && version === (meta.shared_version || meta.version) ? " (shared)" : "";
-      return new Option(`v${version}${latest}${publicLabel}${note ? " · " + note.slice(0, 48) : ""}`, version);
+      return new Option(`v${version}${latest}${publicLabel}${note ? ", " + note.slice(0, 48) : ""}`, version);
     }));
     versionSelect.value = shown;
     const pin = menu.querySelector("select");
@@ -1492,7 +1492,7 @@ function renderProbe(el, data) {
       return `<li><span class="mark ${kind}">${mark}</span><span><b>${escapeText(c.name)}</b> <span class="detail">${escapeText(c.detail || "")}</span></span></li>`;
     })
     .join("");
-  const ms = data.ms ? ` · ${data.ms}ms` : "";
+  const ms = data.ms ? ` in ${data.ms}ms` : "";
   const head = data.ok
     ? `<p class="callout ok">Passed${ms}</p>`
     : `<p class="callout fault">Failed${ms}</p>`;
@@ -2333,7 +2333,7 @@ window.fuseHold = function fuseHold(restore, same = () => true) {
         stop && stop !== "100" && "stops at " + stop + "%",
         some && models + " model" + (models === 1 ? "" : "s"),
       ].filter(Boolean);
-      if (out) out.textContent = parts.length ? parts.join(" · ") : "None";
+      if (out) out.textContent = parts.length ? parts.join(", ") : "None";
     };
     box.addEventListener("input", sync);
     box.addEventListener("change", sync);
