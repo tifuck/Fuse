@@ -13,6 +13,7 @@
     gap: 0.625rem;
     flex-shrink: 0;
     min-width: 0;
+    min-height: 2.75rem;
     margin: 0.25rem 0.5rem 0;
     padding: 0.375rem 0.5rem;
     border-radius: 6px;
@@ -31,7 +32,10 @@
   /* The header toggle: the avatar and the name, at the end of the header
      in every view; one count (what waits, else what runs) sits on the
      avatar's corner. A phone keeps the avatar and its count. */
+  & [data-assistant-entry][aria-hidden] { visibility: hidden; }
   & .chat-assistant-head {
+    width: 6.5rem;
+    justify-content: center;
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -70,14 +74,14 @@
   & .chat-assistant-badge[data-tone="fail"] { background: var(--assistant-fail); }
   & .chat-assistant-head.is-needs { border-color: color-mix(in srgb, var(--assistant-needs) 60%, var(--line)); }
   @media (max-width: 640px) {
-    & .chat-assistant-head { gap: 0.25rem; padding: 0 0.375rem 0 0.25rem; }
+    & .chat-assistant-head { width: auto; gap: 0.25rem; padding: 0 0.375rem 0 0.25rem; }
     & .chat-assistant-hname { display: none; }
   }
   @media (hover: hover) {
     & :is(.chat-assistant-row, .chat-assistant-head):hover { background: var(--con-hover); }
   }
   @media (pointer: coarse) {
-    & .chat-assistant-row { min-height: 2.75rem; }
+    & .chat-assistant-row { min-height: 3rem; }
     & .chat-assistant-av { width: 2rem; height: 2rem; }
     & .chat-assistant-name { font-size: 0.9375rem; }
     & .chat-assistant-status { font-size: 0.8125rem; }
