@@ -99,10 +99,10 @@ def check(uid, settings, args):
     except (schedules.ScheduleError, ValueError, OverflowError) as exc:
         raise ActionError(str(exc)) from None
     limit = "one hit" if out["max_runs"] == 1 else f"at most {out['max_runs']} hits"
-    summary = (f"Watch “{out['name']}” · {schedules._when_label(item)}. "
+    summary = (f"Watch “{out['name']}”: {schedules._when_label(item)}. "
                f"Cooldown {out['cooldown_minutes']} min, {limit}"
                + (f", until {out['ends_at']}" if out.get("ends_at") else "")
-               + (f" · project {out['project_name']}" if out.get("project") else "")
+               + (f", project {out['project_name']}" if out.get("project") else "")
                + f".\nDirectory: {out['cwd']}\nCommand: {out['command']}\n")
     if out.get("prompt"):
         scope = "project coding enabled" if out.get("project") else "no coding"

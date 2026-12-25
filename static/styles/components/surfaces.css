@@ -32,6 +32,7 @@
 .key-create {
   display: grid;
   grid-template-columns: minmax(12rem, 24rem) auto;
+  justify-content: start;
   align-items: end;
   gap: 0.65rem;
   margin-top: 1rem;

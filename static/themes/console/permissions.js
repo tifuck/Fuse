@@ -17,7 +17,7 @@ function taskCardHtml(perm, msg) {
       ? (perm.watch_cooldown % 60 ? perm.watch_cooldown + " s" : perm.watch_cooldown / 60 + " min") : "";
     const coding = typeof perm.allow_coding === "boolean" ? (perm.allow_coding ? "Allowed" : "Off") : "";
     const complete = coding && (!check || (perm.watch_cwd && cooldown));
-    // The server joins the end of "When" and the machine of "Runs in" with a dot.
+    // Drafts stored before 2026-12-25 join these two with a dot.
     const slash = (value) => String(value || "").replace(/ · (?=[^·]*$)/, " / ");
     const rows = row("When", slash(perm.when)) + row("Check", check, true) + row("Directory", perm.watch_cwd, true)
       + row("Fires on", perm.watch_rule) + row("Cooldown", cooldown)

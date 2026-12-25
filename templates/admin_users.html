@@ -57,7 +57,7 @@
 </section>
 <section class="panel">
   <h2>Invites</h2>
-  <form method="post" action="/admin/users" class="key-create" style="justify-content:start">
+  <form method="post" action="/admin/users" class="key-create">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Email <input type="email" name="email" required maxlength="254" autocomplete="off"></label>
     <button type="submit" class="btn">Invite</button>
