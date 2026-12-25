@@ -119,6 +119,8 @@ export function createConsoleTheme(runtime) {
     set liveDockShowFrame(value) { runtime.liveDockShowFrame = value; },
     get liveDockSpin() { return runtime.liveDockSpin; },
     get log() { return runtime.log; },
+    get mainAgentAsking() { return runtime.mainAgentAsking; },
+    get permLeftS() { return runtime.permLeftS; },
     get reduceMotion() { return runtime.reduceMotion; },
     get root() { return runtime.root; },
     get runIsActive() { return runtime.runIsActive; },
@@ -136,21 +138,12 @@ export function createConsoleTheme(runtime) {
     get toolPresentation() { return runtime.toolPresentation; },
   }));
   Object.assign(theme, createLiveStatus({
-    get ccFlat() { return theme.ccFlat; },
-    get ccRunningForm() { return theme.ccRunningForm; },
     get applySpinEl() { return runtime.applySpinEl; },
-    get ccDuration() { return theme.ccDuration; },
     get ccGenSpeed() { return theme.ccGenSpeed; },
     get currentActivity() { return theme.currentActivity; },
     get currentRunSpin() { return runtime.currentRunSpin; },
-    get estimateChars() { return runtime.estimateChars; },
-    get estimateTrace() { return runtime.estimateTrace; },
-    get executionState() { return runtime.executionState; },
     get isSearchTool() { return theme.isSearchTool; },
     get liveElapsedSeconds() { return runtime.liveElapsedSeconds; },
-    get liveMeter() { return runtime.liveMeter; },
-    get toolPresentation() { return runtime.toolPresentation; },
-    get usageInOut() { return runtime.usageInOut; },
   }));
   Object.assign(theme, createFoldMotion({
     get motionPaints() { return runtime.motionPaints; },
@@ -424,6 +417,7 @@ export function createConsoleTheme(runtime) {
     get ccImageRead() { return theme.ccImageRead; },
     get ccRunningForm() { return theme.ccRunningForm; },
     get ccStillRunningText() { return theme.ccStillRunningText; },
+    get ccTokens() { return theme.ccTokens; },
     get ccToolClass() { return theme.ccToolClass; },
     get ccTurnVerb() { return theme.ccTurnVerb; },
     get modelName() { return runtime.modelName; },
@@ -443,6 +437,7 @@ export function createConsoleTheme(runtime) {
     get toolPresentation() { return runtime.toolPresentation; },
     get toolStepHtml() { return theme.toolStepHtml; },
     get tracesSig() { return runtime.tracesSig; },
+    get usageInOut() { return runtime.usageInOut; },
   }));
   Object.assign(theme, createTranscript({
     get STEP_ICONS() { return theme.STEP_ICONS; },

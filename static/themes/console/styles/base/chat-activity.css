@@ -105,62 +105,15 @@
   --status-tempo: 3.2s;
 }
 :where(html.is-chat-root[data-chat-view="console"]) :is(.chat-live-dock, .chat-agent-live-dock):is([data-phase="stopping"], [data-phase="stalled"]) { --phase-tint: var(--fault); --status-tempo: 1.5s; }
+:where(html.is-chat-root[data-chat-view="console"]) :is(.chat-live-dock, .chat-agent-live-dock)[data-phase="asking"] { --phase-tint: var(--status-live); }
 :where(html.is-chat-root[data-chat-view="console"]) :is(.chat-live-dock, .chat-agent-live-dock) .chat-activity-spin {
   color: color-mix(in srgb, var(--phase-tint) 55%, var(--mist));
   transition: color 450ms ease;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer {
-  --status-ink: color-mix(in srgb, var(--mute) 52%, var(--mist) 48%);
-  --status-gleam: color-mix(in srgb, var(--phase-tint, var(--mist)) 40%, var(--mist));
   display: inline-flex;
   align-items: baseline;
   min-width: 0;
   max-width: 100%;
-  color: var(--status-ink);
-  transition: --status-ink 450ms ease, --status-gleam 450ms ease;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-activity-text { display: inline-flex; align-items: baseline; min-width: 0; }
-:where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-status-verb {
-  display: inline-block;
-  /* Italic glyphs (and the synthesized italic of Bricolage) overhang their
-     advance. background-clip:text only paints inside the padding box, so pad
-     the end to cover the overhang and pull the following dots back. */
-  padding-inline-end: 0.28em;
-  margin-inline-end: -0.28em;
-  background-image: linear-gradient(
-    100deg,
-    var(--status-ink) 0%,
-    var(--status-ink) 38%,
-    var(--status-gleam) 50%,
-    var(--status-ink) 62%,
-    var(--status-ink) 100%
-  );
-  background-size: 250% 100%;
-  background-repeat: no-repeat;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  animation: chat-status-gleam var(--status-tempo, 2.4s) cubic-bezier(0.45, 0, 0.2, 1) infinite;
-}
-:where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-status-verb.is-swap {
-  animation:
-    chat-label-swap 380ms cubic-bezier(0.2, 0.8, 0.25, 1),
-    chat-status-gleam var(--status-tempo, 2.4s) cubic-bezier(0.45, 0, 0.2, 1) infinite;
-}
-:where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-status-meta {
-  flex: 0 0 auto;
-  margin-inline-start: 0.6em;
-  color: color-mix(in srgb, var(--mute) 80%, transparent);
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-:where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-status-meta[hidden] { display: none; }
-@keyframes chat-label-swap {
-  from { opacity: 0; transform: translateY(0.5em); filter: blur(3px); }
-  to { opacity: 1; transform: none; filter: none; }
-}
-@keyframes chat-status-gleam {
-  0%, 15% { background-position: 100% 0; }
-  65%, 100% { background-position: 0% 0; }
-}

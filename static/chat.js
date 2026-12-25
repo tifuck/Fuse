@@ -165,6 +165,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     get liveElapsedSeconds() { return transcript.liveElapsedSeconds; },
     get liveMeter() { return S.liveMeter; },
     get log() { return S.log; },
+    get mainAgentAsking() { return perms.mainAgentAsking; },
     get messages() { return S.messages; },
     get modelName() { return modelName; },
     get openWallpaperPicker() { return composer.openWallpaperPicker; },
@@ -1367,7 +1368,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     cancel.textContent = "Cancel";
     cancel.setAttribute("aria-label", "Cancel compaction");
     cancel.addEventListener("click", context.cancelCompact);
-    S.liveDock.insertBefore(cancel, S.liveDock.querySelector(":scope > .chat-host-stats"));
+    S.liveDock.append(cancel);
   }
 
     if (S.contextAlertCompact) S.contextAlertCompact.addEventListener("click", () => context.runCompact(""));

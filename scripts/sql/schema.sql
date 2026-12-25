@@ -531,6 +531,7 @@ CREATE TABLE `command_jobs` (
   `max_events` bigint(20) NOT NULL DEFAULT 1,
   `delivered_event_seq` bigint(20) NOT NULL DEFAULT 0,
   `description` text NOT NULL DEFAULT '',
+  `resume_state` longtext DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `command_jobs_thread` (`thread_id`),
   KEY `command_jobs_undelivered` (`notify`,`delivered`,`thread_id`),

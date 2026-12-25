@@ -398,6 +398,33 @@ func (s *session) queueRefusalsLocked() {
 // rounds, so a streaming job never freezes a terminal.
 const ptyRoundAfter = 64 << 10
 
+// heldJobs lists the jobs still held here for hello, each once: running, or
+// ended with output or a result not sent yet (never nil: the server reads a
+// list). Live jobs first: a job queues its result before it leaves live.
+func (s *session) heldJobs() []string {
+	ids, seen := []string{}, map[string]bool{}
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	s.jobs.mu.Lock()
+	for id := range s.jobs.live {
+		add(id)
+	}
+	s.jobs.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.results {
+		add(r.ID)
+	}
+	for _, r := range s.refusals {
+		add(r.ID)
+	}
+	return ids
+}
+
 // nextResultLocked picks the result to send: the first one that is not a
 // chunk and has none of its own job's chunks ahead of it, so a short result
 // never waits behind another job's stream; else the oldest. A chunk is only
@@ -781,6 +808,8 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 			"os": agentOS(), "arch": archSKU(), "ver": version, "inst": processInst,
 			// Still open here: the server cancels those it has no session for.
 			"ptys": s.ptys.ids(),
+			// Commands it started before a restart go on; one missing here is lost.
+			"jobs": s.heldJobs(),
 		}
 		ptyHello(hello)
 		if cfg.Code != "" {

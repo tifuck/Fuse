@@ -67,10 +67,20 @@ ORPHAN_HELLO_CAP = 16
 ORPHAN_CANCEL_SECONDS = 5.0
 _orphan_cancels: dict[tuple[int, int, str], float] = {}
 _JOB_ID = re.compile(r"[0-9a-f]{12}")
+# Jobs an earlier Fuse process started (attach) and jobs this one lets go of
+# at shutdown (release): the connector keeps running both.
+LOST = "service restarted"
+HELLO_JOBS_CAP = 512
+_released: set[str] = set()
 
 
 class AgentError(HostError):
     pass
+
+
+class Released(Exception):
+    """Fuse is shutting down: nobody waits for this job any more, but its
+    connector keeps it. Not an AgentError: nothing is cancelled for it."""
 
 
 def mark_started() -> None:
@@ -144,6 +154,13 @@ def shells(user_id: int, host_id: int) -> tuple[str, ...] | None:
     """The shells a live Windows connector reported; None when unknown."""
     rec = _conns.get((int(user_id), int(host_id)))
     return (rec or {}).get("shells")
+
+
+def _listed_jobs(msg: dict) -> set[str]:
+    """The jobs a hello says its connector still holds: queued, running, or
+    ended with a result not sent yet. None from a connector before 1.18.0."""
+    jobs = msg.get("jobs")
+    return {i for i in jobs[:HELLO_JOBS_CAP] if isinstance(i, str)} if isinstance(jobs, list) else set()
 
 
 def _names(value) -> tuple[str, ...] | None:
@@ -297,33 +314,34 @@ async def _hold_pending(key: tuple[int, int], pending: dict, chunks=None, inst: 
         task = old.get("task")
         if task is not None:
             task.cancel()
+    rec["task"] = asyncio.create_task(_expire_held(key, rec))
 
-    async def expire():
-        try:
-            await asyncio.sleep(HOLD_SECONDS)
-        except asyncio.CancelledError:
+
+async def _expire_held(key: tuple[int, int], rec: dict) -> None:
+    try:
+        await asyncio.sleep(HOLD_SECONDS)
+    except asyncio.CancelledError:
+        return
+    async with _lock:
+        cur = _held.get(key)
+        if cur is not rec:
             return
-        async with _lock:
-            cur = _held.get(key)
-            if cur is not rec:
-                return
-            live = _conns.get(key)
-            parked = rec.get("pending") or {}
-            rec["pending"] = {}
-            _held.pop(key, None)
-            if live is not None:
-                live.setdefault("pending", {}).update(parked)
-                live.setdefault("chunks", {}).update(rec["chunks"])
-                return
-        for job_id in parked:
-            _remember_cancel(key, job_id)
-        _fail_pending(parked, "agent connection lost; remote outcome is unknown")
-        try:
-            await asyncio.to_thread(hosts.mark_agent_offline, *key)
-        except Exception:
-            logger.exception("mark expired agent offline failed")
-
-    rec["task"] = asyncio.create_task(expire())
+        live = _conns.get(key)
+        parked = rec.get("pending") or {}
+        rec["pending"] = {}
+        _held.pop(key, None)
+        if live is not None:
+            live.setdefault("pending", {}).update(parked)
+            live.setdefault("chunks", {}).update(rec["chunks"])
+            return
+    _fail_pending({job_id: parked.pop(job_id) for job_id in rec.get("attach", ()) if job_id in parked}, LOST)
+    for job_id in parked:
+        _remember_cancel(key, job_id)
+    _fail_pending(parked, "agent connection lost; remote outcome is unknown")
+    try:
+        await asyncio.to_thread(hosts.mark_agent_offline, *key)
+    except Exception:
+        logger.exception("mark expired agent offline failed")
 
 
 def _take_held(key: tuple[int, int]) -> dict:
@@ -336,7 +354,57 @@ def _take_held(key: tuple[int, int]) -> dict:
     return rec.get("pending") or {}
 
 
-async def call(user_id: int, host_id: int, op: str, args: dict | None = None, timeout: float = 30.0, on_chunk=None) -> dict:
+async def attach(user_id: int, host_id: int, job_id: str, on_chunk, on_attached) -> dict:
+    """Wait for a job an earlier Fuse process started, as call() would have.
+
+    The job is registered before the first await, so recovery at boot is ahead
+    of every connector. The connector's next hello must list it ("jobs"): one
+    it does not hold, and one whose connector stays away for HOLD_SECONDS, is
+    lost. From that hello on (on_attached()) it is a job like any other."""
+    key = (int(user_id), int(host_id))
+    if key in _conns:
+        raise AgentError(LOST)
+    rec = _held.get(key)
+    if rec is None:
+        rec = _held[key] = {"pending": {}, "chunks": {}, "user_id": key[0], "host_id": key[1], "inst": "",
+                            "until": time.monotonic() + HOLD_SECONDS}
+        rec["task"] = asyncio.create_task(_expire_held(key, rec))
+    fut: asyncio.Future = asyncio.get_running_loop().create_future()
+    rec["pending"][job_id] = fut
+    rec["chunks"][job_id] = on_chunk
+    rec.setdefault("attach", {})[job_id] = on_attached
+    try:
+        return await fut
+    except asyncio.CancelledError:
+        await cancel(user_id, host_id, job_id)
+        raise
+    finally:
+        for owner in (rec, _conns.get(key), _held.get(key)):
+            if owner is not None:
+                owner.get("pending", {}).pop(job_id, None)
+                owner.get("chunks", {}).pop(job_id, None)
+
+
+def release(job_ids) -> set[str]:
+    """Shutdown: end the wait for these jobs (Released) and leave them running
+    on their connector. Returns the ones that were sent."""
+    sent = set()
+    for owner in (*_conns.values(), *_held.values()):
+        for job_id in job_ids:
+            fut = owner.get("pending", {}).get(job_id)
+            if fut is None:
+                continue
+            sent.add(job_id)
+            if not fut.done():
+                _released.add(job_id)
+                fut.set_exception(Released())
+    return sent
+
+
+async def call(user_id: int, host_id: int, op: str, args: dict | None = None, timeout: float = 30.0, on_chunk=None,
+               job_id: str | None = None) -> dict:
+    """job_id: the id the caller knows the job by, so it can attach() to it
+    after a restart; made up when it has none."""
     key = (int(user_id), int(host_id))
     rec = _conns.get(key)
     if rec is None or rec.get("closed"):
@@ -347,7 +415,7 @@ async def call(user_id: int, host_id: int, op: str, args: dict | None = None, ti
     pending = rec.setdefault("pending", {})
     if len(pending) >= MAX_INFLIGHT:
         raise AgentError("agent is busy")
-    job_id = uuid4().hex[:12]
+    job_id = job_id or uuid4().hex[:12]
     payload = {}
     if isinstance(args, dict):
         payload.update(args)
@@ -538,7 +606,7 @@ def _is_orphan(rec: dict, job_id: str) -> bool:
     """A well-formed job id that is neither a live terminal nor any pending
     job (a replaced socket's jobs live on in the session that replaced it)."""
     key = (rec["user_id"], rec["host_id"])
-    if not _JOB_ID.fullmatch(job_id) or job_id in (_ptys.get(key) or {}):
+    if not _JOB_ID.fullmatch(job_id) or job_id in (_ptys.get(key) or {}) or job_id in _released:
         return False
     return not any(job_id in (owner.get("pending") or {}) for owner in (rec, _conns.get(key), _held.get(key)) if owner)
 
@@ -777,6 +845,7 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
     rec = {"ws": ws, "pending": {}, "user_id": int(user_id), "host_id": int(host_id), "inst": inst, "ver": version[:32],
            "caps": frozenset(_names(msg.get("caps")) or ()), "shells": _names(msg.get("shells"))}
     orphaned: dict = {}
+    lost: dict = {}
     token = minted or str(msg.get("token") or "").strip()
     async with _lock:
         if await asyncio.to_thread(hosts.agent_token_current, user_id, host_id, hosts.token_hash(token)):
@@ -785,7 +854,14 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
             held = _held.get(key)
             if held:
                 rec.setdefault("chunks", {}).update(held.get("chunks") or {})
-            (rec["pending"] if _same_process(held, inst) else orphaned).update(_take_held(key))
+            taken, listed = _take_held(key), _listed_jobs(msg)
+            for job_id, on_attached in (held or {}).get("attach", {}).items():
+                if job_id in taken and job_id in listed:
+                    on_attached()
+                elif job_id in taken:
+                    rec["chunks"].pop(job_id, None)
+                    lost[job_id] = taken.pop(job_id)
+            (rec["pending"] if _same_process(held, inst) else orphaned).update(taken)
             _conns[key] = rec
             _dropped_at.pop(key, None)
         else:
@@ -800,6 +876,7 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
         old.get("pending", {}).clear()
         _spawn(_close_ws(old.get("ws"), "replaced"))
     _fail_pending(orphaned, _RESTARTED)
+    _fail_pending(lost, LOST)
     # Bookkeeping DB writes run beside the receive loop: results for jobs
     # sent the moment the socket is registered must not wait on them.
     task = rec["hello"] = asyncio.create_task(_after_hello(user_id, host_id, msg))

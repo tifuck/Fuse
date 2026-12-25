@@ -33,5 +33,8 @@ void enqueue_job(struct tls *t, cJSON *owned);
 void handle_job(struct tls *t, cJSON *msg);
 pthread_mutex_t *mutation_lock(const char *path);
 int agent_idle(void);
+#define JOBS_HELD_MAX (MAX_JOBS + OUT_QMAX)
+/* The ids of the jobs still held here, each once; returns how many. */
+int jobs_held(char ids[JOBS_HELD_MAX][16]);
 
 #endif

@@ -830,8 +830,8 @@ the safety rules; `--plan` prints what a start would do and changes nothing).
 An empty database gets `schema.sql`; an existing one gets what it lacks.
 
 1. Apply the change to `fuse_dev` and regenerate `scripts/sql/schema.sql` with
-   `scripts/dump_schema.sh` (`tests/core/schema/test_fresh_install.py` fails
-   while it is stale). A new column has a default or allows NULL: the previous
+   `scripts/dump_schema.sh` (no test notices a stale one; fresh installs would
+   get the old tables). A new column has a default or allows NULL: the previous
    release keeps running on the new schema during an update and after a
    rollback.
 2. Additions (tables, columns, indexes, unique keys, foreign keys) need nothing
@@ -850,6 +850,26 @@ A change MariaDB cannot make online on a table over 64 MB stops the start
 (exit 78) unless `FUSE_ALLOW_BLOCKING_DDL=1`; on the big tables (`chat_*`,
 `command_jobs`, `usage_events`) do it in code instead. Supported: MariaDB 10.5
 and newer.
+
+## Commands across a restart
+
+A background command or monitor on a connector machine goes on while Fuse
+restarts (`app/command_jobs.py`). It runs there under its `command_jobs` id, and
+the connector queues its output meanwhile.
+
+- **Shutdown:** `detach()` runs after the chat runs stop and before the hub
+  drains. It ends the wait without a cancel or a terminal state and saves the
+  output so far (`resume_state` holds what has no column).
+- **Boot:** `recover()` runs before the chat runs are recovered, so a Stop
+  saved earlier still ends its commands. It supervises each job again and
+  never sends the command a second time.
+- **Hello:** the connector lists the jobs it holds (`jobs`, from 1.18.0). One
+  that is missing, or whose connector stays away for `HOLD_SECONDS`, ends as
+  `interrupted`.
+- **Events:** a monitor event is saved before it is delivered and leaves
+  `resume_state` with its receipt, so a crash neither loses nor repeats it.
+- SSH commands, WebSocket monitors, `run_code` and foreground commands end with
+  the process.
 
 ## Connector releases
 

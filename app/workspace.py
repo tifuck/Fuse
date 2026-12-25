@@ -1455,11 +1455,35 @@ async def _ssh_capped_run(conn, command: str, seconds: float) -> _CappedSSHResul
                             124 if timed_out else proc.exit_status, timed_out, stdout_clipped)
 
 
-def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int, env: dict | None = None):
+async def _agent_exec_stream(user_id, host_id, sink, payload: dict, on_chunk, attach) -> dict:
+    """The result of a command under its job's own id: sent now, or (attach)
+    sent by an earlier Fuse process and still on the connector."""
+    from . import agent_hub
+
+    job_id = getattr(sink, "job_id", None)
+    try:
+        if attach is not None:
+            return await agent_hub.attach(user_id, host_id, job_id, on_chunk, sink.attached)
+        return await agent_hub.call(user_id, host_id, "exec_stream", payload, timeout=payload["timeout_ms"] / 1000 + 10,
+                                    on_chunk=on_chunk, **({"job_id": job_id} if job_id else {}))
+    except agent_hub.AgentError as exc:
+        raise WorkspaceError(exc.detail) from exc
+
+
+def attach_runner(row: dict, state: dict):
+    """The runner of a command or monitor an earlier Fuse process started on a
+    connector (command_jobs.recover): waits for it and never sends it again."""
+    make = _make_monitor_agent_runner if row["kind"] == "monitor" else _make_agent_runner
+    return make(row["user_id"], row["host_id"], row["command"], row["cwd"], int(row["timeout_ms"]),
+                attach={"out": str(row["out"] or ""), "err": state["stderr"], "err_len": state["stderr_len"]})
+
+
+def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int, env: dict | None = None, attach: dict | None = None):
     from . import agent_hub, command_jobs
 
     async def runner(sink) -> _ExecResult:
-        _rate_ok(user_id, host_id)
+        if attach is None:
+            _rate_ok(user_id, host_id)
         incomplete = getattr(sink, "incomplete", lambda value=True: None)
         incomplete()  # completeness is re-checked against the final result
         # The runner owns the kill. A moved command is killed at the foreground
@@ -1469,6 +1493,9 @@ def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int
         payload = {"cwd": _agent_cwd(cwd), "cmd": command, "timeout_ms": kill_ms, **({"env": env} if env else {})}
         err_parts: list[str] = []
         streamed = {"out": False, "nl": True, "err_len": 0}
+        if attach is not None:
+            err_parts = [attach["err"]] if attach["err"] else []
+            streamed = {"out": bool(attach["out"]), "nl": attach["out"][-1:] in ("", "\n"), "err_len": attach["err_len"]}
         err_live = getattr(sink, "err_live", None)
 
         def on_chunk(stream: str, data: str) -> None:
@@ -1493,9 +1520,10 @@ def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int
                 sink(data)
 
         try:
-            data = await _agent_call(
-                user_id, host_id, "exec_stream", payload, kill_ms / 1000 + 10, on_chunk=on_chunk, enrich=False,
-            )
+            data = await _agent_exec_stream(user_id, host_id, sink, payload, on_chunk, attach)
+        except agent_hub.Released:
+            sink.keep_stderr("".join(err_parts), streamed["err_len"])
+            raise
         except asyncio.CancelledError:
             # Stopped (kill, background limit): keep the stderr held back so far.
             if err_parts:
@@ -1526,6 +1554,7 @@ def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int
             raise WorkspaceError("connector could not execute command: " + failure)
         return _ExecResult(res.exit_status, "")
 
+    runner.connector = True
     return runner
 
 
@@ -1904,13 +1933,14 @@ def _make_ws_runner(url: str, timeout_ms: int):
     return runner
 
 
-def _make_monitor_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int, env: dict | None = None):
+def _make_monitor_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int, env: dict | None = None, attach: dict | None = None):
     """Connector exec_stream: live stdout chunks become events; stderr is retained."""
 
     async def runner(sink) -> _ExecResult:
-        from . import agent_hub, command_jobs
+        from . import command_jobs
 
-        _rate_ok(user_id, host_id)
+        if attach is None:
+            _rate_ok(user_id, host_id)
         err_sink = getattr(sink, "err", None)
         incomplete = getattr(sink, "incomplete", lambda value=True: None)
 
@@ -1923,17 +1953,8 @@ def _make_monitor_agent_runner(user_id, host_id, command: str, cwd: str, timeout
                 return
             sink(data)
 
-        try:
-            data = await agent_hub.call(
-                user_id,
-                host_id,
-                "exec_stream",
-                {"cwd": _agent_cwd(cwd), "cmd": command, "timeout_ms": int(timeout_ms), **({"env": env} if env else {})},
-                timeout_ms / 1000 + 10,
-                on_chunk=on_chunk,
-            )
-        except agent_hub.AgentError as exc:
-            raise WorkspaceError(exc.detail) from exc
+        payload = {"cwd": _agent_cwd(cwd), "cmd": command, "timeout_ms": int(timeout_ms), **({"env": env} if env else {})}
+        data = await _agent_exec_stream(user_id, host_id, sink, payload, on_chunk, attach)
         res = _AgentExec(data)
         # The clip marker is the connector's note, not a line the command
         # printed: it must never match the pattern as an event.
@@ -1951,6 +1972,7 @@ def _make_monitor_agent_runner(user_id, host_id, command: str, cwd: str, timeout
             raise WorkspaceError("connector could not execute command: " + failure)
         return _ExecResult(res.exit_status, "")
 
+    runner.connector = True
     return runner
 
 

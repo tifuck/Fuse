@@ -164,9 +164,11 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   font: var(--console-type)/var(--console-row) var(--mono);
 }
 
+/* The whole row, so its shimmer (design-012-work.css) crosses it like a
+   work strip row's. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock) .chat-status-shimmer {
-  --status-ink: color-mix(in srgb, var(--mist) 62%, var(--ink));
-  --status-gleam: color-mix(in srgb, var(--phase-tint) 35%, var(--mist));
+  display: flex;
+  flex: 1 1 0;
   font: inherit;
   font-style: normal;
 }
@@ -175,29 +177,22 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   display: none;
 }
 
-/* One row at every width: the status word gives way (ellipsis) and the
-   counts never wrap or clip. */
+/* One row at every width: the word, then the clock, then the speed while
+   tokens arrive. The word and the clock keep their width, so nothing moves
+   when one changes; the speed is last and comes and goes alone. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock) :is([data-live-dock-label], [data-agent-live-label]) {
   display: flex;
   align-items: baseline;
+  gap: 2ch;
   min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock) .chat-status-verb {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock) .chat-status-meta {
-  flex: 0 0 auto;
-}
-
-@media (max-width: 600px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock) .chat-status-unit { display: none; }
-}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock) :is(.chat-status-verb, .chat-status-clock, .chat-status-speed) { flex: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock) .chat-status-verb { min-width: 12ch; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock) .chat-status-clock:not(:empty) { min-width: 6ch; }
+/* A permission card waits for an answer, or the run stalled: still, in the colour of its mark. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):is([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer { color: var(--phase-tint); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock)[data-phase="asking"] .chat-activity-spin { color: var(--phase-tint); }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md.is-writing::after {
   content: none;

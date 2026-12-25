@@ -13,8 +13,11 @@ function ccTurnLineHtml(msg, latest) {
     const outcome = msg.stopped ? "Stopped" : msg.error ? "Failed" : "";
     const done = outcome ? "" : deps.ccDoneAt(msg.endedAt);
     const still = latest ? deps.ccStillRunningText() : "";
+    const out = deps.usageInOut(msg.usage)?.out;
+    const tokens = out ? `, ${deps.escapeHtml(deps.ccTokens(out))}&nbsp;tokens` : "";
     const model = msg.model ? `, <span class="chat-console-model" title="${deps.escapeHtml(msg.model)}">${deps.escapeHtml(deps.modelName(msg.model))}</span>` : "";
     return `${head}<span>${outcome ? `${outcome}, ` : ""}${deps.escapeHtml(outcome ? deps.ccTurnVerb(msg).toLowerCase() : deps.ccTurnVerb(msg))} for ${deps.escapeHtml(deps.ccDuration(Math.max(0, Number(msg.elapsedMs) || 0)))}` +
+      tokens +
       model +
       `${done ? `, done&nbsp;${deps.escapeHtml(done).replaceAll(" ", "&nbsp;")}` : ""}${still ? `, ${deps.escapeHtml(still)} still running` : ""}</span>` +
       ccPeakHtml(msg._hostPeak);

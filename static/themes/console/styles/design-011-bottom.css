@@ -232,19 +232,69 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-que
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-queue-menu .chat-queue-action { padding: 0 0.55rem; }
 }
 
-/* Machine stats (static/chat/hoststats.js): at the right end of the live
-   status line, so they show only while a turn runs. Still one row on a
-   phone: the stats give way before the clock and tokens, ram first (a slice
-   that does not fit wraps out of the one-row box). */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-live-dock .chat-host-stats {
-  display: flex; flex-wrap: wrap; flex: 0 1000 auto; min-width: min-content; height: var(--console-row);
-  margin-left: auto; padding-left: 1ch; column-gap: 1ch; overflow: hidden;
-  font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap;
-  color: var(--mute); cursor: default; user-select: none;
+/* Machine stats (static/chat/hoststats.js): a thin row of its own under the
+   composer, at every width, for as long as the chat has a machine. Drawn like
+   htop: its name, then tick meters that stretch to fill the row, then the
+   network; dashes and empty meters while it reports nothing. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats {
+  --hs-hi: var(--mist);
+  display: flex;
+  align-items: center;
+  gap: 2ch;
+  height: 1.375rem;
+  margin-inline: calc(-1 * var(--console-gutter));
+  padding-inline: calc(var(--console-gutter) + 0.3rem);
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--ink);
+  color: var(--mute);
+  font: calc(var(--console-type) * 0.92)/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-host-stats[hidden], .chat-host-stats.is-squeezed, .chat-host-stats .is-dropped, .chat-host-stats [hidden]) { display: none; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice { display: inline-flex; align-items: center; gap: 1ch; height: var(--console-row); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice b { min-width: 4ch; font-weight: 400; text-align: right; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-host { flex: 0 1 auto; min-width: 4ch; max-width: 24ch; overflow: hidden; color: color-mix(in srgb, var(--mist) 80%, var(--ink)); text-overflow: ellipsis; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice { display: flex; flex: none; align-items: center; gap: 1ch; }
+/* Widths for the usual longest value, so a new sample moves nothing. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice b { min-width: 4ch; color: color-mix(in srgb, var(--mist) 80%, var(--ink)); font-weight: 400; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-net > * { display: flex; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-net > :last-child b { min-width: 3ch; }
+/* A meter: "cpu [||||||    63%]". The load and its colour come from the
+   runtime (--hs-cpu, --hs-cpu-tone), which moves them between samples. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter { flex: 1 1 0; gap: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter b { min-width: 5ch; text-align: right; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter b::after { content: "]"; content: "]" / ""; color: var(--mute); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-ticks { display: flex; flex: 1; align-items: center; margin: 0 0.5ch 0 0.6ch; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-ticks::before { content: "["; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-ticks::after {
+  --ticks: transparent 0 1px, #000 1px 3px, transparent 3px 5px;
+  content: "";
+  flex: 1;
+  min-width: 0.4rem;
+  height: 0.65rem;
+  background: linear-gradient(90deg, var(--hs-tone, color-mix(in srgb, var(--mist) 70%, var(--ink))) calc(var(--hs-load, 0) * 1%), color-mix(in srgb, var(--mist) 17%, var(--ink)) 0);
+  -webkit-mask-image: repeating-linear-gradient(90deg, var(--ticks));
+  mask-image: repeating-linear-gradient(90deg, var(--ticks));
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-cpu { --hs-load: var(--hs-cpu); --hs-tone: var(--hs-cpu-tone); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-ram { --hs-load: var(--hs-ram); --hs-tone: var(--hs-ram-tone); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-disk { --hs-load: var(--hs-disk); --hs-tone: var(--hs-disk-tone); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-vol { --hs-load: var(--hs-vol); --hs-tone: var(--hs-vol-tone); }
+/* What gives way as the chat narrows: storage, the name, then the disk. */
+@container composer (max-width: 52rem) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-vol { display: none; }
+}
+@container composer (max-width: 36rem) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats { gap: 1.4ch; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-host { display: none; }
+}
+@container composer (max-width: 26rem) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-disk { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice b { min-width: 3ch; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter b { min-width: 4ch; }
+}
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn:has(> .chat-console-turn-peak) { grid-template-columns: var(--console-col) minmax(0, 1fr) auto; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn-peak { padding-left: 4ch; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A phone has no room beside the line: the peak takes its own row under it,

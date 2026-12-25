@@ -79,14 +79,19 @@ export function createHostStats() {
   const card = S.root?.querySelector("[data-host-stats]");
   const slot = (name) => card?.querySelector(`[data-hs-${name}]`);
   const el = card ? {
-    alias: slot("alias"), cpu: slot("cpu"), ram: slot("ram"), disk: slot("disk"), rx: slot("rx"), tx: slot("tx"),
-    hostSlice: slot("host-slice"), diskSlice: slot("disk-slice"), netSlice: slot("net-slice"),
+    alias: slot("alias"), cpu: slot("cpu"), ram: slot("ram"), disk: slot("disk"), vol: slot("vol"), rx: slot("rx"), tx: slot("tx"),
+    hostSlice: slot("host-slice"), diskSlice: slot("disk-slice"), volSlice: slot("vol-slice"), netSlice: slot("net-slice"),
     cpuHist: slot("cpu-hist"), toggle: slot("toggle"), pop: slot("pop"),
   } : null;
   const history = { cpu: [] };
   // A theme may keep the card when samples stop (data-host-stats-keep): it
   // greys out in place instead of leaving, so nothing around it moves.
   const keep = Boolean(card?.hasAttribute("data-host-stats-keep"));
+  // "always": a row of its own, there from the moment the chat has a machine,
+  // so the first sample does not move the page. Machines that report nothing
+  // (SSH, disabled) are remembered: their row does not come back to go again.
+  const always = card?.dataset.hostStatsKeep === "always";
+  const mute = new Set();
   // A theme may give the card a second place for narrow screens: the
   // element with data-host-stats-narrow, whose value is the media query.
   const narrow = S.root?.querySelector("[data-host-stats-narrow]");
@@ -122,13 +127,14 @@ export function createHostStats() {
 
   // No sample for a while: a kept card greys out with dashes, others hide.
   function stall() {
-    if (!keep || card.hidden) { hide(); return; }
+    if (always ? !hostId || mute.has(hostId) : !keep || card.hidden) { hide(); return; }
+    card.hidden = false;
     window.cancelAnimationFrame(frame);
     frame = 0;
     shown = null;
     card.classList.add("is-stale");
-    for (const node of [el.cpu, el.ram, el.disk, el.rx, el.tx]) set(node, "–", "");
-    for (const name of ["cpu", "ram", "disk"]) {
+    for (const node of [el.cpu, el.ram, el.disk, el.vol, el.rx, el.tx]) set(node, "–", "");
+    for (const name of ["cpu", "ram", "disk", "vol"]) {
       card.style.removeProperty(`--hs-${name}`);
       card.style.removeProperty(`--hs-${name}-tone`);
     }
@@ -141,7 +147,8 @@ export function createHostStats() {
     const sock = ws;
     ws = null;
     sock?.close();
-    hide();
+    if (always) stall();
+    else hide();
   }
 
   function open() {
@@ -157,6 +164,7 @@ export function createHostStats() {
       try { data = JSON.parse(event.data); } catch (_) { return; }
       if (data?.type === "stats") {
         attempts = 0;
+        mute.delete(id);
         paint(data);
       }
     };
@@ -164,10 +172,10 @@ export function createHostStats() {
       if (ws !== sock) return;
       ws = null;
       // Not a connector, not this user's, signed out: no point asking again.
-      if ([4401, 4403, 4404].includes(event.code)) { hide(); refused.add(id); return; }
+      if ([4401, 4403, 4404].includes(event.code)) { hide(); refused.add(id); mute.add(id); return; }
       // Other tabs hold every stats socket this account may have: none until
       // the page is shown again or the chat moves to another machine.
-      if (event.code === 4429) { hide(); return; }
+      if (event.code === 4429) { if (!always) hide(); return; }
       // A kept card greys out once its samples are overdue, not on every reconnect.
       if (!keep) hide();
       const base = event.code === 1012 ? 1000 : 5000;
@@ -197,6 +205,10 @@ export function createHostStats() {
     if (v.disk !== undefined) {
       set(el.disk, Math.round(v.disk) + "%", loadTone(Math.round(v.disk)));
       meter("disk", v.disk);
+    }
+    if (el.vol && v.vol !== undefined) {
+      set(el.vol, Math.round(v.vol) + "%", loadTone(Math.round(v.vol)));
+      meter("vol", v.vol);
     }
     set(el.rx, shortRate(v.rx));
     set(el.tx, shortRate(v.tx));
@@ -242,8 +254,10 @@ export function createHostStats() {
     card.classList.remove("is-stale");
     set(el.alias, alias || "machine");
     if (el.diskSlice) el.diskSlice.hidden = !d.disk;
+    if (el.volSlice) el.volSlice.hidden = !d.vol;
     const next = { cpu: d.cpu, ram: pct(memUsed, memTotal), rx, tx };
     if (d.disk) next.disk = d.disk[0];
+    if (d.vol) next.vol = pct(d.vol[0], d.vol[1]);
     show(next);
     remember(history.cpu, cpu);
     if (el.cpuHist) set(el.cpuHist, loadBlocks(history.cpu));
@@ -312,7 +326,7 @@ export function createHostStats() {
   }
 
   // Whatever does not fit between the composer's own controls goes:
-  // the machine name first, then the network, then the disk, then the whole card.
+  // storage first, then the machine name, the network, the disk, then the whole card.
   function room() {
     const row = card.parentElement;
     const groups = [...row.querySelectorAll(":scope > [data-box-group]")];
@@ -334,7 +348,7 @@ export function createHostStats() {
     const key = `${card.parentElement.clientWidth}|${Math.round(space)}|${[el.cpu, el.ram, el.disk, el.rx, el.tx, el.alias].map((n) => n?.textContent.length).join(",")}`;
     if (key === fitKey) return;
     fitKey = key;
-    const steps = [el.hostSlice, el.netSlice, el.diskSlice].filter(Boolean);
+    const steps = [el.volSlice, el.hostSlice, el.netSlice, el.diskSlice].filter(Boolean);
     card.classList.remove("is-squeezed");
     steps.forEach((node) => node.classList.remove("is-dropped"));
     for (const node of steps) {
@@ -375,6 +389,7 @@ export function createHostStats() {
     hostId = next;
     attempts = 0;
     refused.clear();
+    if (always) { set(el.alias, alias || "machine"); stall(); }
     open();
   }
 

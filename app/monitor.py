@@ -320,6 +320,30 @@ class LineBatcher:
         except Exception:
             logger.exception("monitor batch delivery failed")
 
+    _HELD = {"buf": str, "overlong": bool, "nonempty": bool, "pending": list, "overflow": int, "skipped": int}
+
+    @classmethod
+    def checked(cls, held: dict) -> dict:
+        """What freeze() returned, read back from storage."""
+        held = {name: held[name] for name, kind in cls._HELD.items() if type(held.get(name)) is kind}
+        if "pending" in held:
+            held["pending"] = [line for line in held["pending"] if isinstance(line, str)]
+        return held
+
+    def freeze(self) -> dict:
+        """Stop without emitting. restore() goes on from what this returns."""
+        self.closed = True
+        if self.task is not None:
+            self.task.cancel()
+        return {name: getattr(self, name) for name in self._HELD}
+
+    def restore(self, held: dict) -> None:
+        for name in self._HELD:
+            if name in held:
+                setattr(self, name, held[name])
+        if self.pending or self.skipped:
+            self.task = asyncio.create_task(self._flush())
+
     async def close(self) -> None:
         if self.closed:
             return

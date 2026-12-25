@@ -6,6 +6,8 @@ const SPOKEN_PHASE = { thinking: "Thinking", writing: "Writing", stopping: "Stop
 let spokenPhase = "";
 let spokenMsg = null;
 function speakPhase(phase, msg) {
+  // The permission card announces itself.
+  if (phase === "asking") return;
   const text = SPOKEN_PHASE[phase] || "Working";
   spokenMsg = msg;
   if (text === spokenPhase) return;
@@ -20,49 +22,35 @@ function speakEnd() {
   globalThis.fuseAnnounce?.(text);
 }
 
+// Every running line sweeps as one: the shimmers of the work strip and the
+// status line share the page's clock, whenever each of them started.
+globalThis.document?.addEventListener("animationstart", (event) => {
+  if (event.animationName !== "chat-shimmer" || !event.target.matches(".chat-status-shimmer, .chat-agents-row, .chat-jobs-row")) return;
+  for (const sweep of event.target.getAnimations()) if (sweep.animationName === "chat-shimmer") sweep.startTime = 0;
+});
+
 export function create(deps) {
 function setLiveLabelText(el, text, meta) {
     if (!el) return;
-    let verb = el.querySelector(":scope > .chat-status-verb");
-    let tail = el.querySelector(":scope > .chat-status-meta");
-    if (!verb || !tail) {
-      verb = document.createElement("span");
-      verb.className = "chat-status-verb";
-      tail = document.createElement("span");
-      tail.className = "chat-status-meta";
-      el.replaceChildren(verb, tail);
-    }
-    const nextMeta = meta || "";
-    if (tail.textContent !== nextMeta) {
-      // " tokens" in its own span: a narrow dock drops the word, never a number.
-      const parts = nextMeta.split(/( tokens)/).filter(Boolean);
-      const nodes = tail.childNodes;
-      // The same shape ticks in place: replacing a node restyles the transcript.
-      if (parts.length === nodes.length && parts.every((part, i) => (part === " tokens") === (nodes[i].nodeType === 1))) {
-        parts.forEach((part, i) => { if (nodes[i].nodeType === 3 && nodes[i].data !== part) nodes[i].data = part; });
-      } else tail.replaceChildren(...parts.map((part) => {
-        if (part !== " tokens") return document.createTextNode(part);
-        const unit = document.createElement("span");
-        unit.className = "chat-status-unit";
-        unit.textContent = part;
-        return unit;
+    if (!el.querySelector(":scope > .chat-status-speed")) {
+      el.replaceChildren(...["verb", "clock", "speed"].map((name) => {
+        const part = document.createElement("span");
+        part.className = `chat-status-${name}`;
+        return part;
       }));
     }
-    const hideTail = !nextMeta;
-    // Toggling hidden on every tick reflows the in-flow dock and can flip the
-    // transcript extent by a rounding pixel; only touch it on a real change.
-    if (tail.hidden !== hideTail) tail.hidden = hideTail;
-    if (verb.textContent === text) return;
-    const first = !verb.textContent;
-    FuseChatDOM.setText(verb, text);
-    verb.classList.remove("is-swap");
-    if (first || deps.reduceMotion.matches) return;
-    void verb.offsetWidth;
-    verb.classList.add("is-swap");
+    // Text only: the line is drawn several times a second, and new nodes or
+    // attributes restyle the transcript. An empty part takes no room (CSS).
+    [text, meta?.clock || "", meta?.speed || ""].forEach((part, i) => FuseChatDOM.setText(el.children[i], part));
   }
 
 function setLivePhase(dock, phase) {
     if (dock && dock.dataset.phase !== phase) dock.dataset.phase = phase;
+  }
+
+// A subagent's permission prompt nobody has answered yet.
+function hasOpenAsk(msg) {
+    return (msg?.permissions || []).some((rec) => rec?.kind === "tool_permission" && rec.status === "pending" && deps.permLeftS(rec.expires_at || rec.expiresAt) > 0);
   }
 
 function currentActivity(msg, groups, live) {
@@ -94,6 +82,10 @@ function currentActivity(msg, groups, live) {
       // An auto-compaction mid-turn: the history is summarized before the next request.
       phase = "compacting";
       label = "compacting";
+      current = null;
+    } else if (live && owner && (owner === deps.activeRun ? deps.mainAgentAsking() : hasOpenAsk(msg))) {
+      phase = "asking";
+      label = "needs you";
       current = null;
     } else if (live && owner?.status === "queued") {
       phase = "queued";
@@ -307,7 +299,7 @@ function setConsoleSpin(el) {
 // shortcut: kept on the message in this page only, so a reload loses it;
 // store it with the turn if it should outlive the page.
 function keepHostPeak(msg) {
-    const card = deps.liveDock.querySelector("[data-host-stats]:not([hidden])");
+    const card = deps.root.querySelector("[data-host-stats]:not([hidden], .is-stale)");
     if (!card || !card.dataset.cpu) return;
     const peak = (msg._hostPeak ||= { cpu: 0, ram: 0, cpuTone: "", ramTone: "" });
     for (const key of ["cpu", "ram"]) {
@@ -350,7 +342,7 @@ function syncLiveDock() {
       } else {
         setLivePhase(deps.liveDock, "compacting");
         speakPhase("compacting", null);
-        setLiveLabelText(deps.liveDockLabel, "Compacting…", "");
+        setLiveLabelText(deps.liveDockLabel, "Compacting");
       }
       if ((deps.liveDockSpin)) setConsoleSpin(deps.liveDockSpin);
       else if (deps.liveDockSpin) deps.applySpinEl(deps.liveDockSpin, deps.activitySpinSet(msg), "dock", true, msg._spinOrigin);

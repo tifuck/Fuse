@@ -515,6 +515,28 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
     send_res(t, id, 0, 1, "", "", "unknown op");
 }
 
+static int held_add(char ids[JOBS_HELD_MAX][16], int n, const char *id) {
+    if (!id[0]) return n;
+    for (int i = 0; i < n; i++)
+        if (strcmp(ids[i], id) == 0) return n;
+    memcpy(ids[n], id, sizeof(ids[n]));
+    return n + 1;
+}
+
+/* Queued, running, or ended with output or a result not sent yet: a server
+ * that restarted goes on with these. Jobs before outputs, as in agent_idle;
+ * for the network thread, which alone takes frames out of the queue. */
+int jobs_held(char ids[JOBS_HELD_MAX][16]) {
+    int n = 0;
+    pthread_mutex_lock(&g_job_mu);
+    for (int i = 0; i < MAX_JOBS; i++) n = held_add(ids, n, g_jobs[i].id);
+    pthread_mutex_unlock(&g_job_mu);
+    pthread_mutex_lock(&g_out_mu);
+    for (int i = 0; i < g_out_n; i++) n = held_add(ids, n, g_outq[(g_out_head + i) % OUT_QMAX].id);
+    pthread_mutex_unlock(&g_out_mu);
+    return n;
+}
+
 /* No queued results and no running/queued jobs: safe to execv() into an
  * update without orphaning in-flight work. */
 int agent_idle(void) {

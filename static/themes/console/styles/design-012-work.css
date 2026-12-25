@@ -67,45 +67,59 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-wor
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents > .chat-agents-row.is-main[aria-current="true"] {
   background: var(--work-pick), var(--work-bg);
 }
-/* A running command: one gleam sweeps left to right across the whole line
-   (command, host/meta and clock), the strip's one moving thing besides the
-   blinking squares. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) {
-  background-image: linear-gradient(
+/* Whatever runs has one shimmer: a gleam that sweeps left to right through
+   the text of the whole line, never its ground. The running commands and
+   subagents here and the status line under the transcript share it, and
+   live-dock.js keeps them all in step. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):not([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer {
+  --work-gleam: linear-gradient(
     108deg,
     var(--mute) 0 42%,
     var(--mist) 50%,
     var(--mute) 58% 100%
   );
+  background-image: var(--work-gleam);
   background-size: 260% 100%;
   background-repeat: no-repeat;
   background-clip: text;
   -webkit-background-clip: text;
   animation: chat-shimmer 2.2s linear infinite;
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling):hover {
+/* The subagent on screen keeps its tint under the text. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row.is-running:not(.is-stopping, .is-stalled)[aria-current="true"] {
+  background-image: var(--work-gleam), var(--work-pick);
+  background-size: 260% 100%, 100% 100%;
+  background-clip: text, border-box;
+  -webkit-background-clip: text, border-box;
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)):hover {
   box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--mist) 5%, transparent);
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) :is(.chat-jobs-cmd, .chat-jobs-meta, .chat-agents-time),
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-cmd, .chat-jobs-meta, .chat-agents-name, .chat-agents-counts, .chat-agents-model, .chat-agents-time),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):not([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer {
   color: transparent;
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)),
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):not([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer {
     animation: none;
     background: none;
     background-clip: border-box;
     -webkit-background-clip: border-box;
   }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling):hover {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row.is-running:not(.is-stopping, .is-stalled)[aria-current="true"] { background: var(--work-pick); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)):hover {
     background: color-mix(in srgb, var(--mist) 5%, transparent);
     box-shadow: none;
   }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-cmd, .chat-agents-name) {
     color: color-mix(in srgb, var(--mist) 86%, var(--ink));
   }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) :is(.chat-jobs-meta, .chat-agents-time),
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-meta, .chat-agents-counts, .chat-agents-model, .chat-agents-time),
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before,
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):not([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer {
     color: var(--mute);
   }
 }

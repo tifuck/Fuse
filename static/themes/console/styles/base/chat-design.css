@@ -231,9 +231,6 @@ html:where(.is-chat-root[data-chat-view="console"])[data-chat-font] .chat-code .
   height: 1.15rem;
   flex: 0 0 1.15rem;
 }
-:where(html.is-chat-root[data-chat-view="console"]) .chat-live-dock .chat-status-shimmer {
-  --status-ink: color-mix(in srgb, var(--mute) 42%, var(--mist) 58%);
-}
 :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-dock-dots { display: inline-flex; align-items: baseline; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-dock-dots i {
   display: inline-block;
@@ -241,7 +238,7 @@ html:where(.is-chat-root[data-chat-view="console"])[data-chat-font] .chat-code .
   height: 0.2em;
   margin-left: 0.17em;
   border-radius: 50%;
-  background: var(--status-gleam, currentColor);
+  background: currentColor;
   animation: dock-dots calc(var(--status-tempo, 2.4s) * 0.6) cubic-bezier(0.45, 0, 0.2, 1) infinite;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-status-shimmer .chat-dock-dots i:nth-child(2) { animation-delay: calc(var(--status-tempo, 2.4s) * 0.066); }

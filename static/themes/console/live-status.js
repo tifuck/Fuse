@@ -15,187 +15,99 @@ function formatActivityElapsed(secondsF, live) {
     return ` for ${formatActivityClock(secondsF)}`;
   }
 
-function consoleFlow(status, msg) {
-    if (!status) return "down";
-    if (status.phase === "thinking" || status.phase === "writing") return "down";
-    if (status.phase === "stopping" || status.phase === "error" || status.phase === "compacting") return "";
-    if (status.phase === "searching" || status.phase === "reading" || status.phase === "working"
-        || status.phase === "building" || status.phase === "spawning") return "up";
-    if (status.current && deps.toolPresentation(status.current, true).running) return "up";
-    const traces = Array.isArray(msg && msg.tools) ? msg.tools : [];
-    if ((status.phase === "queued" || status.phase === "waiting") && traces.length) return "up";
-    return "down";
+// The status line says one plain word for what the turn is doing, its clock,
+// and the speed only while tokens arrive. Its token total is on the finished
+// line (activity-groups.js ccTurnLineHtml).
+const CODE_TOOLS = new Set(["run_code", "run_terminal_command", "get_command_output"]);
+const AGENT_TOOLS = new Set(["spawn_subagent", "get_subagent_output"]);
+
+function statusWord(msg, status) {
+    if (status.phase === "stopping") return "Stopping";
+    if (status.phase === "compacting") return "Compacting";
+    if (status.phase === "asking") return "Needs you";
+    if (status.current) {
+      // A call made by a script is that script still running.
+      const parent = status.current.parent && (Array.isArray(msg?.tools) ? msg.tools : []).find((t) => String(t?.id ?? "") === String(status.current.parent));
+      const name = (parent || status.current).name;
+      if (CODE_TOOLS.has(name)) return "Running code";
+      if (AGENT_TOOLS.has(name)) return "Waiting";
+      return name === "fetch_url" || deps.isSearchTool(name) ? "Searching" : "Working";
+    }
+    if (status.phase === "queued") return "Queued";
+    if (status.phase === "thinking") return "Thinking";
+    if (status.phase === "writing" || status.phase === "calling") return "Writing";
+    if (status.phase === "working") return "Working";
+    return "Waiting";
   }
 
-function consoleRoundKey(msg, status) {
-    const traces = Array.isArray(msg && msg.tools) ? msg.tools : [];
-    return `${consoleFlow(status, msg)}|${traces.length}`;
-  }
+// The word changes at a pace one can read: it stays HOLD_MS, a step shorter
+// than LAG_MS never shows, and the gap between two steps is no news until it
+// lasts. What the user did or has to do shows, and goes, at once.
+const HOLD_MS = 2000;
+const LAG_MS = 400;
+const WAIT_LAG_MS = 2000;
+const AT_ONCE = new Set(["Needs you", "Compacting", "Queued", "Stopping"]);
 
-function ensureConsoleRound(msg, status, meter = deps.liveMeter) {
-    const key = consoleRoundKey(msg, status);
-    if (msg._consoleRound && msg._consoleRound.key === key) return msg._consoleRound;
-    const split = deps.usageInOut(msg && msg.usage);
-    const prev = msg._consoleRound;
-    const flow = consoleFlow(status, msg);
-    // After a tool round the first new tokens are already on the message
-    // when we notice the switch. Keep the origin snapshotted when tools began.
-    const keepOrigin = prev && flow === "down" && String(prev.key).startsWith("up|");
-    // The server sends its count of the streaming call only once it is not
-    // zero: after a call (a new trace) the one on the message is the last
-    // call's until the next call's first tokens replace it.
-    const sameCall = prev && String(prev.key).split("|")[1] === key.split("|")[1];
-    const meterUsed = meter && typeof meter.used === "number" ? Math.max(0, Math.round(Number(meter.used) || 0)) : 0;
-    msg._consoleRound = {
-      key,
-      content: keepOrigin ? prev.content : (prev ? String((msg && msg.content) || "").length : 0),
-      reasoning: keepOrigin ? prev.reasoning : (prev ? String((msg && msg.reasoning) || "").length : 0),
-      usageOut: keepOrigin ? prev.usageOut : (prev && split ? split.out : 0),
-      meterUsed: keepOrigin ? prev.meterUsed : meterUsed,
-      staleOut: !prev ? null : sameCall ? prev.staleOut : msg.streamOut,
-    };
-    return msg._consoleRound;
-  }
-
-function formatConsoleCount(n) {
-    const tokens = Math.max(0, Math.round(Number(n) || 0));
-    if (tokens >= 1_000_000 || Math.round(tokens / 1000) >= 1000) return (tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 0 : 1).replace(/\.0$/, "") + "M";
-    if (tokens >= 10_000) return Math.round(tokens / 1000) + "k";
-    if (tokens >= 1000) return (tokens / 1000).toFixed(1).replace(/\.0$/, "") + "k";
-    return String(tokens);
-  }
-
-function consoleDownTokens(msg, round) {
-    const grown = deps.estimateChars(
-      String((msg && msg.content) || "").slice(round.content)
-      + String((msg && msg.reasoning) || "").slice(round.reasoning)
-    );
-    const fromServer = msg && msg.streamOut !== round.staleOut ? Math.max(0, Math.round(Number(msg.streamOut) || 0)) : 0;
-    let down = Math.max(grown, fromServer);
-    const split = deps.usageInOut(msg && msg.usage);
-    if (split && split.out > round.usageOut) down = Math.max(down, split.out - round.usageOut);
-    return down;
-  }
-
-function consoleUpTokens(msg, round, meter) {
-    const fromMeter = meter && typeof meter.used === "number" ? Math.max(0, Math.round(Number(meter.used) || 0)) : 0;
-    if (fromMeter && round && fromMeter > (round.meterUsed || 0)) return fromMeter - (round.meterUsed || 0);
-    const traces = Array.isArray(msg && msg.tools) ? msg.tools : [];
-    const last = traces[traces.length - 1];
-    return last ? deps.estimateTrace(last) : 0;
-  }
-
-function ccSpinnerVerb(msg) {
-    const key = String((msg && msg.id) || "");
-    let hash = 0;
-    for (let i = 0; i < key.length; i += 1) hash = (Math.imul(hash, 31) + key.charCodeAt(i)) | 0;
-    return CC_SPINNER_VERBS[(hash >>> 0) % CC_SPINNER_VERBS.length];
-  }
-
-function ccThinkingState(msg, phase) {
+function steadyWord(msg, want) {
     const now = Date.now();
-    const clock = (msg._spinThink ||= { since: 0, flash: null, end: -1 });
-    // The newest thought: its run of reasoning segments and the server's own
-    // clock for it (ms on each segment), the number its transcript line shows.
-    // It is live only while nothing (a call, text) has come after it.
-    const segs = Array.isArray(msg.segments) ? msg.segments : [];
-    let end = segs.length - 1;
-    while (end >= 0 && segs[end]?.type !== "reasoning") end -= 1;
-    let thoughtMs = 0;
-    for (let k = end; k >= 0 && segs[k]?.type === "reasoning"; k -= 1) thoughtMs += Number(segs[k].ms) || 0;
-    const live = end >= 0 && !segs.slice(end + 1).some((seg) => seg && (seg.type === "tool" || String(seg.text || "").trim()));
-    if (phase === "thinking") {
-      // Anchored on the live thought, never an older one before a call
-      // (that started the clock at the old thought's length).
-      const key = live ? end : -1;
-      if (!clock.since || clock.end !== key) {
-        clock.since = now - (live ? thoughtMs : 0);
-        clock.end = key;
-      }
-      clock.flash = null;
-      const ms = now - clock.since;
-      return ms >= 45000 ? "deep in thought" : ms >= 30000 ? "thinking some more" : ms >= 20000 ? "thinking more"
-        : ms >= 10000 ? "still thinking" : "thinking";
+    const shown = msg._consoleWord;
+    if (shown && shown.word === want) {
+      shown.off = 0;
+      return want;
     }
-    // Only an answer starting straight after the thought flashes its length;
-    // anything else (a call, a wait) is newer activity and drops it for good.
-    if (clock.since) {
-      clock.flash = phase === "writing" ? { ms: clock.end === end && thoughtMs > 0 ? thoughtMs : now - clock.since, until: now + 2000 } : null;
-      clock.since = 0;
+    if (shown && !AT_ONCE.has(want) && !AT_ONCE.has(shown.word)) {
+      shown.off ||= now;
+      if (now - shown.since < HOLD_MS || now - shown.off < (want === "Waiting" ? WAIT_LAG_MS : LAG_MS)) return shown.word;
     }
-    if (phase !== "writing") clock.flash = null;
-    if (clock.flash && now < clock.flash.until) return `thought for ${Math.max(1, Math.round(clock.flash.ms / 1000))}s`;
-    clock.flash = null;
-    return "";
+    msg._consoleWord = { word: want, since: now, off: 0 };
+    return want;
   }
 
-function ccSpinnerState(status) {
-    let state = "";
-    if (status.phase === "queued") state = "queued";
-    else if (status.phase === "stopping") state = "stopping";
-    else if (status.phase === "compacting") state = "compacting";
-    else if (status.current) state = deps.executionState(status.current) === "cancelling" ? "cancelling"
-      : deps.isSearchTool(status.current.name) ? "searching the web" : CC_SPINNER_STATES[status.current.name] || "running tool";
-    else if (status.phase === "calling") state = !status.tool ? "calling tool"
-      : deps.isSearchTool(status.tool) ? "searching the web" : CC_SPINNER_STATES[status.tool] || `calling ${status.tool}`;
-    else if (status.phase === "waiting" || status.phase === "starting") state = "waiting";
-    else if (status.phase === "working") state = "working";
-    return state;
+// The streaming call's own speed, redrawn once a second, and none at all once
+// no token came for STREAM_GAP_MS. The server repeats its last count while a
+// tool runs, so only a count that moved says tokens arrive.
+const STREAM_GAP_MS = 1000;
+
+function streamSpeed(msg, word) {
+    const now = Date.now();
+    const out = Math.max(0, Number(msg.streamGen) || 0);
+    const ms = Math.max(0, Number(msg.streamMs) || 0);
+    const seen = msg._consoleStream;
+    const stream = (msg._consoleStream ||= { out, ms, movedAt: 0, drawnAt: 0, text: "" });
+    if (seen && (seen.out !== out || seen.ms !== ms)) Object.assign(stream, { out, ms, movedAt: out ? now : 0 });
+    if ((word !== "Thinking" && word !== "Writing") || now - stream.movedAt >= STREAM_GAP_MS) return (stream.text = "");
+    if (!stream.text || now - stream.drawnAt >= 1000) {
+      stream.text = deps.ccGenSpeed(out, ms, !(Number(msg.usage?.gen_chars) > 0))?.text || "";
+      stream.drawnAt = now;
+    }
+    return stream.text;
   }
 
-// What the running call is for, in its running form ("Checking every
-// connector build"): its own description, else that of the run_code whose
-// code made it. Empty when the line has its own word (queued, stopping,
-// cancelling, a thought).
-function liveDescription(msg, status) {
-    const trace = status.current;
-    if (!trace || ["queued", "stopping", "thinking"].includes(status.phase) || deps.executionState(trace) === "cancelling") return "";
-    let text = deps.ccFlat(trace.description || "");
-    let name = trace.name;
-    if (!text && trace.parent) {
-      const parent = (Array.isArray(msg?.tools) ? msg.tools : []).find((t) => String(t?.id ?? "") === String(trace.parent));
-      if (parent?.name === "run_code") [text, name] = [deps.ccFlat(parent.description || ""), parent.name];
-    }
-    if (!text) return "";
-    return deps.ccRunningForm(text) ?? (name === "monitor" ? `watching ${text}` : text);
+// Seconds keep two digits and go past an hour, so the clock holds its width.
+function statusClock(total) {
+    const two = (n) => String(n).padStart(2, "0");
+    if (total < 60) return `${total}s`;
+    if (total < 3600) return `${Math.floor(total / 60)}m ${two(total % 60)}s`;
+    if (total < 86400) return `${Math.floor(total / 3600)}h ${two(Math.floor(total / 60) % 60)}m`;
+    return `${Math.floor(total / 86400)}d ${two(Math.floor(total / 3600) % 24)}h`;
+  }
+
+// The server's own time replaces the page's guess with each checkpoint, often
+// a second lower: the clock waits for it instead of stepping back. Further
+// off, the guess was wrong (the machine's clock is) and the server's stands.
+function steadySeconds(msg, seconds) {
+    const total = Math.max(0, Math.floor(seconds || 0));
+    const back = (msg._consoleSeconds || 0) - total;
+    return back > 0 && back <= 2 ? msg._consoleSeconds : (msg._consoleSeconds = total);
   }
 
 function formatConsoleLiveStatus(msg, groups, opts) {
     const status = deps.currentActivity(msg, groups, true);
-    const meter = opts ? opts.meter : deps.liveMeter;
-    const elapsed = opts && opts.seconds != null ? opts.seconds : deps.liveElapsedSeconds(msg, true);
-    const seconds = Math.max(0, Math.floor(elapsed || 0));
-    const round = ensureConsoleRound(msg, status, meter);
-    const flow = consoleFlow(status, msg);
-    // Once shown, the clock, the token count and the speed keep their place
-    // for the rest of the turn: a new round starts its count at 0 instead of
-    // dropping it, so the line does not grow and shrink between rounds.
-    const kept = (msg._consoleKept ||= {});
-    let tokenText = "";
-    if (flow) {
-      const n = flow === "down" ? consoleDownTokens(msg, round) : consoleUpTokens(msg, round, meter);
-      if (n || kept.tokens) tokenText = `${flow === "down" ? "↓" : "↑"} ${formatConsoleCount(n)} tokens`;
-    }
-    // The turn's average, kept moving: its measured calls plus the call still
-    // streaming, which the server counts at the turn's own tokens per
-    // character (chars/4, marked ~, until a call has calibrated it).
-    const usage = (msg && msg.usage) || {};
-    const liveMs = Math.max(0, Number(msg && msg.streamMs) || 0);
-    const live = liveMs ? Math.max(0, Number(msg.streamGen) || 0) : 0;
-    const speed = deps.ccGenSpeed((Number(usage.gen_out) || 0) + live, (Number(usage.gen_ms) || 0) + liveMs,
-      usage.gen_est > 0 || (liveMs > 0 && !(Number(usage.gen_chars) > 0))) || kept.speed;
-    // "thought for Ns" shows only as the answer starts (ccThinkingState).
-    const state = ccThinkingState(msg, status.phase) || liveDescription(msg, status) || ccSpinnerState(status);
-    // Claude Code shows the clock once there is something else to show, or
-    // after 16s.
-    const clock = kept.clock || tokenText || speed || seconds > 16 ? deps.ccDuration(seconds * 1000) : "";
-    Object.assign(kept, { clock: Boolean(clock), tokens: kept.tokens || Boolean(tokenText), speed });
-    const parts = [clock, tokenText, speed && speed.text].filter(Boolean);
-    // One row: the status is the line's word (the turn's spinner verb while
-    // the model only writes), so it costs no width; the counts follow it.
-    const word = state ? state.charAt(0).toUpperCase() + state.slice(1) : ccSpinnerVerb(msg);
-    const verb = /(…|\.\.\.)$/.test(word) || /^Thought for /.test(word) ? word : `${word}…`;
-    return { verb, meta: parts.length ? `(${parts.join(", ")})` : "" };
+    const want = statusWord(msg, status);
+    const word = steadyWord(msg, want);
+    // A word held past its step (a call that just started) is not streaming.
+    const speed = streamSpeed(msg, want === "Thinking" || want === "Writing" ? word : "");
+    return { verb: word, meta: { clock: statusClock(steadySeconds(msg, opts?.seconds ?? deps.liveElapsedSeconds(msg, true))), speed } };
   }
 
 function syncActivityElapsed(article, msg, live) {
@@ -231,41 +143,5 @@ function syncActivitySpin(article, msg, live) {
     deps.applySpinEl(el, activitySpinSet(msg), "live", true, msg._spinOrigin);
   }
 
-const CC_SPINNER_VERBS = [
-    "Accomplishing", "Actioning", "Actualizing", "Architecting", "Baking", "Beaming", "Beboppin'", "Befuddling",
-    "Billowing", "Blanching", "Bloviating", "Boogieing", "Boondoggling", "Booping", "Bootstrapping", "Brewing", "Bunning",
-    "Burrowing", "Calculating", "Canoodling", "Caramelizing", "Cascading", "Catapulting", "Cerebrating", "Channeling",
-    "Choreographing", "Churning", "Clauding", "Coalescing", "Cogitating", "Combobulating", "Composing", "Computing",
-    "Concocting", "Considering", "Contemplating", "Cooking", "Crafting", "Creating", "Crunching", "Crystallizing",
-    "Cultivating", "Deciphering", "Deliberating", "Determining", "Dilly-dallying", "Discombobulating", "Doing", "Doodling",
-    "Drizzling", "Ebbing", "Effecting", "Elucidating", "Embellishing", "Enchanting", "Envisioning", "Fermenting",
-    "Fiddle-faddling", "Finagling", "Flambéing", "Flibbertigibbeting", "Flowing", "Flummoxing", "Fluttering", "Forging",
-    "Forming", "Frolicking", "Frosting", "Gallivanting", "Galloping", "Garnishing", "Generating", "Gesticulating",
-    "Germinating", "Gitifying", "Grooving", "Gusting", "Harmonizing", "Hashing", "Hatching", "Herding", "Honking",
-    "Hullaballooing", "Hyperspacing", "Ideating", "Imagining", "Improvising", "Incubating", "Inferring", "Infusing",
-    "Ionizing", "Jitterbugging", "Julienning", "Kerfuffling", "Kneading", "Leavening", "Levitating", "Lollygagging",
-    "Manifesting", "Marinating", "Meandering", "Metamorphosing", "Misting", "Moonwalking", "Moseying", "Mulling",
-    "Mustering", "Musing", "Nebulizing", "Nesting", "Newspapering", "Noodling", "Nucleating", "Onioning", "Orbiting",
-    "Orchestrating", "Osmosing", "Perambulating", "Percolating", "Perusing", "Philosophizing", "Photosynthesizing",
-    "Polishing", "Pollinating", "Pondering", "Pontificating", "Pouncing", "Precipitating", "Prestidigitating",
-    "Processing", "Proofing", "Propagating", "Puttering", "Puzzling", "Quantumizing", "Razzle-dazzling", "Razzmatazzing",
-    "Recombobulating", "Reticulating", "Roosting", "Ruminating", "Sautéing", "Scampering", "Schlepping", "Scurrying",
-    "Seasoning", "Shenaniganing", "Shimmying", "Simmering", "Skedaddling", "Sketching", "Slithering", "Smooshing",
-    "Sock-hopping", "Spelunking", "Spinning", "Sprouting", "Stewing", "Sublimating", "Swirling", "Swooping", "Symbioting",
-    "Synthesizing", "Tempering", "Thinking", "Thundering", "Tinkering", "Tomfoolering", "Topsy-turvying", "Transfiguring",
-    "Transmogrifying", "Transmuting", "Twisting", "Undulating", "Unfurling", "Unraveling", "Vibing", "Waddling",
-    "Wandering", "Warping", "Whatchamacalliting", "Whirlpooling", "Whirring", "Whisking", "Wibbling", "Working",
-    "Wrangling", "Zesting", "Zigzagging",
-  ];
-
-const CC_SPINNER_STATES = {
-    run_terminal_command: "running command", get_command_output: "waiting for command", kill_command: "stopping command",
-    read_file: "reading", grep: "searching", glob: "searching", list_dir: "listing", search_replace: "editing",
-    write_file: "writing file", copy_file: "copying", fetch_url: "fetching", spawn_subagent: "running agent", get_subagent_output: "waiting for agent",
-    kill_subagent: "stopping agent", list_subagents: "listing agents", monitor: "watching",
-    create_artifact: "building artifact", update_artifact: "building artifact", edit_artifact: "editing artifact",
-    read_artifact: "reading artifact", search_models: "finding models", run_code: "running code",
-  };
-
-  return { formatActivityClock, formatActivityElapsed, consoleFlow, consoleRoundKey, ensureConsoleRound, formatConsoleCount, consoleDownTokens, consoleUpTokens, ccSpinnerVerb, ccThinkingState, ccSpinnerState, formatConsoleLiveStatus, syncActivityElapsed, activitySpinSet, syncActivitySpin, CC_SPINNER_VERBS, CC_SPINNER_STATES };
+  return { formatActivityClock, formatActivityElapsed, formatConsoleLiveStatus, syncActivityElapsed, activitySpinSet, syncActivitySpin };
 }
