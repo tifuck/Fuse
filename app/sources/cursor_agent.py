@@ -54,6 +54,9 @@ PARK_TTL_S = 900.0
 CONVERSATION_TTL_S = 3600.0
 MAX_CONVERSATIONS = 256
 MAX_BLOB_BYTES = 64 * 1024 * 1024
+MAX_BLOBS = 65_536
+MAX_QUEUE_EVENTS = 128
+MAX_QUEUE_BYTES = 4 * 1024 * 1024
 
 _CODE_STATUS = {
     "unauthenticated": 401,
@@ -594,11 +597,17 @@ class CursorRun:
         self.base = base
         self.headers = headers
         self.blobs = blobs
+        self._blob_bytes = sum(len(k) + len(v) for k, v in blobs.items())
+        if self._blob_bytes > MAX_BLOB_BYTES or len(blobs) > MAX_BLOBS:
+            raise TurnError(413, "Cursor conversation history exceeds the blob limit")
         self.tools = tools
         self.names = {t["name"] for t in tools}
         self.request_id = str(uuid.uuid4())
         self.client = http_pool.client(timeout)
-        self.queue: asyncio.Queue = asyncio.Queue()
+        self.queue: asyncio.Queue = asyncio.Queue(maxsize=MAX_QUEUE_EVENTS)
+        self._queued_bytes = 0
+        self._space = asyncio.Event()
+        self._error: TurnError | None = None
         self.pending: dict[str, tuple[int, str]] = {}
         self.checkpoint: bytes | None = None
         self.used_tokens = 0
@@ -689,6 +698,24 @@ class CursorRun:
             except TurnError:
                 pass
 
+    async def _enqueue(self, event: tuple, size: int = 0) -> None:
+        # One producer: a slow caller stops the RunSSE reader itself, without
+        # holding up BidiAppend heartbeats or building a list of waiting tasks.
+        if size > MAX_QUEUE_BYTES:
+            raise TurnError(502, "Cursor response event exceeds the queue byte limit")
+        while self._queued_bytes + size > MAX_QUEUE_BYTES:
+            self._space.clear()
+            await self._space.wait()
+        await self.queue.put((event, size))
+        self._queued_bytes += size
+
+    def _finish(self) -> None:
+        # Terminal state never competes for queue space. Wake an idle consumer;
+        # otherwise it will see closed after draining the already queued events.
+        self.closed = True
+        if self.queue.empty():
+            self.queue.put_nowait((("closed",), 0))
+
     async def _read(self) -> None:
         buf = b""
         try:
@@ -702,8 +729,8 @@ class CursorRun:
                             code, message = error_info(obj)
                         except ValueError:
                             obj, code, message = None, "unknown", "invalid Cursor trailer"
-                        self.queue.put_nowait(("error", TurnError(status_for(code), message or code, error_code(obj) or code))
-                                              if code else ("closed",))
+                        if code:
+                            raise TurnError(status_for(code), message or code, error_code(obj) or code)
                         return
                     try:
                         event = decode_server_message(payload)
@@ -712,33 +739,35 @@ class CursorRun:
                         # corrupt, and whatever it carried (text, a tool call)
                         # is lost, so the turn cannot end as complete.
                         logger.warning("Cursor sent a frame Fuse cannot decode (%d bytes)", len(payload))
-                        self.queue.put_nowait(("error", TurnError(502, "Cursor sent a response frame Fuse cannot decode")))
-                        return
+                        raise TurnError(502, "Cursor sent a response frame Fuse cannot decode") from None
                     await self._handle(event)
-            self.queue.put_nowait(("closed",))
-        except asyncio.CancelledError:
-            raise
         except TurnError as exc:
-            self.queue.put_nowait(("error", exc))
+            self._error = exc.with_traceback(None)
         except httpx.TimeoutException:
-            self.queue.put_nowait(("error", TurnError(504, "Cursor stopped sending")))
+            self._error = TurnError(504, "Cursor stopped sending")
         except (httpx.HTTPError, ValueError) as exc:
-            self.queue.put_nowait(("error", TurnError(502, f"Cursor transport failure ({type(exc).__name__})")))
+            self._error = TurnError(502, f"Cursor transport failure ({type(exc).__name__})")
         except Exception as exc:
-            # round() waits on this queue with no timeout: a reader that dies
-            # without a terminal event hangs the turn and its account slot.
             logger.exception("Cursor stream reader failed")
-            self.queue.put_nowait(("error", TurnError(502, f"Fuse could not process the Cursor reply ({type(exc).__name__})")))
+            self._error = TurnError(502, f"Fuse could not process the Cursor reply ({type(exc).__name__})")
         finally:
-            self.closed = True
+            self._finish()
 
     async def _handle(self, event: tuple) -> None:
         kind = event[0]
         if kind == "get_blob":
             await self.append(encode_get_blob_result(event[1], self.blobs.get(event[2])))
         elif kind == "set_blob":
-            self.blobs[event[2]] = event[3]
-            await self.append(encode_set_blob_ack(event[1]))
+            _, kv_id, key, value = event
+            if not isinstance(key, bytes) or not isinstance(value, bytes):
+                raise TurnError(502, "Cursor sent an invalid blob")
+            previous = self.blobs.get(key)
+            size = self._blob_bytes + len(value) + (len(key) if previous is None else -len(previous))
+            if size > MAX_BLOB_BYTES or (previous is None and len(self.blobs) >= MAX_BLOBS):
+                raise TurnError(502, "Cursor exceeded the conversation blob limit")
+            self.blobs[key] = value
+            self._blob_bytes = size
+            await self.append(encode_set_blob_ack(kv_id))
         elif kind == "request_context":
             await self.append(encode_request_context(event[1], event[2], self.tools))
         elif kind == "mcp_state":
@@ -755,20 +784,18 @@ class CursorRun:
             _, exec_num, exec_id, args = event
             call_id = safe_call_id(args["tool_call_id"])
             name = next((n for n in (args["tool_name"], args["name"]) if n in self.names), args["tool_name"] or args["name"])
+            call = {"id": call_id, "name": name, "arguments": json.dumps(args["args"], ensure_ascii=False)}
+            size = sum(len(s.encode()) for s in (*call.values(), exec_id))
+            await self._enqueue(("tool_call", call), size)
             self.pending[call_id] = (exec_num, exec_id)
-            self.queue.put_nowait(("tool_call", {
-                "id": call_id,
-                "name": name,
-                "arguments": json.dumps(args["args"], ensure_ascii=False),
-            }))
         elif kind == "checkpoint":
             self.checkpoint = event[1]
             self.used_tokens = event[2] or self.used_tokens
         elif kind in ("text", "thinking"):
             if event[1]:
-                self.queue.put_nowait(event)
+                await self._enqueue(event, len(event[1].encode()))
         elif kind in ("tokens", "turn_end"):
-            self.queue.put_nowait(event)
+            await self._enqueue(event)
 
     async def round(self):
         """One Fuse round: text/thinking/tool_call events, then ("usage", u)
@@ -778,7 +805,13 @@ class CursorRun:
         calls = output = 0
         while True:
             try:
-                event = await asyncio.wait_for(self.queue.get(), TOOL_GRACE_S if calls else IDLE_S)
+                if self.closed and self.queue.empty():
+                    event = ("closed",)
+                else:
+                    async with asyncio.timeout(TOOL_GRACE_S if calls else IDLE_S):
+                        event, size = await self.queue.get()
+                    self._queued_bytes -= size
+                    self._space.set()
             except asyncio.TimeoutError:
                 if calls:
                     break
@@ -796,11 +829,11 @@ class CursorRun:
                 self.turn_usage = event[1]
                 break
             elif kind == "closed":
+                if self._error:
+                    raise self._error
                 if calls:
                     break
                 raise TurnError(502, "Cursor stream ended before the turn finished")
-            elif kind == "error":
-                raise event[1]
         yield ("usage", self._round_usage(output))
         yield ("end", "tool_calls" if calls and not self.ended else "stop")
 
@@ -865,7 +898,7 @@ class CursorRun:
         if self._shut:
             return
         self._shut = True
-        self.closed = True
+        self._finish()
         self._disarm()
         for task in self._tasks:
             task.cancel()

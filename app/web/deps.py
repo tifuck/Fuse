@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import math
 import re
 import secrets
+import threading
 import time
+from collections import Counter
 from urllib.parse import urlencode, urlsplit
 
 import itsdangerous
@@ -202,18 +205,61 @@ def _auth_bucket(request: Request, account: str | int, user_id) -> tuple[str, in
     return _auth_account_key(account), settings.auth_rate_per_minute * 3
 
 
+_checking: Counter[str] = Counter()
+_check_lock = threading.Lock()
+
+
+def _budget_full(key: str, limit: int, window: int) -> bool:
+    remaining = limit - _checking[key]
+    return remaining <= 0 or limiter.retry_after(key, remaining, window) > 0
+
+
+def _check_credentials(check, *budgets: tuple[str, int, int]):
+    """Return (user, limited). Reserve a guess while a worker verifies it, so
+    parallel guesses cannot all pass the same remaining slot. Successes cost
+    nothing against the failure budgets, even behind a shared address."""
+    with _check_lock:
+        if any(_budget_full(*budget) for budget in budgets):
+            return None, True
+        for key, _, _ in budgets:
+            _checking[key] += 1
+    failed = False
+    try:
+        user = check()
+        failed = not user
+        return user, False
+    finally:
+        with _check_lock:
+            for key, limit, window in budgets:
+                _checking[key] -= 1
+                if not _checking[key]:
+                    del _checking[key]
+                if failed:
+                    limiter.allow(key, limit, window)
+
+
+def _login(request: Request, email: str, password: str):
+    # A device cookie counts only for the account it was issued to.
+    known = accounts.user_by_email(email) if request.cookies.get(DEVICE_COOKIE) else None
+    key, budget = _auth_bucket(request, email, known["id"] if known else None)
+    return _check_credentials(
+        lambda: accounts.login(email, password),
+        (f"auth:{client_ip(request)}", settings.auth_rate_per_minute, 60),
+        (key, budget, _AUTH_ACCOUNT_WINDOW),
+    )
+
+
 def _auth_limited(request: Request, account: str | int = "", user_id=None) -> bool:
-    """Per IP, and per account when one is named: failed guesses spread over
-    many addresses still use up the account's budget, and once it is full the
-    account refuses every client without a device cookie for it until the
-    window passes. A trusted device (user_id: the account it must name) is
-    limited by its own failures only."""
-    if not limiter.allow(f"auth:{client_ip(request)}", settings.auth_rate_per_minute, 60):
-        return True
-    if not account:
-        return False
-    key, budget = _auth_bucket(request, account, user_id)
-    return limiter.retry_after(key, budget, _AUTH_ACCOUNT_WINDOW) > 0
+    """Registration, password changes and vault unlocks still cost one IP
+    attempt each. Wrong passwords also use the account or device budget."""
+    address = (f"auth:{client_ip(request)}", settings.auth_rate_per_minute, 60)
+    with _check_lock:
+        if _budget_full(*address) or not limiter.allow(*address):
+            return True
+        if not account:
+            return False
+        key, budget = _auth_bucket(request, account, user_id)
+        return _budget_full(key, budget, _AUTH_ACCOUNT_WINDOW)
 
 
 def _auth_failed(request: Request, account: str | int = "", user_id=None) -> None:
@@ -293,14 +339,20 @@ def _json_body_limit(request: Request) -> int:
 
 
 async def _json_object(request: Request) -> dict:
+    from ..api import _LARGE_BODY
+
+    body = await request.body()
+    if len(body) > _json_body_limit(request):
+        raise HTTPException(413, "Payload too large")
+    if len(body) > _LARGE_BODY:
+        return await asyncio.to_thread(_decode_object, body)
+    return _decode_object(body)
+
+
+def _decode_object(body: bytes) -> dict:
     try:
-        body = await request.body()
-        if len(body) > _json_body_limit(request):
-            raise HTTPException(413, "Payload too large")
         raw = json.loads(body.decode("utf-8"), parse_constant=_invalid_json_constant)
         _validate_json_unicode(raw)
-    except HTTPException:
-        raise
     except (json.JSONDecodeError, UnicodeDecodeError, UnicodeError, RecursionError, ValueError):
         raise HTTPException(400, "Invalid JSON") from None
     if not isinstance(raw, dict):
