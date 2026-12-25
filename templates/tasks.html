@@ -8,21 +8,21 @@
 {% block body %}
 <div class="sched-page" data-sched>
   <p class="callout fault" data-page-error role="alert" hidden></p>
-  <dl class="sched-summary" data-sched-summary aria-label="Summary">
-    <div><dt>Active</dt><dd data-count="active">0</dd></div>
-    <div><dt>Watching</dt><dd data-count="watching">0</dd></div>
-    <div data-count-wrap="failing"><dt>Failing</dt><dd data-count="failing">0</dd></div>
-  </dl>
   <div class="sched-layout">
     <div class="sched-col">
-      <section class="sched-box" aria-labelledby="sched-list-title">
+      <section class="panel sched-box" aria-labelledby="sched-list-title">
         <header class="sched-box-head">
-          <h2 id="sched-list-title">Your tasks</h2>
+          <h2 id="sched-list-title">All tasks</h2>
+          <p class="sched-counts facts" data-sched-summary>
+            <span><b data-count="active">0</b> active</span>
+            <span><b data-count="watching">0</b> watching</span>
+            <span data-count-wrap="failing"><b data-count="failing">0</b> failing</span>
+          </p>
         </header>
         <div class="sched-list" data-sched-list></div>
-        <p class="sched-empty" data-sched-empty hidden>No tasks yet. <b>New task</b> sets a prompt and when it runs: once, on a repeat, or when a check on a machine fires. <b>Plan in chat</b> drafts one with the model.</p>
+        <p class="sched-empty" data-sched-empty hidden>No tasks yet. A task runs a prompt later: once, on a repeat, or when a check on a machine fires.</p>
       </section>
-      <section class="sched-box sched-detail" data-sched-detail hidden aria-labelledby="sched-detail-title">
+      <section class="panel sched-box sched-detail" data-sched-detail hidden aria-labelledby="sched-detail-title">
         <header class="sched-box-head">
           <h2 id="sched-detail-title" data-detail-title>Task</h2>
           <div class="sched-detail-tools">
@@ -33,7 +33,7 @@
         <div class="sched-detail-body" data-detail-body></div>
       </section>
     </div>
-    <aside class="sched-box sched-upcoming" aria-labelledby="sched-upcoming-title">
+    <aside class="panel sched-box sched-upcoming" aria-labelledby="sched-upcoming-title">
       <header class="sched-box-head">
         <h2 id="sched-upcoming-title">Next 7 days</h2>
       </header>
@@ -43,11 +43,8 @@
   <dialog class="modal sched-modal" data-sched-modal aria-labelledby="sched-title">
     <div class="modal-shell">
       <header class="modal-head">
-        <div>
-          <p class="metric-label">Task</p>
-          <h2 id="sched-title">New task</h2>
-        </div>
-        <button type="button" class="btn ghost sm" data-sched-close aria-label="Close">Close</button>
+        <h2 id="sched-title">New task</h2>
+        <button type="button" class="btn ghost sm" data-sched-close>Close</button>
       </header>
       <form class="stack-y" data-sched-form>
         <p class="callout fault" data-sched-error role="alert" hidden></p>
@@ -70,6 +67,10 @@
           <label class="hosts-field" data-f-project-wrap hidden>
             <span>Project</span>
             <select name="project_id" data-f-project></select>
+          </label>
+          <label class="hosts-field">
+            <span>Timezone</span>
+            <input name="timezone" maxlength="80" value="UTC" autocomplete="off" data-f-tz>
           </label>
         </div>
 
@@ -130,7 +131,7 @@
           </div>
 
           <div class="stack-y sched-watch-box" data-f-watch-box hidden>
-            <p class="sched-note" data-f-no-hosts hidden>No connected machines. A watch runs its check on a machine with the Fuse connector: <a href="/hosts">connect one under Machines</a>.</p>
+            <p class="sched-note" data-f-no-hosts hidden>A watch needs a machine with the Fuse connector: <a href="/hosts">connect one under Machines</a>.</p>
             <div class="hosts-grid">
               <label class="hosts-field" data-f-host-wrap>
                 <span>Machine</span>
@@ -181,7 +182,7 @@
                 </span>
               </div>
             </div>
-            <p class="sched-note">The command runs unattended on that machine every interval, without asking. Use a read-only check (status, curl, grep, a log tail); saving approves it. Minimum check interval 1 minute; minimum wait between runs 5 minutes, 15 with coding tools.</p>
+            <p class="sched-note">Saving approves this command to run on the machine at every check, without asking. Only read-only checks are accepted (status, curl, grep, a log tail). Check at most once a minute. Wait at least 5 minutes between runs, 15 with coding tools.</p>
           </div>
         </fieldset>
 
@@ -209,30 +210,22 @@
           <textarea name="prompt" rows="6" maxlength="8000" required placeholder="Summarize overnight changes in this repo." data-f-prompt></textarea>
         </label>
         <p class="usage-sub">Variables: <span class="mono">{{ '{{date}}' }}</span> <span class="mono">{{ '{{time}}' }}</span> <span class="mono">{{ '{{project_name}}' }}</span> <span class="mono">{{ '{{host_alias}}' }}</span><span data-f-event-vars hidden> <span class="mono">{{ '{{event}}' }}</span> (the check's output) <span class="mono">{{ '{{event_host}}' }}</span></span></p>
-        <div class="hosts-grid">
-          <label class="hosts-field">
-            <span>Timezone</span>
-            <input name="timezone" maxlength="80" value="UTC" autocomplete="off" data-f-tz>
-          </label>
-        </div>
         <label class="hosts-field" data-f-coding-wrap>
           <span><input type="checkbox" data-f-coding> Allow coding tools (15 min minimum)</span>
         </label>
-        <p class="usage-sub" data-f-coding-note hidden>Scheduled runs cannot ask for permission: actions outside the allowed locations are denied until you accept them in that chat (or turn on Bypass there). First runs may report denied steps.</p>
+        <p class="usage-sub" data-f-coding-note hidden>A task cannot ask for permission. Actions outside the allowed locations are denied until you accept them in its chat or turn on Bypass there.</p>
         <label class="hosts-field">
-          <span><input type="checkbox" data-f-fresh> New chat every run</span>
+          <span><input type="checkbox" data-f-fresh> New chat each run</span>
         </label>
         <label class="hosts-field" data-f-reactivate-wrap hidden>
           <span><input type="checkbox" data-f-reactivate> Turn this ended task back on and reset its run count</span>
         </label>
-        <p class="usage-sub" data-f-preview></p>
-        <div class="sched-existing">
-          <button type="button" class="btn sm ghost" data-sched-run hidden>Run now</button>
-          <button type="button" class="btn sm danger" data-sched-delete hidden>Delete</button>
-        </div>
+        <p class="usage-sub facts" data-f-preview></p>
         <div class="modal-actions">
+          <button type="button" class="btn sm danger" data-sched-delete hidden>Delete</button>
+          <button type="button" class="btn sm ghost" data-sched-run hidden>Run now</button>
           <button type="button" class="btn sm ghost" data-sched-close>Cancel</button>
-          <button type="submit" class="btn sm">Save</button>
+          <button type="submit" class="btn sm">Save task</button>
         </div>
       </form>
     </div>

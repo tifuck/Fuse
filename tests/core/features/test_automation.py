@@ -233,7 +233,7 @@ def test_project_watch_card_preserves_full_pattern_target_and_stop_rule(fresh_db
                  allow_coding=False, max_runs=3, watch={
                      "host": alias, "command": "uptime", "condition": "match", "pattern": pattern})
     assert pattern in card["watch_rule"] and pattern in card["when"] and "at most 3 runs" in card["when"]
-    assert card["target"] == f"{name} · {alias}" and card["allow_coding"] is True
+    assert card["target"] == f"{name} / {alias}" and card["allow_coding"] is True
     [saved] = chats._parse_permissions([card])
     for key in ("target", "when", "watch_command", "watch_cwd", "watch_rule", "watch_cooldown", "allow_coding"):
         assert saved[key] == card[key]
