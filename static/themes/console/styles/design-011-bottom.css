@@ -264,15 +264,15 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-hos
 /* A meter: "cpu [||||||    63%]". The load and its colour come from the
    runtime (--hs-cpu, --hs-cpu-tone), which moves them between samples. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter { flex: 1 1 0; gap: 0; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter b { text-align: right; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter b { min-width: 5ch; text-align: right; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter b::after { content: "]"; content: "]" / ""; color: var(--mute); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-ticks { display: flex; flex: 1; align-items: center; margin: 0 0.3ch 0 0.6ch; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-ticks { display: flex; flex: 1; align-items: center; margin: 0 0.5ch 0 0.6ch; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-ticks::before { content: "["; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-ticks::after {
   --ticks: transparent 0 1px, #000 1px 3px, transparent 3px 5px;
   content: "";
   flex: 1;
-  min-width: 1.25rem;
+  min-width: 0.4rem;
   height: 0.65rem;
   background: linear-gradient(90deg, var(--hs-tone, color-mix(in srgb, var(--mist) 70%, var(--ink))) calc(var(--hs-load, 0) * 1%), color-mix(in srgb, var(--mist) 17%, var(--ink)) 0);
   -webkit-mask-image: repeating-linear-gradient(90deg, var(--ticks));
@@ -293,6 +293,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-hos
 @container composer (max-width: 26rem) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-disk { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice b { min-width: 3ch; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter b { min-width: 4ch; }
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn:has(> .chat-console-turn-peak) { grid-template-columns: var(--console-col) minmax(0, 1fr) auto; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn-peak { padding-left: 4ch; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
