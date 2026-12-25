@@ -19,6 +19,7 @@ from .chat_schema import (CONTENT_MAX, ChatValidationError, _text, clip_context,
 
 ID_MAX = 100
 PER_THREAD = 50
+PER_THREAD_BYTES = 32 * 1024 * 1024  # Stored JSON, including attachments and held handoffs.
 
 
 def command_id(item_id: str) -> str:
@@ -39,17 +40,22 @@ def items(user_id: int, thread_id: int, have=()) -> list[dict]:
     """The user's queued messages in send order. Ids in ``have`` come without
     their text and attachments: that reader holds them already. The
     assistant's own messages are not the user's to edit here."""
-    out = []
-    for row in db.fetchall("SELECT id, body, priority, created, held FROM chat_queue WHERE thread_id=? AND user_id=? "
-                           "ORDER BY priority DESC, created, id", (thread_id, user_id)):
-        if row["id"].startswith("as-"):
-            continue
-        item = {"id": row["id"], "priority": row["priority"], "created": row["created"], "held": bool(row["held"])}
-        if row["id"] not in have:
-            body = json.loads(row["body"])
-            item.update(text=body["text"], attachments=body["attachments"])
-        out.append(item)
-    return out
+    # One snapshot: sort only metadata and fetch bodies by the missing ids
+    # in this queue, never by an unbounded list supplied by the reader.
+    with db.tx() as conn:
+        rows = conn.execute("SELECT id, priority, created, held FROM chat_queue WHERE thread_id=? AND user_id=? "
+                            "AND id NOT LIKE 'as-%' ORDER BY priority DESC, created, id", (thread_id, user_id))
+        out = {row["id"]: {**row, "held": bool(row["held"])} for row in rows}
+        missing = [item_id for item_id in out if item_id not in have]
+        if not missing:
+            return list(out.values())
+        marks = ",".join("?" for _ in missing)
+        bodies = conn.execute(f"SELECT id, body FROM chat_queue WHERE thread_id=? AND user_id=? AND id IN ({marks})",
+                              (thread_id, user_id, *missing)).fetchall()
+    for row in bodies:
+        body = json.loads(row["body"])
+        out[row["id"]].update(text=body["text"], attachments=body["attachments"])
+    return list(out.values())
 
 
 def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
@@ -89,28 +95,41 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
             from . import assistant_actions
 
             assistant_actions.admit_queued(conn, user_id, thread, item_id, body)
-        if not conn.execute("SELECT 1 FROM chat_queue WHERE thread_id=? AND id=?", (thread_id, item_id)).fetchone() \
-                and conn.execute("SELECT COUNT(*) FROM chat_queue WHERE thread_id=?", (thread_id,)).fetchone()[0] >= PER_THREAD:
-            raise ChatValidationError("queue is full", 413)
-        # A browser copy and its chat can both outlive a command receipt.
-        # Without proof this is new, wait for explicit Send now. Server-only
-        # messages have no client timestamp and are never mirrored back.
-        cutoff = datetime.now(timezone.utc) - timedelta(days=chat_tx.COMMAND_RECEIPT_DAYS)
-        stale = not release and "created" in raw and order[1] <= cutoff.timestamp() * 1000 \
-            and thread["created_at"] <= cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
-        # Merged against the row as it is when written, not as read above: a
-        # Stop's hold stays until a release. Send now's priority names its
-        # settings too. At equal priority only an explicit release (including
-        # Resume queue) can replace them, not a retried mirror.
-        conn.execute(
-            """INSERT INTO chat_queue(thread_id,id,user_id,body,priority,created,held,updated_at) VALUES(?,?,?,?,?,?,?,?)
-               ON CONFLICT(thread_id,id) DO UPDATE SET
-                 body=CASE WHEN excluded.priority>chat_queue.priority OR (? AND excluded.priority=chat_queue.priority)
-                           THEN excluded.body ELSE chat_queue.body END,
-                 priority=MAX(chat_queue.priority,excluded.priority),""" + ("held=0," if release else "") + """
-                 updated_at=excluded.updated_at""",
-            (thread_id, item_id, user_id, json.dumps(body), order[0], order[1], int(stale), db.now(), int(release)),
-        )
+        # The thread lock serializes body and priority changes. Only Send now
+        # (higher priority) or an explicit release at equal priority can
+        # replace the settings; a late mirror never needs to write its body.
+        current = conn.execute("SELECT priority, OCTET_LENGTH(body) AS size FROM chat_queue WHERE thread_id=? AND id=?",
+                               (thread_id, item_id)).fetchone()
+        payload = None
+        if not current or order[0] > current["priority"] or (release and order[0] == current["priority"]):
+            payload = json.dumps(body, ensure_ascii=True)
+            # Count all rows, including held and assistant messages. A queue
+            # from before the byte limit may still shrink or drain.
+            if not current or len(payload) > current["size"]:
+                others = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(OCTET_LENGTH(body)),0) AS used "
+                                      "FROM chat_queue WHERE thread_id=? AND id<>?", (thread_id, item_id)).fetchone()
+                if (not current and others["n"] >= PER_THREAD) or others["used"] + len(payload) > PER_THREAD_BYTES:
+                    raise ChatValidationError("queue is full", 413)
+        if current:
+            # Stop can set held without the thread lock. Keep it until a release.
+            updated = conn.execute(
+                "UPDATE chat_queue SET body=COALESCE(?,body), priority=MAX(priority,?), "
+                + ("held=0, " if release else "") + "updated_at=? WHERE thread_id=? AND id=?",
+                (payload, order[0], db.now(), thread_id, item_id),
+            )
+            if not updated.rowcount:
+                return None  # Retired since the read.
+        else:
+            # A browser copy and its chat can both outlive a command receipt.
+            # Without proof this is new, wait for explicit Send now. Server-only
+            # messages have no client timestamp and are never mirrored back.
+            cutoff = datetime.now(timezone.utc) - timedelta(days=chat_tx.COMMAND_RECEIPT_DAYS)
+            stale = not release and "created" in raw and order[1] <= cutoff.timestamp() * 1000 \
+                and thread["created_at"] <= cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+            conn.execute(
+                "INSERT INTO chat_queue(thread_id,id,user_id,body,priority,created,held,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (thread_id, item_id, user_id, payload, order[0], order[1], int(stale), db.now()),
+            )
         held = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=?" + db.for_update(conn),
                             (thread_id, item_id)).fetchone()["held"]
         if release or held or item_id.startswith("as-"):
