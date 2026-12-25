@@ -753,8 +753,8 @@ SCHEMAS = {
             "name": "monitor",
             "description": (
                 "Watch a command or a public WebSocket and inject matching stdout/WS lines into this "
-                "conversation as <monitor_event> while you keep working; after your turn ends, the event wakes "
-                "you. Returns a monitor id immediately. Pick by how many notifications you need. One (\"tell me "
+                "conversation at tool boundaries. After a main turn ends, events can wake the chat; they do not "
+                "revive finished subagents. Returns an id immediately. One notification (\"tell me "
                 "when the server is ready\", \"tell me when the job ends\") is not a monitor: use "
                 "run_terminal_command with background: true and a loop that exits once the condition holds "
                 "(`until grep -q Ready app.log; do sleep 0.5; done`), or run the job itself; its "
@@ -768,8 +768,8 @@ SCHEMAS = {
                 "Before arming, ask: if this crashed right now, would my filter emit anything? Flush every "
                 "Linux pipe stage per line (grep --line-buffered, awk with fflush(), python -u); never pipe "
                 "through head, which delivers nothing until it has N lines. Only stdout is an event: add 2>&1 "
-                "to commands you run directly so their errors are caught. Be selective: each line is a chat "
-                "message, lines within 200 ms are batched into one, and a watch that emits batches nonstop "
+                "to commands you run directly so their errors are caught. Emit short lines: matches are clipped, "
+                "batched over 200 ms and can end blocked waits early. A watch emitting batches nonstop "
                 "(8 within 2 s) is auto-stopped, so never pipe a raw log. Poll every 0.5–1 s for local "
                 "checks and 30 s or more for remote APIs; add `|| true` to a request in a `while true` loop "
                 "so one transient failure does not end the watch. "
@@ -781,13 +781,12 @@ SCHEMAS = {
                 "while you are waiting for the user. Pass command or url, "
                 "not both. pattern is an optional case-sensitive regex, matched per line; "
                 "omit to match every non-empty line. max_events defaults to 1: the watch ends at the first "
-                "match, which then usually arrives inside <monitor_result> (events: 1) rather than as a separate "
-                "<monitor_event>. stderr is not an event; inspect it with get_command_output timeout_ms=0. "
+                "match. Read <monitor_event> for matches, not the final stdout tail. stderr is not an event; "
+                "inspect it with get_command_output timeout_ms=0. "
                 "Default timeout 5 min, max 30 min. <monitor_result> ends the watch and shows the command's last "
                 "stdout, not only matches: state=\"completed\" is the normal end (max_events reached or the "
-                "command exited); \"timed_out\" means the condition never held, so find out why before "
-                "re-arming; \"cancelled\" means it was stopped. For a long watch, set timeout to the max and "
-                "re-arm on each expiry. One watch per condition; stop it with kill_command. "
+                "command exited); \"timed_out\" means the deadline elapsed, even after matches. Check events "
+                "before re-arming. Never restart a firehose unchanged. One watch per condition; stop with kill_command. "
                 "Not for a one-shot build: that is run_terminal_command, which moves to the background on "
                 "its own if it outlasts its timeout. "
                 "Write a specific description — the user sees it instead of the command "
@@ -1049,7 +1048,7 @@ def index() -> list[dict]:
         rows.append(
             {
                 "name": name,
-                "description": (item["function"].get("description") or "")[:240],
+                "description": (item["function"].get("description") or "")[:140],
             }
         )
     return rows
@@ -1183,7 +1182,7 @@ def pack_search_result(found: list[dict], *, added: list[str], note: str = "", i
                    " query 'tasks' loads propose_task (draft only; the user must confirm)." if author else "")
             ),
         }
-        return _json_clip(payload)
+        return _json_clip(payload, SCHEMA_RESULT_CHARS)
     names = [item["function"]["name"] for item in found]
     already = [n for n in names if n not in added]
     payload = {

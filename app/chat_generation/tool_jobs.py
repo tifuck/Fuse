@@ -155,7 +155,7 @@ def _redact_tool_args(name: str, arguments: str) -> str:
 def _tool_result_clip(name: str, text: str) -> str:
     if name in _SUBAGENT_RESULT_TOOLS:
         limit = SUBAGENT_RESULT_CHARS
-    elif name in ("read_file", "read_artifact"):
+    elif name in ("read_file", "read_artifact", "recall"):
         limit = READ_RESULT_CHARS
     elif name == "fetch_url":
         limit = WEB_PAGE_RESULT_CHARS
@@ -267,59 +267,6 @@ def apply_skill_preload(
         }
     }
     return out, event
-
-
-def fold_preload_skill(messages: list[dict]) -> list[dict]:
-    """Fold skill_ preload bodies into the last user message before dropping tools."""
-    slugs: dict[str, str] = {}
-    bodies: dict[str, str] = {}
-    body_order: list[str] = []
-    for msg in messages:
-        if not isinstance(msg, dict):
-            continue
-        if msg.get("role") == "assistant":
-            for call in msg.get("tool_calls") or []:
-                if not isinstance(call, dict):
-                    continue
-                cid = str(call.get("id") or "")
-                if not cid.startswith("skill_"):
-                    continue
-                fn = call.get("function") if isinstance(call.get("function"), dict) else {}
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except (json.JSONDecodeError, ValueError, RecursionError):
-                    args = {}
-                slugs[cid] = str(args.get("name") or "") if isinstance(args, dict) else ""
-        if msg.get("role") == "tool" and str(msg.get("tool_call_id") or "").startswith("skill_"):
-            cid = str(msg.get("tool_call_id") or "")
-            if cid not in bodies:
-                body_order.append(cid)
-            bodies[cid] = str(msg.get("content") or "")
-    label = ""
-    for cid in body_order:
-        body = bodies.get(cid) or ""
-        if not body:
-            continue
-        slug = slugs.get(cid) or ""
-        label += f"[Skill `{slug}` instructions]\n{body}\n\n" if slug else f"[Skill instructions]\n{body}\n\n"
-    if not label:
-        return messages
-    out = []
-    last_user = max((i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "user"), default=-1)
-    for i, msg in enumerate(messages):
-        if i == last_user:
-            rewritten = dict(msg)
-            content = rewritten.get("content")
-            if isinstance(content, str):
-                rewritten["content"] = label + content
-            elif isinstance(content, list):
-                rewritten["content"] = [{"type": "text", "text": label}, *content]
-            else:
-                rewritten["content"] = label + _text_of(content)
-            out.append(rewritten)
-        else:
-            out.append(msg)
-    return out
 
 
 def _by_call(jobs: list[ToolJob]) -> list[list[ToolJob]]:

@@ -73,7 +73,7 @@ function activityEntriesHtml(entries, msg, live, blockKey, blockLive = false) {
 // sentence of narration riding along. Settled, line two folds away and line
 // one sums the burst up: how long, how many calls, what changed, what failed.
 // The strip opens the calls. A burst without calls prints bare.
-function burstHtml(entries, msg, blockLive, live, open, aid, last) {
+function burstHtml(entries, msg, blockLive, live, open, aid, last, kind) {
     const traces = entries.filter((entry) => entry.type === "tool").map((entry) => entry.trace);
     // A run_code's own calls are inside its call (its row counts them, its
     // time holds theirs): only what they changed adds up here.
@@ -128,11 +128,15 @@ function burstHtml(entries, msg, blockLive, live, open, aid, last) {
         (failed ? `<span class="tail-fail">${failed} failed</span>` : "") + `</span>`;
       if (last && msg.endedAt) title = [msg.model ? deps.modelName(msg.model) : "", deps.ccDoneAt(msg.endedAt)].filter(Boolean).join(", ");
     }
+    // The live strip replaces the dock. A pending edit has no trace yet.
+    const now = kind === "preparing-edit"
+      ? '<span class="tail-now" data-content-key="preparing-edit"><span class="tail-now-verb">preparing edit</span></span>'
+      : nowHtml(entries, live, shows);
     return `<button type="button" class="tail-burst" data-activity-summary aria-expanded="${open ? "true" : "false"}" aria-controls="${aid}"${title ? ` title="${deps.escapeHtml(title)}"` : ""}>` +
       `<span class="tail-burst-l1"><span class="tail-burst-chev" aria-hidden="true">${blockLive ? '<i class="tail-dot"></i>' : deps.STEP_CHEVRON}</span>` +
       `<span class="tail-ticks" aria-hidden="true">${shown}</span>${head}<span class="tail-burst-stat">${clock}</span></span>` +
       // Kept once settled, so it folds away rather than vanishing.
-      `<span class="tail-burst-l2"${blockLive ? "" : ' aria-hidden="true"'}><span class="tail-burst-l2-in">${nowHtml(entries, live, shows)}</span></span></button>`;
+      `<span class="tail-burst-l2"${blockLive ? "" : ' aria-hidden="true"'}><span class="tail-burst-l2-in">${now}</span></span></button>`;
   }
 
 // Line two of a strip: the newest call or sentence. Each gets its own node
@@ -160,7 +164,8 @@ function nowHtml(entries, live, shows) {
       const counts = deps.consoleEditCounts(trace);
       result = `${counts.added ? `<span class="tail-plus">+${counts.added}</span>` : ""}${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}`;
     }
-    return `<span class="tail-now" data-content-key="now-${deps.escapeHtml(String(trace.id))}"><span class="tail-now-verb">${deps.escapeHtml(deps.consoleVerb(trace.name, trace))}</span>` +
+    const verb = trace.name === "search_replace" && p.running && trace.status !== "queued" ? "editing" : deps.consoleVerb(trace.name, trace);
+    return `<span class="tail-now" data-content-key="now-${deps.escapeHtml(String(trace.id))}"><span class="tail-now-verb">${deps.escapeHtml(verb)}</span>` +
       `${subject}${result ? `<span class="tail-now-res">${result}</span>` : ""}</span>`;
   }
 
@@ -181,7 +186,7 @@ function activityBlockHtml(entries, msg, live, blockIndex, showElapsed, turnLive
     // when the blocks before it change; its index does not.
     const burst = "burst-" + (traces[0]?.id || `seg-${entries[0]?.segmentIndex}`);
     const open = Boolean(msg.stepOpen?.[burst]);
-    const summary = burstHtml(entries, msg, live, stepLive, open, aid, showElapsed);
+    const summary = burstHtml(entries, msg, live, stepLive, open, aid, showElapsed, kind);
     const classes = ["chat-activity"];
     if (open || !summary) classes.push("is-open");
     // A model wait/background handoff must not hide already-rendered tools.
@@ -569,7 +574,7 @@ function updateAssistant(article, msg, live) {
         const running = Boolean(trace && deps.toolPresentation(trace, stepLive).running);
         return `t:${trace && trace.id}:${deps.tracesSig([trace])}:${running}`;
       });
-      if (consoleLive && blockIndex === blocks.length - 1) sigs.push(`ph:${phase}`);
+      if (consoleLive && blockIndex === blocks.length - 1) sigs.push(`ph:${phase}:${liveKind}`);
       return sigs;
     };
     const blockSig = (block, blockIndex) => {

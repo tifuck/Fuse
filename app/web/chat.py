@@ -1449,7 +1449,7 @@ async def _write_compact(request: Request, user, command, pk: int, revision, pre
             headers={"Cache-Control": "no-store"},
         )
 
-    if not ctxmod.compactable_transcript(messages, keep_tail=(thread.get("compaction") or {}).get("keep_tail")):
+    if not ctxmod.compactable_transcript(messages, keep_tail=(thread.get("compaction") or {}).get("keep_tail"), provider=True):
         return await asyncio.to_thread(_not_compacted, "not_enough")
 
     limit = ((thread.get("compaction") or {}).get("meter") or {}).get("limit")

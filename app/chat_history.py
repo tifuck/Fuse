@@ -61,6 +61,7 @@ def for_model(messages, model):
     # Some backends recycle tool-call IDs across requests. Full replay must
     # keep every call/result pair unambiguous without mutating saved history.
     seen = set()
+    last_collision = {}
     pending: dict[str, list[str]] = {}
     answered: set[str] = set()
     paired: list[dict] = []
@@ -87,9 +88,14 @@ def for_model(messages, model):
                 if not replacement or replacement in seen:
                     # Hash the original id, not this row's position. An insert
                     # above a collision must not rename every later call.
-                    replacement = "fuse_" + hashlib.sha256(f"{call_index}:{ident}".encode()).hexdigest()[:32]
+                    # Resume the same hash chain rather than walking it from
+                    # the start each round when a backend always sends call_1.
+                    key = (call_index, ident)
+                    seed = last_collision.get(key, f"{call_index}:{ident}")
+                    replacement = "fuse_" + hashlib.sha256(seed.encode()).hexdigest()[:32]
                     while replacement in seen:
                         replacement = "fuse_" + hashlib.sha256(replacement.encode()).hexdigest()[:32]
+                    last_collision[key] = replacement
                 seen.add(replacement)
                 pending.setdefault(ident, []).append(replacement)
                 calls.append({**call, "id": replacement})
@@ -129,7 +135,15 @@ def _matches_user(candidate, expected):
             candidate.startswith("[Fuse context —") and candidate.endswith("\n\n" + expected))
     if isinstance(expected, list) and isinstance(candidate, list):
         # Saved rows keep large images as references; display rows inline.
-        return chat_images.canonical_content(candidate) == chat_images.canonical_content(expected)
+        # The session tail is on the last text part, not a separate row.
+        from .chat_generation.messages import _append_text, session_tail_of
+
+        candidate = chat_images.canonical_content(candidate)
+        expected = chat_images.canonical_content(expected)
+        if candidate == expected:
+            return True
+        tail = session_tail_of(candidate)
+        return bool(tail) and candidate == _append_text(expected, tail)
     return False
 
 
@@ -392,7 +406,7 @@ def finalize(conn, run, request, display, message):
     boundary = 0
     for row, digest in zip(source, input_hashes):
         # Runs created before image references hashed the inline row.
-        if digest not in (_row_hash(row), hashlib.sha256(_json(row).encode()).hexdigest()):
+        if digest != _row_hash(row) and digest != hashlib.sha256(_json(row).encode()).hexdigest():
             break
         boundary += 1
     visible = message.get("content") or ""

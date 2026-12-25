@@ -734,11 +734,13 @@ def _bounded_arguments(raw: str) -> str:
     return raw if len(raw) <= _ARG_LIMIT_FILE else _ARG_OVERFLOW
 
 
-def _take_calls(bucket: dict, raw) -> None:
+def _take_calls(bucket: dict, raw) -> bool:
+    """Merge call deltas. Return True if an oversized argument is still streaming."""
     if isinstance(raw, dict):
         raw = [raw]
     if not isinstance(raw, list):
-        return
+        return False
+    overflowing = False
     for item in raw:
         if not isinstance(item, dict):
             continue
@@ -771,6 +773,8 @@ def _take_calls(bucket: dict, raw) -> None:
                 rec["function"]["name"] = (cur + name)[:64]
         args = fn.get("arguments")
         if rec["function"]["arguments"] == _ARG_OVERFLOW:
+            if args:
+                overflowing = True
             continue
         if isinstance(args, dict):
             rec["function"]["arguments"] = _bounded_arguments(json.dumps(args, ensure_ascii=False))
@@ -781,6 +785,11 @@ def _take_calls(bucket: dict, raw) -> None:
             if fn.get("name") and args.startswith(held_args):
                 held_args = ""
             rec["function"]["arguments"] = _bounded_arguments(held_args + args)
+            # A possibly complete object gets the runner's tool-specific size
+            # error. Another fragment proves it wasn't the end after all.
+            if rec["function"]["arguments"] == _ARG_OVERFLOW and not args.rstrip().endswith("}"):
+                overflowing = True
+    return overflowing
 
 
 def _claude_position(block: dict) -> dict:
