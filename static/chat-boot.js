@@ -24,7 +24,7 @@
     window.__fuseBootThread = {
       id,
       abort: () => download.abort(),
-      response: fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1", { signal: download.signal }).catch(() => null),
+      response: fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1&pages=1", { signal: download.signal }).catch(() => null),
     };
   } catch (_) {}
 })();
