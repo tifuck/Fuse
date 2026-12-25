@@ -1116,7 +1116,7 @@ def pricing_views() -> list[dict]:
             for t in tiers:
                 thr = f">={'{:,}'.format(int(t['min_prompt_tokens']))}"
                 parts.append(
-                    f"{thr} · in {_rate_label(t.get('input_rate'))} / out {_rate_label(t.get('output_rate'))}"
+                    f"{thr} in {_rate_label(t.get('input_rate'))} / out {_rate_label(t.get('output_rate'))}"
                 )
             item["long_label"] = " / ".join(parts)
         elif row["long_context_threshold"]:
@@ -1317,11 +1317,11 @@ def pool_meter(percents: list[float], *, plans: list[str] | None = None) -> dict
     counts = Counter(labels)
     if labels and sum(counts.values()) == n:
         order = list(dict.fromkeys(labels))
-        count_label = " · ".join(f"{counts[name]} {name}" for name in order)
+        count_label = ", ".join(f"{counts[name]} {name}" for name in order)
     else:
         count_label = f"{n} plan" if n == 1 else f"{n} plans"
     if busy:
-        count_label += f" · {busy} at cap"
+        count_label += f", {busy} at cap"
     return {
         "available": True,
         "percent": mean,
@@ -1339,7 +1339,7 @@ def _finish_pool_meter(percents: list[float], plans: list[str], unread: int) -> 
         # The mean covers measured plans only; say how many it left out, or
         # "2 Go" reads as the whole pool when two Free plans had no reading.
         if unread:
-            meter["count_label"] += f" · {unread} no reading"
+            meter["count_label"] += f", {unread} no reading"
         return meter
     if unread:
         return _empty_pool_meter("No reading yet")
@@ -1546,9 +1546,9 @@ def refuseless_pool_meter(rows, *, owner_id: int | None = None) -> dict:
         return _empty_pool_meter("No reading yet")
     count = f"{mine} key{'s' if mine != 1 else ''}"
     if shared:
-        count += f" · {shared} shared"
+        count += f", {shared} shared"
     if unread:
-        count += f" · {unread} no reading"
+        count += f", {unread} no reading"
     return {
         "available": True,
         "percent": None,

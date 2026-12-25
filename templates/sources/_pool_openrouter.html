@@ -1,10 +1,9 @@
     <header class="pool-head">
       <div class="pool-id">
         <h2><img class="provider-logo" src="{{ provider_logo_url('openrouter') }}" alt="" aria-hidden="true">OpenRouter</h2>
-        <p class="pool-state{% if openrouter_account %} is-ok{% endif %}"><b>{% if openrouter_account %}Key linked{% else %}No key{% endif %}</b><span>personal, never shared</span></p>
+        <p class="pool-state facts{% if openrouter_account %} is-ok{% endif %}">{% if openrouter_account %}<b>Key linked</b><span>only you use it, billed per token</span>{% else %}<b>No key</b>{% endif %}</p>
       </div>
     </header>
-    <p class="sources-note">Your own key, billed per token. Models you turn on show in your picker as <code>openrouter/…</code>.</p>
     {% if openrouter_flash_msg %}
     <p class="callout {% if openrouter_flash_kind == 'ok' %}ok{% else %}fault{% endif %}" role="alert">{{ openrouter_flash_msg }}</p>
     {% endif %}
@@ -15,7 +14,7 @@
     {% set limit = a.key_info.limit if a.key_info else none %}
     <article class="panel or-account{% if not a.authed %} held{% endif %}">
       <div class="or-account-head">
-        <h3 class="or-account-key">{{ source_identity(a) }}{% if a.free_tier %} <span class="badge">Free tier</span>{% elif a.authed %} <span class="badge on">Linked</span>{% endif %}{{ source_auth(a) }}</h3>
+        <h3 class="or-account-key"><span class="source-email">{{ source_account_name(a) }}</span>{% if a.free_tier %} <span class="badge">Free tier</span>{% endif %}{{ source_auth(a) }}</h3>
         <div class="row-actions">
           <button type="button" class="btn sm ghost" data-dialog-open="openrouter-replace-dialog" aria-haspopup="dialog">Replace key</button>
           {% if a.can_revoke %}
@@ -28,24 +27,24 @@
       </div>
       <div class="or-account-stats">
         <div>
-          <p class="metric-label">Through Fuse</p>
+          <p class="usage-sub">Through Fuse</p>
           <p class="metric-value">{{ '{:,}'.format(fuse.display_tokens) }}<small> tokens</small></p>
-          <p class="usage-sub">{% if fuse.has %}In {{ '{:,}'.format(fuse.prompt_tokens) }}{% if fuse.cached_tokens %} ({{ '{:,}'.format(fuse.cached_tokens) }} cached){% endif %} · Out {{ '{:,}'.format(fuse.output_tokens) }} · {{ '{:,}'.format(fuse.requests) }} request{{ 's' if fuse.requests != 1 else '' }}{% elif fuse.week_only %}This week · {{ '{:,}'.format(fuse.week_requests) }} request{{ 's' if fuse.week_requests != 1 else '' }}{% else %}No traffic through Fuse yet{% endif %}</p>
+          <p class="usage-sub facts">{% if fuse.has %}<span>{{ '{:,}'.format(fuse.prompt_tokens) }} in{% if fuse.cached_tokens %} ({{ '{:,}'.format(fuse.cached_tokens) }} cached){% endif %}</span><span>{{ '{:,}'.format(fuse.output_tokens) }} out</span><span>{{ '{:,}'.format(fuse.requests) }} request{{ 's' if fuse.requests != 1 else '' }}</span>{% elif fuse.week_only %}<span>this week</span><span>{{ '{:,}'.format(fuse.week_requests) }} request{{ 's' if fuse.week_requests != 1 else '' }}</span>{% else %}No traffic yet{% endif %}</p>
         </div>
         <div>
-          <p class="metric-label">Spent on this key</p>
+          <p class="usage-sub">Spent on this key</p>
           <p class="metric-value">${{ '%.2f'|format(a.usage) }}</p>
-          <p class="usage-sub">Every app using it, as OpenRouter reports{% if fuse.since %} · linked {{ fuse.since.rsplit(' ', 2)[0] }}{% endif %}</p>
+          <p class="usage-sub facts"><span>by every app using it</span>{% if fuse.since %}<span>linked {{ fuse.since.rsplit(' ', 2)[0] }}</span>{% endif %}</p>
         </div>
         <div>
-          <p class="metric-label">Left on this key</p>
+          <p class="usage-sub">Left on this key</p>
           {% if a.remaining is not none %}
           <p class="metric-value">${{ '%.2f'|format(a.remaining|float) }}</p>
           {% if limit %}<div class="usage-meter" aria-hidden="true"><span style="--pct: {{ 100 - a.billing.meter }}%"></span></div>{% endif %}
           <p class="usage-sub">{% if limit %}of a ${{ '%g'|format(limit|float) }} limit{% else %}Credit balance{% endif %}</p>
           {% else %}
           <p class="metric-value">—</p>
-          <p class="usage-sub">No spending limit on this key</p>
+          <p class="usage-sub">No spending limit</p>
           {% endif %}
         </div>
       </div>
@@ -60,14 +59,14 @@
 
     <section class="or-models" data-or-models data-prefs="/sources/models/openrouter" aria-labelledby="or-models-title">
       <div class="or-models-head">
-        <h3 class="or-section-title" id="or-models-title">Models</h3>
+        <h3 class="or-section-title" id="or-models-title">Models <span>in your picker as <code>openrouter/…</code></span></h3>
         <span class="or-count" data-or-count aria-live="polite"></span>
       </div>
       <div class="or-groups">
         {% for g in openrouter_groups %}
         <label class="or-switch">
           <input type="checkbox" role="switch" data-ml-group="{{ g.id }}"{% if g.on %} checked{% endif %}>
-          <span><b>{% if g.id == 'free' %}Free models{% else %}Every paid model{% endif %}</b><small>{% if g.id == 'free' %}Every <code>:free</code> model. Never costs credits.{% else %}Every model billed to your key.{% endif %} Single models below stay editable.</small></span>
+          <span><b>{% if g.id == 'free' %}Every free model{% else %}Every paid model{% endif %}</b><small>{% if g.id == 'free' %}Never cost credits.{% else %}Billed to your key.{% endif %}</small></span>
         </label>
         {% endfor %}
       </div>
@@ -82,9 +81,8 @@
           <button type="button" data-or-view="pinned" aria-pressed="false">Pinned</button>
         </div>
         <div class="or-bulk" role="group" aria-label="Every model">
-          <span>All models</span>
-          <button type="button" class="btn sm ghost" data-ml-all="1">Enable</button>
-          <button type="button" class="btn sm ghost" data-ml-all="0">Disable</button>
+          <button type="button" class="btn sm ghost" data-ml-all="1">All on</button>
+          <button type="button" class="btn sm ghost" data-ml-all="0">All off</button>
         </div>
       </div>
       <div class="or-scroll">
@@ -111,17 +109,17 @@
         </ul>
       </div>
       <p class="or-empty" data-or-empty hidden>No models match.</p>
-      <p class="or-foot">Prices are OpenRouter's lead list price per million tokens. Open <b>Providers</b> to see each provider's own price and precision, and pin the ones you trust.</p>
+      <p class="or-foot">OpenRouter's lead list price per million tokens; each provider sets its own.</p>
     </section>
     {% include "sources/_provider_drawer.html" %}
     </div>
     {% else %}
     <article class="panel">
       <div class="section-heading">
-        <h2>Add your key</h2>
-        <span class="usage-sub">personal · not a pool</span>
+        <h2>API key</h2>
+        <a class="usage-sub" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">Get a key</a>
       </div>
-      <p class="usage-note">From openrouter.ai/settings/keys. Other users cannot use it. Then choose models, pin providers and set a precision floor here.</p>
+      <p class="usage-note">Only you use it, and its requests bill your OpenRouter credits.</p>
       <form method="post" action="/sources/openrouter/add" class="stack">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label>API key
@@ -130,7 +128,7 @@
         <label>Label (optional)
           <input name="label" maxlength="80" placeholder="OpenRouter key">
         </label>
-        <button type="submit" class="btn">Save my key</button>
+        <button type="submit" class="btn">Save key</button>
       </form>
     </article>
     {% endif %}

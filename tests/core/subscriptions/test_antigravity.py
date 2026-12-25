@@ -243,7 +243,7 @@ def test_sign_in_reads_the_shared_consumer_project(fresh_db, monkeypatch):
     assert extra["plan_type"] == "Google AI Pro"
     assert extra["tier_id"] == "g1-pro-tier"
     assert [(w["id"], w["percent"]) for w in extra["billing"]["windows"]] == [("gemini-5h", 50.0), ("gemini-weekly", 1.0)]
-    assert [w["label"] for w in extra["billing"]["windows"]] == ["Gemini · 5-hour", "Gemini · Weekly"]
+    assert [w["label"] for w in extra["billing"]["windows"]] == ["Gemini 5-hour", "Gemini Weekly"]
 
 
 def test_quota_windows_are_named_by_their_group_so_two_pools_do_not_look_duplicated():
@@ -259,10 +259,10 @@ def test_quota_windows_are_named_by_their_group_so_two_pools_do_not_look_duplica
     ]}
     windows = antigravity._parse_quota_summary(data)
     assert [(w["id"], w["label"], w["group"]) for w in windows] == [
-        ("gemini-5h", "Gemini · 5-hour", "Gemini"),
-        ("gemini-weekly", "Gemini · Weekly", "Gemini"),
-        ("3p-5h", "Claude & GPT · 5-hour", "Claude & GPT"),
-        ("3p-weekly", "Claude & GPT · Weekly", "Claude & GPT"),
+        ("gemini-5h", "Gemini 5-hour", "Gemini"),
+        ("gemini-weekly", "Gemini Weekly", "Gemini"),
+        ("3p-5h", "Claude & GPT 5-hour", "Claude & GPT"),
+        ("3p-weekly", "Claude & GPT Weekly", "Claude & GPT"),
     ]
 
 

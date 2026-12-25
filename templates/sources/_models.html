@@ -10,7 +10,7 @@
           {% for g in ml.groups %}
           <label class="or-switch">
             <input type="checkbox" role="switch" data-ml-group="{{ g.id }}"{% if g.on %} checked{% endif %}>
-            <span><b>{{ g.label }}</b><small>Every model in the group. Single models stay editable.</small></span>
+            <span><b>{{ g.label }}</b><small>Switches every model in the group.</small></span>
           </label>
           {% endfor %}
         </div>
@@ -56,8 +56,8 @@
           </ul>
         </div>
         <p class="or-empty" data-or-empty hidden>No models match.</p>
-        {% if ml.priced %}<p class="or-foot">{{ ml.label }} bills your key per token: list prices per million tokens.</p>{% endif %}
-        {% if ml.pins %}<p class="or-foot">Open <b>Providers</b> on a model to see who serves it, at what price and speed, and pin the ones you trust.</p>{% endif %}
+        {% if ml.priced %}<p class="or-foot">List prices per million tokens, billed to the key a request runs on.</p>{% endif %}
+        {% if ml.pins %}<p class="or-foot"><b>Providers</b> shows who serves a model, at what price and speed, and pins the ones you trust.</p>{% endif %}
       </section>
       {% if ml.pins %}{% include "sources/_provider_drawer.html" %}{% endif %}
     </details>

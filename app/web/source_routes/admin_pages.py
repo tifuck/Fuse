@@ -107,7 +107,7 @@ def _ollama_key_views(source_id: int) -> list[dict]:
                 "state_label": label,
                 "state_kind": kind,
                 "available_label": stats.format_duration(wait) if wait else "",
-                "last_label": " · ".join(last_bits),
+                "last_label": ", ".join(last_bits),
             }
         )
     return views

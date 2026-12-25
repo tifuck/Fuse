@@ -83,7 +83,7 @@ async def devin_callback(request: Request):
         _pool_flash[user["id"]] = ("err", err or "Could not link this Devin account.", "devin")
         return RedirectResponse("/sources", status_code=303)
     invalidate_model_cache("devin")
-    _pool_flash[user["id"]] = ("ok", "Devin account added to the pool.", "devin")
+    _pool_flash[user["id"]] = ("ok", "Devin account added.", "devin")
     return RedirectResponse("/sources", status_code=303)
 
 
@@ -107,7 +107,7 @@ async def devin_complete(request: Request, code: str = Form("")):
         return RedirectResponse("/sources", status_code=303)
     logins.drop(user["id"], "devin")
     invalidate_model_cache("devin")
-    _pool_flash[user["id"]] = ("ok", "Devin account added to the pool.", "devin")
+    _pool_flash[user["id"]] = ("ok", "Devin account added.", "devin")
     return RedirectResponse("/sources", status_code=303)
 
 
@@ -136,7 +136,7 @@ async def devin_add(request: Request, api_key: str = Form(""), label: str = Form
         _pool_flash[user["id"]] = ("err", err or "Could not add that token.", "devin")
         return RedirectResponse("/sources", status_code=303)
     invalidate_model_cache("devin")
-    _pool_flash[user["id"]] = ("ok", "Devin account added to the pool.", "devin")
+    _pool_flash[user["id"]] = ("ok", "Devin account added.", "devin")
     return RedirectResponse("/sources", status_code=303)
 
 
