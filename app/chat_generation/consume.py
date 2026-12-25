@@ -161,7 +161,7 @@ def _draft_stop(calls: dict, progress: dict, now: float) -> str:
         fn = call["function"]
         args = fn["arguments"]
         if args == _ARG_OVERFLOW:
-            return f"Tool arguments exceeded {_ARG_LIMIT_FILE:,} characters."
+            continue
         size = len(args)
         start, previous = progress.get(key, (now, 0))
         if size == previous:
@@ -400,8 +400,10 @@ async def consume_round(result, user, src, upstream: str, requested: str, *, cod
                     fragments = delta.get("tool_calls") or message.get("tool_calls")
                     clock.frame(now, text + _call_text(fragments), thought)
                     if fragments:
-                        _take_calls(calls, fragments)
-                        draft_stop = _draft_stop(calls, draft_progress, now)
+                        if _take_calls(calls, fragments):
+                            draft_stop = f"Tool arguments exceeded {_ARG_LIMIT_FILE:,} characters."
+                        else:
+                            draft_stop = _draft_stop(calls, draft_progress, now)
                         if draft_stop:
                             break
                     _take_thinking(thinking, delta.get("claude_thinking") or message.get("claude_thinking"))
