@@ -103,12 +103,7 @@ function _mdAppendToFence(el, text) {
     const from = el._mdText.length;
     const touched = text.slice(text.lastIndexOf("\n", from - 1) + 1);
     if (!fence.code.isConnected || /\r|<\/?details|^[ \t]*(?:`{3,}|~{3,})[ \t]*$/im.test(touched)) return false;
-    const parts = text.slice(from).split("\n");
-    // Leading tabs widen to four spaces (static/chat/markdown.js expandTabs),
-    // on the line still being typed too while it is only indentation.
-    parts.forEach((part, i) => { if (i || fence.lead) parts[i] = part.replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, "    ")); });
-    fence.lead = /^[ \t]*$/.test(parts[parts.length - 1]) && (parts.length > 1 || fence.lead);
-    const add = "\n".repeat(fence.pending) + parts.join("\n");
+    const add = "\n".repeat(fence.pending) + text.slice(from);
     let end = add.length;
     while (end && add[end - 1] === "\n") end -= 1;
     fence.pending = add.length - end;
@@ -193,7 +188,7 @@ function streamMarkdown(el, text, writing, catalog) {
       if (code && /(?:^|\n)\S/.test(text.slice(cut.code)) && !text.includes("\r", cut.code)) {
         let pending = 0;
         while (text[text.length - 1 - pending] === "\n") pending += 1;
-        el._mdFence = { code, pending, lead: /^[ \t]*$/.test(text.slice(text.lastIndexOf("\n") + 1)) };
+        el._mdFence = { code, pending };
       }
     }
     el._mdAnchor = anchor;
