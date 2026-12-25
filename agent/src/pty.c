@@ -172,15 +172,14 @@ static int pty_spawn(const char *path, char *const argv[], char *const envp[], c
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, NULL);
         signal(SIGPIPE, SIG_DFL); /* as exec.c: SIG_IGN would survive exec */
-        setsid();
-        ioctl(slave, TIOCSCTTY, 0);
-        fcntl(slave, F_SETFD, 0);
-        dup2(slave, 0);
-        dup2(slave, 1);
-        dup2(slave, 2);
-        if (slave > 2) close(slave);
-        if (chdir(cwd) != 0 && chdir(home) != 0) (void)!chdir("/");
-        execve(path, argv, envp);
+        /* Without a controlling terminal, job control and /dev/tty password
+         * prompts break even though the shell can still print a prompt. */
+        if (setsid() >= 0 && ioctl(slave, TIOCSCTTY, 0) == 0 && fcntl(slave, F_SETFD, 0) == 0 &&
+            dup2(slave, 0) >= 0 && dup2(slave, 1) >= 0 && dup2(slave, 2) >= 0) {
+            if (slave > 2) close(slave);
+            if (chdir(cwd) != 0 && chdir(home) != 0) (void)!chdir("/");
+            execve(path, argv, envp);
+        }
         int e = errno;
         (void)!write(ep[1], &e, sizeof(e));
         _exit(127);

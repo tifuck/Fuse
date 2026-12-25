@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -111,6 +112,12 @@ int run_exec_env(const char *cwd, const char *cmd, int timeout_ms, char *out, si
         close(errp[1]);
         if (chdir_err) {
             dprintf(2, "fuse-agent: chdir %s: %s\n", cwd, strerror(chdir_err));
+            _exit(127);
+        }
+        /* Irreversible and inherited: apply only in the command child,
+         * never in a worker that might later start a terminal. */
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1L, 0L, 0L, 0L) != 0) {
+            dprintf(2, "fuse-agent: could not set no_new_privs: %s\n", strerror(errno));
             _exit(127);
         }
         if (envp) {

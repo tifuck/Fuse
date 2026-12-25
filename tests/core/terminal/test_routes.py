@@ -97,6 +97,26 @@ def test_a_second_attach_replays_the_scrollback_and_replaces_the_first_with_4409
     assert _closed_with(web, view["id"]) == 4410
 
 
+def test_ssh_forwards_control_keys_and_resize_without_echoing_input(web, ssh_ptys):
+    uid = quick_user()
+    sign_in(web, uid)
+    sid = _open(web, host_id=make_host(uid)).json()["id"]
+    pty = ssh_ptys[0]
+    assert pty.command is None
+    with web.websocket_connect(SOCKET, headers=ORIGIN) as ws:
+        assert _attach(ws, sid)["t"] == "ready"
+        ws.send_bytes(b"sudo -v\r")
+        web.portal.call(pty.emit, b"[sudo] password for dev: ")
+        assert ws.receive_bytes() == b"[sudo] password for dev: "
+        ws.send_bytes(b"abc\x7f\x03")
+        ws.send_json({"t": "resize", "cols": 132, "rows": 42})
+        ws.send_json({"t": "ping"})
+        assert ws.receive_json() == {"t": "pong"}
+        assert bytes(pty.input) == b"sudo -v\rabc\x7f\x03"
+        assert pty.sizes[-1] == (132, 42)
+        assert bytes(terminal.get(sid).ring) == b"[sudo] password for dev: "
+
+
 def test_an_old_connector_gets_409_and_an_offline_one_too(web):
     uid = quick_user()
     sign_in(web, uid)

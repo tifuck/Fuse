@@ -216,18 +216,20 @@ int main(void) {
     char open_ids[PTY_MAX][PTY_ID_LEN + 1];
     assert(pty_open_ids(open_ids) == 0);
 
-    /* A shell: output, resize (stty sees it), input, exit code. */
+    /* A password-style prompt on the controlling tty, resize and exit. */
     struct open_args a;
-    pthread_t th = start(&a, "a0000000000a", "printf 'hello\\n'; read x; stty size; exit 3", NULL);
+    pthread_t th = start(&a, "a0000000000a", "stty -echo </dev/tty && printf 'hello\\n' && "
+                         "read x && [ \"$x\" = sample ] && stty size && exit 3", NULL);
     WAIT_FOR("a0000000000a", memmem(s->out, s->n, "hello", 5) != NULL);
     pty_resize("a0000000000a", 100, 30);
-    input("a0000000000a", "\n");
+    input("a0000000000a", "sample\r");
     WAIT_FOR("a0000000000a", s->done);
     pthread_join(th, NULL);
     pthread_mutex_lock(&g_mu);
     struct seen *s = seen_for("a0000000000a");
     assert(s->res_ok && s->exit == 3);
     assert(memmem(s->out, s->n, "30 100", 6));
+    assert(!memmem(s->out, s->n, "sample", 6));
     pthread_mutex_unlock(&g_mu);
 
     /* Flood: the master is left unread at exactly 512 KiB unacked. */

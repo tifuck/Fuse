@@ -104,8 +104,9 @@ int main(void) {
     assert(!strcmp(out, "hi\n"));
     assert(mono_s() - w0 < 0.1);
 
-    /* Commands never read the agent's stdin. */
-    assert(run_exec("/tmp", "cat", 5000, out, sizeof(out), err, sizeof(err),
+    /* Commands have no_new_privs and never read the agent's stdin. */
+    assert(run_exec("/tmp", "grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status && cat", 5000,
+                    out, sizeof(out), err, sizeof(err),
                     &code, NULL, &timed_out, 0, NULL, &clipped, &out_len, &err_len) == 0);
     assert(code == 0 && !timed_out && out_len == 0);
 

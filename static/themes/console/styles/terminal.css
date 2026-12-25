@@ -27,7 +27,7 @@ html[data-chat-view="console"] body.is-chat .chat[data-view="console"] {
   & .term-tab-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
   & .term-tab[data-state="connecting"] .term-tab-dot { background: var(--status-live); }
   & .term-tab:is([data-state="exited"], [data-state="lost"]) .term-tab-dot { background: var(--mute); }
-  & .term-tab-root { padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--fault) 20%, transparent); color: var(--fault); font-size: 10px; line-height: 15px; }
+  & .term-tab.is-root .term-tab-name { color: var(--fault); }
   & .term-tab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--mute); font: 14px/1 var(--code); cursor: pointer; }
   & .term-tab-close:hover { background: var(--raise); color: var(--mist); }
   & .term-gap { flex: 1; }

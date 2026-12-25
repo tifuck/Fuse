@@ -58,7 +58,6 @@ export function createSession(info, deps) {
     state: "connecting",
     note: "",
     exit: null,
-    title: "",
   };
   let ws = null;
   // Bumped per socket: xterm's write callbacks for an old socket's bytes ack nothing.
@@ -143,10 +142,6 @@ export function createSession(info, deps) {
   });
   term.onBinary((data) => { if (s.state === "live") sendBytes(chunkBinary(data)); });
   term.onResize(({ cols, rows }) => send({ t: "resize", cols, rows }));
-  term.onTitleChange((title) => {
-    s.title = String(title || "").slice(0, 120);
-    onChange(session);
-  });
 
   // Fits the screen to its box once it has one (a hidden tab or a closed dock has none).
   function refit() {
@@ -177,7 +172,6 @@ export function createSession(info, deps) {
     search,
     get state() { return s.state; },
     get note() { return s.note; },
-    get title() { return s.title; },
     get exit() { return s.exit; },
     connect,
     // Takes a session back from another tab (4409) or after the server lost it.
