@@ -597,29 +597,8 @@ def _snippet(raw: str, needle: str) -> str:
         if found is not None:
             return found
     return ""
-# Search reads this many characters of each hit's transcript; the words it
-# looks for are almost always in an early message, so the multi-MB rest is
-# fetched only for the hits whose head does not settle them.
+# Work on individual windows of giant transcripts during index construction.
 _SNIPPET_HEAD = 65536
-def _head_messages(head: str):
-    """The complete messages at the start of a transcript's first
-    _SNIPPET_HEAD characters, in order."""
-    decoder = json.JSONDecoder()
-    skip = json.decoder.WHITESPACE.match
-    pos = skip(head, 0).end()
-    if not head.startswith("[", pos):
-        return
-    pos = skip(head, pos + 1).end()
-    while True:
-        try:
-            msg, pos = decoder.raw_decode(head, pos)
-        except ValueError:
-            return
-        yield msg
-        pos = skip(head, pos).end()
-        if not head.startswith(",", pos):
-            return
-        pos = skip(head, pos + 1).end()
 def _scan_messages(msgs, words: list[str], needed: set[str]) -> tuple[set[str], str]:
     """(the needed words some message shows, a preview around the first
     message that shows one of the words: a needed one when there are any)."""
@@ -641,15 +620,7 @@ def _scan_messages(msgs, words: list[str], needed: set[str]) -> tuple[set[str], 
             if snippet and found == needed:
                 return found, snippet
     return found, snippet
-# Transcript search cannot use an index, so it only scans the newest window
-# of threads. Title, project and host matches stay unbounded (small columns).
-# ponytail: real transcript search needs a FTS column (schema change); widen
-# the window if users miss older hits before then.
-_SEARCH_MESSAGE_WINDOW = 500
-# shortcut: the window also stops at 32 MB of transcripts per list (the newest
-# thread is always in), so a few huge chats cannot make every keystroke
-# lowercase hundreds of MB; older hits past it need a real search index.
-_SEARCH_MESSAGE_BYTES = 32 * 1024 * 1024
+
 # Words past this many are ignored: each one adds a pass over the transcripts.
 _SEARCH_WORDS = 8
 _SEARCH_LIMIT = 50
@@ -662,113 +633,34 @@ def _like(text: str) -> str:
 def search_threads(user_id: int, q: str, *, archived: bool = False) -> list[dict]:
     return search_thread_lists(user_id, q)[1 if archived else 0]
 def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
-    """(active, archived) search hits, up to 50 each, from one pass over the
-    transcripts: the ones with more words in their title, project or host
-    first, then newest first."""
+    """Active and archived search hits, ranked by metadata matches then recency."""
+    from . import chat_thread_search
+
     words = search_words(q)
     if not words:
         return [], []
-    meta = ("(LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(IFNULL(p.name,'')) LIKE ? ESCAPE '\\'"
-            " OR LOWER(IFNULL(h.alias,'')) LIKE ? ESCAPE '\\')")
-    meta_args = [arg for word in words for arg in (_like(word),) * 3]
-    score = " + ".join(f"CASE WHEN {meta} THEN 1 ELSE 0 END" for _ in words)
-    # Only what a message says counts, never its tool calls, results or
-    # bookkeeping: a raw LIKE over the stored JSON matched "search" in every
-    # chat that ever called web_search. Transcripts are stored with
-    # ensure_ascii, so LOWER() folds only ASCII and non-ASCII letters come
-    # back from JSON_SEARCH as stored.
-    # shortcut: non-ASCII matches only lowercased or capitalized; full case
-    # folding needs an unescaped search column (schema change).
-    variants = [list(dict.fromkeys((word, word.capitalize()))) for word in words]
-    content = [
-        "(win.id IS NOT NULL AND ("
-        + " OR ".join("JSON_SEARCH(LOWER(t.messages), 'one', ?, NULL, '$[*].content') IS NOT NULL" for _ in forms)
-        + "))"
-        for forms in variants
-    ]
-    where = " AND ".join(f"({meta} OR {body})" for body in content)
-    where_args = [arg for word, forms in zip(words, variants) for arg in ((_like(word),) * 3 + tuple(_like(f) for f in forms))]
-    # Rank once, then page the transcript reads. Only the message window
-    # can contribute hidden hits; all-metadata hits already rank first.
-    candidates = db.fetchall(
-        f"""SELECT id, archived FROM (
-                SELECT m.id, m.archived, ROW_NUMBER() OVER (
-                    PARTITION BY m.archived ORDER BY m.score DESC, m.updated_at DESC, m.id DESC) AS n
-                FROM (SELECT t.id, t.archived, t.updated_at, {score} AS score
-                    FROM chat_threads t
-                    LEFT JOIN user_hosts h ON h.id=t.host_id
-                    LEFT JOIN user_projects p ON p.id=t.project_id
-                    LEFT JOIN (SELECT id FROM (
-                            SELECT c.id, SUM(LENGTH(c.messages)) OVER (
-                                PARTITION BY c.archived ORDER BY c.updated_at DESC, c.id DESC ROWS UNBOUNDED PRECEDING
-                            ) - LENGTH(c.messages) AS before_bytes
-                            FROM ((SELECT id FROM chat_threads WHERE user_id=? AND archived=0
-                                   ORDER BY updated_at DESC, id DESC LIMIT ?)
-                                  UNION ALL
-                                  (SELECT id FROM chat_threads WHERE user_id=? AND archived=1
-                                   ORDER BY updated_at DESC, id DESC LIMIT ?)) newest
-                            JOIN chat_threads c ON c.id=newest.id) recent
-                         WHERE before_bytes < ?) win ON win.id=t.id
-                    WHERE t.user_id=? AND t.archived IN (0,1) AND {LISTED_SQL} AND {where}) m
-                ) ranked
-             WHERE n <= ? ORDER BY n""",
-        (*meta_args, user_id, _SEARCH_MESSAGE_WINDOW, user_id, _SEARCH_MESSAGE_WINDOW, _SEARCH_MESSAGE_BYTES,
-         user_id, *where_args, _SEARCH_MESSAGE_WINDOW + _SEARCH_LIMIT),
+    hits = chat_thread_search.search(user_id, words, _SEARCH_LIMIT)
+    if not hits:
+        return [], []
+    rows = db.fetchall(
+        f"""SELECT {_THREAD_LIST_COLS} FROM chat_threads t
+            LEFT JOIN user_hosts h ON h.id=t.host_id AND h.user_id=t.user_id
+            LEFT JOIN user_projects p ON p.id=t.project_id AND p.user_id=t.user_id
+            LEFT JOIN chat_schedules s ON s.id=t.schedule_id AND s.user_id=t.user_id
+            WHERE t.user_id=? AND {LISTED_SQL} AND t.id IN ({','.join('?' * len(hits))})""",
+        (user_id, *(ident for ident, revision in hits)),
     )
-    ranked = ([], [])
-    for row in candidates:
-        ranked[row["archived"]].append(row["id"])
+    by_key = {(row["id"], row["revision"]): row for row in rows}
+    waiting = waiting_thread_ids(user_id)
     out = ([], [])
-    waiting = waiting_thread_ids(user_id) if candidates else set()
-    for offset in range(0, max(map(len, ranked)), _SEARCH_LIMIT):
-        ids = [ident for hits, result in zip(ranked, out) if len(result) < _SEARCH_LIMIT
-               for ident in hits[offset:offset + _SEARCH_LIMIT]]
-        if not ids:
-            break
-        rows = db.fetchall(
-            f"""SELECT {_THREAD_LIST_COLS}, SUBSTRING(t.messages, 1, {_SNIPPET_HEAD + 1}) AS messages_head
-               FROM chat_threads t
-               LEFT JOIN user_hosts h ON h.id=t.host_id
-               LEFT JOIN user_projects p ON p.id=t.project_id
-               LEFT JOIN chat_schedules s ON s.id=t.schedule_id
-               WHERE t.user_id=? AND {LISTED_SQL} AND t.id IN ({','.join('?' for _ in ids)})""",
-            (user_id, *ids),
-        )
-        by_id = {row["id"]: row for row in rows}
-        snippets = _search_snippets(user_id, rows, words)
-        for ident in ids:
-            if ident not in snippets:
-                continue
-            row = by_id[ident]
-            result = out[1 if row["archived"] else 0]
-            if len(result) < _SEARCH_LIMIT:
-                view = _view(row)
-                view["waiting"] = ident in waiting
-                view["snippet"] = snippets[ident]
-                result.append(view)
+    for key, snippet in hits.items():
+        if key in by_key:
+            row = by_key[key]
+            view = _view(row)
+            view["waiting"] = row["id"] in waiting
+            view["snippet"] = snippet
+            out[1 if row["archived"] else 0].append(view)
     return out
-def _search_snippets(user_id, rows, words):
-    needed, snippets, rest = {}, {}, []
-    for row in rows:
-        shown = " ".join(str(row[key] or "") for key in ("title", "project_name", "host_alias")).lower()
-        needed[row["id"]] = {w for w in words if w not in shown}
-        head = row["messages_head"] or ""
-        # A head no longer than _SNIPPET_HEAD is the whole transcript.
-        whole = len(head) <= _SNIPPET_HEAD
-        found, snippets[row["id"]] = _scan_messages(_messages(head) if whole else _head_messages(head), words, needed[row["id"]])
-        if found != needed[row["id"]]:
-            if whole:
-                needed[row["id"]] = None
-            else:
-                rest.append(row["id"])
-    if rest:
-        for row in db.fetchall(f"SELECT id, messages FROM chat_threads WHERE user_id=? AND id IN ({','.join('?' for _ in rest)})",
-                               (user_id, *rest)):
-            found, snippets[row["id"]] = _scan_messages(_messages(row["messages"]), words, needed[row["id"]])
-            if found != needed[row["id"]]:
-                needed[row["id"]] = None
-    # The words matched only an automated turn: nothing the row could show.
-    return {ident: snippet for ident, snippet in snippets.items() if needed[ident] is not None}
 def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, observed_thread_cursor: int | None = None,
                queued=(), mark_read=False, tail_size=0, on_tail=None):
     """mark_read: the page is showing the thread, which clears its finished-run

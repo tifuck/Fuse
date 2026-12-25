@@ -436,6 +436,18 @@ CREATE TABLE `chat_thread_ids` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `chat_thread_search` (
+  `thread_id` bigint(20) NOT NULL,
+  `revision` bigint(20) NOT NULL,
+  `body` longtext NOT NULL,
+  `grams` mediumtext CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+  PRIMARY KEY (`thread_id`),
+  FULLTEXT KEY `chat_thread_search_grams` (`grams`),
+  CONSTRAINT `chat_thread_search_thread` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `chat_threads` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `user_id` bigint(20) NOT NULL,
