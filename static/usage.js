@@ -383,23 +383,36 @@
   const plot = (() => {
     const el = $("[data-plot]");
     const tip = $("[data-tip]");
+    tip.style.inset = "0 auto auto 0";
+    let hot = null;
+    let moveFrame = 0;
     let touched = false;
     let drawnW = 0;
     let drawnH = 0;
     el.addEventListener("touchstart", () => (touched = true), { passive: true });
 
     function hide() {
+      cancelAnimationFrame(moveFrame);
+      if (!hot) return;
       el.classList.remove("is-hovering");
-      el.querySelectorAll(".col.is-hot").forEach((c) => c.classList.remove("is-hot"));
+      hot.classList.remove("is-hot");
+      hot = null;
       tip.hidden = true;
     }
+    function place(col, ev) {
+      const wrap = el.parentElement.getBoundingClientRect();
+      const box = ev?.clientX ? null : col.getBoundingClientRect();
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      let x = (box ? box.left + box.width / 2 : ev.clientX) - wrap.left + 14;
+      if (x + w > wrap.width - 4) x -= w + 28;
+      const y = (ev?.clientY ? ev.clientY - wrap.top : 40) - h / 2;
+      tip.style.translate = `${Math.max(4, x)}px ${Math.max(4, Math.min(y, wrap.height - h - 4))}px`;
+    }
     function show(col, ev) {
+      if (hot === col) return place(col, ev);
       const m = MODE[state.mode];
       const point = data.series[Number(col.dataset.i)];
       if (!point) return;
-      el.classList.add("is-hovering");
-      el.querySelectorAll(".col.is-hot").forEach((c) => c !== col && c.classList.remove("is-hot"));
-      col.classList.add("is-hot");
       const total = Number(point[m.total]) || 0;
       const rows = seriesList()
         .concat([{ id: "other", name: state.group === "provider" ? "Other providers" : "Other models", color: cssVar("--uz-other") }])
@@ -409,6 +422,10 @@
       const head = [`${intFmt.format(point.tokens)} tokens`, plural(point.requests, "request")];
       if (point.cost) head.push(money(point.cost));
       if (point.failed) head.push(`${point.failed} failed`);
+      hot?.classList.remove("is-hot");
+      hot = col;
+      el.classList.add("is-hovering");
+      col.classList.add("is-hot");
       tip.innerHTML =
         `<strong>${esc(bucketLabel(point.at))}</strong><span class="head facts">${facts(head)}</span>` +
         rows
@@ -418,17 +435,16 @@
           )
           .join("");
       tip.hidden = false;
-      const wrap = el.parentElement.getBoundingClientRect();
-      const box = col.getBoundingClientRect();
-      let x = (ev && ev.clientX ? ev.clientX : box.left + box.width / 2) - wrap.left + 14;
-      if (x + tip.offsetWidth > wrap.width - 4) x = x - tip.offsetWidth - 28;
-      tip.style.left = Math.max(4, x) + "px";
-      tip.style.top = Math.max(4, Math.min((ev && ev.clientY ? ev.clientY - wrap.top : 40) - tip.offsetHeight / 2, wrap.height - tip.offsetHeight - 4)) + "px";
+      place(col, ev);
     }
     el.addEventListener("mousemove", (ev) => {
       if (touched) return;
-      const col = ev.target.closest(".col");
-      col ? show(col, ev) : hide();
+      cancelAnimationFrame(moveFrame);
+      moveFrame = requestAnimationFrame(() => {
+        if (touched || !el.contains(ev.target)) return;
+        const col = ev.target.closest(".col");
+        col ? show(col, ev) : hide();
+      });
     });
     el.addEventListener("mouseleave", () => !touched && hide());
     el.addEventListener("click", (ev) => {
@@ -484,7 +500,10 @@
       const activeSeries = series.filter((x) => points.some((p) => segValue(p, x.id) > 0));
       renderLegend(activeSeries, points);
       if (!max) {
-        el.innerHTML = `<p class="uz-empty">${state.mode === "cost" && s.tokens ? "No rates set for these models." : "No requests in this range."}</p>`;
+        const empty = state.mode === "cost" && (s.tokens || s.requests)
+          ? (s.priced ? "No cost in this range." : "No rates set for these models.")
+          : s.requests ? "No tokens in this range." : "No requests in this range.";
+        el.innerHTML = `<p class="uz-empty">${empty}</p>`;
         return;
       }
       const minStep = w < 560 ? 3 : 5;
@@ -773,8 +792,11 @@
     const el = $("[data-heat]");
     const grid = Array.from({ length: 7 }, () => new Array(24).fill(0));
     const reqs = Array.from({ length: 7 }, () => new Array(24).fill(0));
-    (data.activity || []).forEach(([epoch, tokens, requests]) => {
-      const { weekday: day, hour } = window.fuseTime.parts(epoch * 1000);
+    const cells = data.local_activity || (data.activity || []).map(([epoch, tokens, requests]) => {
+      const { weekday, hour } = window.fuseTime.parts(epoch * 1000);
+      return [weekday, hour, tokens, requests];
+    });
+    cells.forEach(([day, hour, tokens, requests]) => {
       grid[day][hour] += tokens;
       reqs[day][hour] += requests;
     });
@@ -782,7 +804,8 @@
     const tz = window.fuseTime.zone();
     $("[data-heat-sub]").innerHTML = facts([data.activity_days === 1 ? "Last day" : `Last ${data.activity_days} days`, tz]);
     if (!max) {
-      el.innerHTML = '<p class="uz-empty">No requests in these days.</p>';
+      const count = cells.reduce((n, cell) => n + cell[3], 0);
+      el.innerHTML = `<p class="uz-empty">${count ? `${plural(count, "request")}, zero tokens.` : "No requests in these days."}</p>`;
       return;
     }
     const heat = cssVar("--uz-heat");

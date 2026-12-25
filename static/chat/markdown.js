@@ -11,22 +11,32 @@
 
 const ALERTS = ["note", "tip", "important", "warning", "caution"];
 
-const expandTabs = (line) => line.replace(/^[ \t]+/, (lead) => lead.replace(/\t/g, "    "));
-const indentOf = (line) => line.length - line.trimStart().length;
+// Count tabs as four columns for block structure, but keep them in code.
+const indentWidth = (lead) => lead.replace(/\t/g, "    ").length;
+const indentOf = (line) => indentWidth(line.match(/^\s*/)[0]);
 const isBlank = (line) => !line.trim();
-const dedent = (line, n) => line.slice(Math.min(n, indentOf(line)));
+
+function dedent(line, n) {
+  let i = 0;
+  while (n > 0 && i < line.length && /\s/.test(line[i])) {
+    n -= line[i] === "\t" ? 4 : 1;
+    i += 1;
+  }
+  // Only a tab split by the indentation boundary becomes spaces.
+  return n < 0 ? " ".repeat(-n) + line.slice(i) : line.slice(i);
+}
 
 function fenceOpen(line) {
   const m = line.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
   if (!m || (m[2][0] === "`" && m[3].includes("`"))) return null;
-  return { indent: m[1].length, ch: m[2][0], n: m[2].length, info: m[3].trim() };
+  return { indent: indentWidth(m[1]), ch: m[2][0], n: m[2].length, info: m[3].trim() };
 }
 
 function isFenceClose(line, fence) {
   // As in CommonMark, a close sits at most 3 spaces deeper than its opener:
   // a diff's context line of a fence nested in a list does not end the diff.
   const m = line.match(/^(\s*)(`{3,}|~{3,})\s*$/);
-  return Boolean(m && m[2][0] === fence.ch && m[2].length >= fence.n && m[1].length <= fence.indent + 3);
+  return Boolean(m && m[2][0] === fence.ch && m[2].length >= fence.n && indentWidth(m[1]) <= fence.indent + 3);
 }
 
 function findClose(lines, from, fence) {
@@ -47,14 +57,15 @@ const isQuote = (line) => /^ {0,3}>/.test(line);
 function listMarker(line) {
   const m = line.match(/^(\s*)([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*)|[ \t]*)$/);
   if (!m) return null;
+  const indent = indentWidth(m[1]);
   const ordered = /\d/.test(m[2]);
   const gap = m[3] ? Math.min(m[3].length, 4) : 1;
   return {
-    indent: m[1].length,
+    indent,
     ordered,
     bullet: ordered ? m[2].slice(-1) : m[2],
     number: ordered ? parseInt(m[2], 10) : 0,
-    content: m[1].length + m[2].length + gap,
+    content: indent + m[2].length + gap,
     text: m[3] && m[3].length > 4 ? " ".repeat(m[3].length - 1) + m[4] : (m[4] || ""),
   };
 }
@@ -172,7 +183,7 @@ function readList(lines, i, offsets) {
         let j = i;
         while (j < lines.length && isBlank(lines[j])) j += 1;
         if (j < lines.length && indentOf(lines[j]) >= keep) {
-          body.push(...lines.slice(i, j).map(() => ""));
+          body.push(...lines.slice(i, j).map((line) => dedent(line, marker.content)));
           i = j;
           lazy = false;
           continue;
@@ -304,7 +315,7 @@ function parseLines(lines, offsets) {
 
 function splitLines(src) {
   const text = String(src || "");
-  const lines = text.replace(/\r\n?/g, "\n").split("\n").map(expandTabs);
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const offsets = [0];
   for (const m of text.matchAll(/\r\n?|\n/g)) offsets.push(m.index + m[0].length);
   return { text, lines, offsets };
@@ -318,7 +329,7 @@ function lineEnd(text, at) {
   return m ? [m.index, m.index + m[0].length] : [text.length, text.length];
 }
 
-const lineAt = (text, at) => expandTabs(text.slice(at, lineEnd(text, at)[0]));
+const lineAt = (text, at) => text.slice(at, lineEnd(text, at)[0]);
 
 // <details> blocks, found on the raw lines before markdown is read: a line
 // that opens one (`<details>` or `<details open>`, then <summary> or
@@ -353,13 +364,11 @@ function detailsTree(lines) {
   return roots;
 }
 
-// The lines between two [line, column] places. The first is read as a line
-// of its own (its leading tabs widen) unless `raw`.
-function linesBetween(lines, [l0, c0], [l1, c1], raw = false) {
+// The lines between two [line, column] places.
+function linesBetween(lines, [l0, c0], [l1, c1]) {
   const out = lines.slice(l0, l1 + 1);
   out[out.length - 1] = out[out.length - 1].slice(0, c1);
   out[0] = out[0].slice(c0);
-  if (!raw) out[0] = expandTabs(out[0]);
   return out;
 }
 
@@ -373,7 +382,7 @@ function parseDetails(lines, offsets, nodes, from, to, top) {
   for (const node of nodes) {
     if (!node.end) continue; // Still open: its lines stay text.
     plain(at, [node.line, 0]);
-    const inner = linesBetween(lines, [node.line, node.col], node.end, true).join("\n");
+    const inner = linesBetween(lines, [node.line, node.col], node.end).join("\n");
     const summary = inner.match(/^\s*<summary>([^\n]*?)<\/summary>[ \t]*\n?/i);
     const skip = summary ? summary[0] : "";
     const breaks = skip.split("\n").length - 1;

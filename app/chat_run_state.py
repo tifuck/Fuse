@@ -7,6 +7,7 @@ import threading
 import hashlib
 import json
 import time
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots, memory, run_inbox
@@ -39,13 +40,28 @@ def _cancel_event_payload(item):
     return payload
 
 
+_intent_lock = threading.Lock()
+_last_intent = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def intent_time(conn, user_id, thread_id) -> str:
+    """Order Stop and explicit child resumes, which write different run rows.
+    Take the shared thread lock after the run locks, then stamp in commit
+    order. Keep stamps increasing even on a repeated clock tick."""
+    global _last_intent
+    chat_tx.lock_thread_id(conn, thread_id, user_id)
+    with _intent_lock:
+        _last_intent = max(datetime.now(timezone.utc), _last_intent + timedelta(microseconds=1))
+        return _last_intent.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def resumed_after_stop(agent, stopped_at: str) -> bool:
     """The user resumed this child after the main agent was stopped: that is
     an explicit request to carry on, so its report may wake the thread."""
     resumed = str((agent or {}).get("user_resumed_at") or "")
-    # Timestamps are whole seconds: a tie is a resume clicked right after the
-    # Stop, which must not be rejected as older intent.
-    return bool(resumed and stopped_at and resumed >= stopped_at)
+    # Legacy stamps have no fraction. Strip Z before ordering mixed formats;
+    # an ambiguous whole-second tie is not proof of a later resume.
+    return bool(resumed and stopped_at and resumed.removesuffix("Z") > stopped_at.removesuffix("Z"))
 
 
 # chat_runs.cancel_requested value for a subagent the user stopped on its own
@@ -1506,7 +1522,7 @@ def request_cancel(user_id, run_id):
             # becomes a Stop, which ends the background commands it kept.
             flagged = conn.execute(
                 "UPDATE chat_runs SET cancel_requested=1,cancel_requested_at=? WHERE id=? AND cancel_requested IN (0,?)",
-                (ts, run_id, KEEP_JOBS),
+                (intent_time(conn, user_id, row["thread_id"]), run_id, KEEP_JOBS),
             ).rowcount
             conn.execute(
                 "UPDATE chat_schedules SET paused=1,updated_at=? WHERE user_id=? AND thread_id=? AND fresh_each_fire=0",
@@ -1534,16 +1550,16 @@ def request_interrupt(user_id, run_id):
         row = conn.execute(f"SELECT {_CANCEL_COLUMNS} FROM chat_runs WHERE id=? AND user_id=?", (run_id, user_id)).fetchone()
         if row is None or row["parent_run_id"] or row["status"] not in chat_tx.ACTIVE:
             return None
-        ts = db.now()
-        if conn.execute(
-            "UPDATE chat_runs SET cancel_requested=?,cancel_requested_at=?,updated_at=? WHERE id=? AND cancel_requested=0",
-            (KEEP_JOBS, ts, ts, run_id),
-        ).rowcount:
-            chat_tx.event(conn, user_id, "run.cancel_requested", row["thread_id"], _cancel_event_payload(row))
-        return [item["id"] for item in conn.execute(
+        children = [item["id"] for item in conn.execute(
             "SELECT id FROM chat_runs WHERE user_id=? AND parent_run_id=? AND status IN ('queued','running') AND cancel_requested=0",
             (user_id, run_id),
         ).fetchall()]
+        if conn.execute(
+            "UPDATE chat_runs SET cancel_requested=?,cancel_requested_at=?,updated_at=? WHERE id=? AND cancel_requested=0",
+            (KEEP_JOBS, intent_time(conn, user_id, row["thread_id"]), db.now(), run_id),
+        ).rowcount:
+            chat_tx.event(conn, user_id, "run.cancel_requested", row["thread_id"], _cancel_event_payload(row))
+        return children
 
 
 def request_cancel_thread_agents(user_id, run_id):
@@ -1582,7 +1598,7 @@ def _flag_cancel(conn, user_id, items, flag, ts):
     conn.execute(
         f"UPDATE chat_runs SET cancel_requested=?,cancel_requested_at=?,updated_at=? WHERE id IN ({','.join('?' for _ in hit)})"
         " AND status IN ('queued','running') AND cancel_requested=0",
-        (flag, ts, ts, *hit),
+        (flag, intent_time(conn, user_id, items[0]["thread_id"]), ts, *hit),
     )
     for item in items:
         if item["id"] in hit:

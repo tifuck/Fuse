@@ -163,7 +163,15 @@ main reply is still going.
 
 Open a shell on the chat's machine, Linux, macOS or Windows, right under the
 conversation, with live CPU, memory, disk and network figures beside the
-prompt.
+prompt. SSH hosts use an interactive SSH channel. On Linux, the connector
+opens a login shell with a controlling terminal. `sudo` uses the machine's
+normal password prompt and permissions. Automated connector commands still
+run with `no_new_privs`.
+
+For Linux services installed before 1.18.1, let the connector update first,
+then run `fuse-agent install` once outside Fuse as the original install user.
+This keeps the pairing but restarts the service, so finish active work first.
+Binary updates alone leave the old service-wide `NoNewPrivileges` in place.
 
 Each machine keeps its own projects. Mark one read-only, archive it, or start
 a new chat in it with one click.

@@ -6,7 +6,7 @@
 // subagent's, with a tab per agent once more than one has any. The header's
 // [data-images-toggle] shows while there are any, with their count.
 import { S } from './state.js';
-import { imageGroups } from './images-core.js';
+import { createMediaCheck, imageGroups, viewedIn } from './images-core.js';
 
 // How close to the bottom of the grid still counts as following it.
 const FOLLOW_PX = 24;
@@ -193,7 +193,13 @@ export function createImages(ctx) {
   // Every paint, and whenever the transcript on screen or the subagent rows
   // change: the toggle follows them, and an open window takes in the
   // pictures viewed since.
-  function sync() {
+  const unchanged = createMediaCheck((live) => JSON.stringify(viewedIn(live).map((trace) => trace.id || trace.path || "")));
+
+  function sync(streamed = false) {
+    // A main reply's text never changes the open subagent's grid. The
+    // agent view and row refreshes call sync themselves, without streamed.
+    if (streamed && agentView()) return;
+    if (!agentView() && unchanged(S.messages, S.activeRun?.message_id, streamed)) return;
     const all = groups();
     const total = all.reduce((sum, group) => sum + group.list.length, 0);
     const sig = sigOf(all);

@@ -3,6 +3,7 @@
 // bridge (errors, links, copy, send to chat) and when it opens by itself.
 import { S } from './state.js';
 import { createChoices } from './choices.js';
+import { createMediaCheck } from './images-core.js';
 import { escapeHtml, sep } from './core.js';
 import { returnFocus } from './overlays.js';
 
@@ -100,8 +101,6 @@ export function createArtifacts(ctx) {
   const openIn = new Set();
   // A chat was just opened and the pane is to show its latest artifact.
   let follow = false;
-  // What rememberLatestArtifact last read from the chat's artifact calls.
-  let streamedSig = "";
   // Each inline artifact's last reported height, so a repaint starts there.
   const inlineHeights = new Map();
 
@@ -115,9 +114,9 @@ export function createArtifacts(ctx) {
 
   const choices = createChoices({ net, hint, showFailure, saveBackdrop, shows: frameShows, upsertLocal: (thread) => sidebar.upsertLocal(thread), acceptProjects: (list) => sidebar.acceptProjects(list) });
 
-  function artifactCalls() {
+  function artifactCalls(messages = S.messages) {
     const out = [];
-    (S.messages || []).forEach((msg) => {
+    (messages || []).forEach((msg) => {
       (msg.tools || []).forEach((trace) => { if (NAMES.has(trace.name)) out.push(trace); });
     });
     return out;
@@ -224,13 +223,15 @@ export function createArtifacts(ctx) {
   // streamed: asked on every frame of a streaming reply. The pane is read
   // again only when something this reads changed: the run, the pane's state
   // or one of the chat's artifact calls.
-  function rememberLatestArtifact(streamed = false) {
+  const unchanged = createMediaCheck((live) => {
     const shown = S.currentArtifact;
-    const sig = [S.currentId, S.streaming, S.partialTranscript, follow, activity && activity.id, S.artifactOpen, S.artifactMode,
-      shown && [shown.identifier, shown.building, shown.explicit, shown.current, shown.version].join()].join(":") + ":" + artifactCalls().map((trace) =>
-      `${trace.id}:${trace.status}:${trace.identifier || ""}:${trace.version ?? ""}:${trace.title || ""}:${trace.icon || ""}:${trace.visibility || ""}:${trace.artifact_gone || ""}`).join("|");
-    if (streamed && sig === streamedSig) return;
-    streamedSig = sig;
+    return JSON.stringify([S.currentId, S.streaming, S.partialTranscript, follow, activity?.id, S.artifactOpen, S.artifactMode,
+      shown && [shown.identifier, shown.building, shown.explicit, shown.current, shown.version],
+      artifactCalls(live).map((t) => [t.id, t.name, t.status, t.identifier, t.version, t.title, t.icon, t.visibility, t.display, t.artifact_gone])]);
+  });
+
+  function rememberLatestArtifact(streamed = false) {
+    if (unchanged(S.messages, S.activeRun?.message_id, streamed)) return;
     settleActivity();
     // Inline artifacts show in the reply: the pane never follows them.
     const all = artifactsInThread().filter((trace) => !isInline(trace));

@@ -273,7 +273,7 @@ def settle_cards(conn, user_id: int, thread_id: int, messages: list[dict]) -> li
     now = datetime.now(timezone.utc)
     for kind, cards in pending.items():
         if kind == "task_save":
-            table, fields, ttl = "task_proposals", "schedule_id,error", task_proposals.TTL_HOURS
+            table, fields, ttl = "task_proposals", "schedule_id,error,card", task_proposals.TTL_HOURS
         else:
             table, fields, ttl = "skill_proposals", "slug,description,enable", TTL_HOURS
         cutoff = (now - timedelta(hours=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -295,6 +295,11 @@ def settle_cards(conn, user_id: int, thread_id: int, messages: list[dict]) -> li
                     card["status"] = status
                     if kind == "task_save":
                         card.update(schedule_id=row["schedule_id"], error=row["error"])
+                        if status == "saved":
+                            try:
+                                card["next_fires"] = json.loads(row["card"])["next_fires"]
+                            except (ValueError, TypeError, KeyError):
+                                pass
                     elif status == "saved":
                         card.update(slug=row["slug"], description=row["description"], enable=bool(row["enable"]), overwrite=False)
     return messages

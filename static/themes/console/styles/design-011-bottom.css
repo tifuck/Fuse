@@ -257,10 +257,10 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-hos
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-host-stats[hidden], .chat-host-stats.is-squeezed, .chat-host-stats .is-dropped, .chat-host-stats [hidden]) { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-host { flex: 0 1 auto; min-width: 4ch; max-width: 24ch; overflow: hidden; color: color-mix(in srgb, var(--mist) 80%, var(--ink)); text-overflow: ellipsis; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice { display: flex; flex: none; align-items: center; gap: 1ch; }
-/* Widths for the usual longest value, so a new sample moves nothing. */
+/* Every value has the width of its longest text ("100%", "165B"): the meters
+   stretch into what is left, so one more character would move them all. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice b { min-width: 4ch; color: color-mix(in srgb, var(--mist) 80%, var(--ink)); font-weight: 400; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-net > * { display: flex; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-net > :last-child b { min-width: 3ch; }
 /* A meter: "cpu [||||||    63%]". The load and its colour come from the
    runtime (--hs-cpu, --hs-cpu-tone), which moves them between samples. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter { flex: 1 1 0; gap: 0; }
@@ -292,8 +292,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-hos
 }
 @container composer (max-width: 26rem) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-disk { display: none; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-slice b { min-width: 3ch; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-host-stats .hs-meter b { min-width: 4ch; }
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn:has(> .chat-console-turn-peak) { grid-template-columns: var(--console-col) minmax(0, 1fr) auto; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn-peak { padding-left: 4ch; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }

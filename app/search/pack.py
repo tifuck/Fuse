@@ -57,12 +57,14 @@ def pack_search(results: list[QueryResult]) -> str:
     ]
     n = len(results)
     urls: set[str] = set()
-    excerpts = 0
+    read_urls: set[str] = set()
     for item in results:
         for hit in item.hits:
             if hit.url:
-                urls.add(hit.url)
-            excerpts += bool(hit.excerpt)
+                key = canonical_url(hit.url) or hit.url
+                urls.add(key)
+                if hit.excerpt:
+                    read_urls.add(key)
     sources = sorted(
         {
             provider
@@ -73,9 +75,9 @@ def pack_search(results: list[QueryResult]) -> str:
     )
     src = f" Engines: {', '.join(sources)}." if sources else ""
     lines.append(f"Searched {n} quer{'y' if n == 1 else 'ies'} in parallel; {len(urls)} distinct URLs.{src}")
-    if excerpts:
+    if read_urls:
         lines.append(
-            f"{excerpts} top result page(s) were read and carry a page excerpt; fetch_url on them is "
+            f"{len(read_urls)} top result page(s) were read and carry a page excerpt; fetch_url on them is "
             "instant (cached) for the full text or another section (query=...)."
         )
     empty: list[str] = []
@@ -211,6 +213,8 @@ def pack_page(url: str, extract: PageExtract) -> str:
         lines.append(f"title: {extract.title}")
     if extract.published:
         lines.append(f"published: {extract.published}")
+    if extract.modified:
+        lines.append(f"modified: {extract.modified}")
     lines.append(_length_line(extract))
     prefix = "\n".join(lines) + "\n"
     footer: list[str] = []

@@ -522,8 +522,9 @@ A chat's next step, written by its agent (`app/chat_questions.py`).
 - From a chat and back: a cross-document view transition
   (`static/assistant/page-transition.css`, opted into by both pages and
   skipped for any other navigation) keeps the top bar in place and flies the
-  header avatar into the assistant page. `main.js` is render-blocking with its
-  module graph preloaded, so the page's first frame is drawn whole.
+  header avatar into the assistant page. The HTML reserves the bar and portrait
+  while `main.js` loads. Its module graph is preloaded, including the voice
+  controls only when speech is enabled.
 
 ## Memory
 

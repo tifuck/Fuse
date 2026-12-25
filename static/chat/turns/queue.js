@@ -549,7 +549,7 @@ export function createQueue(ctx) {
 
     async function drainQueue(opts) {
     // An unconfirmed send goes first: its retry is the next turn here.
-    if (queueDraining || traces.runIsActive(S.activeRun) || S.streaming || S.sending || S.loading || S.pendingTurn) return;
+    if (queueDraining || traces.runIsActive(S.activeRun) || S.streaming || S.sending || S.loading || S.partialTranscript || S.pendingTurn) return;
     const held = heldForSend();
     const item = S.queuedTurns.find((entry) => !held.has(entry.id));
     if (!item || inFlight.has(item.id)) return;

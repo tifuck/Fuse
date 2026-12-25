@@ -14,7 +14,10 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-assistant-name { flex: 0 1 auto; min-width: 0; }
   & .dk-assistant-status { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--dk-mute); font-size: 0.75rem; }
   & .dk-assistant.is-needs .dk-assistant-status { color: var(--dk-warn); }
+  & [data-assistant-entry][aria-hidden] { visibility: hidden; }
   & .dk-assistant-head {
+    width: 6.5rem;
+    justify-content: center;
     display: inline-flex; flex: none; align-items: center; gap: 10px;
     height: 28px; max-width: 224px; margin-left: 6px; padding: 0 10px 0 4px;
     border: 1px solid var(--dk-card-line, var(--line)); border-radius: 999px;
@@ -43,7 +46,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .dk-assistant-head .dk-assistant-av { width: 24px; height: 24px; }
   }
   @media (max-width: 640px) {
-    & .dk-assistant-head { gap: 4px; margin-left: 2px; padding: 0 8px 0 5px; }
+    & .dk-assistant-head { width: auto; gap: 4px; margin-left: 2px; padding: 0 8px 0 5px; }
     & .dk-assistant-hname { display: none; }
   }
 }

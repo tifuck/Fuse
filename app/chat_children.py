@@ -486,7 +486,7 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
         agent["background"] = True
         agent["followup_continuation"] = True
         if by_user:
-            agent["user_resumed_at"] = db.now()
+            agent["user_resumed_at"] = chat_run_state.intent_time(conn, row["user_id"], row["thread_id"])
         # The sealed provider transcript (tool calls and results) replays as-is;
         # a fresh spawn's seed was sanitized, but this one must not be.
         agent["skip_sanitize"] = True

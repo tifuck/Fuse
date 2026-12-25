@@ -118,7 +118,14 @@
     return known.some((entry) => entry.low && entryMatches(entry, t, bare));
   }
 
-  function trigger(text, caret, ctx) {
+  // A suffix regex retries at every position in a long word before a space.
+  function wordAt(text, caret) {
+    let start = caret;
+    while (start > 0 && !/\s/.test(text[start - 1])) start--;
+    return text.slice(start, caret);
+  }
+
+  function trigger(text, caret, ctx, token) {
     text = String(text || "");
     if (caret == null) caret = text.length;
     caret = Math.max(0, Math.min(caret, text.length));
@@ -131,15 +138,12 @@
         end: m ? m[0].length : 1,
       };
     }
-    if (insideFenceOrUrl(text, caret)) return null;
-    const before = text.slice(0, caret);
-    const at = before.match(/@([A-Za-z0-9_./:+-]*)$/);
+    token ??= wordAt(text, caret);
+    if (!/[@/]/.test(token) || insideFenceOrUrl(text, caret)) return null;
+    const at = token.match(/@([A-Za-z0-9_./:+-]*)$/);
     if (at) {
       return { kind: "at", query: at[1], start: caret - at[0].length, end: caret };
     }
-    const m = before.match(/([^\s]+)$/);
-    if (!m) return null;
-    const token = m[1];
     const start = caret - token.length;
     if (start === 0 && token.startsWith("/")) return null;
     const isRel = /^(?:\.\.?|~)(?:\/[A-Za-z0-9._/-]*)?$/.test(token) && token.includes("/");
@@ -310,6 +314,7 @@
   }
 
   root.FuseComposerComplete = {
+    wordAt,
     trigger,
     items,
     history,

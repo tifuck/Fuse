@@ -72,6 +72,7 @@
   let detailController = null;
   let historyData = null;
   let historyController = null;
+  let historyRequest = null;
 
   /* —— Formatting —— */
   function cssVar(name) {
@@ -702,8 +703,7 @@
     return `<div class="pl-group-title">${g.provider ? `<i class="uz-dot" style="background:${providerColor(g.provider)}"></i>` : ""}<h2>${esc(g.title)}</h2></div>`;
   }
   function renderCompare() {
-    syncPressed("[data-pl-groups]", "data-pl-group", state.group);
-    syncPressed("[data-pl-units]", "data-pl-unit", state.unit);
+    if (state.tab !== "compare" || !data) return;
     const el = $('[data-pl-view="compare"]');
     const tiers = measuredTiers();
     const picker = $("[data-pl-model]");
@@ -1018,23 +1018,38 @@
     drawTrends();
   }
 
+  function resetHistory() {
+    historyController?.abort();
+    historyRequest = null;
+    historyData = null;
+  }
+
+  async function fetchHistory() {
+    const own = (historyController = new AbortController());
+    historyView.innerHTML = '<p class="uz-caption">Loading history…</p>';
+    try {
+      const r = await fetch(`/plans/history.json?days=${state.allHistory ? 0 : state.days}`, { signal: own.signal });
+      if (own.signal.aborted) return;
+      if (r.status === 401) return location.assign("/login");
+      if (!r.ok) throw new Error("history");
+      return await r.json();
+    } catch (err) {
+      if (err.name !== "AbortError") return null;
+    }
+  }
+
   async function showHistory(id) {
     if (state.tab !== "history" || !data) return;
     if (!historyData) {
-      historyController?.abort();
-      const own = (historyController = new AbortController());
-      historyView.innerHTML = '<p class="uz-caption">Loading history…</p>';
-      try {
-        const r = await fetch(`/plans/history.json?days=${state.allHistory ? 0 : state.days}`, { signal: own.signal });
-        if (r.status === 401) return location.assign("/login");
-        if (!r.ok) throw new Error("history");
-        const fresh = await r.json();
-        if (historyController !== own) return;
-        historyData = fresh;
-      } catch (err) {
-        if (err.name !== "AbortError") historyView.innerHTML = '<p class="uz-panel uz-empty">Could not load history. <button type="button" class="btn sm" data-pl-retry>Try again</button></p>';
-        return;
-      }
+      const request = historyRequest ??= fetchHistory();
+      // History needs the matching plan catalog to render, not to start loading.
+      if (data.days !== state.days) return;
+      const fresh = await request;
+      if (historyRequest !== request) return;
+      historyRequest = null;
+      if (fresh === null) historyView.innerHTML = '<p class="uz-panel uz-empty">Could not load history. <button type="button" class="btn sm" data-pl-retry>Try again</button></p>';
+      if (!fresh) return;
+      historyData = fresh;
     }
     renderHistory();
     if (id && state.tab === "history") {
@@ -1885,8 +1900,6 @@
     renderChanges();
     syncTabs();
     renderCompare();
-    historyData = null;
-    historyController?.abort();
     const loading = showHistory();
     if (!data.totals) {
       if (state.account) closeDetail();
@@ -1906,6 +1919,7 @@
     await loading;
   }
   function fail() {
+    resetHistory();
     data = null;
     $("[data-pl-changes]").hidden = true;
     const msg = '<p class="uz-panel uz-empty">Could not load plans. <button type="button" class="btn sm" data-pl-reload>Try again</button></p>';
@@ -1930,6 +1944,8 @@
     const own = (controller = new AbortController());
     root.classList.add("is-loading");
     const accounts = state.tab === "accounts";
+    resetHistory();
+    if (state.tab === "history") historyRequest = fetchHistory();
     if (accounts && !data?.totals) {
       $(".pl-accounts").hidden = true;
       $("[data-pl-accounts]").innerHTML = '<p class="uz-caption" role="status">Loading accounts…</p>';
@@ -1986,7 +2002,7 @@
           state.models.set(t.plan_id, state.model);
           state.meters.delete(t.plan_id);
         }
-        historyData = null;
+        resetHistory();
       }
       syncTabs();
       syncUrl();
@@ -1997,6 +2013,7 @@
         load();
         return;
       }
+      if (state.tab === "compare") renderCompare();
       showHistory(Number(ds.plTrend));
       if (state.tab === "accounts" && data && state.account && editable(accountById(state.account)) && $("[data-pl-detail]").hidden) openDetail(state.account, false);
       if (state.tab === "accounts" && detail) {
@@ -2031,7 +2048,7 @@
       if (days === 0 || days === state.days && !state.start && !state.end) {
         if (state.allHistory === !days) return;
         state.allHistory = !days;
-        historyData = null;
+        resetHistory();
         syncTabs();
         syncUrl();
         showHistory();
@@ -2041,19 +2058,19 @@
       state.allHistory = false;
       state.start = state.end = "";
       state.allCycles = false;
-      historyData = null;
-      historyController?.abort();
       if (state.account && state.tab === "accounts") loadDetail();
       load();
     } else if (ds.plGroup) {
       if (ds.plGroup === state.group || !data) return;
       state.group = ds.plGroup;
+      syncPressed("[data-pl-groups]", "data-pl-group", state.group);
       syncUrl();
       renderCompare();
       renderHistory();
     } else if (ds.plUnit) {
       if (ds.plUnit === state.unit || !data) return;
       state.unit = ds.plUnit;
+      syncPressed("[data-pl-units]", "data-pl-unit", state.unit);
       renderCaption();
       syncUrl();
       renderCompare();

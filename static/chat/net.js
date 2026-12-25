@@ -48,17 +48,32 @@ function unpackThread(data) {
 // Threads opened on this page, for the next open (fetchThreadSnapshot).
 const snapshots = createSnapshotCache();
 
-// The last line of a streamed snapshot is the whole thread, or (?stream=split)
-// the messages before the first line's, from the same build: joined here to
-// the first line, parsed again because the view changes what it was given.
-function joinSnapshot(lines, last) {
+// A warm download or a cached snapshot can have every page ready at once.
+// Decode within a frame budget. Never join pages from two different reads.
+async function joinSnapshot(lines, signal) {
+  const last = unpackThread(JSON.parse(lines.at(-1)));
+  if (last.partial) throw new Error("Chat snapshot was incomplete.");
   if (!last.rest) return last;
   const head = unpackThread(JSON.parse(lines[0]));
-  if (!head.partial || head.id !== last.id || head.revision !== last.revision || head.event_cursor !== last.event_cursor ||
-      head.message_count !== last.messages.length + head.messages.length) throw new Error("Chat snapshot lines do not match.");
+  const older = [];
+  let start = performance.now();
+  for (let i = 1; i < lines.length; i++) {
+    if (performance.now() - start > 8) {
+      if (globalThis.scheduler?.yield) await scheduler.yield();
+      else await new Promise(resolve => setTimeout(resolve, 0));
+      signal?.throwIfAborted();
+      start = performance.now();
+    }
+    const page = i === lines.length - 1 ? last : unpackThread(JSON.parse(lines[i]));
+    if (!head.partial || !page.rest || head.id !== page.id || head.revision !== page.revision ||
+        head.event_cursor !== page.event_cursor || head.thread_cursor !== page.thread_cursor ||
+        (lines.length > 2 && page.offset !== older.length)) throw new Error("Chat snapshot lines do not match.");
+    for (const msg of page.messages) older.push(msg);
+  }
+  if (head.message_count !== older.length + head.messages.length) throw new Error("Chat snapshot was incomplete.");
   const { partial: _partial, message_count: _count, ...full } = head;
   if (last.meter && full.compaction) full.compaction.meter = last.meter;
-  full.messages = last.messages.concat(head.messages);
+  full.messages = older.concat(head.messages);
   return full;
 }
 
@@ -71,14 +86,14 @@ async function readThreadStream(res, onPartial, signal) {
   signal?.addEventListener("abort", () => reader.cancel().catch(() => {}), { once: true });
   const decoder = new TextDecoder();
   let parts = [];
-  let full = null;
+  let first;
   const lines = [];
   const take = (line) => {
     if (!line.trim()) return;
     lines.push(line);
-    const data = unpackThread(JSON.parse(line));
-    if (data.partial) onPartial(data);
-    else full = data;
+    if (lines.length !== 1) return;
+    first = unpackThread(JSON.parse(line));
+    if (first.partial) onPartial(first);
   };
   for (;;) {
     const { value, done } = await reader.read();
@@ -98,15 +113,15 @@ async function readThreadStream(res, onPartial, signal) {
   }
   parts.push(decoder.decode());
   take(parts.join(""));
-  if (!full) throw new Error("Chat snapshot was incomplete.");
-  return { full: joinSnapshot(lines, full), lines };
+  if (!first || (first.partial && lines.length < 2)) throw new Error("Chat snapshot was incomplete.");
+  return { full: first.partial ? await joinSnapshot(lines, signal) : first, lines };
 }
 
 // A kept snapshot the server confirmed unchanged at its thread cursor, so
 // nothing about the thread happened up to `seen` (the socket's cursor when
 // asked): the view is that current, and needs no reconcile for those events.
-function openKept(kept, seen) {
-  const full = joinSnapshot(kept.lines, unpackThread(JSON.parse(kept.lines[kept.lines.length - 1])));
+async function openKept(kept, seen, signal) {
+  const full = await joinSnapshot(kept.lines, signal);
   full.event_cursor = Math.max(full.event_cursor, seen);
   return full;
 }
@@ -237,7 +252,7 @@ export function createNet(ctx) {
     const kept = !queued && !boot ? snapshots.get(id) : null;
     if (kept?.preview) onPreview?.(kept.preview);
     const seen = S.cursor;
-    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1" +
+    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1&pages=1" +
       (kept ? "&observed_thread_cursor=" + kept.cursor : "") + queued, {
       headers: { "X-CSRF-Token": csrfToken() },
       signal,
@@ -257,7 +272,7 @@ export function createNet(ctx) {
       const data = await res.json().catch(() => null);
       if (signal?.aborted) throw signal.reason;
       if (data?.unchanged) {
-        try { return { ...openKept(kept, seen), compacting: Boolean(data.compacting) }; } catch (_) { snapshots.drop(id); }
+        try { return { ...await openKept(kept, seen, signal), compacting: Boolean(data.compacting) }; } catch (_) { snapshots.drop(id); }
       }
     }
     if (signal?.aborted) throw signal.reason;

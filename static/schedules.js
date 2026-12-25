@@ -24,6 +24,9 @@
   let detailGen = 0;
   let detailController = null;
   let polling = false;
+  let idleTicks = 0;
+  let detailAt = 0;
+  let today = window.fuseTime.dayNumber(Date.now());
   let modalBusy = false;
   const busyIds = new Set();
   // Results of Check now, shown on the row for a minute: id -> {hit, at}.
@@ -97,6 +100,20 @@
     if (s < 3600) return `${Math.round(s / 60)} min ago`;
     if (s < 86400) return `${Math.round(s / 3600)} h ago`;
     return fmtWhen(iso);
+  }
+
+  function ago(iso) {
+    return `<span data-ago="${escapeAttr(iso || "")}"></span>`;
+  }
+
+  function updateClocks(scope = root) {
+    scope.querySelectorAll("[data-ago]").forEach((node) => {
+      const text = fmtAgo(node.dataset.ago);
+      if (node.textContent !== text) node.textContent = text;
+    });
+    scope.querySelectorAll(".sched-check").forEach((node) => {
+      if (Date.now() >= Number(node.dataset.until)) node.remove();
+    });
   }
 
   function fmtSeconds(sec) {
@@ -192,14 +209,14 @@
     if (isWatch(item) && w) {
       if (!w.host_id) parts.push(`<span class="sched-warn">Machine removed</span>`);
       else if (w.host_online === false) parts.push(`<span class="sched-warn">Machine offline, checks resume when it reconnects</span>`);
-      parts.push(`<span>${w.last_check_at ? `Checked ${escapeHtml(fmtAgo(w.last_check_at))}` : "Not checked yet"}</span>`);
+      parts.push(`<span>${w.last_check_at ? `Checked ${ago(w.last_check_at)}` : "Not checked yet"}</span>`);
       if (w.last_exit !== null && w.last_exit !== undefined && w.last_exit !== "") parts.push(`<span>Exit ${escapeHtml(String(w.last_exit))}</span>`);
       const check = checks[item.id];
       if (check && Date.now() - check.at < 60000) {
-        parts.push(`<span class="sched-check ${check.hit ? "is-hit" : ""}">${check.hit ? "Condition holds" : "Condition does not hold"}</span>`);
+        parts.push(`<span class="sched-check ${check.hit ? "is-hit" : ""}" data-until="${check.at + 60000}">${check.hit ? "Condition holds" : "Condition does not hold"}</span>`);
       }
     }
-    if (item.last_fire_at) parts.push(`<span>Last run ${escapeHtml(fmtAgo(item.last_fire_at))}${item.last_status === "completed" ? ", done" : ""}</span>`);
+    if (item.last_fire_at) parts.push(`<span>Last run ${ago(item.last_fire_at)}${item.last_status === "completed" ? ", done" : ""}</span>`);
     if (w?.last_error) parts.push(`<span class="sched-err" title="${escapeAttr(w.last_error)}">${escapeHtml(w.last_error)}</span>`);
     return parts.join("");
   }
@@ -261,9 +278,28 @@
     };
     for (const [key, value] of Object.entries(counts)) {
       const node = summary.querySelector(`[data-count="${key}"]`);
-      if (node) node.textContent = String(value);
+      if (node && node.textContent !== String(value)) node.textContent = String(value);
     }
     summary.querySelector('[data-count-wrap="failing"]')?.classList.toggle("is-bad", counts.failing > 0);
+  }
+
+  const drawn = new WeakMap();
+  function setHtml(node, html) {
+    if (drawn.get(node) === html) return;
+    const active = document.activeElement;
+    let selector;
+    if (node.contains(active)) {
+      const row = active.closest("[data-id]");
+      const prefix = row ? `[data-id="${CSS.escape(row.dataset.id)}"] ` : "";
+      if (active.dataset.upcoming) selector = `[data-upcoming="${CSS.escape(active.dataset.upcoming)}"]`;
+      else if (active.dataset.fire) selector = `[data-fire="${CSS.escape(active.dataset.fire)}"]`;
+      else if (active.href) selector = prefix + "a";
+      else if (row) selector = prefix + (active.dataset.act ? `[data-act="${CSS.escape(active.dataset.act)}"]` : "[data-pause]");
+    }
+    node.innerHTML = html;
+    drawn.set(node, html);
+    updateClocks(node);
+    if (selector) node.querySelector(selector)?.focus({ preventScroll: true });
   }
 
   function renderUpcoming() {
@@ -276,7 +312,7 @@
       .filter((e) => e.at && e.at.getTime() <= horizon)
       .sort((a, b) => a.at - b.at);
     if (!due.length) {
-      upcoming.innerHTML = `<p class="sched-none">No runs scheduled.</p>`;
+      setHtml(upcoming, `<p class="sched-none">No runs scheduled.</p>`);
       return;
     }
     const today = window.fuseTime.dayNumber(now);
@@ -286,7 +322,7 @@
       if (!groups.has(day)) groups.set(day, []);
       groups.get(day).push(entry);
     }
-    upcoming.innerHTML = [...groups.entries()].map(([day, entries]) => {
+    setHtml(upcoming, [...groups.entries()].map(([day, entries]) => {
       const first = entries[0].at;
       const label = day <= today ? "Today" : day === today + 1 ? "Tomorrow"
         : first.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
@@ -297,7 +333,7 @@
           <button type="button" class="sched-day-name" data-upcoming="${escapeAttr(item.id)}">${escapeHtml(item.name)}</button>
         </li>`).join("")}</ul>
       </section>`;
-    }).join("");
+    }).join(""));
   }
 
   function render() {
@@ -306,7 +342,7 @@
     if (!list) return;
     if (empty) empty.hidden = items.length > 0;
     list.hidden = !items.length;
-    list.innerHTML = items.map(rowHtml).join("");
+    setHtml(list, items.map(rowHtml).join(""));
   }
 
   function factRow(label, value, { mono = false } = {}) {
@@ -329,7 +365,7 @@
         ${["match", "no_match"].includes(w.condition) ? factRow("Pattern", w.pattern || "", { mono: true }) : ""}
         ${factRow("Checks every", w.every_seconds ? fmtSeconds(w.every_seconds) : "")}
         ${factRow("Waits after a run", w.cooldown_seconds ? fmtSeconds(w.cooldown_seconds) : "")}
-        ${factRow("Last check", w.last_check_at ? fmtAgo(w.last_check_at) : "never")}
+        <div><dt>Last check</dt><dd>${ago(w.last_check_at)}</dd></div>
         ${factRow("Next check", w.next_check_at && isActive(item) ? fmtNext(w.next_check_at) : "")}
         ${factRow("Last exit", exit, { mono: true })}
         ${factRow("Last fired", w.last_fired_at ? fmtWhen(w.last_fired_at) : "")}
@@ -352,7 +388,7 @@
       return `<li class="${fault ? "is-fault" : ""}">
         <span class="sched-when">${escapeHtml(fmtWhen(row.started_at))}</span>
         <span class="sched-fire-what"><span class="sched-status is-${escapeAttr(row.status)}">${escapeHtml(statusLabel(row.status))}</span>${trigger ? `<span class="sched-muted">${trigger}</span>` : ""}</span>
-        ${href ? `<a class="sched-open" href="${href}">Open chat</a>` : `<span class="sched-muted">—</span>`}
+        ${href ? `<a class="sched-open" href="${href}" data-fire="${escapeAttr(row.id)}">Open chat</a>` : `<span class="sched-muted">—</span>`}
         ${row.error ? `<span class="sched-err" title="${escapeAttr(row.error)}">${escapeHtml(row.error)}</span>` : ""}
       </li>`;
     }).join("")}</ol>`;
@@ -361,12 +397,12 @@
   function renderDetail(item, data) {
     if (!detail) return;
     detail.hidden = false;
-    detailTitle.textContent = item.name;
+    if (detailTitle.textContent !== item.name) detailTitle.textContent = item.name;
     const watch = isWatch(item);
     const when = item.when || "";
     const zone = item.timezone || "";
     const next = (data?.preview || []).slice(0, 5);
-    detailBody.innerHTML = `
+    setHtml(detailBody, `
       <dl class="sched-facts">
         ${watch ? "" : factRow("Starts", when)}
         ${factRow("Runs in", targetLabel(item))}
@@ -383,7 +419,7 @@
       <section class="sched-sub">
         <h3>History</h3>
         ${data ? firesHtml(data.fires || []) : firesHtml(null)}
-      </section>`;
+      </section>`);
   }
 
   async function refreshDetail(item, first = false) {
@@ -395,16 +431,16 @@
       const data = await api("/schedules/" + encodeURIComponent(targetId), { signal: own.signal });
       if (gen !== detailGen || openId !== targetId) return;
       const fresh = items.find((s) => s.id === targetId);
-      if (fresh) Object.assign(fresh, data);
+      // The list owns task fields. Detail adds only the preview and run history.
       openData = data;
+      detailAt = Date.now();
       renderDetail(fresh || item, data);
-      render();
     } catch (error) {
       if (error?.name === "AbortError" || gen !== detailGen || openId !== targetId) return;
       // A background refresh keeps what is shown and retries on the next
       // poll; a first load must not sit at "Loading…".
       if (first && openId === targetId && detailBody) {
-        detailBody.innerHTML = `<p class="sched-none">Could not load this task. Trying again shortly.</p>`;
+        setHtml(detailBody, `<p class="sched-none">Could not load this task. Trying again shortly.</p>`);
       }
     } finally {
       if (detailController === own) detailController = null;
@@ -808,6 +844,7 @@
     showError(err, "");
     busyIds.add(item.id);
     input.disabled = true;
+    drawn.delete(list);
     try {
       await setPaused(item, nextPaused);
     } catch (error) {
@@ -907,25 +944,55 @@
   fillSelects();
   render();
 
-  async function poll() {
-    if (document.hidden || polling) return;
+  const running = (status) => status === "running" || status === "queued";
+  function due(item) {
+    if (running(item.last_status)) return true;
+    const next = toDate(item.watch?.next_check_at || item.next_fire_at);
+    return isActive(item) && next && next <= Date.now();
+  }
+
+  async function poll(force = false) {
+    if (document.hidden) return;
+    updateClocks();
+    const day = window.fuseTime.dayNumber(Date.now());
+    if (today !== day) {
+      today = day;
+      render();
+      if (openData) renderDetail(items.find((s) => s.id === openId), openData);
+    }
+    if (polling) return;
+    // Keep the 15 s cadence for live work, but check idle lists only once a minute.
+    const liveFires = openData?.fires?.some((f) => running(f.status));
+    if (!force && idleTicks && !liveFires && !(openId && !openData) && !items.some(due)) {
+      idleTicks--;
+      return;
+    }
     polling = true;
     const gen = ++listGen;
     try {
       const data = await api("/schedules");
-      if (gen !== listGen) return;
-      if (Array.isArray(data.schedules)) items = data.schedules;
-      render();
+      if (gen !== listGen || !Array.isArray(data.schedules)) return;
+      const changed = JSON.stringify(items) !== JSON.stringify(data.schedules);
+      idleTicks = changed ? 0 : 3;
+      items = data.schedules;
       const open = items.find((s) => s.id === openId);
-      if (open) await refreshDetail(open);
-      else if (openId) closeDetail();
+      if (openId && !open) return closeDetail();
+      if (changed) render();
+      else renderUpcoming();
+      if (!open || detailController) return;
+      // Older fires can finish independently of the task's latest status.
+      if (!openData || open.updated_at !== openData.updated_at || open.last_status !== openData.last_status ||
+          open.next_fire_at !== openData.next_fire_at || liveFires || Date.now() - detailAt >= 120000) {
+        await refreshDetail(open);
+      } else if (changed) renderDetail(open, openData);
     } catch (_) {
+      idleTicks = 3;
     } finally {
       polling = false;
     }
   }
   setInterval(poll, 15000);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) poll();
+    if (!document.hidden) poll(true);
   });
 })();

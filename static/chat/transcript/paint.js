@@ -411,9 +411,8 @@ export function createPaint(ctx) {
     // The agent's closing question (app/chat_questions.py): {question, options}
   // when this reply's turn ended on ask_user, else null.
   function questionOf(msg) {
-    if (msg?.error || msg?.stopped) return null;
-    const tools = Array.isArray(msg?.tools) ? msg.tools.filter((t) => t && !t.parent) : [];
-    const last = tools[tools.length - 1];
+    if (msg?.error || msg?.stopped || !Array.isArray(msg?.tools)) return null;
+    const last = msg.tools.findLast((t) => t && !t.parent);
     if (!last || last.name !== "ask_user" || last.status !== "done" || !last.ends_turn) return null;
     const options = Array.isArray(last.options) ? last.options.map(String).filter(Boolean) : [];
     return last.question && options.length ? { question: String(last.question), options } : null;
@@ -424,6 +423,16 @@ export function createPaint(ctx) {
     return last?.role === "assistant" ? questionOf(last) : null;
   }
 
+    // Snapshots and recap events replace the list, not individual rows.
+  let indexedRecaps, byAnchor;
+  function recapAt(id) {
+    if (indexedRecaps !== S.threadRecaps) {
+      indexedRecaps = S.threadRecaps;
+      byAnchor = new Map(indexedRecaps.map(row => [String(row.anchor_id), row]));
+    }
+    return byAnchor.get(String(id));
+  }
+
     // The latest reply's next steps: the agent's own answers when it asked,
   // else the suggested replies (app/chat_recaps.py) while the account wants them.
   function currentSuggestions() {
@@ -432,7 +441,7 @@ export function createPaint(ctx) {
     const question = currentQuestion();
     if (question) return question.options;
     if (!S.suggestionsEnabled || last?.role !== "assistant") return [];
-    const row = S.threadRecaps.find(item => String(item.anchor_id) === String(last.id));
+    const row = recapAt(last.id);
     return Array.isArray(row?.next) ? row.next : [];
   }
 
@@ -484,18 +493,11 @@ export function createPaint(ctx) {
   }
 
     function paintRecaps(target = null) {
-    const byAnchor = new Map(S.threadRecaps.map(row => [String(row.anchor_id), String(row.text || "")]));
     const next = currentSuggestions();
     const nextAnchor = next.length ? String(S.messages[S.messages.length - 1].id) : "";
     const nextHtml = next.length && ui.nextHtml ? ui.nextHtml(next, currentQuestion()) : "";
-    // An earlier reply that ended on a question keeps it as one quiet line.
-    const asked = new Map();
-    if (ui.askedHtml) for (const msg of S.messages) {
-      const found = msg.role === "assistant" && String(msg.id) !== nextAnchor && questionOf(msg);
-      if (found) asked.set(String(msg.id), ui.askedHtml(found.question));
-    }
     for (const article of target ? [target] : S.log.children) {
-      const text = byAnchor.get(article.dataset.messageId);
+      const text = String(recapAt(article.dataset.messageId)?.text || "");
       // A theme may give the recap a home in the reply ([data-recap-home], a
       // child or grandchild); else the article's end. The card goes above the
       // reply's footer ([data-foot]), the recap right under it.
@@ -507,7 +509,11 @@ export function createPaint(ctx) {
       let node = childWith(home, "data-recap");
       const card = childWith(home, "data-recap-next");
       const deferred = article.hasAttribute("data-deferred-message");
-      const cardHtml = deferred ? "" : article.dataset.messageId === nextAnchor ? nextHtml : asked.get(article.dataset.messageId) || "";
+      // An earlier reply keeps its question as one quiet line. Only drawn
+      // replies need it; a streamed frame or hydration draws a single one.
+      const current = article.dataset.messageId === nextAnchor;
+      const asked = !deferred && !current && ui.askedHtml && questionOf(article._message);
+      const cardHtml = deferred ? "" : current ? nextHtml : asked ? ui.askedHtml(asked.question) : "";
       if (!cardHtml) card?.remove();
       else if (card?.dataset.html !== cardHtml) {
         const fresh = fromHtml(cardHtml);
@@ -522,7 +528,11 @@ export function createPaint(ctx) {
         if (node) node.replaceWith(fresh); else if (foot) foot.after(fresh); else home.append(fresh);
       }
     }
-    if (!target) syncSuggestion();
+    if (!target) {
+      syncSuggestion();
+      // In-place snapshots (sync/apply.js) also come here, without paint().
+      images.sync();
+    }
   }
 
     // What the settled transcript's end was last drawn waiting for.
@@ -593,7 +603,6 @@ export function createPaint(ctx) {
     paintRecaps();
     setActive(S.messages.length > 0);
     artifacts.rememberLatestArtifact();
-    images.sync();
     composer.syncComposer();
     context.syncContextMeter();
     ui.syncLiveDock();
@@ -613,9 +622,7 @@ export function createPaint(ctx) {
 
     function paintLast() {
     const msg = traces.runIsActive(S.activeRun) ? activeAssistant() : S.messages[S.messages.length - 1];
-    const shown = viewMessages();
-    const index = msg ? shown.findIndex((item) => item === msg || (msg.id && item.id === msg.id)) : -1;
-    const last = index >= 0 ? S.log.children[index] : null;
+    const last = msg === S.messages.at(-1) ? S.log.lastElementChild : traces.articleFor(msg);
     if (!msg || msg.role !== "assistant" || !last || !last.classList.contains("is-assistant") || last.dataset.messageId !== msg.id) {
       paint();
       return;
@@ -629,7 +636,7 @@ export function createPaint(ctx) {
     // A streamed frame leaves the pane and the header alone unless what they
     // show moved: a write there, even of the same text, restyles the transcript.
     artifacts.rememberLatestArtifact(true);
-    images.sync();
+    images.sync(true);
     if (S.log.hidden || !S.root.classList.contains("is-active") || S.root.classList.contains("is-composing")) setActive(true);
     composer.syncComposer();
     if (S.streaming) {
@@ -644,8 +651,8 @@ export function createPaint(ctx) {
   }
 
     function activeAssistant() {
-    if (S.activeRun?.message_id) return S.messages.find(msg => msg.role === "assistant" && msg.id === S.activeRun.message_id) || null;
-    return [...S.messages].reverse().find((msg) => msg.role === "assistant");
+    if (S.activeRun?.message_id) return S.messages.findLast(msg => msg.role === "assistant" && msg.id === S.activeRun.message_id) || null;
+    return S.messages.findLast((msg) => msg.role === "assistant");
   }
 
   return {

@@ -307,11 +307,7 @@ export function createTerminal(ctx) {
     remove(session);
   }
 
-  // ---- drawing (textContent only: titles and hosts are remote text) ------
-
-  function label(session) {
-    return session.title || session.info.alias || "terminal";
-  }
+  // ---- drawing (textContent only: hosts are remote text) -----------------
 
   function paint(session) {
     const note = session.pane.querySelector("[data-term-note]");
@@ -332,8 +328,7 @@ export function createTerminal(ctx) {
     renderTabs();
   }
 
-  // Each session keeps its tab and only its text and state change: a shell
-  // sets its title every prompt, and a rebuilt tab would drop the focus.
+  // Keep each tab across state changes so it doesn't lose focus.
   function renderTabs() {
     if (!tabsEl) return;
     tabsEl.setAttribute("role", "tablist");
@@ -360,11 +355,10 @@ export function createTerminal(ctx) {
       wrap.classList.toggle("is-root", Boolean(info.root));
       btn.setAttribute("aria-selected", String(session.id === activeId));
       btn.title = [`${info.user || "?"}@${info.alias || "machine"}`, info.cwd, info.shell].filter(Boolean).join("  ");
-      btn.querySelector(".term-tab-name").textContent = label(session);
-      const rootTag = btn.querySelector(".term-tab-root");
-      if (info.root && !rootTag) btn.append(el("span", "term-tab-root", "root"));
-      else if (!info.root) rootTag?.remove();
-      close.setAttribute("aria-label", `Close ${label(session)}`);
+      const name = info.alias || "terminal";
+      btn.querySelector(".term-tab-name").textContent = name;
+      btn.setAttribute("aria-label", info.root ? `${name} (${info.user})` : name);
+      close.setAttribute("aria-label", `Close ${name}`);
       return wrap;
     });
     if (tabs.length !== tabsEl.children.length || tabs.some((tab, i) => tabsEl.children[i] !== tab)) tabsEl.replaceChildren(...tabs);

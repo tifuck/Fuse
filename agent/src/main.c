@@ -37,9 +37,8 @@ static int write_unit(int system_wide, const char *path, const char *bin, const 
                 "# Stopping or restarting the connector leaves processes a job\n"
                 "# detached (nohup, setsid) running.\n"
                 "KillMode=process\n"
-                "# NoNewPrivileges blocks setuid/file-capability helpers (sudo,\n"
-                "# setuid ping) inside agent jobs, by design. Do not remove lightly.\n"
-                "NoNewPrivileges=true\n"
+                "# The connector sets NoNewPrivileges on automated commands,\n"
+                "# not interactive shells, so sudo follows the host policy.\n"
                 "\n"
                 "[Install]\n"
                 "WantedBy=multi-user.target\n",
@@ -62,9 +61,8 @@ static int write_unit(int system_wide, const char *path, const char *bin, const 
                 "# Stopping or restarting the connector leaves processes a job\n"
                 "# detached (nohup, setsid) running.\n"
                 "KillMode=process\n"
-                "# NoNewPrivileges blocks setuid/file-capability helpers (sudo,\n"
-                "# setuid ping) inside agent jobs, by design. Do not remove lightly.\n"
-                "NoNewPrivileges=true\n"
+                "# The connector sets NoNewPrivileges on automated commands,\n"
+                "# not interactive shells, so sudo follows the host policy.\n"
                 "\n"
                 "[Install]\n"
                 "WantedBy=default.target\n",

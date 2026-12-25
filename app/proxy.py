@@ -40,18 +40,14 @@ def scrub_secrets(text: str) -> str:
     return out
 
 
-def _int(v) -> int:
+def _int(v, default: int = 0) -> int:
+    if v is None or isinstance(v, bool):
+        return default
     try:
-        if v is None or isinstance(v, bool):
-            return 0
-        if isinstance(v, float) and not math.isfinite(v):
-            return 0
         value = int(v)
-        if abs(value) > _MAX_USAGE_VALUE:
-            return 0
-        return value
     except (TypeError, ValueError, OverflowError):
-        return 0
+        return default
+    return value if abs(value) <= _MAX_USAGE_VALUE else default
 
 
 def _half_up(value: Decimal) -> int:
@@ -62,12 +58,13 @@ def _half_up(value: Decimal) -> int:
 
 def _cost_micros(u: dict) -> int | None:
     # xAI public responses use either nanodollars or 10 billion ticks/USD.
-    if u.get("cost_in_nano_usd") is not None:
-        return max(0, _half_up(Decimal(_int(u.get("cost_in_nano_usd"))) / 1_000))
-    if u.get("cost_in_usd_ticks") is not None:
-        return max(0, _half_up(Decimal(_int(u.get("cost_in_usd_ticks"))) / 10_000))
-    if "cost_micros" in u and u.get("cost_micros") is not None:
-        return max(0, _int(u.get("cost_micros")))
+    for key, scale in (("cost_in_nano_usd", 1_000), ("cost_in_usd_ticks", 10_000), ("cost_micros", 1)):
+        raw = u.get(key)
+        if isinstance(raw, float) and not raw.is_integer():
+            continue
+        units = _int(raw, default=-1)
+        if units >= 0:
+            return _half_up(Decimal(units) / scale)
     # estimated_cost: DeepInfra's charge in USD.
     for key in ("cost", "total_cost", "cost_usd", "estimated_cost"):
         if key not in u:
@@ -157,22 +154,20 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
             details_p.get(key) is not None or u.get(key) is not None
             for key in ("cached_tokens", "cache_write_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         ) else "unknown"
-    # Anthropic-style names are the fallback; prompt_tokens still includes both.
-    cached_raw = (
-        details_p["cached_tokens"] if "cached_tokens" in details_p
-        else u["cached_tokens"] if "cached_tokens" in u else u.get("cache_read_input_tokens")
-    )
-    write_raw = (
-        details_p["cache_write_tokens"] if "cache_write_tokens" in details_p
-        else u["cache_write_tokens"] if "cache_write_tokens" in u else u.get("cache_creation_input_tokens")
-    )
-    # NanoGPT (its usage frame carries x_nanogpt_pricing) documents the
-    # Anthropic-style counts as the authoritative ones.
-    if isinstance(obj.get("x_nanogpt_pricing"), dict):
-        cached_raw = u["cache_read_input_tokens"] if "cache_read_input_tokens" in u else cached_raw
-        write_raw = u["cache_creation_input_tokens"] if "cache_creation_input_tokens" in u else write_raw
-    cached = max(0, _int(cached_raw))
-    cache_write = max(0, _int(write_raw))
+    nanogpt = obj.get("x_nanogpt_pricing")
+
+    def cache_count(key: str, anthropic: str) -> int:
+        # Anthropic-style counts are authoritative for NanoGPT, otherwise a fallback.
+        if isinstance(nanogpt, dict) and u.get(anthropic) is not None:
+            raw = u[anthropic]
+        elif details_p.get(key) is not None:
+            raw = details_p[key]
+        else:
+            raw = u[key] if u.get(key) is not None else u.get(anthropic)
+        return max(0, _int(raw))
+
+    cached = cache_count("cached_tokens", "cache_read_input_tokens")
+    cache_write = cache_count("cache_write_tokens", "cache_creation_input_tokens")
     cached = min(cached, prompt)
     cache_write = min(cache_write, max(prompt - cached, 0))
     audio = min(
@@ -210,7 +205,6 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
     reported_cost = _cost_micros(u)
     if reported_cost is None:
         reported_cost = _cost_micros(obj)
-    nanogpt = obj.get("x_nanogpt_pricing")
     if isinstance(nanogpt, dict):
         if reported_cost is None:
             reported_cost = _cost_micros(nanogpt)
@@ -377,6 +371,10 @@ def merge_usage(parsed: dict, extra: dict | None) -> dict:
             output = max(output, generated, completion, reasoning)
         merged["output_tokens"] = output
         merged["total_tokens"] = max(total, min(_MAX_USAGE_VALUE, prompt + output))
+    # Until the reasoning split arrives, all completion tokens look visible.
+    if "visible_tokens" in merged and "output_tokens" in merged:
+        remaining = max(0, _int(merged["output_tokens"]) - _int(merged.get("reasoning_tokens")))
+        merged["visible_tokens"] = min(_int(merged["visible_tokens"]), remaining)
     return merged
 
 

@@ -25,7 +25,7 @@ from ..providers import creds, model_prefs, registry
 from ..providers.reasoning import replay_mode, replay_text, thinking_off
 from ..proxy import UsageStream
 from . import http_pool
-from .base import ChatResult, map_effort
+from .base import ChatResult, UnsupportedInput, map_effort
 from .openai_compat import OpenAICompatSource
 from .pool_pick import AUTH_RECHECK_SECONDS, note_failure
 
@@ -418,7 +418,10 @@ class KeyedSource(OpenAICompatSource):
         upstream = str(body.get("model") or "")
         public = self.preset.public_prefix + upstream
         label = self.preset.label
-        payload = anthropic_messages.build_payload(body, upstream, max_tokens=self.preset.max_tokens)
+        try:
+            payload = anthropic_messages.build_payload(body, upstream, max_tokens=self.preset.max_tokens)
+        except UnsupportedInput as exc:
+            return exc.result(public)
         attempts: list[dict] = []
         last = ChatResult(status=503, body={"error": {"message": "All keys failed"}}, model=public)
         for cred in self._next_creds():

@@ -143,7 +143,6 @@ export function createApply(ctx) {
       sidebarRow.unread = false;
       sidebar.renderHistory();
     }
-    transcript.setPartialTranscript(false);
     S.lastRunReceiptAt = Date.now();
     perms.acceptPermThread(data);
     secrets.acceptThread(data);
@@ -197,7 +196,7 @@ export function createApply(ctx) {
     // the edit and let the queued save carry it. If the server moved on, the
     // edit conflicts and the server wins, but say so instead of silently
     // dropping what the user just did.
-    const keepLocalTranscript = S.transcriptDirty && !S.streaming && !traces.runIsActive(data.run) &&
+    const keepLocalTranscript = !S.partialTranscript && S.transcriptDirty && !S.streaming && !traces.runIsActive(data.run) &&
       Number(data.revision) === Number(S.serverRevision);
     if (keepLocalTranscript) data = { ...data, messages: S.messages.map((msg) => ({ ...msg })) };
     else if (S.transcriptDirty) picker.setHint("This chat changed elsewhere; your unsaved edit was not kept.", true);
@@ -231,6 +230,8 @@ export function createApply(ctx) {
       return prior;
     });
     S.serverRevision = data.revision;
+    transcript.setPartialTranscript(Boolean(data.partial));
+    if (!data.partial && S.historyTail) sidebar.finishAppends();
     if (!keepLive) {
       S.viewCursor = Number(data.event_cursor || 0);
       S.threadWatermark = Number.isSafeInteger(data.thread_cursor) ? Number(data.thread_cursor) : S.viewCursor;
@@ -327,7 +328,7 @@ export function createApply(ctx) {
     const gen = S.generation;
     // Keep the race-healing read, but avoid rebuilding/downloading a snapshot
     // already represented by this view (including in-flight run progress).
-    const query = (!S.dirty && !S.transcriptDirty
+    const query = (!S.dirty && !S.transcriptDirty && (!S.partialTranscript || S.historyTail?.waiting)
       ? "?observed_cursor=" + S.viewCursor + "&observed_thread_cursor=" + S.threadWatermark + "&pack=1"
       : "?pack=1") + net.queuedParam(id);
     const flying = reconciling;

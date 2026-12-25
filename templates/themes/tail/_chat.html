@@ -6,8 +6,12 @@
 {% include "themes/tail/_composer.html" %}
 {#- Right after the composer, before first paint: an empty chat's tiles and
     saved draft (chat-empty-boot.js). prompt-tiles.js also serves composer/library.js. -#}
+{% if request.query_params.get('t') %}
+<script src="{{ asset('chat/composer/prompt-tiles.js') }}" defer></script>
+{% else %}
 <script src="{{ asset('chat/composer/prompt-tiles.js') }}"></script>
 <script src="{{ asset('chat-empty-boot.js') }}" data-uid="{{ chat_config.uid }}"></script>
+{% endif %}
 {#- In the stage, so the open call's output (fixed, from inside the transcript) can sit over the pane. -#}
 {% include "themes/tail/_pane.html" %}
   </div>

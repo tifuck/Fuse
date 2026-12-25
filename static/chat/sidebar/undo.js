@@ -58,6 +58,7 @@ function askConfirm(message, opts) {
 export function createUndo(ctx) {
   const { artifacts, composer, context, net, picker, sync, traces, transcript, turns } = ctx;
     function resetHistoryStacks() {
+    S.historyTail = null;
     S.undoStack = [];
     S.redoStack = [];
     composer.closeSlash();
@@ -129,10 +130,12 @@ export function createUndo(ctx) {
     }
   }
 
-    function snapshotMessages() {
+    function snapshotMessages(end) {
     const previous = S.redoStack.at(-1) || S.undoStack.at(-1);
     let chars = 0;
-    const snap = traces.serialMessages().map((row, i) => {
+    const rows = traces.serialMessages();
+    if (end != null) rows.length = end;
+    const snap = rows.map((row, i) => {
       const prior = previous?.[i];
       const saved = snapshotChars.has(prior) && unchanged(row, prior) ? prior : snapshotRow(row);
       chars += snapshotChars.get(saved);
@@ -185,11 +188,28 @@ export function createUndo(ctx) {
     };
 
     function rememberUndo(snap) {
-    if (!snap) return;
+    if (!snap || S.partialTranscript) return;
     S.undoStack.push(tagKnownIds(snap));
     if (S.undoStack.length > 40) S.undoStack.shift();
     S.redoStack = [];
     saveHistoryStacks();
+  }
+
+    // A turn accepted before the prefix arrived has no pre-send snapshot.
+    // Rebuild it only when the complete transcript ends in that exact turn.
+    function finishAppends() {
+    const appends = S.historyTail?.appends;
+    S.historyTail = null;
+    if (!appends?.length) return;
+    const last = appends.at(-1);
+    if (last.from + last.ids.length !== S.messages.length ||
+        appends.some(({ from, ids }) => ids.some((id, i) => !id || S.messages[from + i]?.id !== id))) {
+      S.undoStack = [];
+      S.redoStack = [];
+      saveHistoryStacks();
+      return;
+    }
+    for (const { from } of appends) rememberUndo(snapshotMessages(from));
   }
 
     async function undoConversation(times = 1) {
@@ -403,6 +423,10 @@ export function createUndo(ctx) {
       picker.setHint("Wait for the reply to finish.", "warn");
       return false;
     }
+    if (S.loading || S.partialTranscript) {
+      picker.setHint("This chat is still loading. Try again in a moment.");
+      return false;
+    }
     if (!net.requireLive()) return false;
     rememberUndo(snapshotMessages());
     const marks = artifacts.versionMarks();
@@ -445,6 +469,7 @@ export function createUndo(ctx) {
 
   return {
     dropHistoryStacks,
+    finishAppends,
     loadHistoryStacks,
     mutateTranscript,
     redoConversation,

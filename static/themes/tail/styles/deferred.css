@@ -27,3 +27,7 @@
 /* Spinner faces, formerly the shared spinner-next/future.css linked after this file. */
 @import url("base/spinner-next.css");
 @import url("base/spinner-future.css");
+/* The Protect secrets window. */
+@import url("secrets.css");
+/* The terminal (static/chat/terminal.js). */
+@import url("terminal.css");
