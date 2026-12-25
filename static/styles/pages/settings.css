@@ -554,7 +554,7 @@ label.check.set-switch input[type="checkbox"] { width: 2.1rem; height: 1.2rem; }
 :where(html:not(.is-chat-root)) .set-jump a:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse), (max-width: 800px) {
   body.is-settings :is(.btn, .set-switch),
-  body.is-settings :is(.set-jump, .settings-jump, .usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs, .uz-tabs, .uz-sort-bar) :is(button, a) { min-height: 44px; }
+  body.is-settings :is(.set-jump, .settings-jump, .usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs, .uz-tabs) :is(button, a) { min-height: 44px; }
 }
 @media (max-height: 540px) {
   :where(html:not(.is-chat-root)) .set-find { position: static; }
