@@ -8,14 +8,14 @@
     <svg class="dl-mark" viewBox="-5 -39 660 660" fill="currentColor" aria-hidden="true"><path d="M295 0H565C617 0 650 32 650 70C650 110 619 137 580 137H430C375 137 340 164 340 195C340 220 356 237 380 237H530C563 237 585 261 585 293C585 327 561 353 521 353H347C328 353 315 366 315 386V450C315 530 270 582 212 582C177 582 155 554 157 516C159 476 186 452 188 415C190 383 147 364 143 332C140 304 165 286 191 268C225 244 247 216 245 182C243 148 223 125 199 125C173 125 155 146 148 180C140 218 142 260 125 282C110 298 90 304 65 304C27 304 0 274 0 238C0 200 30 176 70 168C113 160 137 140 157 108C188 56 225 0 295 0ZM118 332C107 350 110 372 111 398C112 422 93 440 70 440C47 440 30 422 30 401C30 377 50 360 75 356C95 353 109 343 118 332Z"/></svg>
     <div class="dl-hero-copy">
       <h2>Fuse Desktop</h2>
-      <p>The same site in a dedicated window: no tabs, no address bar, its own place in the dock and taskbar. It asks for this server's address the first time it opens.</p>
+      <p>Fuse in its own window. It asks for this server's address the first time it opens.</p>
     </div>
     <div class="dl-hero-action">
       {% if ready %}
       <a class="btn" data-dl-primary href="{{ ready[0].url }}" download>Download for {{ ready[0].label }}</a>
       <span class="dl-hero-file" data-dl-primary-file>{{ ready[0].file }}</span>
       {% else %}
-      <span class="dl-none">No builds published yet.</span>
+      <span class="dl-none">No builds yet.</span>
       {% endif %}
     </div>
   </section>
@@ -28,7 +28,7 @@
       {% for b in builds %}
       <li class="dl-row{% if not b.url %} is-missing{% endif %}" data-dl-build="{{ b.key }}"{% if b.url %} data-dl-url="{{ b.url }}" data-dl-file="{{ b.file }}" data-dl-label="{{ b.label }}"{% endif %}>
         <div class="dl-row-name"><strong>{{ b.label }}</strong><span>{{ b.detail }}</span></div>
-        <p class="dl-row-note">{{ b.note if b.url else 'Not packaged yet.' }}</p>
+        <p class="dl-row-note">{{ b.note if b.url else 'No build yet.' }}</p>
         <div class="dl-row-get">
           {% if b.url %}
           <a class="btn ghost sm" href="{{ b.url }}" download>Download</a>
@@ -42,7 +42,7 @@
   </section>
 
   <section class="dl-alt" aria-labelledby="dl-alt-title">
-    <h2 id="dl-alt-title">No install needed</h2>
+    <h2 id="dl-alt-title">From the browser</h2>
     <ol>
       <li><b>Chrome, Edge, Brave</b><span>Install app in the address bar or menu</span></li>
       <li><b>Safari on Mac</b><span>File, then Add to Dock</span></li>

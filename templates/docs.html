@@ -8,10 +8,8 @@
 {% block body %}
 <div class="api-docs catalog-page">
   <nav class="docs-toc" aria-label="On this page" data-docs-jump>
-    <p class="docs-toc-title">On this page</p>
-    <a href="#overview" class="on">Overview</a>
+    <a href="#overview" class="on">Base URL</a>
     <a href="#authentication">Authentication</a>
-    <a href="#models">Models</a>
     <a href="#list-models"><code>GET</code> /models</a>
     <a href="#chat-completions"><code>POST</code> /chat</a>
     <a href="#streaming">Streaming</a>
@@ -20,33 +18,22 @@
   </nav>
   <div class="stack-y docs-content">
 
-  <div class="metric-grid catalog-metrics" id="overview">
-    <article class="panel metric-card">
-      <p class="metric-label">Base URL</p>
-      <p class="metric-value is-url copy" data-copy="{{ base_url }}" title="Copy base URL">{{ base_url }}</p>
-      <p class="metric-delta up">API online</p>
-    </article>
-    <article class="panel metric-card">
-      <p class="metric-label">Models</p>
-      <p class="metric-value">{{ models|length }}</p>
-      <p class="metric-delta">available to this key</p>
-    </article>
-    <article class="panel metric-card">
-      <p class="metric-label">Auth</p>
-      <p class="metric-value is-text">Bearer</p>
-      <p class="metric-delta"><a href="/keys">manage API keys</a></p>
-    </article>
-  </div>
+    <section class="panel docs-panel" id="overview">
+      <div class="section-heading">
+        <h2>Base URL</h2>
+      </div>
+      <p class="usage-note">OpenAI-compatible, for every model on your account.</p>
+      <p class="code-chip">{{ base_url }}</p>
+    </section>
 
     <section class="panel docs-panel" id="authentication">
       <div class="section-heading">
         <h2>Authentication</h2>
-        <span class="usage-sub">Bearer token</span>
       </div>
-      <p class="usage-note">Send an API key from <a href="/keys">API keys</a> as a Bearer token on every request. Never expose it in browser-side code or commit it to source control.</p>
-      <div class="docs-note">
-        <strong>Authorization</strong>
-        <code>Authorization: Bearer $FUSE_API_KEY</code>
+      <p class="usage-note">Send an <a href="/keys">API key</a> as a Bearer token on every request. Never put it in browser-side code or source control.</p>
+      <div class="code-frame">
+        <div class="code-head"><span>Header</span><button type="button" class="copy" data-copy="Authorization: Bearer $FUSE_API_KEY">Copy</button></div>
+        <pre><code>Authorization: Bearer $FUSE_API_KEY</code></pre>
       </div>
       <div class="code-frame">
         <div class="code-head"><span>Shell</span><button type="button" class="copy" data-copy="export FUSE_API_KEY=&quot;sk-your-key&quot;">Copy</button></div>
@@ -54,19 +41,11 @@
       </div>
     </section>
 
-    <section class="panel docs-panel" id="models">
-      <div class="section-heading">
-        <h2>Models</h2>
-        <span class="usage-sub">use the exact id in requests</span>
-      </div>
-      <p class="usage-note">This account can call {{ models|length }} model id{{ 's' if models|length != 1 else '' }}. <a href="/models">Models</a> lists each one with a copy button, and shows which providers are still locked and what to link on <a href="/sources">Sources</a> to unlock them. <code>GET /v1/models</code> returns the same list.</p>
-    </section>
-
     <section class="panel docs-panel" id="list-models">
       <div class="section-heading">
         <h2><span class="method get">GET</span> <code>/v1/models</code></h2>
       </div>
-      <p class="usage-note">Returns the model IDs available to the authenticated account. Grok models are included only when that account has Grok access.</p>
+      <p class="usage-note">Returns the model ids this account can call: {{ models|length }} now. Use an id exactly as listed. <a href="/models">Models</a> shows the same ids, and what to link on <a href="/sources">Sources</a> to unlock more. Grok models are listed only when the account has Grok access.</p>
       <div class="code-frame">
         <div class="code-head"><span>cURL</span><button type="button" class="copy" data-copy="curl {{ base_url }}/models \
   -H &quot;Authorization: Bearer $FUSE_API_KEY&quot;">Copy</button></div>
@@ -88,19 +67,21 @@
       <div class="section-heading">
         <h2><span class="method post">POST</span> <code>/v1/chat/completions</code></h2>
       </div>
-      <p class="usage-note">Creates a chat completion using the OpenAI Chat Completions request shape.</p>
-      <div class="param-table" role="table" aria-label="Chat completion parameters">
-        <div class="param-row param-head" role="row"><span>Field</span><span>Type</span><span>Description</span></div>
-        <div class="param-row" role="row"><code>model</code><span>string</span><p>Required. An ID returned by <code>GET /v1/models</code>.</p></div>
-        <div class="param-row" role="row"><code>messages</code><span>array</span><p>Required. Conversation messages with <code>role</code> and <code>content</code>.</p></div>
-        <div class="param-row" role="row"><code>stream</code><span>boolean</span><p>Optional. Set to <code>true</code> for server-sent events. Defaults to <code>false</code>.</p></div>
-        <div class="param-row" role="row"><code>max_tokens</code><span>integer</span><p>Optional. Maximum generated tokens, capped by Fuse server policy.</p></div>
-        <div class="param-row" role="row"><code>temperature</code><span>number</span><p>Optional. Sampling temperature supported by the selected model.</p></div>
-        <div class="param-row" role="row"><code>tools</code><span>array</span><p>Optional. OpenAI-compatible tool definitions for models that support tool calls.</p></div>
-        <div class="param-row" role="row"><code>prompt_cache_key</code><span>string</span><p>Optional. Sticky conversation id for pooled Grok, ChatGPT, and Z.AI accounts. Reuse it on follow-up turns so Fuse keeps the request on the same subscription and forwards Grok <code>x-grok-conv-id</code> / ChatGPT <code>prompt_cache_key</code>. You can also send the Grok header <code>x-grok-conv-id</code>. If omitted, Fuse hashes the first system message, first user message, tools, user, and model.</p></div>
-      </div>
+      <p class="usage-note">Takes an OpenAI Chat Completions request. Only <code>model</code> and <code>messages</code> are required.</p>
+      <table class="param-table">
+        <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>model</code></td><td>string</td><td>Required. An id returned by <code>GET /v1/models</code>.</td></tr>
+          <tr><td><code>messages</code></td><td>array</td><td>Required. Conversation messages with <code>role</code> and <code>content</code>.</td></tr>
+          <tr><td><code>stream</code></td><td>boolean</td><td><code>true</code> for server-sent events. Defaults to <code>false</code>.</td></tr>
+          <tr><td><code>max_tokens</code></td><td>integer</td><td>Maximum generated tokens, capped by this server's policy.</td></tr>
+          <tr><td><code>temperature</code></td><td>number</td><td>Sampling temperature, if the model supports it.</td></tr>
+          <tr><td><code>tools</code></td><td>array</td><td>OpenAI-compatible tool definitions, for models that support tool calls.</td></tr>
+          <tr><td><code>prompt_cache_key</code></td><td>string</td><td>Sticky conversation id for pooled Grok, ChatGPT and Z.AI accounts. Reuse it on follow-up turns to keep the conversation on the same subscription. Fuse forwards it as Grok <code>x-grok-conv-id</code> or ChatGPT <code>prompt_cache_key</code>. You can also send the Grok header <code>x-grok-conv-id</code>. If omitted, Fuse hashes the first system message, first user message, tools, user and model.</td></tr>
+        </tbody>
+      </table>
       <div class="code-frame">
-        <div class="code-head"><span>cURL · streamed</span><button type="button" class="copy" data-copy="curl -N {{ base_url }}/chat/completions \
+        <div class="code-head"><span>cURL, streamed</span><button type="button" class="copy" data-copy="curl -N {{ base_url }}/chat/completions \
   -H &quot;Authorization: Bearer $FUSE_API_KEY&quot; \
   -H &quot;Content-Type: application/json&quot; \
   -d '{&quot;model&quot;:&quot;{{ example_model }}&quot;,&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;Explain this repository.&quot;}],&quot;stream&quot;:true}'">Copy</button></div>
@@ -136,21 +117,29 @@
     <section class="panel docs-panel" id="opencode">
       <div class="section-heading">
         <h2>OpenCode</h2>
-        <span class="usage-sub">custom OpenAI-compatible provider</span>
       </div>
-      <p class="usage-note">Add Fuse as a custom provider. OpenCode does not dynamically import custom-provider models from <code>/v1/models</code>, so install (or refresh) the catalog with the wizard below. It only edits <code>provider.fuse</code> and replaces the Fuse model list.</p>
-      <div class="agent-prompt">
-        <div class="agent-prompt-copy">
-          <span class="badge on">Installer</span>
-          <h3>Install with a script</h3>
-          <p>Backs up <code>~/.config/opencode/opencode.json</code> (or <code>.jsonc</code>) and writes the current Fuse model catalog. If a Fuse API key is already in that file, the installer reuses it and does not prompt or change the key. Re-run anytime to refresh models. Pass <code>--api-key</code> only to set or rotate a key.</p>
-        </div>
-        <div class="agent-prompt-box">
-          <pre><code>curl -fsSL {{ site_url }}/install-opencode.sh | sh</code></pre>
-          <button type="button" class="btn prompt-copy copy" data-copy="curl -fsSL {{ site_url }}/install-opencode.sh | sh">Copy</button>
-        </div>
+      <p class="usage-note">OpenCode does not read a custom provider's models from <code>/v1/models</code>, so the installer writes them. It backs up <code>~/.config/opencode/opencode.json</code> (or <code>.jsonc</code>), then edits only <code>provider.fuse</code> and replaces its model list. Run it again when the catalog changes.</p>
+      <div class="code-frame">
+        <div class="code-head"><span>Install or refresh</span><button type="button" class="copy" data-copy="curl -fsSL {{ site_url }}/install-opencode.sh | sh">Copy</button></div>
+        <pre><code><span class="syn-cmd">curl</span> -fsSL <span class="syn-url">{{ site_url }}/install-opencode.sh</span> | <span class="syn-cmd">sh</span></code></pre>
       </div>
-      <p class="docs-note"><strong>Non-interactive</strong><span><code>curl -fsSL {{ site_url }}/install-opencode.sh | sh -s -- --api-key sk-… --yes</code></span></p>
+      <div class="code-frame">
+        <div class="code-head"><span>Without prompts</span><button type="button" class="copy" data-copy="curl -fsSL {{ site_url }}/install-opencode.sh | sh -s -- --api-key sk-your-key --yes">Copy</button></div>
+        <pre><code><span class="syn-cmd">curl</span> -fsSL <span class="syn-url">{{ site_url }}/install-opencode.sh</span> | <span class="syn-cmd">sh</span> -s -- --api-key sk-your-key --yes</code></pre>
+      </div>
+      <p class="docs-footnote">A Fuse API key already in the file is reused without a prompt. Pass <code>--api-key</code> only to set or rotate it.</p>
+      <div class="code-frame">
+        <div class="code-head"><span>List the models, then start with one</span></div>
+        <pre><code><span class="syn-cmd">opencode models</span> fuse
+<span class="syn-cmd">opencode</span> -m <span class="syn-url">fuse/{{ example_model }}</span></code></pre>
+      </div>
+      <div class="code-frame">
+        <div class="code-head"><span>Run one prompt</span><button type="button" class="copy" data-copy='opencode run -m fuse/{{ example_model }} "Explain this repository"'>Copy</button></div>
+        <pre><code><span class="syn-cmd">opencode run</span> -m <span class="syn-url">fuse/{{ example_model }}</span> <span class="syn-str">"Explain this repository"</span></code></pre>
+      </div>
+      <p class="docs-footnote">Keep the config private: it holds your key. Devin model ids keep their <code>devin/</code> prefix, so they stay distinct from ChatGPT and Grok ids.</p>
+      <details class="docs-fold">
+        <summary>opencode.json, to edit by hand</summary>
       {% set copy_state = namespace(first=true) %}
       <div class="code-frame">
         <div class="code-head"><span>opencode.json</span><button type="button" class="copy" data-copy='{
@@ -188,24 +177,14 @@
   }
 }</code></pre>
       </div>
-      <div class="steps">
-        <div><span>1</span><p><strong>Run the installer</strong><code>curl -fsSL {{ site_url }}/install-opencode.sh | sh</code></p></div>
-        <div><span>2</span><p><strong>Verify the catalog</strong><code>opencode models fuse</code></p></div>
-        <div><span>3</span><p><strong>Start with a model</strong><code>opencode -m fuse/{{ example_model }}</code></p></div>
-      </div>
-      <div class="code-frame compact">
-        <div class="code-head"><span>Non-interactive</span><button type="button" class="copy" data-copy='opencode run -m fuse/{{ example_model }} "Explain this repository"'>Copy</button></div>
-        <pre><code><span class="syn-cmd">opencode run</span> -m <span class="syn-url">fuse/{{ example_model }}</span> <span class="syn-str">"Explain this repository"</span></code></pre>
-      </div>
-      <p class="docs-footnote">Keep the OpenCode config private because it contains your key. Re-run the installer when the Fuse catalog changes — it replaces only the Fuse model list. Devin SKUs stay <code>devin/…</code> so they are distinct from ChatGPT/Grok ids.</p>
+      </details>
     </section>
 
     <section class="panel docs-panel" id="errors">
       <div class="section-heading">
         <h2>Errors</h2>
-        <span class="usage-sub">OpenAI-style JSON</span>
       </div>
-      <p class="usage-note">Errors use standard HTTP status codes and an OpenAI-style JSON error object.</p>
+      <p class="usage-note">Standard HTTP status codes with an OpenAI-style JSON error object.</p>
       <div class="error-grid">
         <div><code>400</code><span>Invalid request body or parameter.</span></div>
         <div><code>401</code><span>Missing or invalid Fuse API key.</span></div>

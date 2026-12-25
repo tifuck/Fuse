@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Skills · Fuse{% endblock %}
 {% block page_title %}Skills{% endblock %}
+{% block page_actions %}
+<button type="button" class="btn sm ghost" data-library-open="import">Import</button>
+<button type="button" class="btn sm" data-library-open="library">Add from library</button>
+{% endblock %}
 {% block body %}
 <div class="skills-page" data-skills>
   <p class="callout fault" data-page-error role="alert" hidden></p>
@@ -18,14 +22,9 @@
         <input type="search" data-skill-find placeholder="Filter" autocomplete="off">
       </label>
     </header>
-    <div class="skills-actions">
-      <button type="button" class="btn sm" data-library-open="library">Add from library</button>
-      <button type="button" class="btn sm ghost" data-library-open="import">Import</button>
-      <p class="skills-foot">Off skills cost no tokens. Library skills you switch off go back to the library.</p>
-    </div>
     <div class="skills-installed" id="skills-panel">
       <div data-skill-list></div>
-      <p class="skills-empty" data-empty hidden>No skills yet. Add one from the library.</p>
+      <p class="skills-empty" data-empty hidden>No skills yet. Add one from the library, then run it in chat with its /name.</p>
     </div>
   </section>
   {% include "_skills_library.html" %}
