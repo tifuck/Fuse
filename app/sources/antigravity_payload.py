@@ -19,7 +19,7 @@ import uuid
 from ..config import settings
 from .antigravity_catalog import _meta_for, default_effort, efforts_for, resolve_wire_model
 from .antigravity_version import user_agent
-from .base import map_effort
+from .base import UnsupportedInput, check_attachments, map_effort
 
 # Consumer Antigravity accounts all serve from this one project: loadCodeAssist
 # returns it as cloudaicompanionProject and every v1internal call carries it.
@@ -106,17 +106,13 @@ def _text_of(content) -> str:
     return ""
 
 
-def _inline_image_part(part: dict) -> dict | None:
+def _inline_image_part(part: dict) -> dict:
     url_obj = part.get("image_url")
     url = url_obj.get("url") if isinstance(url_obj, dict) else url_obj
-    if not isinstance(url, str) or not url.startswith("data:"):
-        return None
-    header, _, data = url.partition(",")
-    if not header.endswith(";base64") or not data:
-        return None
-    media = header[5:].split(";", 1)[0] or "image/png"
-    if not media.startswith("image/"):
-        return None
+    header, _, data = (url if isinstance(url, str) else "").partition(",")
+    if not header.startswith("data:image/") or not header.endswith(";base64") or not data:
+        raise UnsupportedInput("Antigravity accepts only base64 data-URI images, not image URLs")
+    media = header[5:].split(";", 1)[0]
     return {"inlineData": {"mimeType": media, "data": data}}
 
 
@@ -137,10 +133,8 @@ def _user_parts(content) -> list[dict]:
                 txt = str(item.get("text") or "")
                 if txt:
                     parts.append({"text": txt})
-            elif kind == "image_url":
-                img = _inline_image_part(item)
-                if img:
-                    parts.append(img)
+            elif kind in ("image_url", "input_image"):
+                parts.append(_inline_image_part(item))
     return parts
 
 
@@ -181,6 +175,7 @@ def convert_messages(body: dict, *, claude: bool = False) -> tuple[dict | None, 
     results in a user-role turn, thinking as an unsigned thought part with its
     signature on the part after it, and never an empty text part (Claude
     rejects one: `messages.N.content.M.text.text: Field required`)."""
+    check_attachments(body.get("messages"), image_roles=("user",))
     system_parts: list[dict] = []
     contents: list[dict] = []
     # Map tool_call_id -> function name so tool responses always carry a name.

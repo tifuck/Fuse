@@ -84,6 +84,23 @@ def test_send_now_goes_first_and_its_priority_is_never_lowered(fresh_db):
     assert chat_queue.next_item(uid, numeric)["id"] == "b"
 
 
+def test_send_now_keeps_its_settings_when_an_earlier_mirror_arrives_late(fresh_db):
+    uid = make_user()
+    thread, _ = _busy_thread(uid)
+    numeric = pk(uid, thread["id"])
+    item = {"id": "q", "text": "next", "created": 1, "model": "old"}
+    settings = {"model": "new", "tools": [], "context": "use this", "reasoning_effort": "high"}
+    chat_queue.put(uid, numeric, {**item, **settings, "priority": 5}, release=True)
+    for priority in (0, 5):
+        chat_queue.put(uid, numeric, {**item, "priority": priority})
+        selected = chat_queue.next_item(uid, numeric)
+        assert {key: selected[key] for key in settings} == settings
+    assert chat_queue.hold(uid, numeric)
+    assert chat_queue.put(uid, numeric, item) is True
+    assert chat_queue.put(uid, numeric, {**item, "priority": 5, "model": "resumed"}, release=True) is False
+    assert chat_queue.next_item(uid, numeric)["model"] == "resumed"
+
+
 def test_stop_holds_only_what_was_queued_before_it_until_send_now(fresh_db):
     uid = make_user()
     thread, _ = _busy_thread(uid)

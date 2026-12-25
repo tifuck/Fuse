@@ -52,6 +52,31 @@ class ChatResult:
     hints: dict = field(default_factory=dict)
 
 
+class UnsupportedInput(ValueError):
+    def result(self, model: str) -> ChatResult:
+        return ChatResult(status=400, body={"error": {"message": str(self)}}, model=model)
+
+
+def check_attachments(messages, *, image_roles: tuple[str, ...], inline_only: bool = False) -> None:
+    """Reject attachments a text/image adapter would otherwise silently drop."""
+    for msg in messages or []:
+        content = msg.get("content") if isinstance(msg, dict) else None
+        for part in content if isinstance(content, list) else ():
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") in ("file", "input_file"):
+                raise UnsupportedInput("This provider does not support file attachments")
+            if part.get("type") not in ("image_url", "input_image"):
+                continue
+            if msg.get("role") not in image_roles:
+                raise UnsupportedInput("This provider does not support images in this message role")
+            if inline_only:
+                image = part.get("image_url")
+                url = image.get("url") if isinstance(image, dict) else image
+                if not isinstance(url, str) or not url.startswith("data:image/") or ";base64," not in url:
+                    raise UnsupportedInput("This provider accepts only base64 data-URI images, not image URLs")
+
+
 class Source(Protocol):
     """What app.sources builds from a sources row: Class(row, cfg, creds).
 

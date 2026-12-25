@@ -72,6 +72,22 @@ def test_search_answers_both_lists_in_one_pass_within_a_byte_window(fresh_db):
         assert titles(chat_threads.search_thread_lists(uid, "needle")) == [["Titled needle", "New"], ["Shelved"]]
 
 
+def test_search_pages_past_automatic_only_hits_before_limiting_each_list(fresh_db):
+    uid = quick_user()
+    visible = json.dumps([{"role": "user", "content": "visible needle"}])
+    hidden = json.dumps([{"role": "user", "content": "needle", "auto": True}])
+    stamp = db.now()
+    with db.tx() as conn:
+        for archived in (0, 1):
+            for n in range(101):
+                conn.execute("INSERT INTO chat_threads(user_id,title,archived,messages,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                             (uid, f"Chat {n}", archived, hidden if n >= 51 else visible, stamp, stamp))
+
+    for archived, hits in enumerate(chat_threads.search_thread_lists(uid, "needle")):
+        assert [t["title"] for t in hits] == [f"Chat {n}" for n in range(50, 0, -1)]
+        assert all(t["archived"] == archived and t["snippet"] == "visible needle" for t in hits)
+
+
 def test_the_list_marks_a_chat_with_a_live_background_job_running(fresh_db):
     uid = quick_user()
     busy = chats.create_thread(uid, model="offline", title="Job")

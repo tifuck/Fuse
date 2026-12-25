@@ -46,6 +46,22 @@ def test_each_querys_best_hits_are_read_first_and_carry_their_relevant_passage(w
     assert all(is_fetch_cached(f"https://{h}.example/p", user_id=1) for h in ("a0", "a1", "b0")), "a follow-up fetch_url is instant"
 
 
+def test_shared_page_is_read_once_but_ranked_for_each_query(web, dns):
+    serve(web, dns, "shared")
+    url = "https://shared.example/p"
+    items = [result("alpha pricing", [hit(url)]), result("beta limits", [hit(url + "?utm_source=other")])]
+
+    out = run(attach_excerpts(items, user_id=1, max_pages=1))
+
+    assert len(web.requests) == 1
+    alpha, beta = (item.hits[0].excerpt for item in out)
+    assert "alpha pricing is $5" in alpha and "beta limits" not in alpha
+    assert "beta limits are 10 rps" in beta and "alpha pricing" not in beta
+    packed = pack_search(out)
+    assert "1 distinct URLs" in packed and "1 top result page(s) were read" in packed
+    assert packed.count("[page excerpt, read from the page]") == 2
+
+
 def test_quotes_pdfs_and_hosts_behind_a_bot_wall_are_not_read(web, dns):
     dns.add("walled.example", "93.184.216.20")
     web.page("https://walled.example/", "denied", status=403)

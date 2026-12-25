@@ -105,6 +105,17 @@ def test_a_slot_in_the_fall_back_fold_fires_at_both_occurrences():
     ]
 
 
+def test_chatham_offset_changes_partway_through_the_hour():
+    # Spring: 02:44 jumps to 03:45. A skipped fixed slot catches up,
+    # and the 03:50 slot still has to run five minutes later.
+    zone = "Pacific/Chatham"
+    spring = utc(2027, 9, 25, 13, 14)
+    assert cron.next_fire("10 3 * * *", zone, spring) == utc(2027, 9, 25, 14, 0)
+    assert cron.next_fire("50 3 * * *", zone, spring) == utc(2027, 9, 25, 14, 5)
+    # Autumn: 03:44 goes back to 02:45, repeating 02:50.
+    assert cron.next_fire("50 2 * * *", zone, utc(2027, 4, 3, 13, 14)) == utc(2027, 4, 3, 14, 5)
+
+
 def test_a_two_hour_fall_back_does_not_skip_the_repeated_slot():
     # Antarctica/Troll falls back two hours (CEST+2 -> UTC+0) at 01:00 UTC on
     # the last Sunday of October: local 02:30 occurs at 00:30Z and again at 02:30Z.
