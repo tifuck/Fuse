@@ -319,13 +319,17 @@ test('console: a call waiting on a permission reads as the user\'s turn until it
   globalThis.window = { matchMedia: () => ({ matches: false }) };
   t.after(() => { globalThis.window = had; });
   let left = 30;
-  const run = { id: 'r', message_id: 'm', status: 'running' };
+  let asking = true;
   const dock = (await import('../../static/themes/console/live-dock.js')).create({
-    activeRun: run, groupTraces: () => [], runIsStopping: () => false, lastCurrentTrace: () => null, assistantSegments: () => [], permLeftS: () => left,
+    activeRun: { id: 'r', message_id: 'm', status: 'running' }, agentRun: { id: 'c', message_id: 'cm', status: 'running' }, mainAgentAsking: () => asking, groupTraces: () => [], runIsStopping: () => false, lastCurrentTrace: () => null, assistantSegments: () => [], permLeftS: () => left,
   });
   const ask = { id: 'p', kind: 'tool_permission', status: 'pending' };
-  const phase = () => dock.currentActivity({ id: 'm', tools: [], segments: [], permissions: [ask] }, [], true).phase;
-  assert.equal(phase(), 'asking');
+  const main = () => dock.currentActivity({ id: 'm', tools: [], segments: [] }, [], true).phase;
+  assert.equal(main(), 'asking');
+  asking = false;
+  assert.equal(main(), 'waiting');
+  const phase = () => dock.currentActivity({ id: 'cm', tools: [], segments: [], permissions: [ask] }, [], true).phase;
+  assert.equal(phase(), 'asking', 'a subagent by its own prompts');
   left = 0;
   assert.equal(phase(), 'waiting');
   left = 30;
@@ -343,7 +347,7 @@ test('an auto-compaction mid-turn is the status line in every view', async (t) =
     let compacting = true;
     const child = { id: 'c', message_id: 'cm', status: 'running', compaction: { meter: { compacting: true } } };
     const dock = (await import(`../../static/themes/${theme}/live-dock.js`)).create({
-      activeRun: run, agentRun: child, get compacting() { return compacting; }, groupTraces: () => [], runIsStopping: () => false,
+      mainAgentAsking: () => false, activeRun: run, agentRun: child, get compacting() { return compacting; }, groupTraces: () => [], runIsStopping: () => false,
       lastCurrentTrace: () => null, assistantSegments: () => [],
     });
     assert.equal(dock.currentActivity(msg, [], true).phase, 'compacting', theme);

@@ -165,6 +165,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     get liveElapsedSeconds() { return transcript.liveElapsedSeconds; },
     get liveMeter() { return S.liveMeter; },
     get log() { return S.log; },
+    get mainAgentAsking() { return perms.mainAgentAsking; },
     get messages() { return S.messages; },
     get modelName() { return modelName; },
     get openWallpaperPicker() { return composer.openWallpaperPicker; },

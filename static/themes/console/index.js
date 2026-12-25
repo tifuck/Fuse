@@ -119,6 +119,7 @@ export function createConsoleTheme(runtime) {
     set liveDockShowFrame(value) { runtime.liveDockShowFrame = value; },
     get liveDockSpin() { return runtime.liveDockSpin; },
     get log() { return runtime.log; },
+    get mainAgentAsking() { return runtime.mainAgentAsking; },
     get permLeftS() { return runtime.permLeftS; },
     get reduceMotion() { return runtime.reduceMotion; },
     get root() { return runtime.root; },

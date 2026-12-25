@@ -522,6 +522,13 @@ export function createQueue(ctx) {
     for (const [id, rec] of S.permCards) if (!permFromSubagent(rec)) S.permCards.delete(id);
   }
 
+    // The main agent's own turn waits on a card: the status line says so.
+    function mainAgentAsking() {
+    if (S.threadBypass) return false;
+    for (const rec of S.permCards.values()) if (!permFromSubagent(rec) && permLeftS(rec.expires_at || rec.expiresAt) > 0) return true;
+    return false;
+  }
+
     function sweepStuckPermCards() {
     clearMainAgentPermCards();
     renderPermQueue();
@@ -530,6 +537,7 @@ export function createQueue(ctx) {
   return {
     acceptPermThread,
     hydratePermissionCards,
+    mainAgentAsking,
     permQueueList,
     postPermDecision,
     renderPermQueue,

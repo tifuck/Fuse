@@ -48,6 +48,11 @@ function setLivePhase(dock, phase) {
     if (dock && dock.dataset.phase !== phase) dock.dataset.phase = phase;
   }
 
+// A subagent's permission prompt nobody has answered yet.
+function hasOpenAsk(msg) {
+    return (msg?.permissions || []).some((rec) => rec?.kind === "tool_permission" && rec.status === "pending" && deps.permLeftS(rec.expires_at || rec.expiresAt) > 0);
+  }
+
 function currentActivity(msg, groups, live) {
     const traces = Array.isArray(msg && msg.tools) ? msg.tools : [];
     const grouped = groups || deps.groupTraces(traces);
@@ -78,7 +83,7 @@ function currentActivity(msg, groups, live) {
       phase = "compacting";
       label = "compacting";
       current = null;
-    } else if (live && (msg?.permissions || []).some((rec) => rec?.kind === "tool_permission" && rec.status === "pending" && deps.permLeftS(rec.expires_at || rec.expiresAt) > 0)) {
+    } else if (live && owner && (owner === deps.activeRun ? deps.mainAgentAsking() : hasOpenAsk(msg))) {
       phase = "asking";
       label = "needs you";
       current = null;
