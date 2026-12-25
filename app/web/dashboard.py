@@ -431,12 +431,12 @@ def admin_users_invite(request: Request, email: str = Form()):
         msg = {
             "email": "Enter a valid email.",
             "exists": "That email already has an account.",
-            "listed": "That email is already listed.",
-        }.get(str(exc), "Could not add that email.")
+            "listed": "That email is already invited.",
+        }.get(str(exc), "Could not invite that email.")
         return _admin_users_page(request, user, error=msg, status_code=400)
     site_url = (settings.public_base_url or "").rstrip("/") or str(request.base_url).rstrip("/")
     _notices[user["id"]] = (
-        f"Listed {listed}. Send them this one-time invite link (shown only now): "
+        f"Invited {listed}. Send them this one-time link, shown only now: "
         f"{site_url}/register?invite={token}"
     )
     return RedirectResponse("/admin/users", status_code=303)
@@ -448,7 +448,7 @@ def admin_users_invite_delete(request: Request, invite_id: int):
     if redir:
         return redir
     if accounts.remove_whitelist(invite_id):
-        _notices[user["id"]] = "Removed that email from the list."
+        _notices[user["id"]] = "Removed that invite."
     return RedirectResponse("/admin/users", status_code=303)
 
 
@@ -467,7 +467,7 @@ def admin_users_role(request: Request, user_id: int, admin: str = Form("0")):
             error=_USER_ROLE_ERRORS.get(str(exc), "Could not update that account."),
             status_code=400,
         )
-    _notices[user["id"]] = "Granted admin." if make_admin else "Removed admin."
+    _notices[user["id"]] = "Made that account an admin." if make_admin else "Removed admin from that account."
     return RedirectResponse("/admin/users", status_code=303)
 
 

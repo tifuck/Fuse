@@ -1,13 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Sources · Fuse{% endblock %}
+{% block title %}Sources - Fuse{% endblock %}
 {% block page_title %}Sources{% endblock %}
-{% block page_lead %}<p>Link a subscription to unlock its models, or add a personal key. Personal keys are never shared; see what each unlocks on <a href="/models">Models</a>.</p>{% endblock %}
+{% block page_actions %}
+<button type="button" class="btn sm" data-dialog-open="source-picker" aria-haspopup="dialog">Add source</button>
+{% endblock %}
 {% block body %}
-{% macro source_identity(a) -%}
-  {%- if a.email %}<span class="source-email">{{ a.email }}</span>{% else %}{{ a.label }}{% endif -%}
-  {%- if a.mine %} <span class="badge">Yours</span>{% endif -%}
-{%- endmacro %}
-
 {% macro source_auth(a) -%}
   {%- if not a.authed %} <span class="badge held">Auth failed</span>{% endif -%}
 {%- endmacro %}
@@ -19,12 +16,24 @@
   <span class="pool-share-val is-{{ ui.share }}">{{ ui.share_label }}</span>
 </button>
 {% else %}
-<span class="pool-share is-locked" title="The admin has turned sharing off for this pool: everyone uses only the accounts they link">
+<span class="pool-share is-locked" title="The admin turned sharing off for this pool: everyone uses only the accounts they link">
   <span class="pool-share-key">Sharing</span>
   <span class="pool-share-val">Off site-wide</span>
 </span>
 {% endif %}
 {% endmacro %}
+
+{# Said in every connect dialog: who else may use an account linked now, on
+   the pool's saved settings. #}
+{% macro link_terms(ui) -%}
+  {%- set who = {
+    'platform': 'Everyone on Fuse',
+    'everyone': 'Anyone with ' ~ ui.label ~ ' pool access',
+    'contributors': 'People who share ' ~ ui.label ~ ' accounts',
+    'picked': 'The people you picked',
+  }.get(ui.share) if ui.can_override -%}
+  {%- if who %}{{ who }} may use it too, unless you change Sharing.{% elif ui.can_override %}Only you will use it, unless you change Sharing.{% else %}Only you will use it.{% endif -%}
+{%- endmacro %}
 
 {# Who else may use an account and on what terms: the pool-wide scope
    (prefix "") or one account's own (prefix rule_<id>_). Field names match
@@ -34,11 +43,11 @@
 <fieldset class="share-group">
   <legend>Who else may use {{ who }}</legend>
   {% set levels = [
-    ('platform', 'Everyone on Fuse', 'Every signed-in user, even without a ' ~ ui.label ~ ' account or pool access of their own.'),
-    ('everyone', 'Anyone with pool access', 'Users routed through the ' ~ ui.label ~ ' pool: their own live account' ~ (', or the admin lets them in without one' if ui.open_access else '') ~ '.'),
+    ('platform', 'Everyone on Fuse', 'Every signed-in user, even with no ' ~ ui.label ~ ' account or pool access.'),
+    ('everyone', 'Anyone with pool access', 'Users with a live ' ~ ui.label ~ ' account of their own' ~ (', and those the admin lets in without one' if ui.open_access else '') ~ (', and those who share a live x.ai or OpenAI account' if ui.kind == 'zai' else '') ~ '.'),
     ('contributors', 'People who share too', 'Users who share a live ' ~ ui.label ~ ' account of their own.'),
-    ('picked', 'People you pick', 'Only the people you add below, by the email they sign in with.'),
-    ('private', 'Nobody', 'Only you use ' ~ ('it.' if prefix else 'your accounts. Keeping them private also means you use only them: the pool is for people who share.')),
+    ('picked', 'People you pick', 'Only the people you add here.'),
+    ('private', 'Nobody', 'Only you use ' ~ ('it.' if prefix else 'them. You then use only your own accounts too: the pool is for people who share.')),
   ] %}
   {% for value, name, help in levels %}
   {% set off = value == 'platform' and not ui.allow_platform and t.share != 'platform' %}
@@ -57,12 +66,12 @@
       <li><span class="source-email">{{ p.email }}</span><input type="hidden" name="{{ prefix }}picked" value="{{ p.email }}"><button type="button" class="btn ghost sm" data-share-remove aria-label="Remove {{ p.email }}">Remove</button></li>
       {% endfor %}
     </ul>
-    <p class="share-note" data-share-empty{% if t.picked %} hidden{% endif %}>Nobody added yet.</p>
+    <p class="share-note" data-share-empty{% if t.picked %} hidden{% endif %}>Nobody added yet. Use the email they sign in with.</p>
   </div>
 </fieldset>
 {% set limited = t.cap_person or t.cap_total or t.stop_at or t.models %}
 <details class="share-terms"{% if limited %} open{% endif %}>
-  <summary><b>Limits for others</b><span class="share-terms-sum" data-share-summary>{% if limited %}{{ [t.cap_person ~ ' a person a day' if t.cap_person, t.cap_total ~ ' a day in all' if t.cap_total, 'stops at ' ~ t.stop_at ~ '%' if t.stop_at, (t.models|length ~ ' model' ~ ('s' if t.models|length != 1 else '')) if t.models]|select|join(' · ') }}{% else %}None{% endif %}</span></summary>
+  <summary><b>Limits for others</b><span class="share-terms-sum" data-share-summary>{% if limited %}{{ [t.cap_person ~ ' a person a day' if t.cap_person, t.cap_total ~ ' a day in all' if t.cap_total, 'stops at ' ~ t.stop_at ~ '%' if t.stop_at, (t.models|length ~ ' model' ~ ('s' if t.models|length != 1 else '')) if t.models]|select|join(', ') }}{% else %}None{% endif %}</span></summary>
   <div class="share-terms-body">
     <div class="share-fields">
       <label class="share-field">
@@ -78,7 +87,7 @@
         <span class="share-input"><input type="text" name="{{ prefix }}stop_at" value="{{ t.stop_at }}" placeholder="100" inputmode="numeric" autocomplete="off" data-share-term><small>%</small></span>
       </label>
     </div>
-    <p class="share-note">Write tokens as 250k or 2M; days reset at 00:00 UTC. Others stop using {{ 'it' if prefix else 'an account' }} once its busiest plan window passes the percent{{ '' if prefix else ', so the rest stays yours' }}. Your own use never counts.</p>
+    <p class="share-note">Write tokens as 250k or 2M. Days reset at 00:00 UTC. Others stop using {{ 'it' if prefix else 'an account' }} once its busiest plan window passes the percent. Your own use never counts.</p>
     <fieldset class="share-group share-models">
       <legend>Models others may use</legend>
       <div class="ep-seg" role="radiogroup" aria-label="Models others may use">
@@ -93,7 +102,7 @@
         {% endfor %}
       </ul>
       {% else %}
-      <p class="share-note share-model-list">The {{ ui.label }} model list has not loaded yet. Reopen this after it has.</p>
+      <p class="share-note share-model-list">The {{ ui.label }} model list has not loaded yet. Reload the page to try again.</p>
       {% endif %}
     </fieldset>
   </div>
@@ -105,10 +114,7 @@
 <dialog class="modal share-modal" id="share-{{ ui.kind }}-dialog" aria-labelledby="share-{{ ui.kind }}-title">
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">{{ ui.label }} · sharing</p>
-        <h2 id="share-{{ ui.kind }}-title">Your accounts and the pool</h2>
-      </div>
+      <h2 id="share-{{ ui.kind }}-title">{{ ui.label }} sharing</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close {{ ui.label }} sharing dialog">Close</button>
     </header>
     <form method="post" action="/sources/pool/{{ ui.kind }}/prefs" class="share-form" data-share-form>
@@ -122,11 +128,11 @@
         <legend>Your requests use</legend>
         <label class="share-option">
           <input type="radio" name="use" value="pool"{% if ui.saved_use == 'pool' and ui.saved_share != 'private' %} checked{% endif %}{% if ui.saved_share == 'private' %} disabled{% endif %} data-share-use-pool>
-          <span><b>Your accounts first, then the pool</b><small>New conversations start on your own plans. When they are busy, at capacity or signed out, Fuse falls back to accounts shared with you, least used first. A conversation then stays on its account so its prompt cache keeps hitting.</small></span>
+          <span><b>Your accounts first, then the pool</b><small>When yours are busy, at their limit or signed out, a new conversation goes to the least used account shared with you. It then stays on that account to keep its prompt cache.</small></span>
         </label>
         <label class="share-option">
           <input type="radio" name="use" value="mine"{% if ui.saved_use == 'mine' or ui.saved_share == 'private' %} checked{% endif %}>
-          <span><b>Only your accounts</b><small>Requests never touch anyone else's plan. When yours are spent, they fail instead of falling back.</small></span>
+          <span><b>Only your accounts</b><small>When yours are spent, requests fail instead of using anyone else's.</small></span>
         </label>
       </fieldset>
       {% set choices = accounts|selectattr('id', 'in', ui.reachable)|list %}
@@ -143,7 +149,7 @@
           <label class="share-account-use" title="Unchecked: never used for your requests">
             <input type="checkbox" name="account" value="{{ a.id }}"{% if a.id not in ui.skip %} checked{% endif %}>
             <span class="share-account-name">{% if a.email %}{{ a.email }}{% else %}{{ a.label }}{% endif %}</span>
-            {% if a.mine %}<span class="badge">Yours</span>{% endif %}
+            {% if a.mine and choices|rejectattr('mine')|list %}<span class="badge">Yours</span>{% endif %}
             {% if a.billing and a.billing.available %}<span class="share-account-pct">{{ a.billing.percent_label }}</span>{% endif %}
           </label>
           <label class="share-account-first" title="New conversations start on this account while it has room">
@@ -152,12 +158,12 @@
           </label>
         </div>
         {% endfor %}
-        <p class="share-note">Unchecked accounts are never used for your requests. When your first choice is busy, at its limit or failing, the request moves to the next account on its own; that conversation then stays there to keep its prompt cache.</p>
+        <p class="share-note">Unchecked accounts never serve your requests. When your first choice is busy, at its limit or failing, the conversation moves to the next account and stays there to keep its prompt cache.</p>
       </fieldset>
       {% elif not choices and ui.skip %}
       <label class="share-option">
         <input type="checkbox" name="reset_skip" value="1">
-        <span><b>Restore excluded accounts</b><small>Clear your exclusions so shared accounts can serve your requests again.</small></span>
+        <span><b>Restore excluded accounts</b><small>Every account shared with you may serve your requests again.</small></span>
       </label>
       {% endif %}
       {% set mine = accounts|selectattr('mine')|list %}
@@ -180,10 +186,12 @@
           </div>
         </div>
         {% endfor %}
-        <p class="share-note">An account on its own settings ignores the ones above: its own audience, limits and models.</p>
+        <p class="share-note">An account set to Its own ignores the audience, limits and models above.</p>
       </fieldset>
       {% endif %}
-      <p class="share-note">{% if ui.n_mine %}You have {{ ui.n_mine }} {{ ui.label }} account{{ 's' if ui.n_mine != 1 else '' }} linked.{% else %}You have no {{ ui.label }} account linked; these choices apply once you add one.{% endif %}{% if ui.contributor %} You count as sharing, so accounts shared only with people who share are open to you too.{% endif %}</p>
+      {% if not ui.n_mine or ui.contributor %}
+      <p class="share-note">{% if not ui.n_mine %}These choices apply once you link a {{ ui.label }} account.{% endif %}{% if ui.contributor %}You count as sharing, so accounts kept for people who share too are open to you.{% endif %}</p>
+      {% endif %}
       <div class="modal-actions">
         <button type="submit" class="btn">Save</button>
         <button type="button" class="btn ghost" data-dialog-close>Cancel</button>
@@ -198,13 +206,13 @@
    requests are routed. Replaces the old subline + gauge state pair. #}
 {% macro pool_state(ok, reason, ui, locked, no_sub='No active plan') -%}
   {%- if ok -%}
-  <p class="pool-state is-ok"><b>{% if reason == 'open' %}Open to everyone{% elif reason == 'pool' %}Unlocked by your shared accounts{% elif reason == 'shared' %}Shared with you{% else %}Unlocked{% endif %}</b><span>{% if ui.own_only %}your accounts only{% elif ui.primary %}your first choice, then the pool{% elif ui.n_mine %}yours first, then the pool{% else %}shared pool{% endif %}</span></p>
+  <p class="pool-state facts is-ok"><b>{% if reason == 'open' %}Open to everyone{% elif reason == 'pool' %}Unlocked by your shared accounts{% elif reason == 'shared' %}Shared with you{% else %}Unlocked{% endif %}</b><span>{% if ui.own_only %}your accounts only{% elif ui.primary %}your first choice, then the pool{% elif ui.n_mine %}yours first, then the pool{% else %}shared pool{% endif %}</span></p>
   {%- elif reason == 'no_sub' -%}
-  <p class="pool-state is-fault"><b>{{ no_sub }}</b><span>models locked</span></p>
+  <p class="pool-state facts is-fault"><b>{{ no_sub }}</b><span>models locked</span></p>
   {%- elif reason == 'unauthed' -%}
-  <p class="pool-state is-fault"><b>Sign-in failed</b><span>models locked</span></p>
+  <p class="pool-state facts is-fault"><b>Sign-in failed</b><span>models locked</span></p>
   {%- else -%}
-  <p class="pool-state"><b>Locked</b><span>{{ locked }}</span></p>
+  <p class="pool-state facts"><b>Locked</b><span>{{ locked }}</span></p>
   {%- endif -%}
 {%- endmacro %}
 
@@ -251,7 +259,7 @@
   {%- if not a.authed -%}
     {%- if a.mine %}This {{ kind }} sign-in is no longer valid. Remove the account and add it again.{% else %}Sign-in failed. Remove it or ask the owner to reconnect.{% endif -%}
   {%- elif a.hold -%}
-    {% if a.mine %}Held from other users until {{ a.hold.until }}; you can still use it{% else %}Out of the pool until {{ a.hold.until }}{% endif %}{% if a.hold.from_label and a.hold.to_label %} · usage rose from {{ a.hold.from_label }} to {{ a.hold.to_label }} without Fuse traffic{% endif %}
+    {% if a.mine %}Held from other users until {{ a.hold.until }}; you can still use it.{% else %}Out of the pool until {{ a.hold.until }}.{% endif %}{% if a.hold.from_label and a.hold.to_label %} Usage rose from {{ a.hold.from_label }} to {{ a.hold.to_label }} without Fuse traffic.{% endif %}
   {%- elif a.billing and a.billing.plan_label -%}
     {{ a.billing.plan_label }}
   {%- endif -%}
@@ -260,23 +268,23 @@
 {% macro source_usage_title(a) -%}
   {%- set plan = a.billing -%}
   {%- if plan and plan.available -%}
-    Provider {{ plan.period|lower }} usage{% if plan.period_end %} · resets {{ plan.period_end }}{% endif %}
-    {%- if plan.products %} · {% for p in plan.products %}{{ p.name }} {{ p.percent_label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
-    {%- if plan.money %} · {% for m in plan.money %}{{ m.label }} {{ m.text }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+    Provider {{ plan.period|lower }} usage{% if plan.period_end %}, resets {{ plan.period_end }}{% endif %}
+    {%- if plan.products %}, {% for p in plan.products %}{{ p.name }} {{ p.percent_label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+    {%- if plan.money %}, {% for m in plan.money %}{{ m.label }} {{ m.text }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
   {%- elif plan and plan.money -%}
     {% for m in plan.money %}{{ m.label }} {{ m.text }}{% if not loop.last %}, {% endif %}{% endfor %}
   {%- else -%}
-    No current usage reading{% if plan and plan.period_end %} · window resets {{ plan.period_end }}{% endif %}
+    No current usage reading{% if plan and plan.period_end %}, window resets {{ plan.period_end }}{% endif %}
   {%- endif -%}
-  {%- if plan and plan.error %} · refresh error: {{ plan.error }}{% endif -%}
+  {%- if plan and plan.error %}, refresh error: {{ plan.error }}{% endif -%}
 {%- endmacro %}
 
 {% macro source_fuse_title(a) -%}
   {%- set fuse = a.fuse -%}
   {%- if fuse and fuse.has -%}
-    In {{ '{:,}'.format(fuse.prompt_tokens) }}{% if fuse.cached_tokens %} ({{ '{:,}'.format(fuse.cached_tokens) }} cached){% endif %} · Out {{ '{:,}'.format(fuse.output_tokens) }}{% if fuse.reasoning_tokens %} · Reasoning {{ '{:,}'.format(fuse.reasoning_tokens) }}{% endif %}{% if fuse.cost_label %} · {{ fuse.cost_label }}{% if fuse.cost_partial %} partial{% endif %} API equiv{% elif fuse.cost_unavailable %} · API equivalent unavailable{% endif %}{% if fuse.week_tokens %} · this week {{ '{:,}'.format(fuse.week_tokens) }}{% endif %}
+    In {{ '{:,}'.format(fuse.prompt_tokens) }}{% if fuse.cached_tokens %} ({{ '{:,}'.format(fuse.cached_tokens) }} cached){% endif %}, out {{ '{:,}'.format(fuse.output_tokens) }}{% if fuse.reasoning_tokens %}, reasoning {{ '{:,}'.format(fuse.reasoning_tokens) }}{% endif %}{% if fuse.cost_label %}, {{ fuse.cost_label }}{% if fuse.cost_partial %} (partial){% endif %} at API prices{% elif fuse.cost_unavailable %}, no API price{% endif %}{% if fuse.week_tokens %}, this week {{ '{:,}'.format(fuse.week_tokens) }}{% endif %}
   {%- elif fuse and fuse.week_only -%}
-    This week {{ '{:,}'.format(fuse.week_tokens) }} · {{ '{:,}'.format(fuse.week_requests) }} request{{ 's' if fuse.week_requests != 1 else '' }}
+    This week {{ '{:,}'.format(fuse.week_tokens) }} tokens, {{ '{:,}'.format(fuse.week_requests) }} request{{ 's' if fuse.week_requests != 1 else '' }}
   {%- else -%}
     No traffic through Fuse yet
   {%- endif -%}
@@ -285,7 +293,7 @@
 {# One provider limit per row (5-hour, weekly, per-model caps): name,
    percent and a fixed-width meter, always visible. #}
 {% macro limit_row(l) %}
-<div class="limit-row" title="{{ l.name }} {{ l.percent_label }}{% if l.resets %} · resets {{ l.resets }}{% endif %}">
+<div class="limit-row" title="{{ l.name }} {{ l.percent_label }}{% if l.resets %}, resets {{ l.resets }}{% endif %}">
   <span class="limit-name">{{ l.name }}</span>
   <b class="limit-pct">{{ l.percent_label }}</b>
   <span class="usage-meter" aria-hidden="true"><span style="--pct: {{ l.meter }}%"></span></span>
@@ -305,15 +313,15 @@
 {# Provider routing (OpenRouter, NanoGPT, Hugging Face): the order providers
    are tried in and, where the provider takes one, a precision floor. Each
    choice posts {setting: value} to the section's data-or-settings URL
-   (modelListSettings in static/app.js), which also writes data-or-rule. #}
+   (modelListSettings in static/app.js). #}
 {% macro order_choices(current, allowed) %}
 <div class="or-choices" role="group" aria-label="Provider order">
   {%- for value, name, hint in [
-    ('', 'Balanced', 'Price, speed and uptime together'),
-    ('price', 'Cheapest', 'Lowest price first'),
-    ('throughput', 'Fastest', 'Most tokens per second first'),
-    ('latency', 'Quickest start', 'Shortest wait for the first token'),
-    ('quality', 'Best quality', 'Highest precision first, then price'),
+    ('', 'Balanced', 'Price, speed and uptime'),
+    ('price', 'Cheapest', 'Lowest price'),
+    ('throughput', 'Fastest', 'Most tokens per second'),
+    ('latency', 'Quickest start', 'Shortest wait for a first token'),
+    ('quality', 'Best quality', 'Highest precision, then price'),
   ] if value in allowed %}
   <button type="button" class="or-choice{% if current == value %} on{% endif %}" data-or-setting="sort" value="{{ value }}" aria-pressed="{{ 'true' if current == value else 'false' }}"><b>{{ name }}</b><small>{{ hint }}</small></button>
   {%- endfor %}
@@ -322,43 +330,40 @@
 
 {% macro routing_section(endpoint, label, state, sorts, precision=False, privacy=False, note='') %}
 <section class="or-routing" data-or-settings="{{ endpoint }}" data-label="{{ label }}" aria-label="{{ label }} provider routing">
-  <div class="or-routing-head">
-    <h3 class="or-section-title">Provider routing</h3>
-    <p class="or-rule" data-or-rule aria-live="polite"></p>
-  </div>
+  <h3 class="or-section-title">Provider routing</h3>
   {% if note %}<p class="or-routing-note">{{ note }}</p>{% endif %}
   <div class="or-set">
-    <div class="or-set-text"><b>Order</b><small>Which provider gets each request first. The rest stay as fallbacks.</small></div>
+    <div class="or-set-text"><b>Order</b><small>Who is tried first. The rest are fallbacks.</small></div>
     {{ order_choices(state.sort or '', sorts) }}
   </div>
   {% if precision %}
   {% set floor = state.min_precision or '' %}
   <div class="or-set">
-    <div class="or-set-text"><b>Minimum precision</b><small>Lower-precision hosts are cheaper and may answer worse. Sends <code>quantizations</code>.</small></div>
+    <div class="or-set-text" title="Sends quantizations"><b>Minimum precision</b><small>Lower precision is cheaper and may answer worse.</small></div>
     <div class="or-set-ctl">
       <div class="or-choices or-choices-3" role="group" aria-label="Minimum precision">
-        {%- for value, name, hint in [('', 'Any', 'Every provider'), ('fp8', 'FP8 and up', 'Skips int8, 6- and 4-bit hosts'), ('fp16', '16-bit only', 'Full-precision weights')] %}
+        {%- for value, name, hint in [('', 'Any', 'Every provider'), ('fp8', 'FP8 and up', 'Skips int8, 6- and 4-bit'), ('fp16', '16-bit only', 'Full-precision weights')] %}
         <button type="button" class="or-choice{% if floor == value %} on{% endif %}" data-or-setting="min_precision" value="{{ value }}" aria-pressed="{{ 'true' if floor == value else 'false' }}"><b>{{ name }}</b><small>{{ hint }}</small></button>
         {%- endfor %}
       </div>
       <label class="or-switch" data-or-unknown{% if not floor %} hidden{% endif %}>
         <input type="checkbox" role="switch" data-or-setting="precision_unknown"{% if state.precision_unknown %} checked{% endif %}>
-        <span><b>Also allow providers that don't publish it</b><small>Claude, GPT, Gemini and many hosts publish none. Turned off, those models may find no provider.</small></span>
+        <span><b>Also allow providers that don't publish it</b><small>Claude, GPT, Gemini and many hosts publish none; with this off they may find no provider.</small></span>
       </label>
     </div>
   </div>
   {% endif %}
   {% if privacy %}
   <div class="or-set">
-    <div class="or-set-text"><b>Privacy</b><small>Fewer providers qualify, so some models may find none.</small></div>
+    <div class="or-set-text"><b>Privacy</b><small>Some models may find no provider.</small></div>
     <div class="or-set-ctl">
-      <label class="or-switch">
+      <label class="or-switch" title="Sends data_collection: deny">
         <input type="checkbox" role="switch" data-or-setting="data_collection_deny"{% if state.data_collection == 'deny' %} checked{% endif %}>
-        <span><b>Skip providers that may keep prompts</b><small>Sends <code>data_collection: deny</code>.</small></span>
+        <span><b>Skip providers that may keep prompts</b></span>
       </label>
-      <label class="or-switch">
+      <label class="or-switch" title="Sends zdr: true">
         <input type="checkbox" role="switch" data-or-setting="zdr"{% if state.zdr %} checked{% endif %}>
-        <span><b>Zero data retention only</b><small>Sends <code>zdr: true</code>. Stricter still.</small></span>
+        <span><b>Zero data retention only</b><small>Stricter still.</small></span>
       </label>
     </div>
   </div>
@@ -385,7 +390,7 @@
         <th>Status</th>
         <th>Usage</th>
         <th class="num">Tokens</th>
-        <th class="num source-reqs">Reqs</th>
+        <th class="num source-reqs">Requests</th>
         <th class="source-linked">Linked</th>
         <th><span class="visually-hidden">Actions</span></th>
       </tr>
@@ -398,11 +403,10 @@
         <td class="source-account" title="{{ source_account_name(a) }}">
           <span class="source-account-line">
             <span class="source-account-name">{{ source_account_name(a) }}</span>
-            {% if a.mine %}<span class="badge">Yours</span>{% endif %}
             {% if ui and ui.primary == a.id %}<span class="badge on" title="New conversations start on this account">First</span>{% elif skipped %}<span class="badge off" title="You left it out of your rotation (Sharing)">Not used</span>{% endif %}
-            {% if a.share == 'private' %}<span class="badge" title="Its owner keeps it private">Private</span>{% elif a.share == 'contributors' %}<span class="badge" title="Its owner shares it only with people who share an account here too">Sharers</span>{% elif a.share == 'picked' %}<span class="badge" title="Its owner shares it only with people they picked">Picked</span>{% endif %}
-            {% if a.region == 'cn' %}<span class="badge">CN</span>{% endif %}
-            {% if a.owner_only %}<span class="badge" title="This key can spend its owner's NanoGPT balance, so only its owner uses it">Owner only</span>{% endif %}
+            {% if a.share == 'private' %}<span class="badge" title="Its owner shares it with nobody">Not shared</span>{% elif a.share == 'contributors' %}<span class="badge" title="Its owner shares it only with people who share an account here too">Sharers only</span>{% elif a.share == 'picked' %}<span class="badge" title="Its owner shares it only with people they picked">Picked people</span>{% endif %}
+            {% if a.region == 'cn' %}<span class="badge" title="China region">CN</span>{% endif %}
+            {% if a.owner_only %}<span class="badge" title="This key can spend its owner's NanoGPT balance, so only its owner uses it">{{ 'Only you' if a.mine else 'Owner only' }}</span>{% endif %}
           </span>
         </td>
         <td class="source-status" title="{{ source_status_title(a, kind) }}">
@@ -411,11 +415,11 @@
           {% elif a.held %}
           <span class="badge held">{{ 'Held from pool' if a.mine else 'Held' }}</span>
           {% elif a.billing and a.billing.plan_label %}
-          <span class="badge{% if a.subscribed is defined and not a.subscribed %} off{% else %} on{% endif %}">{{ a.billing.plan_label }}</span>
+          {% if a.subscribed is defined and not a.subscribed %}<span class="badge off" title="No active plan">{{ a.billing.plan_label }}</span>{% else %}{{ a.billing.plan_label }}{% endif %}
           {% elif a.subscribed %}
-          <span class="badge on">Active</span>
+          Active
           {% elif a.authed %}
-          <span class="badge off">No sub</span>
+          <span class="badge off">No plan</span>
           {% else %}
           <span class="dim">—</span>
           {% endif %}
@@ -433,7 +437,7 @@
           {% endif %}
         </td>
         <td class="num mono source-tokens" data-label="Tokens" title="{{ source_fuse_title(a) }}">{% if a.fuse and (a.fuse.has or a.fuse.week_only) %}{{ '{:,}'.format(a.fuse.display_tokens) }}{% else %}<span class="dim">—</span>{% endif %}</td>
-        <td class="num mono source-reqs" data-label="Reqs">{% if a.fuse and a.fuse.has %}{{ '{:,}'.format(a.fuse.requests) }}{% elif a.fuse and a.fuse.week_only %}{{ '{:,}'.format(a.fuse.week_requests) }}{% else %}<span class="dim">—</span>{% endif %}</td>
+        <td class="num mono source-reqs" data-label="Requests">{% if a.fuse and a.fuse.has %}{{ '{:,}'.format(a.fuse.requests) }}{% elif a.fuse and a.fuse.week_only %}{{ '{:,}'.format(a.fuse.week_requests) }}{% else %}<span class="dim">—</span>{% endif %}</td>
         <td class="mono source-linked" data-label="Linked" title="{{ a.fuse.since if a.fuse and a.fuse.since else '' }}">{{ source_since(a) }}</td>
         <td class="source-act">
           {% if a.can_revoke %}
@@ -464,12 +468,17 @@
 {% if not accounts %}{{ source_table(accounts, kind, revoke_path, confirm, empty, ui) }}{% endif %}
 {% endmacro %}
 
+{# Facts side by side, for a .facts row. #}
+{% macro facts(items) -%}
+  {%- for text in items %}<span>{{ text }}</span>{% endfor -%}
+{%- endmacro %}
+
 {# One provider in the rail, the bar of connected sources over the open
    one, by group. The section tabs in app.js show its pane
    (#pool-<id>) and hide the rest. A provider you have not connected is a
    hidden tab: Add source opens it through its link. #}
-{% macro rail_link(id, title, sub, n=0, alert=False, hidden=False) -%}
-<a href="#pool-{{ id }}"{% if hidden %} hidden{% endif %}><img class="provider-logo" src="{{ provider_logo_url(id) }}" alt="" aria-hidden="true"><span class="sources-rail-name">{{ title }}</span>{% if alert %}<span class="sources-rail-alert" title="An account of yours is signed out"></span>{% elif n %}<span class="sources-rail-n">{{ n }}</span>{% endif %}<small>{{ sub }}</small></a>
+{% macro rail_link(id, title, sub, alert=False, hidden=False) -%}
+<a href="#pool-{{ id }}"{% if hidden %} hidden{% endif %}><img class="provider-logo" src="{{ provider_logo_url(id) }}" alt="" aria-hidden="true"><span class="sources-rail-name">{{ title }}</span>{% if alert %}<span class="sources-rail-alert" title="An account of yours is signed out"></span>{% endif %}<small class="facts">{{ facts(sub) }}</small></a>
 {%- endmacro %}
 
 {% set pools = [
@@ -488,19 +497,19 @@
 {% macro pool_use(pool) -%}
   {{ 'pool ' ~ pool.percent_label if pool.available and pool.percent is not none else pool.count_label }}
 {%- endmacro %}
-{# Status of the providers with a panel of their own, by id: (status line,
+{# Status of the providers with a panel of their own, by id: (status facts,
    how many of yours, how many of yours are signed out). #}
 {% set pane_rows = {} %}
 {% for id, title, ok, accts, pool, need in pools %}
   {% set own = accts|selectattr('mine')|list %}
-  {% set sub = (own|length ~ ' yours · ' ~ pool_use(pool)) if own else ('unlocked · ' ~ pool_use(pool) if ok else need) %}
+  {% set sub = [own|length ~ ' yours', pool_use(pool)] if own else (['unlocked', pool_use(pool)] if ok else [need]) %}
   {% set _ = pane_rows.update({id: (sub, own|length, own|rejectattr('authed')|list|length)}) %}
 {% endfor %}
 {% set _ = pane_rows.update({
-  'openrouter': ('key linked' if openrouter_account else 'personal API key', 1 if openrouter_account else 0, 0),
-  'explabs': ('key linked' if explabs_account else 'personal API key', 1 if explabs_account else 0, 0),
+  'openrouter': (['key linked'] if openrouter_account else ['personal API key'], 1 if openrouter_account else 0, 0),
+  'explabs': (['key linked'] if explabs_account else ['personal API key'], 1 if explabs_account else 0, 0),
 }) %}
-{# Every pane (app/providers/directory.py) as (id, title, status line, how
+{# Every pane (app/providers/directory.py) as (id, title, status facts, how
    many of yours, how many of yours are signed out, group, search names): the
    rail lists those with any of yours, the picker lists them all. Personal API
    keys count toward the pane they sit on. #}
@@ -509,10 +518,10 @@
   {% set nk = pane['keys']|map(attribute='keys')|map('length')|sum %}
   {% set row = pane_rows.get(pane.id) %}
   {% if row %}
-  {% set sub = row[0] ~ ((' · ' ~ nk ~ ' API key' ~ ('s' if nk != 1 else '')) if nk else '') %}
+  {% set sub = row[0] + ([nk ~ ' API key' ~ ('s' if nk != 1 else '')] if nk else []) %}
   {% set n, alert = row[1] + nk, row[2] %}
   {% else %}
-  {% set sub = (nk ~ ' key' ~ ('s' if nk != 1 else '') ~ ' linked') if nk else ('site key' if pane['keys']|selectattr('site')|list else 'personal API key') %}
+  {% set sub = [(nk ~ ' keys linked' if nk != 1 else 'key linked') if nk else ('site key' if pane['keys']|selectattr('site')|list else 'personal API key')] %}
   {% set n, alert = nk, 0 %}
   {% endif %}
   {% set src.all = src.all + [(pane.id, pane.title, sub, n, alert, pane.group, pane.names|join('|'))] %}
@@ -522,16 +531,12 @@
 {% if endpoints and endpoints.enabled %}
   {% set ep_on = endpoints.shared|selectattr('on')|list|length %}
   {% set ep_n = endpoints.own|length + ep_on %}
-  {% set ep_sub = (endpoints.own|length ~ ' yours' ~ ((' · ' ~ ep_on ~ ' shared on') if ep_on else '')) if ep_n else ('shared with you' if endpoints.shared|rejectattr('hidden')|list else 'your own server') %}
+  {% set ep_sub = [endpoints.own|length ~ ' yours'] + ([ep_on ~ ' shared on'] if ep_on else []) if ep_n else ['shared with you' if endpoints.shared|rejectattr('hidden')|list else 'your own server'] %}
   {% set src.all = src.all + [('endpoint', 'Endpoints', ep_sub, ep_n, 0, 'local', 'endpoints|endpoint|llama.cpp|ollama|vllm|lm studio|self-hosted|custom')] %}
 {% endif %}
 {% set connected = src.all|selectattr('3')|list %}
 
 <div class="stack-y sources-page">
-  <details class="sources-how">
-    <summary>How Fuse picks an account</summary>
-    <p class="sources-note">New conversations start on your own accounts and fall back to accounts shared with you, least used first; each conversation then stays on one account to keep its prompt cache. <b>Sharing</b> on each pool sets who else may use yours. Z.AI also unlocks with a live x.ai or OpenAI account you share.</p>
-  </details>
   {% if pool_flash_msg %}
   <p class="callout {% if pool_flash_kind == 'ok' %}ok{% else %}fault{% endif %}" role="alert">{{ pool_flash_msg }}</p>
   {% endif %}
@@ -549,7 +554,7 @@
       <p class="sources-rail-group" aria-hidden="true">{{ group_label }}</p>
       <div class="sources-rail-items">
         {% for id, title, sub, n, signed_out, _g, _names in mine %}
-        {{ rail_link(id, title, sub, n, signed_out) }}
+        {{ rail_link(id, title, sub, signed_out) }}
         {% endfor %}
       </div>
     </div>
@@ -559,15 +564,13 @@
     {{ rail_link(id, title, sub, hidden=True) }}
     {% endfor %}
   </nav>
-  <button type="button" class="btn sources-add" data-dialog-open="source-picker" aria-haspopup="dialog">Add source</button>
   <div class="sources-pane">
     <button type="button" class="sources-back" data-sources-back>All sources</button>
 
     {% if not connected %}
     <section class="pool stack-y sources-start" id="sources-start">
       <h2>Nothing connected yet</h2>
-      <p class="sources-note">Connect a subscription or add an API key to use its models. Some providers may already be unlocked through accounts others share; Add source shows each one's status.</p>
-      <button type="button" class="btn" data-dialog-open="source-picker" aria-haspopup="dialog">Add source</button>
+      <p class="sources-note">Connect a subscription or add an API key to use its models. Accounts others share may already unlock some: Add source shows which.</p>
     </section>
     {% endif %}
 
@@ -578,10 +581,9 @@
     <header class="pool-head">
       <div class="pool-id">
         <h2><img class="provider-logo" src="{{ provider_logo_url(pane.id) }}" alt="" aria-hidden="true">{{ pane.title }}</h2>
-        <p class="pool-state{% if nk or pane['keys']|selectattr('site')|list %} is-ok{% endif %}"><b>{% if nk %}Key linked{% elif pane['keys']|selectattr('site')|list %}Site key{% else %}No key{% endif %}</b><span>personal, never shared</span></p>
+        <p class="pool-state facts{% if nk or pane['keys']|selectattr('site')|list %} is-ok{% endif %}">{% if nk %}<b>Key linked</b><span>only you use it, billed to the key</span>{% elif pane['keys']|selectattr('site')|list %}<b>Site key</b><span>opened to you by an admin</span>{% else %}<b>No key</b>{% endif %}</p>
       </div>
     </header>
-    <p class="sources-note">Your own key, used only for your requests and billed to that key.</p>
     {% endif %}
     {% if keys_flash_msg and keys_flash_pane == pane.id %}
     <p class="callout {% if keys_flash_kind == 'ok' %}ok{% else %}fault{% endif %}" role="alert">{{ keys_flash_msg }}</p>
@@ -595,7 +597,6 @@
       <header class="pool-head">
         <div class="pool-id">
           <h2><img class="provider-logo" src="{{ provider_logo_url('endpoint') }}" alt="" aria-hidden="true">Endpoints</h2>
-          <p class="pool-state{% if endpoints.own %} is-ok{% endif %}"><b>{{ endpoints.own|length }} of {{ endpoints.max }}</b><span>your own inference servers</span></p>
         </div>
       </header>
       <div data-endpoints-mount="sources"></div>
@@ -605,15 +606,17 @@
     {% endif %}
   </div>
   </div>
+  <details class="sources-how">
+    <summary>How Fuse picks an account</summary>
+    <p class="sources-note">New conversations start on your own accounts, then go to accounts shared with you, least used first. Each conversation stays on one account to keep its prompt cache. <b>Sharing</b> on each pool sets who else may use yours. Z.AI also unlocks with a live x.ai or OpenAI account you share.</p>
+  </details>
 </div>
 
 <dialog class="modal source-picker" id="source-picker" aria-labelledby="source-picker-title" data-source-picker>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <h2 id="source-picker-title">Add a source</h2>
-      </div>
-      <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Add a source">Close</button>
+      <h2 id="source-picker-title">Add source</h2>
+      <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Add source">Close</button>
     </header>
     <div class="source-picker-search"><input type="search" placeholder="Search providers" aria-label="Search providers" autocomplete="off" autofocus role="combobox" aria-expanded="true" aria-controls="source-picker-list" aria-autocomplete="list" data-source-find></div>
     <p class="source-picker-none" data-source-none hidden>No provider name starts with that.</p>
@@ -624,7 +627,7 @@
       <ul role="group" aria-labelledby="source-group-{{ group }}" data-source-group>
         <li role="presentation" class="source-picker-group" id="source-group-{{ group }}">{{ group_label }}</li>
         {% for id, title, sub, n, signed_out, _g, names in items %}
-        <li role="none"><a href="#pool-{{ id }}" id="source-pick-{{ id }}" role="option" aria-selected="false" data-source-pick data-name="{{ names }}"><img class="provider-logo" src="{{ provider_logo_url(id) }}" alt="" aria-hidden="true"><span class="source-picker-name">{{ title }}</span>{% if n %}<span class="badge on">Connected</span>{% endif %}<small>{{ sub }}</small></a></li>
+        <li role="none"><a href="#pool-{{ id }}" id="source-pick-{{ id }}" role="option" aria-selected="false" data-source-pick data-name="{{ names }}"><img class="provider-logo" src="{{ provider_logo_url(id) }}" alt="" aria-hidden="true"><span class="source-picker-name">{{ title }}</span>{% if n %}<span class="badge on">Connected</span>{% endif %}<small class="facts">{{ facts(sub) }}</small></a></li>
         {% endfor %}
       </ul>
       {% endif %}
@@ -636,24 +639,21 @@
 <dialog class="modal device-modal" id="grok-connect-dialog" aria-labelledby="grok-connect-title"{% if pending or grok_flash_msg %} data-auto-open{% endif %}{% if pending %} data-device-poll data-endpoint="/sources/grok/poll" data-interval="{{ pending_interval }}"{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">x.ai · OAuth</p>
-        <h2 id="grok-connect-title">Connect your Grok account</h2>
-      </div>
+      <h2 id="grok-connect-title">Connect your Grok account</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close x.ai connection dialog">Close</button>
     </header>
     {% if grok_flash_msg %}
     <p class="callout fault" role="alert">{{ grok_flash_msg }}</p>
     {% endif %}
     {% if pending %}
-    <p class="aside">Open the secure x.ai device page, enter this code, and approve Fuse.</p>
+    <p class="aside">Open x.ai, enter this code and approve Fuse.</p>
     <div class="device-code">
       <span>Device code</span>
       <strong>{{ pending_code }}</strong>
     </div>
     <div class="modal-actions">
       {% if pending_verify %}
-      <a class="btn" href="{{ pending_verify }}" target="_blank" rel="noopener">Open x.ai and connect</a>
+      <a class="btn" href="{{ pending_verify }}" target="_blank" rel="noopener">Open x.ai</a>
       {% endif %}
       <form method="post" action="/sources/grok/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -662,10 +662,10 @@
     </div>
     <p class="pulse poll-status">Waiting for approval…</p>
     {% else %}
-    <p class="aside">Fuse uses x.ai's secure device authorization. You will receive a one-time code and a link to approve this account for the shared pool.</p>
+    <p class="aside">You approve Fuse on x.ai with a one-time code. {{ link_terms(grok_ui) }}</p>
     <form method="post" action="/sources/grok/start" class="modal-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn">Start x.ai connection</button>
+      <button type="submit" class="btn">Sign in with x.ai</button>
     </form>
     {% endif %}
   </div>
@@ -674,23 +674,20 @@
 <dialog class="modal device-modal" id="openai-connect-dialog" aria-labelledby="openai-connect-title"{% if chatgpt_pending or chatgpt_flash_msg %} data-auto-open{% endif %}{% if chatgpt_pending %} data-device-poll data-endpoint="/sources/chatgpt/poll" data-interval="{{ chatgpt_interval }}"{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">OpenAI · OAuth</p>
-        <h2 id="openai-connect-title">Connect your ChatGPT account</h2>
-      </div>
+      <h2 id="openai-connect-title">Connect your ChatGPT account</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close OpenAI connection dialog">Close</button>
     </header>
     {% if chatgpt_flash_msg %}
     <p class="callout fault" role="alert">{{ chatgpt_flash_msg }}</p>
     {% endif %}
     {% if chatgpt_pending %}
-    <p class="aside">Open the OpenAI device page, enter this code, and sign in with the ChatGPT account you want to share.</p>
+    <p class="aside">Open OpenAI, enter this code and sign in with the ChatGPT account to connect.</p>
     <div class="device-code">
       <span>Device code</span>
       <strong>{{ chatgpt_code }}</strong>
     </div>
     <div class="modal-actions">
-      <a class="btn" href="{{ chatgpt_device_url }}" target="_blank" rel="noopener">Open OpenAI and connect</a>
+      <a class="btn" href="{{ chatgpt_device_url }}" target="_blank" rel="noopener">Open OpenAI</a>
       <form method="post" action="/sources/chatgpt/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="btn ghost">Cancel</button>
@@ -698,10 +695,10 @@
     </div>
     <p class="pulse poll-status">Waiting for approval…</p>
     {% else %}
-    <p class="aside">Fuse uses OpenAI's secure device authorization. You will receive a one-time code and a link to approve the ChatGPT account for the shared pool.</p>
+    <p class="aside">You approve Fuse on OpenAI with a one-time code. {{ link_terms(chatgpt_ui) }}</p>
     <form method="post" action="/sources/chatgpt/start" class="modal-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn">Start OpenAI connection</button>
+      <button type="submit" class="btn">Sign in with ChatGPT</button>
     </form>
     {% endif %}
   </div>
@@ -710,25 +707,22 @@
 <dialog class="modal" id="zai-add-dialog" aria-labelledby="zai-add-title"{% if zai_flash_kind == 'err' %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">Shared pool</p>
-        <h2 id="zai-add-title">Add Z.AI subscription</h2>
-      </div>
-      <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Z.AI subscription dialog">Close</button>
+      <h2 id="zai-add-title">Add a Z.AI Coding Plan key</h2>
+      <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Z.AI key dialog">Close</button>
     </header>
-    <p class="aside">Use a key from Individual Coding Plan → Plan Overview (or Team Plan → My Plan). Fuse checks 5-hour and weekly quota and does not send a test completion.</p>
+    <p class="aside">On Z.AI, copy the key from Individual Coding Plan, Plan Overview (Team Plan: My Plan). {{ link_terms(zai_ui) }}</p>
     {% if zai_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ zai_flash_msg }}</p>
     {% endif %}
     <form method="post" action="/sources/zai/add" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>API key
-        <input name="api_key" type="password" autocomplete="off" required autofocus placeholder="Z.AI Coding Plan key">
+        <input name="api_key" type="password" autocomplete="off" required autofocus>
       </label>
       <label>Label (optional)
         <input name="label" maxlength="80" placeholder="Z.AI account">
       </label>
-      <button type="submit" class="btn">Add Z.AI subscription</button>
+      <button type="submit" class="btn">Add key</button>
     </form>
   </div>
 </dialog>
@@ -736,38 +730,35 @@
 <dialog class="modal device-modal" id="devin-connect-dialog" aria-labelledby="devin-connect-title"{% if devin_pending or devin_flash_kind == 'err' %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">Devin · OAuth</p>
-        <h2 id="devin-connect-title">Connect your Devin account</h2>
-      </div>
+      <h2 id="devin-connect-title">Connect your Devin account</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Devin connection dialog">Close</button>
     </header>
     {% if devin_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ devin_flash_msg }}</p>
     {% endif %}
     {% if devin_pending %}
-    <p class="aside">Open Devin, sign in, then paste the one-time login code it shows. Devin only allows a localhost callback, so this is the same remote flow as Devin CLI — not an API key. The code expires in 5 minutes.</p>
+    <p class="aside">Open Devin, sign in, then paste the login code it shows. The code expires in 5 minutes.</p>
     <div class="modal-actions">
       {% if devin_auth_url %}
-      <a class="btn" href="{{ devin_auth_url }}" target="_blank" rel="noopener">Open Devin and connect</a>
+      <a class="btn" href="{{ devin_auth_url }}" target="_blank" rel="noopener">Open Devin</a>
       {% endif %}
       <form method="post" action="/sources/devin/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="btn ghost">Cancel</button>
       </form>
     </div>
-    <form method="post" action="/sources/devin/complete" class="stack" style="margin-top:0.85rem">
+    <form method="post" action="/sources/devin/complete" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>Login code from Devin
-        <input name="code" autocomplete="off" required autofocus placeholder="Paste the code Devin shows">
+        <input name="code" autocomplete="off" required autofocus>
       </label>
-      <button type="submit" class="btn">Connect Devin account</button>
+      <button type="submit" class="btn">Connect account</button>
     </form>
     {% else %}
-    <p class="aside">Fuse uses Devin’s browser sign-in. You will approve the account on Devin, then paste a one-time login code back here.</p>
+    <p class="aside">You sign in on Devin, then paste a one-time code here. {{ link_terms(devin_ui) }}</p>
     <form method="post" action="/sources/devin/start" class="modal-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn">Start Devin connection</button>
+      <button type="submit" class="btn">Sign in with Devin</button>
     </form>
     {% endif %}
   </div>
@@ -776,38 +767,36 @@
 <dialog class="modal device-modal" id="antigravity-connect-dialog" aria-labelledby="antigravity-connect-title"{% if antigravity_pending or antigravity_flash_kind == 'err' %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">Google Antigravity · subscription</p>
-        <h2 id="antigravity-connect-title">Connect your Antigravity account</h2>
-      </div>
+      <h2 id="antigravity-connect-title">Connect your Antigravity account</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Antigravity connection dialog">Close</button>
     </header>
     {% if antigravity_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ antigravity_flash_msg }}</p>
     {% endif %}
     {% if antigravity_pending %}
-    <p class="aside">Google should have opened in a new tab. Sign in and approve access. When the redirect page shows a code or lands on antigravity.google/oauth-callback, paste either the code or the full URL below.</p>
+    <p class="aside">Sign in to Google in the new tab and approve Fuse. Then paste the code it shows, or the whole antigravity.google/oauth-callback address you land on.</p>
     <div class="modal-actions">
       {% if antigravity_auth_url %}
-      <a class="btn" href="{{ antigravity_auth_url }}" target="_blank" rel="noopener" data-auth-open>Open Google and connect</a>
+      <a class="btn" href="{{ antigravity_auth_url }}" target="_blank" rel="noopener" data-auth-open>Open Google</a>
       {% endif %}
       <form method="post" action="/sources/antigravity/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="btn ghost">Cancel</button>
       </form>
     </div>
-    <form method="post" action="/sources/antigravity/complete" class="stack" style="margin-top:0.85rem">
+    <form method="post" action="/sources/antigravity/complete" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Code or redirect URL from Google
-        <input name="code" autocomplete="off" required autofocus placeholder="Paste the full callback URL or authorization code">
+      <label>Code or address from Google
+        <input name="code" autocomplete="off" required autofocus>
       </label>
-      <button type="submit" class="btn">Connect Antigravity account</button>
+      <button type="submit" class="btn">Connect account</button>
     </form>
     {% else %}
-    <p class="aside">Fuse uses Antigravity’s browser OAuth flow and identifies itself honestly as Fuse. Section 6 of the Antigravity Terms restricts third-party OAuth clients and may result in Antigravity/Gemini CLI access suspension; Google may also reject Fuse directly.</p>
+    <p class="aside">Section 6 of the Antigravity Terms restricts third-party OAuth clients, and Fuse signs in as Fuse. Google may suspend this account's Antigravity and Gemini CLI access, or refuse the sign-in.</p>
+    <p class="aside">{{ link_terms(antigravity_ui) }}</p>
     <form method="post" action="/sources/antigravity/start" class="modal-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn">Start Antigravity connection</button>
+      <button type="submit" class="btn">Sign in with Google</button>
     </form>
     {% endif %}
   </div>
@@ -816,44 +805,43 @@
 <dialog class="modal device-modal" id="claude-connect-dialog" aria-labelledby="claude-connect-title"{% if claude_pending or claude_flash_kind == 'err' %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">Claude · subscription</p>
-        <h2 id="claude-connect-title">Connect your Claude account</h2>
-      </div>
+      <h2 id="claude-connect-title">Connect your Claude account</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Claude connection dialog">Close</button>
     </header>
     {% if claude_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ claude_flash_msg }}</p>
     {% endif %}
     {% if claude_pending %}
-    <p class="aside">Claude should have opened in a new tab. Sign in and approve Fuse. When the page shows a code instead of returning here, paste the full code, including the part after #.</p>
+    <p class="aside">Sign in to Claude in the new tab and approve Fuse. If it shows a code instead of returning here, paste all of it, including the part after #.</p>
     <div class="modal-actions">
       {% if claude_auth_url %}
-      <a class="btn" href="{{ claude_auth_url }}" target="_blank" rel="noopener" data-auth-open>Open Claude and connect</a>
+      <a class="btn" href="{{ claude_auth_url }}" target="_blank" rel="noopener" data-auth-open>Open Claude</a>
       {% endif %}
       <form method="post" action="/sources/claude/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="btn ghost">Cancel</button>
       </form>
     </div>
-    <form method="post" action="/sources/claude/complete" class="stack" style="margin-top:0.85rem">
+    <form method="post" action="/sources/claude/complete" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>Code from Claude
-        <input name="code" autocomplete="off" required autofocus placeholder="Paste the full code#state value">
+        <input name="code" autocomplete="off" required autofocus placeholder="code#state">
       </label>
-      <button type="submit" class="btn">Connect Claude account</button>
+      <button type="submit" class="btn">Connect account</button>
     </form>
     {% else %}
-    <p class="aside">Fuse uses Claude Code’s browser sign-in. You approve the account on Claude, then paste the one-time code it shows. This uses your subscription, not an Anthropic API key.</p>
-    <form method="post" action="/sources/claude/start" class="modal-actions">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn">Start Claude connection</button>
-    </form>
-    <form method="post" action="/sources/claude/start" class="modal-actions" style="margin-top:0.5rem">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="console" value="1">
-      <button type="submit" class="btn ghost">Start Console connection</button>
-    </form>
+    <p class="aside">You approve Fuse on Claude, then paste a one-time code here. It uses your subscription, not an Anthropic API key. {{ link_terms(claude_ui) }}</p>
+    <div class="modal-actions">
+      <form method="post" action="/sources/claude/start">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn">Sign in with Claude</button>
+      </form>
+      <form method="post" action="/sources/claude/start">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="console" value="1">
+        <button type="submit" class="btn ghost">Sign in with Anthropic Console</button>
+      </form>
+    </div>
     {% endif %}
   </div>
 </dialog>
@@ -861,24 +849,21 @@
 <dialog class="modal device-modal" id="kimi-connect-dialog" aria-labelledby="kimi-connect-title"{% if kimi_pending or kimi_flash_kind == 'err' %} data-auto-open{% if kimi_pending %} data-device-poll data-endpoint="/sources/kimi/poll" data-interval="{{ kimi_interval }}"{% endif %}{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">Kimi · membership</p>
-        <h2 id="kimi-connect-title">Connect your Kimi membership</h2>
-      </div>
+      <h2 id="kimi-connect-title">Connect your Kimi membership</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Kimi connection dialog">Close</button>
     </header>
     {% if kimi_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ kimi_flash_msg }}</p>
     {% endif %}
     {% if kimi_pending %}
-    <p class="aside">Open the Kimi device page, enter this code, and approve Fuse. This uses your membership, not a platform.kimi.ai PAYG key.</p>
+    <p class="aside">Open Kimi, enter this code and approve Fuse.</p>
     <div class="device-code">
       <span>Device code</span>
       <strong>{{ kimi_code }}</strong>
     </div>
     <div class="modal-actions">
       {% if kimi_verify %}
-      <a class="btn" href="{{ kimi_verify }}" target="_blank" rel="noopener">Open Kimi and connect</a>
+      <a class="btn" href="{{ kimi_verify }}" target="_blank" rel="noopener">Open Kimi</a>
       {% endif %}
       <form method="post" action="/sources/kimi/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -887,27 +872,32 @@
     </div>
     <p class="pulse poll-status">Waiting for approval…</p>
     {% else %}
-    <p class="aside">Fuse uses Kimi Code device authorization, the same flow as the official CLI. You can also paste a key from the Kimi Code console — not a platform.kimi.ai PAYG key.</p>
-    <form method="post" action="/sources/kimi/start" class="modal-actions">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="region" value="global">
-      <button type="submit" class="btn">Start Kimi connection</button>
-    </form>
-    <form method="post" action="/sources/kimi/start" class="modal-actions" style="margin-top:0.5rem">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="region" value="cn">
-      <button type="submit" class="btn ghost">Start China (.com) connection</button>
-    </form>
-    <form method="post" action="/sources/kimi/add" class="stack" style="margin-top:0.85rem">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Kimi Code console API key
-        <input name="api_key" type="password" autocomplete="off" required placeholder="From www.kimi.com/code/console">
-      </label>
-      <label>Label (optional)
-        <input name="label" maxlength="80" placeholder="Kimi account">
-      </label>
-      <button type="submit" class="btn ghost">Add console key</button>
-    </form>
+    <p class="aside">You approve Fuse on Kimi with a one-time code. It uses your membership, not a pay-as-you-go platform.kimi.ai key. {{ link_terms(kimi_ui) }}</p>
+    <div class="modal-actions">
+      <form method="post" action="/sources/kimi/start">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="region" value="global">
+        <button type="submit" class="btn">Sign in with Kimi</button>
+      </form>
+      <form method="post" action="/sources/kimi/start">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="region" value="cn">
+        <button type="submit" class="btn ghost">Sign in with Kimi China (.com)</button>
+      </form>
+    </div>
+    <details class="sources-how"{% if kimi_flash_kind == 'err' %} open{% endif %}>
+      <summary>Use an API key instead</summary>
+      <form method="post" action="/sources/kimi/add" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Kimi Code console key
+          <input name="api_key" type="password" autocomplete="off" required placeholder="From www.kimi.com/code/console">
+        </label>
+        <label>Label (optional)
+          <input name="label" maxlength="80" placeholder="Kimi account">
+        </label>
+        <button type="submit" class="btn">Add key</button>
+      </form>
+    </details>
     {% endif %}
   </div>
 </dialog>
@@ -915,20 +905,17 @@
 <dialog class="modal device-modal" id="cursor-connect-dialog" aria-labelledby="cursor-connect-title"{% if cursor_pending or cursor_flash_kind == 'err' %} data-auto-open{% if cursor_pending %} data-device-poll data-endpoint="/sources/cursor/poll" data-interval="{{ cursor_interval }}"{% endif %}{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">Cursor · sign-in</p>
-        <h2 id="cursor-connect-title">Connect your Cursor account</h2>
-      </div>
+      <h2 id="cursor-connect-title">Connect your Cursor account</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Cursor connection dialog">Close</button>
     </header>
     {% if cursor_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ cursor_flash_msg }}</p>
     {% endif %}
     {% if cursor_pending %}
-    <p class="aside">Open Cursor, sign in, and approve. This page picks the account up on its own — the same sign-in as <code>cursor-agent login</code>.</p>
+    <p class="aside">Open Cursor, sign in and approve Fuse.</p>
     <div class="modal-actions">
       {% if cursor_auth_url %}
-      <a class="btn" href="{{ cursor_auth_url }}" target="_blank" rel="noopener">Open Cursor and sign in</a>
+      <a class="btn" href="{{ cursor_auth_url }}" target="_blank" rel="noopener">Open Cursor</a>
       {% endif %}
       <form method="post" action="/sources/cursor/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -937,78 +924,82 @@
     </div>
     <p class="pulse poll-status">Waiting for approval…</p>
     {% else %}
-    <p class="aside">Fuse uses Cursor’s browser sign-in, the same flow as <code>cursor-agent login</code>. You can also paste a user API key from the Cursor dashboard.</p>
+    <p class="aside">You approve Fuse on Cursor. {{ link_terms(cursor_ui) }}</p>
     <form method="post" action="/sources/cursor/start" class="modal-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="btn">Sign in with Cursor</button>
     </form>
     {% endif %}
-    <form method="post" action="/sources/cursor/add" class="stack" style="margin-top:0.85rem">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Or a user API key
-        <input name="api_key" type="password" autocomplete="off" required placeholder="From cursor.com/dashboard → API Keys">
-      </label>
-      <label>Label (optional)
-        <input name="label" maxlength="80" placeholder="Cursor account">
-      </label>
-      <button type="submit" class="btn ghost">Add API key</button>
-    </form>
+    <details class="sources-how"{% if cursor_flash_kind == 'err' %} open{% endif %}>
+      <summary>Use an API key instead</summary>
+      <form method="post" action="/sources/cursor/add" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>User API key
+          <input name="api_key" type="password" autocomplete="off" required placeholder="From cursor.com/dashboard, API Keys">
+        </label>
+        <label>Label (optional)
+          <input name="label" maxlength="80" placeholder="Cursor account">
+        </label>
+        <button type="submit" class="btn">Add key</button>
+      </form>
+    </details>
   </div>
 </dialog>
 
 <dialog class="modal device-modal" id="mimo-connect-dialog" aria-labelledby="mimo-connect-title"{% if mimo_pending or mimo_flash_kind == 'err' %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">Xiaomi · Token Plan</p>
-        <h2 id="mimo-connect-title">Connect your Xiaomi Token Plan</h2>
-      </div>
+      <h2 id="mimo-connect-title">Connect your Xiaomi Token Plan</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Xiaomi connection dialog">Close</button>
     </header>
     {% if mimo_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ mimo_flash_msg }}</p>
     {% endif %}
     {% if mimo_pending %}
-    <p class="aside">Open Xiaomi, choose Token Plan, and approve Fuse. Then paste the code the page shows. This is the same sign-in as MiMo Code.</p>
+    <p class="aside">Open Xiaomi, choose Token Plan and approve Fuse. Then paste the code it shows.</p>
     <div class="modal-actions">
       {% if mimo_auth_url %}
-      <a class="btn" href="{{ mimo_auth_url }}" target="_blank" rel="noopener">Open Xiaomi and connect</a>
+      <a class="btn" href="{{ mimo_auth_url }}" target="_blank" rel="noopener">Open Xiaomi</a>
       {% endif %}
       <form method="post" action="/sources/mimo/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="btn ghost">Cancel</button>
       </form>
     </div>
-    <form method="post" action="/sources/mimo/complete" class="stack" style="margin-top:0.85rem">
+    <form method="post" action="/sources/mimo/complete" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>Code from Xiaomi
-        <input name="code" autocomplete="off" required autofocus placeholder="Paste the code Xiaomi shows">
+        <input name="code" autocomplete="off" required autofocus>
       </label>
-      <button type="submit" class="btn">Connect Xiaomi account</button>
+      <button type="submit" class="btn">Connect account</button>
     </form>
     {% else %}
-    <p class="aside">Fuse uses Xiaomi’s browser sign-in, the same flow as MiMo Code. You can also paste the Token Plan key from the console (tp-… or ttp-…). Pay-as-you-go sk- keys are not accepted.</p>
+    <p class="aside">You choose Token Plan on Xiaomi, then paste a code here. {{ link_terms(mimo_ui) }}</p>
     <form method="post" action="/sources/mimo/start" class="modal-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn">Start Xiaomi connection</button>
+      <button type="submit" class="btn">Sign in with Xiaomi</button>
     </form>
-    <form method="post" action="/sources/mimo/add" class="stack" style="margin-top:0.85rem">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Token Plan key
-        <input name="api_key" type="password" autocomplete="off" required placeholder="tp-… or ttp-…">
-      </label>
-      <label>Region
-        <select name="region">
-          <option value="cn">China</option>
-          <option value="sgp">Singapore</option>
-          <option value="ams">Europe</option>
-        </select>
-      </label>
-      <label>Label (optional)
-        <input name="label" maxlength="80" placeholder="Xiaomi account">
-      </label>
-      <button type="submit" class="btn ghost">Add Token Plan key</button>
-    </form>
+    <details class="sources-how"{% if mimo_flash_kind == 'err' %} open{% endif %}>
+      <summary>Use a Token Plan key instead</summary>
+      <p class="sources-note">Pay-as-you-go sk- keys are not accepted.</p>
+      <form method="post" action="/sources/mimo/add" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Token Plan key
+          <input name="api_key" type="password" autocomplete="off" required placeholder="tp-… or ttp-…">
+        </label>
+        <label>Region
+          <select name="region">
+            <option value="cn">China</option>
+            <option value="sgp">Singapore</option>
+            <option value="ams">Europe</option>
+          </select>
+        </label>
+        <label>Label (optional)
+          <input name="label" maxlength="80" placeholder="Xiaomi account">
+        </label>
+        <button type="submit" class="btn">Add key</button>
+      </form>
+    </details>
     {% endif %}
   </div>
 </dialog>
@@ -1016,24 +1007,21 @@
 <dialog class="modal device-modal" id="nanogpt-connect-dialog" aria-labelledby="nanogpt-connect-title"{% if nanogpt_pending or nanogpt_flash_kind == 'err' %} data-auto-open{% if nanogpt_pending %} data-device-poll data-endpoint="/sources/nanogpt/poll" data-interval="{{ nanogpt_interval }}"{% endif %}{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">NanoGPT · sign-in</p>
-        <h2 id="nanogpt-connect-title">Connect your NanoGPT account</h2>
-      </div>
+      <h2 id="nanogpt-connect-title">Connect your NanoGPT account</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close NanoGPT connection dialog">Close</button>
     </header>
     {% if nanogpt_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ nanogpt_flash_msg }}</p>
     {% endif %}
     {% if nanogpt_pending %}
-    <p class="aside">Open NanoGPT, sign in, and approve Fuse. This page picks the key up on its own.</p>
+    <p class="aside">Open NanoGPT, sign in and approve Fuse.</p>
     <div class="device-code">
       <span>Code</span>
       <strong>{{ nanogpt_pending.user_code }}</strong>
     </div>
     <div class="modal-actions">
       {% if nanogpt_verify %}
-      <a class="btn" href="{{ nanogpt_verify }}" target="_blank" rel="noopener">Open NanoGPT and approve</a>
+      <a class="btn" href="{{ nanogpt_verify }}" target="_blank" rel="noopener">Open NanoGPT</a>
       {% endif %}
       <form method="post" action="/sources/nanogpt/cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -1042,26 +1030,27 @@
     </div>
     <p class="pulse poll-status">Waiting for approval…</p>
     {% else %}
-    <p class="aside">NanoGPT gives Fuse an API key for your account, named <code>OAuth: Fuse</code>. Paid models bill your NanoGPT balance; the consent screen lets you cap that spend. To share your subscription with the pool, set the key's billing to Subscription only on nano-gpt.com/api.</p>
-    {% if nanogpt_oauth %}
+    <p class="aside">NanoGPT gives Fuse an API key for your account, named <code>OAuth: Fuse</code>. Paid models bill your NanoGPT balance; you can cap that spend when you approve. Only you use the key while it can spend your balance: to share your subscription, set its billing to Subscription only on nano-gpt.com/api.</p>
     <div class="modal-actions">
-      <a class="btn" href="/sources/nanogpt/start" data-post-link>Sign in with NanoGPT</a>
+      {% if nanogpt_oauth %}<a class="btn" href="/sources/nanogpt/start" data-post-link>Sign in with NanoGPT</a>{% endif %}
+      <form method="post" action="/sources/nanogpt/device">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn{% if nanogpt_oauth %} ghost{% endif %}">{{ 'Use a device code' if nanogpt_oauth else 'Sign in with NanoGPT' }}</button>
+      </form>
     </div>
-    {% endif %}
-    <form method="post" action="/sources/nanogpt/device" class="modal-actions" style="margin-top:0.5rem">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn{% if nanogpt_oauth %} ghost{% endif %}">{{ 'Use a device code instead' if nanogpt_oauth else 'Start NanoGPT sign-in' }}</button>
-    </form>
-    <form method="post" action="/sources/nanogpt/add" class="stack" style="margin-top:0.85rem">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Or an API key
-        <input name="api_key" type="password" autocomplete="off" required placeholder="sk-nano-… from nano-gpt.com/api">
-      </label>
-      <label>Label (optional)
-        <input name="label" maxlength="80" placeholder="NanoGPT account">
-      </label>
-      <button type="submit" class="btn ghost">Add API key</button>
-    </form>
+    <details class="sources-how"{% if nanogpt_flash_kind == 'err' %} open{% endif %}>
+      <summary>Use an API key instead</summary>
+      <form method="post" action="/sources/nanogpt/add" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>API key
+          <input name="api_key" type="password" autocomplete="off" required placeholder="sk-nano-… from nano-gpt.com/api">
+        </label>
+        <label>Label (optional)
+          <input name="label" maxlength="80" placeholder="NanoGPT account">
+        </label>
+        <button type="submit" class="btn">Add key</button>
+      </form>
+    </details>
     {% endif %}
   </div>
 </dialog>
@@ -1078,13 +1067,10 @@
 <dialog class="modal" id="refuseless-add-dialog" aria-labelledby="refuseless-add-title"{% if refuseless_flash_kind == 'err' %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">Refuseless · API key</p>
-        <h2 id="refuseless-add-title">Link your Refuseless key</h2>
-      </div>
+      <h2 id="refuseless-add-title">Add your Refuseless key</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close Refuseless key dialog">Close</button>
     </header>
-    <p class="aside">Requests bill this key's credits. Fuse validates it with the free credits check, not a completion. The key stays private to you unless you turn on Sharing for Refuseless.</p>
+    <p class="aside">Requests bill this key's credits. {{ link_terms(refuseless_ui) }}</p>
     {% if refuseless_flash_kind == 'err' %}
     <p class="callout fault" role="alert">{{ refuseless_flash_msg }}</p>
     {% endif %}
@@ -1096,7 +1082,7 @@
       <label>Label (optional)
         <input name="label" maxlength="80" placeholder="Refuseless key">
       </label>
-      <button type="submit" class="btn">Link key</button>
+      <button type="submit" class="btn">Add key</button>
     </form>
   </div>
 </dialog>
@@ -1107,13 +1093,10 @@
 <dialog class="modal" id="openrouter-replace-dialog" aria-labelledby="openrouter-replace-title">
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">OpenRouter · API key</p>
-        <h2 id="openrouter-replace-title">Replace your OpenRouter key</h2>
-      </div>
+      <h2 id="openrouter-replace-title">Replace your OpenRouter key</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close OpenRouter key dialog">Close</button>
     </header>
-    <p class="aside">From openrouter.ai/settings/keys. Other users cannot use it. Your models, pinned providers and routing stay as they are.</p>
+    <p class="aside">From openrouter.ai/settings/keys. Only you use it. Your models, pinned providers and routing stay.</p>
     <form method="post" action="/sources/openrouter/add" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>API key
@@ -1122,7 +1105,7 @@
       <label>Label (optional)
         <input name="label" maxlength="80" placeholder="OpenRouter key">
       </label>
-      <button type="submit" class="btn">Replace my key</button>
+      <button type="submit" class="btn">Replace key</button>
     </form>
   </div>
 </dialog>

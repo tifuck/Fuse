@@ -279,7 +279,7 @@
       title.textContent = spec.label;
       const meta = document.createElement("small");
       const uses = VIEWS.filter((id) => views[id].backdrop === key).map((id) => VIEW_META[id].label || id);
-      meta.textContent = [`Added ${ago(spec.created)}`, uses.length ? `In use: ${uses.join(", ")}` : ""].filter(Boolean).join(" · ");
+      meta.textContent = [`Added ${ago(spec.created)}`, uses.length ? `In use: ${uses.join(", ")}` : ""].filter(Boolean).join(", ");
       text.append(title, meta);
       row.append(radio, art, text);
       list.append(row);

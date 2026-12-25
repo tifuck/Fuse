@@ -36,8 +36,9 @@ from .openrouter import _openrouter_model_rows
 
 router = APIRouter()
 
-_SHARE_LABELS = {"platform": "Everyone on Fuse", "everyone": "Pool", "contributors": "Sharers",
-                 "picked": "Picked", "private": "Private"}
+# The sharing dialog's names for the levels.
+_SHARE_LABELS = {"platform": "Everyone on Fuse", "everyone": "Anyone with pool access",
+                 "contributors": "People who share too", "picked": "People you pick", "private": "Nobody"}
 
 
 def _terms_view(rule: dict, emails: dict[int, str]) -> dict:

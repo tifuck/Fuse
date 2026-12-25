@@ -1,7 +1,7 @@
 // Model list, effort mapping, selection.
 import { S } from '../state.js';
 import { defaultReasoningFor, resolveListedModel } from '../state.js';
-import { escapeHtml, formatTokens } from '../core.js';
+import { escapeHtml, formatTokens, sep } from '../core.js';
 import { renderPool } from '../poolbadge.js';
 
 const EFFORT_LABELS = {
@@ -97,7 +97,7 @@ export function createList(ctx) {
       paintEffort(small, value, model);
     }
     const btn = S.pickerHost.querySelector(".chat-picker-btn");
-    if (btn && model) btn.title = model.id + " · " + label;
+    if (btn && model) btn.title = model.id + sep() + label;
     syncEffortSlider(value);
   }
 
@@ -310,7 +310,7 @@ export function createList(ctx) {
         btn.querySelector("span").dataset.short = shortModelName(model.name);
         btn.querySelector("small").textContent = effortLabel(effort);
         paintEffort(btn.querySelector("small"), effort, model);
-        btn.title = effort ? model.id + " · " + effortLabel(effort) : model.id;
+        btn.title = effort ? model.id + sep() + effortLabel(effort) : model.id;
       }
       const search = S.pickerMenuEl && S.pickerMenuEl.querySelector(".chat-picker-search");
       if (search) search.value = "";

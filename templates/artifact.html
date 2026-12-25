@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{% if item.icon %}{{ item.icon }} {% endif %}{{ item.title }} · Fuse{% endblock %}
+{% block title %}{% if item.icon %}{{ item.icon }} {% endif %}{{ item.title }} - Fuse{% endblock %}
 {% block page_title %}{{ item.title }}{% endblock %}
 {% block body %}
 <div class="artifact-shell" data-artifact-page data-id="{{ item.identifier }}" data-meta="{{ item.url }}/meta" data-version="{{ item.version }}" data-current="{{ item.current_version or item.version }}" data-pinned="{{ pinned or '' }}">
@@ -23,7 +23,7 @@
       <label class="artifact-version"{% if item.history|length < 2 %} style="display:none"{% endif %}><span class="visually-hidden">Version</span>
         <select data-artifact-version>
           {% for h in item.history|reverse %}
-          <option value="{{ h.version }}"{% if h.version == item.version %} selected{% endif %}>v{{ h.version }}{% if loop.first %} (latest){% endif %}{% if public and h.version == (item.shared_version or item.current_version) %} (shared){% endif %}{% if h.note %} · {{ h.note[:48] }}{% endif %}</option>
+          <option value="{{ h.version }}"{% if h.version == item.version %} selected{% endif %}>v{{ h.version }}{% if loop.first %} (latest){% endif %}{% if public and h.version == (item.shared_version or item.current_version) %} (shared){% endif %}{% if h.note %}, {{ h.note[:48] }}{% endif %}</option>
           {% endfor %}
         </select>
       </label>

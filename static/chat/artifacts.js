@@ -3,7 +3,7 @@
 // bridge (errors, links, copy, send to chat) and when it opens by itself.
 import { S } from './state.js';
 import { createChoices } from './choices.js';
-import { escapeHtml } from './core.js';
+import { escapeHtml, sep } from './core.js';
 import { returnFocus } from './overlays.js';
 
 const NAMES = new Set(["create_artifact", "update_artifact", "read_artifact", "edit_artifact"]);
@@ -287,7 +287,7 @@ export function createArtifacts(ctx) {
     if (activity) {
       const what = activity.title ? `“${activity.title}”` : activity.tool === "create_artifact" ? "a new artifact" : "the artifact";
       const verb = activity.phase === "writing" ? (activity.tool === "create_artifact" ? "Writing" : "Changing") : "Publishing";
-      return `${verb} ${what}${activity.chars ? ` · ${sizeLabel(activity.chars)}` : ""}…`;
+      return `${verb} ${what}${activity.chars ? `${sep()}${sizeLabel(activity.chars)}` : ""}…`;
     }
     if (cur && cur.missing) return "Not available";
     return "";
@@ -322,7 +322,7 @@ export function createArtifacts(ctx) {
       .map((item) => {
         const tags = [item.version === latest ? "latest" : "", cur.visibility === "public" && item.version === (cur.shared_version || latest) ? "shared" : ""].filter(Boolean);
         // The closed picker is narrow: version and note first, tags last.
-        const note = item.note ? ` · ${item.note.slice(0, 48)}` : "";
+        const note = item.note ? `${sep()}${item.note.slice(0, 48)}` : "";
         const label = `v${item.version}${note}${tags.length ? ` (${tags.join(", ")})` : ""}`;
         return `<option value="${escapeHtml(String(item.version))}"${String(item.version) === current ? " selected" : ""}>${escapeHtml(label)}</option>`;
       })
@@ -367,7 +367,7 @@ export function createArtifacts(ctx) {
     S.artifactToggle.setAttribute("aria-expanded", S.artifactOpen ? "true" : "false");
     S.artifactToggle.classList.toggle("is-on", S.artifactOpen);
     S.artifactToggle.classList.toggle("is-busy", Boolean(activity));
-    const label = activity ? (activity.phase === "writing" ? "Writing…" : "Publishing…") : count > 1 ? `Artifacts · ${count}` : "Artifacts";
+    const label = activity ? (activity.phase === "writing" ? "Writing…" : "Publishing…") : count > 1 ? `Artifacts${sep(" ")}${count}` : "Artifacts";
     if (el.toggleLabel && el.toggleLabel.textContent !== label) el.toggleLabel.textContent = label;
     S.artifactToggle.title = "Artifacts (Ctrl+])";
   }
@@ -1100,7 +1100,7 @@ export function createArtifacts(ctx) {
         <button type="button" class="chat-artifact-row-open" data-artifact-pick="${escapeHtml(item.identifier)}" data-in-thread="${item.in_thread ? "1" : ""}">
           <span class="chat-artifact-row-icon" aria-hidden="true">${GLYPH}</span>
           <span class="chat-artifact-row-copy"><span class="chat-artifact-row-title">${escapeHtml(item.title)}</span>
-          <small>v${escapeHtml(String(item.version))}${item.visibility === "public" ? " · shared" : ""}</small></span>
+          <small>v${escapeHtml(String(item.version))}${item.visibility === "public" ? sep() + "shared" : ""}</small></span>
         </button>
         <button type="button" class="chat-artifact-tool" data-artifact-copy="${escapeHtml(item.visibility === "public" ? item.share_url : item.url)}" aria-label="Copy link to ${escapeHtml(item.title)}">Copy link</button>
       </li>`;

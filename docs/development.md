@@ -237,7 +237,7 @@ complete and pins routing with a golden table.
   move ≥5 points. Include **all** matched movement, even small days: divide
   summed standard dollars or tokens by summed points and scale to 100%.
   Don't average daily rates or plotted dots.
-  **Stable** means the change rounds to 0%. Every other measured change
+  **No change** means the change rounds to 0%. Every other measured change
   shows an arrow and magnitude in the selected unit, neutral below 15%
   and highlighted at or above 15% in either direction. Neither proves
   a plan change. API value and tokens trigger a divergence warning if they
@@ -883,3 +883,22 @@ installs as a launchd LaunchAgent (a LaunchDaemon with `sudo`) and updates
 itself like the others. A Linux build fails if it needs a glibc newer than `GLIBC_FLOOR` in
 `agent/Makefile` (2.34: RHEL 9, Ubuntu 22.04, Debian 12) and keeps the last
 good binary.
+
+## Pages outside chat
+
+Tasks, Usage, Plans, Sources, Admin and the rest share one shell
+(`templates/base.html`) and one voice. Each theme's `styles/pages.css`
+restyles them, so check a change in all three.
+
+- The bar holds the page's title and its actions (`page_actions`). No intro
+  line under it.
+- One `h2` per section, no label above it. A line under a title states a fact
+  or a limit the reader acts on, never what the section is.
+- Label, value, state. Anything longer goes where it is needed: a field's
+  hint, an empty state, a confirm dialog, a `title`, or a fold.
+- Never cut a number, a unit, or a caveat that changes what a number means.
+- No middle dots. Facts side by side go in a `.facts` row, whose gap separates
+  them; a pair is `a / b`; words in a sentence take a comma.
+- An empty state is one sentence and, when there is one, the action.
+- A button names its action ("Save rate"), and the notice after it uses the
+  same word.

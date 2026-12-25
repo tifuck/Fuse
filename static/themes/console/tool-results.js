@@ -321,7 +321,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // CSS keeps the trailing tag visible on narrow screens while the call list
     // ellipsizes.
     const ended = (cls, text) => callsHtml
-      ? `<span class="chat-console-codesum">${callsHtml}</span><span class="chat-console-codeend"><span class="chat-console-dim"> · </span><span class="chat-console-codeerr${cls}">${text}</span></span>`
+      ? `<span class="chat-console-codesum">${callsHtml}</span><span class="chat-console-codeend"><span class="chat-console-dim"> / </span><span class="chat-console-codeerr${cls}">${text}</span></span>`
       : `<span class="chat-console-codeerr${cls}">${text}</span>`;
     const row = (rowKey, branch, head, body, state, tool, title = "") =>
       consoleTreeRowHtml({ key: rowKey, branch, head, body, state, tool, title, open: Boolean(body) && deps.stepOpenAt(openMap, rowKey) });
@@ -382,7 +382,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       // A run that went on past calls that failed says how many did.
       : total ? (caught ? ended("", `${caught} failed`) : callsHtml) : `Returned ${said}`;
     // Folded, the source's line says what it holds; opened, the error is in it.
-    const sourceTag = own && items.length ? `<span class="chat-console-codemeta chat-console-codeerr"><span class="chat-console-dim"> · </span>error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
+    const sourceTag = own && items.length ? `<span class="chat-console-codemeta chat-console-codeerr"><span class="chat-console-dim"> / </span>error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
     const sourceBody = own
       ? `${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${consoleTruncationNote(trace)}`
       : `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`;
@@ -742,7 +742,7 @@ function consoleResultLine(trace, presentation) {
       const v = trace.version != null ? ` v${trace.version}` : "";
       return `${name === "create_artifact" ? "Created" : name === "edit_artifact" ? "Edited" : "Updated"}${v}`;
     }
-    if (name === "read_artifact") return trace.preview ? `Read ${deps.shortToolText(String(trace.preview), 80)}` : "Read source";
+    if (name === "read_artifact") return trace.preview ? `Read ${deps.shortToolText(String(trace.preview).replace(" · ", ", "), 80)}` : "Read source";
     if (name === "get_subagent_output") {
       // The header names the agent; this says how the wait ended. A join that
       // returned while its child was still going is stored done with
@@ -761,7 +761,7 @@ function consoleResultLine(trace, presentation) {
     }
     if (name === "list_subagents") {
       const rows = deps.agentListRows(trace.output);
-      if (!rows) return preview && preview !== "still running" ? deps.shortToolText(preview, 80) : "Listed subagents";
+      if (!rows) return preview && preview !== "still running" ? deps.shortToolText(preview.replace(" · ", ", "), 80) : "Listed subagents";
       if (!rows.length) return "No subagents";
       const counts = new Map();
       rows.forEach((row) => {
@@ -773,7 +773,7 @@ function consoleResultLine(trace, presentation) {
     if (name === "monitor") {
       const n = Number(trace.event_count);
       if (Number.isFinite(n)) return `${n} ${n === 1 ? "event" : "events"}`;
-      return preview || "watching";
+      return preview.replace(" · ", ", ") || "watching";
     }
     if (name === "grep" || name === "glob") {
       const n = deps.consoleMatchCount(trace);

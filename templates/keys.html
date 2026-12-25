@@ -1,7 +1,6 @@
 {% extends "base.html" %}
-{% block title %}API keys · Fuse{% endblock %}
+{% block title %}API keys - Fuse{% endblock %}
 {% block page_title %}API keys{% endblock %}
-{% block page_lead %}<p>Keys for calling Fuse from your own tools. See the <a href="/docs">API reference</a>.</p>{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="{{ asset('usage.css') }}">{% endblock %}
 {% block body %}
 <div class="uz">
@@ -19,7 +18,7 @@
 
   <section class="uz-card" aria-labelledby="keys-endpoint-title">
     <header class="uz-card-head">
-      <div><h2 id="keys-endpoint-title">Endpoint</h2><p class="uz-sub">Base URL for every key. Send the key as <span class="mono">Authorization: Bearer sk-…</span></p></div>
+      <div><h2 id="keys-endpoint-title">Base URL</h2><p class="uz-sub">Send a key as <span class="mono">Authorization: Bearer KEY</span>. See the <a href="/docs">API reference</a>.</p></div>
       <button type="button" class="btn sm ghost copy" data-copy-from="#keys-base-url">Copy base URL</button>
     </header>
     <p class="code-chip" id="keys-base-url">{{ base_url }}</p>
@@ -27,7 +26,7 @@
 
   <section class="uz-card" id="keys" aria-labelledby="uz-keys-title">
     <header class="uz-card-head">
-      <div><h2 id="uz-keys-title">Your keys</h2><p class="uz-sub">Lifetime counters per key. Deleting a key stops requests that use it immediately.</p></div>
+      <div><h2 id="uz-keys-title">Your keys</h2><p class="uz-sub">Totals since each key was created.</p></div>
     </header>
     {% if usage.api_keys %}
     <ul class="uz-keys">
@@ -35,7 +34,7 @@
       <li>
         <div class="uz-key-id">
           <strong>{{ k.name }}</strong>
-          <span class="mono">{{ k.prefix }}…{% if k.last_used_at %} · <time datetime="{{ k.last_used_at }}">used {{ k.last_used_at | when }}</time>{% else %} · never used{% endif %}</span>
+          <p class="facts"><span class="mono">{{ k.prefix }}…</span><span>{% if k.last_used_at %}Used <time datetime="{{ k.last_used_at }}">{{ k.last_used_at | when }}</time>{% else %}Never used{% endif %}</span></p>
         </div>
         <dl class="uz-key-stats">
           <div><dt>Tokens</dt><dd>{{ '{:,}'.format(k.total_tokens) }}</dd></div>
@@ -49,11 +48,11 @@
       </li>
       {% endfor %}
     </ul>
-    {% else %}<p class="uz-empty">No API keys yet. Create one to call <span class="mono">/v1</span> from your tools.</p>{% endif %}
+    {% else %}<p class="uz-empty">No API keys yet. Create one to call Fuse from your own tools.</p>{% endif %}
     <form method="post" action="/keys" class="uz-key-create">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label class="visually-hidden" for="uz-key-name">Key name</label>
-      <input id="uz-key-name" type="text" name="name" value="{{ key_name }}" required maxlength="80" autocomplete="off" placeholder="New key name — Laptop, CI…">
+      <input id="uz-key-name" type="text" name="name" value="{{ key_name }}" required maxlength="80" autocomplete="off" placeholder="Name, for example laptop or CI">
       <button type="submit" class="btn sm">Create key</button>
     </form>
     {% if key_error %}<p class="callout fault" role="alert">{{ key_error }}</p>{% endif %}

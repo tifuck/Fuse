@@ -107,7 +107,7 @@ export function createStatus(ctx) {
     }
     try {
       const thread = sidebar.threadById(threadId);
-      const title = thread && thread.title ? `Fuse · ${thread.title}` : "Fuse";
+      const title = thread && thread.title ? `Fuse: ${thread.title}` : "Fuse";
       let body = "";
       const msg = payload && payload.message;
       if (msg) {

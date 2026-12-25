@@ -105,7 +105,7 @@
     if (seq === loadSeq) render();
   }
 
-  // —— Step 1: the Z.ai account ——
+  // —— The Z.ai account ——
 
   function drawAccount() {
     const box = part("account");
@@ -236,12 +236,12 @@
     }
   }
 
-  // —— Step 2: claim ——
+  // —— Claim ——
 
   const CLAIM_TEXT = {
     claimed: ["ok", "Claimed. The tokens are on your Z.ai account."],
-    already: ["ok", "Already on your account"],
-    captcha: ["err", "The security check failed, try again"],
+    already: ["ok", "Already on your account."],
+    captcha: ["err", "The security check failed. Try again."],
     retry: ["err", NETWORK],
     signin: ["err", "Your Z.ai sign-in ended. Sign in again, then claim."],
   };
@@ -260,7 +260,7 @@
     const box = part("promos");
     const promos = (Array.isArray(state.promos) ? state.promos : []).slice();
     if (!promos.length) {
-      fill(box, h("p", null, "No free-token offers right now. Fuse checks every 6 hours and shows a notice in chat when one starts."));
+      fill(box, h("p", null, "No offers right now. Fuse checks every 6 hours and says so in chat when one starts."));
       return;
     }
     const rank = (p) => (p.open ? 2 : 0) + (p.plan_id === focusPlan ? 1 : 0);
@@ -268,7 +268,7 @@
     const anyOpen = promos.some((p) => p.open);
     const hint = !anyOpen ? null
       : !state.captcha ? h("p", { class: "zs-muted" }, "Claims are unavailable right now. Try again later.")
-      : !signedIn() ? h("p", { class: "zs-muted" }, "Sign in with Z.ai first (step 1).")
+      : !signedIn() ? h("p", { class: "zs-muted" }, "Sign in with Z.ai first.")
       : null;
     fill(box, 
       hint,
@@ -397,7 +397,7 @@
     }
   }
 
-  // —— Step 3: what is left ——
+  // —— What is left ——
 
   function drawBalance() {
     const box = part("balance");
@@ -406,8 +406,9 @@
     refresh.disabled = refreshing;
     refresh.textContent = refreshing ? "Refreshing…" : "Refresh";
     const buckets = Array.isArray(state.balance?.buckets) ? state.balance.buckets : [];
+    box.closest("section").hidden = !buckets.length && !signedIn();
     if (!buckets.length) {
-      fill(box, h("p", { class: "zs-muted" }, signedIn() ? "No free tokens on your account yet." : "Sign in with Z.ai to see your free tokens."));
+      fill(box, h("p", { class: "zs-muted" }, "No free tokens on your account yet."));
       return;
     }
     const now = Date.now() / 1000;
@@ -428,7 +429,7 @@
           h("p", { class: "zs-left" }, `${compact(left)} of ${compact(total)} left`)),
         bar,
         models.length ? h("p", { class: "zs-meta" }, "Also for " + models.join(", ")) : null,
-        times.length ? h("p", { class: "zs-meta" }, times.join(" · ")) : null);
+        times.length ? h("p", { class: "zs-meta facts" }, times.map((text) => h("span", null, text))) : null);
     })));
   }
 

@@ -90,8 +90,8 @@
       P.icon(p, { size: 20, className: "proj-card-icon" }) +
       `<span class="proj-card-text"><span class="proj-card-title"><span class="proj-card-name">${esc(p.name)}</span>${badges}</span>` +
       `<span class="proj-card-path">${esc(p.remote_path)}</span></span></button>` +
-      `<span class="proj-cell proj-host" title="${esc(alias)}${state.label ? " · " + state.label : ""}"><i class="proj-dot ${state.cls}" aria-hidden="true"></i><span>${esc(alias)}</span>${state.label ? `<span class="visually-hidden">, ${state.label}</span>` : ""}</span>` +
-      `<span class="proj-cell proj-chats">${sessions ? `${sessions}<span class="proj-unit"> chat${sessions === 1 ? "" : "s"}</span>` : '<span class="proj-none">none</span>'}</span>` +
+      `<span class="proj-cell proj-host" title="${esc(alias)}${state.label ? ", " + state.label : ""}"><i class="proj-dot ${state.cls}" aria-hidden="true"></i><span>${esc(alias)}</span>${state.label ? `<span class="visually-hidden">, ${state.label}</span>` : ""}</span>` +
+      `<span class="proj-cell proj-chats">${sessions || '<span class="proj-none">0</span>'}</span>` +
       `<span class="proj-cell proj-when">${when ? esc(when) : '<span class="proj-none">—</span>'}</span>` +
       `<span class="proj-actions">` +
       (p.archived
@@ -146,11 +146,11 @@
     }
     let empty;
     if (!bundle.hosts.length) {
-      empty = `<p>Projects live on a machine. Connect one first; it takes one command.</p><a class="btn sm" href="/hosts">Connect a machine</a>`;
+      empty = `<p>A project is a folder on one of your machines. Connect a machine first.</p><a class="btn sm" href="/hosts">Connect a machine</a>`;
     } else if (q || hostFilter) {
       empty = `<p>No projects match.</p>`;
     } else if (tab === "archived") {
-      empty = `<p>Nothing archived. Archived projects keep their chats until you restore them.</p>`;
+      empty = `<p>No archived projects.</p>`;
     } else {
       empty = `<p>No projects yet. A project is a folder on one of your machines that chats can work in.</p><button type="button" class="btn sm" data-proj-add>New project</button>`;
     }

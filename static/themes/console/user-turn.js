@@ -87,7 +87,7 @@ function renderUser(msg, index) {
       if (Array.isArray(msg.autoSteps) && msg.autoSteps.length) {
         return renderAutoSteps(msg);
       }
-      const label = deps.autoEventLabel(msg.content);
+      const label = deps.autoEventLabel(msg.content).replace(" · ", " / ");
       article.classList.add("is-auto");
       article.setAttribute("aria-label", label);
       article.innerHTML =

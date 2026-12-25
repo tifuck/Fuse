@@ -17,7 +17,7 @@
   if (!data || !data.enabled) return;
 
   const FLASH = "fuse.endpoints.flash";
-  const SAVED = "Saved — leave blank to keep";
+  const SAVED = "Saved. Leave blank to keep it";
   const MAX_HEADERS = 8;
   const kinds = Array.isArray(data.kinds) ? data.kinds : [];
   const kindLabel = (id) => (kinds.find((k) => k.id === id) || {}).label || "";
@@ -131,20 +131,34 @@
     }));
   }
 
+  // Facts side by side; the .facts gap separates them.
+  function facts(...items) {
+    return h("p", { class: "ep-meta facts" }, items.filter(Boolean).map((item) => h("span", {}, item)));
+  }
+
   function section(label, ...kids) {
     return h("div", { class: "ep-section" }, h("p", { class: "ep-label", text: label }), kids);
+  }
+
+  // The last checks fold while they pass; a failed one shows.
+  function checksBlock(checks) {
+    if (!Array.isArray(checks) || !checks.length) return section("Checks", checkList(checks));
+    const failed = checks.filter((c) => !c.ok && !c.optional).length;
+    return h("details", { class: "ep-models", open: failed > 0 },
+      h("summary", { text: failed ? failed + " of " + checks.length + " checks failed" : "Checks passed" }),
+      h("div", { class: "ep-models-body" }, checkList(checks)));
   }
 
   // A dialog in the page's look, made when opened and dropped when closed.
   function openDialog(opts) {
     const id = "ep-dialog-" + ++dialogSeq;
     const heading = h("h2", { id, tabindex: "-1", text: opts.title });
-    const kicker = h("p", { class: "metric-label", text: opts.kicker || "" });
+    const step = h("span", { class: "ep-dim" });
     const close = h("button", { type: "button", class: "btn ghost sm", text: "Close", "aria-label": "Close" });
     const body = h("div", { class: "ep-dialog-body" });
     const actions = h("div", { class: "modal-actions" });
     const dialog = h("dialog", { class: "modal ep-dialog" + (opts.wide ? " is-wide" : ""), "aria-labelledby": id },
-      h("div", { class: "modal-shell" }, h("header", { class: "modal-head" }, h("div", {}, kicker, heading), close), body, actions));
+      h("div", { class: "modal-shell" }, h("header", { class: "modal-head" }, h("div", { class: "facts" }, heading, step), close), body, actions));
     const opener = document.activeElement;
     close.addEventListener("click", () => dialog.close());
     if (!opts.keepOnBackdrop) dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
@@ -154,7 +168,7 @@
     });
     document.body.append(dialog);
     dialog.showModal();
-    return { dialog, heading, kicker, body, actions };
+    return { dialog, heading, step, body, actions };
   }
 
   // A model switch per row: on puts it in this user's model picker.
@@ -169,7 +183,7 @@
         const rows = (await api("/sources/endpoints/" + id + "/models")).models || [];
         body.replaceChildren(rows.length
           ? h("ul", { class: "ep-model-list" }, rows.map(modelRow))
-          : h("p", { class: "ep-note", text: "No models listed right now. The server may be off or still starting; open this again later." }));
+          : h("p", { class: "ep-note", text: "No models listed. The server may be off or still starting." }));
       } catch (err) {
         loaded = false;
         body.replaceChildren(callout("fault", err.message));
@@ -199,11 +213,11 @@
   // --- The setup wizard --------------------------------------------------
 
   const AUTH = [
-    { id: "none", label: "None", hint: "The server asks for no key." },
-    { id: "bearer", label: "API key", hint: "Sends Authorization: Bearer <key>. Most servers use this." },
+    { id: "none", label: "None", hint: "The server takes no key." },
+    { id: "bearer", label: "API key", hint: "Most servers. Sends Authorization: Bearer <key>." },
     { id: "xapikey", label: "x-api-key header", hint: "Sends the key in an x-api-key header." },
     { id: "cloudflare", label: "Cloudflare Access service token", hint: "Sends CF-Access-Client-Id and CF-Access-Client-Secret." },
-    { id: "custom", label: "Custom headers", hint: "Advanced: any headers you name, up to " + MAX_HEADERS + "." },
+    { id: "custom", label: "Custom headers", hint: "Any headers you name, up to " + MAX_HEADERS + "." },
   ];
   const TITLES = ["What are you running?", "Where is it?", "How does it sign in?", "Test and save"];
 
@@ -239,7 +253,7 @@
       checkedFor: "",
     };
     if (!st.rows.length) st.rows.push({ name: "", value: "", secret: true });
-    const d = openDialog({ title: TITLES[0], kicker: "", wide: true, keepOnBackdrop: true });
+    const d = openDialog({ title: view ? "Edit endpoint" : "Add endpoint", wide: true, keepOnBackdrop: true });
     const error = h("div", { class: "ep-wizard-error" });
     let testSeq = 0;
 
@@ -319,7 +333,7 @@
       input.addEventListener("input", () => { st.url = input.value; });
       return [
         h("label", {}, "Server address", input),
-        h("p", { class: "ep-note", text: "The address that ends in /v1, as other apps use it." }),
+        h("p", { class: "ep-note", text: "The address that ends in /v1." }),
         kind.tip ? h("p", { class: "ep-note", text: kind.tip }) : null,
       ];
     }
@@ -369,7 +383,7 @@
         if (last) last.focus();
       });
       paint();
-      return [h("p", { class: "ep-note", text: "Secret values are stored encrypted and never shown again." }), list, h("div", {}, add)];
+      return [h("p", { class: "ep-note", text: "Fuse stores secret values encrypted and never shows them again." }), list, h("div", {}, add)];
     }
 
     function authFields() {
@@ -378,7 +392,7 @@
         return [
           secretField("Client ID", "cfId", "CF-Access-Client-Id"),
           secretField("Client secret", "cfSecret", "CF-Access-Client-Secret"),
-          h("p", { class: "ep-note", text: "Make a service token in Cloudflare Zero Trust under Access › Service auth, and allow it in the application's policy." }),
+          h("p", { class: "ep-note", text: "Make a service token in Cloudflare Zero Trust, under Access, Service auth, and allow it in the application's policy." }),
         ];
       }
       if (st.auth === "custom") return headerRows();
@@ -403,7 +417,7 @@
 
     function testView(checks, ok) {
       return [
-        callout(ok ? "ok" : "fault", ok ? "It works." : "Some checks failed. Fix the address or sign-in and test again."),
+        callout(ok ? "ok" : "fault", ok ? "The test passed." : "Some checks failed. Fix the address or sign-in and test again."),
         checkList(checks),
       ];
     }
@@ -412,7 +426,7 @@
       const target = testedAs();
       const seq = ++testSeq;
       button.disabled = true;
-      out.replaceChildren(h("p", { class: "ep-note pulse", text: "Testing the server. This can take up to a minute…" }));
+      out.replaceChildren(h("p", { class: "ep-note pulse", text: "Testing the server, up to a minute…" }));
       try {
         const res = await api("/sources/endpoints/check", payload());
         if (seq !== testSeq || target !== testedAs()) return;
@@ -475,11 +489,10 @@
     }
 
     function draw() {
-      d.kicker.textContent = (view ? "Edit endpoint" : "Add endpoint") + " · step " + st.step + " of 4";
-      d.heading.textContent = TITLES[st.step - 1];
+      d.step.textContent = "Step " + st.step + " of 4";
       error.replaceChildren();
       const content = [stepKind, stepUrl, stepAuth, stepTest][st.step - 1]();
-      d.body.replaceChildren(error, ...[].concat(content));
+      d.body.replaceChildren(h("h3", { class: "ep-label", text: TITLES[st.step - 1] }), error, ...[].concat(content).filter(Boolean));
       const back = h("button", { type: "button", class: "btn ghost", text: "Back", onclick: () => go(st.step - 1) });
       const next = st.step < 4
         ? h("button", { type: "button", class: "btn", text: "Next", onclick: () => go(st.step + 1) })
@@ -508,7 +521,6 @@
     const lines = [];
     let badge;
     if (v.status === "approved") {
-      badge = ["Approved", "on"];
       if (v.mode === "chat_only") lines.push(["Approved for chats only: others get it without tools, so not in projects.", ""]);
     } else if (v.status === "rejected") {
       badge = ["Not approved", "held"];
@@ -527,7 +539,7 @@
       lines.push(["Its checks did not pass, so only you can use it. Edit it and test again.", "is-fault"]);
     }
     if (!v.enabled) lines.push(["An admin turned it off for now.", "is-fault"]);
-    return { badge, lines };
+    return { badge, lines }; // no badge: approved, the normal state
   }
 
   function shareBlock(v) {
@@ -605,10 +617,10 @@
     const parts = [t.cap_person && t.cap_person + " a person a day", t.cap_total && t.cap_total + " a day in all",
       saved.length && saved.length + " model" + (saved.length === 1 ? "" : "s")].filter(Boolean);
     return h("details", { class: "share-terms", open: parts.length > 0 },
-      h("summary", {}, h("b", { text: "Limits for others" }), h("span", { class: "share-terms-sum", text: parts.join(" · ") || "None" })),
+      h("summary", {}, h("b", { text: "Limits for others" }), h("span", { class: "share-terms-sum", text: parts.join(", ") || "None" })),
       h("div", { class: "share-terms-body" },
         h("div", { class: "share-fields" }, personField, totalField),
-        h("p", { class: "share-note", text: "Write tokens as 250k or 2M; days reset at 00:00 UTC. Your own use never counts." }),
+        h("p", { class: "share-note", text: "Write tokens as 250k or 2M. Days reset at 00:00 UTC. Your own use never counts." }),
         models,
         h("div", { class: "ep-actions" }, save), slot));
   }
@@ -636,7 +648,7 @@
         }));
         return h("li", {}, h("span", { class: "ep-person" }, h("span", { class: "source-email", text: p.email }), p.on ? h("span", { class: "badge on", text: "Uses it" }) : null), remove);
       }))
-      : h("p", { class: "ep-note", text: "Nobody picked yet. Invite people by the email they sign in with." });
+      : h("p", { class: "ep-note", text: "Nobody added yet. Use the email they sign in with." });
     return h("div", { class: "ep-picked" }, form, slot, list);
   }
 
@@ -657,14 +669,14 @@
       h("div", { class: "ep-card-head" },
         h("div", { class: "ep-card-id" },
           h("h3", { class: "ep-title" }, h("span", { text: s.name }),
-            h("span", { class: "badge " + status.badge[1], text: status.badge[0] }),
+            status.badge ? h("span", { class: "badge " + status.badge[1], text: status.badge[0] }) : null,
             v.mode === "chat_only" && v.approved ? h("span", { class: "badge", text: "Chats only" }) : null,
             v.enabled ? null : h("span", { class: "badge off", text: "Off" })),
-          h("p", { class: "ep-meta", text: [s.kind_label, s.host].filter(Boolean).join(" · ") })),
+          facts(s.kind_label, s.host, status.badge ? "" : "Approved")),
         h("div", { class: "ep-actions" }, edit, del)),
       slot,
       status.lines.map(([text, cls]) => h("p", { class: "ep-status " + cls, text })),
-      section("Last checks", checkList(v.checks)),
+      checksBlock(v.checks),
       shareBlock(v),
       modelsBlock(v.id));
   }
@@ -672,19 +684,19 @@
   // --- Sources: endpoints others share ------------------------------------
 
   function enableWarning(s) {
-    const d = openDialog({ title: "This endpoint is shared by another user", kicker: (s.settings || {}).name || "" });
+    const d = openDialog({ title: "Use " + ((s.settings || {}).name || "this endpoint") + ", shared by another user?" });
     const tick = h("input", { type: "checkbox" });
     const slot = h("div");
-    const enable = h("button", { type: "button", class: "btn", text: "Enable", disabled: true });
+    const enable = h("button", { type: "button", class: "btn", text: "Turn on", disabled: true });
     const cancel = h("button", { type: "button", class: "btn ghost", text: "Cancel", onclick: () => d.dialog.close() });
     tick.addEventListener("change", () => { enable.disabled = !tick.checked; });
     enable.addEventListener("click", () => run(enable, slot, async () => {
       await api("/sources/endpoints/" + s.id + "/use", { on: true, ack: true });
-      reloadWith(s.id, "Turned on. Pick its models below; they show in your model picker.");
+      reloadWith(s.id, "Turned on. Choose below which of its models show in your picker.");
     }));
     d.dialog.classList.add("ep-warning");
     d.body.append(
-      h("p", { class: "ep-warn-text", text: s.owner_email + " runs this server, not this Fuse instance. It could be malicious. Its owner can read everything you send through it: your messages, files, command output and anything in your projects. It also decides what the agent does on your machines. Be careful what you share with it. In projects, use Auto mode rather than Bypass: Auto still reviews each action; Bypass lets this model run anything without asking." }),
+      h("p", { class: "ep-warn-text", text: s.owner_email + " runs this server, not this Fuse instance, and it could be malicious. Its owner can read everything you send through it: messages, files, command output and anything in your projects. It also decides what the agent does on your machines. In projects, use Auto mode, which still reviews each action. Bypass lets this model run anything without asking." }),
       h("label", { class: "check ep-ack" }, tick, h("span", { text: "I understand the risks" })),
       slot);
     d.actions.append(enable, cancel);
@@ -703,7 +715,7 @@
       }
       run(use, slot, async () => {
         await api("/sources/endpoints/" + s.id + "/use", { on: false });
-        reloadWith(s.id, "Turned off. Its models left your model picker.");
+        reloadWith(s.id, "Turned off. Its models left your picker.");
       }).then(() => { use.checked = s.on; });
     });
     const hide = h("button", { type: "button", class: "btn ghost sm", text: "Hide", "aria-label": "Hide " + st.name });
@@ -716,12 +728,12 @@
         h("div", { class: "ep-card-id" },
           h("h3", { class: "ep-title" }, h("span", { text: st.name }),
             s.mode === "chat_only" ? h("span", { class: "badge", title: "Its owner's server is approved for chats only: projects cannot use it.", text: "Chats only" }) : null),
-          h("p", { class: "ep-meta" }, "Shared by ", h("span", { class: "source-email", text: s.owner_email }), " · " + [st.kind_label, st.host].filter(Boolean).join(" · "))),
+          facts(["Shared by ", h("span", { class: "source-email", text: s.owner_email })], st.kind_label, st.host)),
         h("div", { class: "ep-actions" },
           h("label", { class: "ep-switch" }, h("span", { class: "or-toggle" }, use), h("span", { text: s.on ? "On" : "Off" })),
           hide)),
       slot,
-      s.on ? modelsBlock(s.id) : h("p", { class: "ep-note", text: "Off: its models are not in your picker. Turn it on to use them." }));
+      s.on ? modelsBlock(s.id) : null);
   }
 
   function hiddenBlock(list) {
@@ -745,13 +757,12 @@
     const max = Number(data.max) || 0;
     const atMax = own.length >= max;
     const root = h("div", { class: "ep-root" });
-    root.append(h("p", { class: "sources-note", text: "Inference servers you run yourself, such as llama.cpp, Ollama or vLLM. You can use yours at once" + (data.approval ? "; others can after an admin approves it." : ".") }));
     root.append(h("div", { class: "ep-bar" },
-      h("h3", { class: "pool-sub" }, "Your endpoints ", h("span", { text: String(own.length) })),
+      h("h3", { class: "pool-sub" }, "Your endpoints ", h("span", { text: own.length + " of " + max })),
       h("button", { type: "button", class: "btn sm", text: "Add endpoint", disabled: atMax, "aria-describedby": atMax ? "ep-max-note" : null, onclick: () => wizard(null) })));
-    if (atMax) root.append(h("p", { class: "ep-note", id: "ep-max-note", text: "You have " + max + " endpoints, the most you can add. Delete one to add another." }));
+    if (atMax) root.append(h("p", { class: "ep-note", id: "ep-max-note", text: "Delete one to add another." }));
     if (own.length) root.append(h("div", { class: "ep-list" }, own.map(ownCard)));
-    else root.append(h("section", { class: "panel" }, h("p", { class: "empty", text: "No endpoints yet. Add endpoint walks you through it." })));
+    else root.append(h("section", { class: "panel" }, h("p", { class: "empty", text: "No endpoints yet. Add a llama.cpp, Ollama, vLLM or other server you run." })));
     const visible = shared.filter((s) => !s.hidden);
     const hidden = shared.filter((s) => s.hidden);
     if (shared.length) {
@@ -765,13 +776,13 @@
   // --- Admin: the approval queue -------------------------------------------
 
   function rejectDialog(v) {
-    const d = openDialog({ title: "Reject " + ((v.latest || {}).name || "this endpoint") + "?", kicker: "User endpoint" });
+    const d = openDialog({ title: "Reject " + ((v.latest || {}).name || "this endpoint") + "?" });
     const reason = h("textarea", { maxlength: "300", rows: "3", placeholder: "Say what to fix" });
     const slot = h("div");
     const reject = h("button", { type: "button", class: "btn danger", text: "Reject" });
     reject.addEventListener("click", () => run(reject, slot, async () => {
       await api("/admin/endpoints/" + v.id + "/reject", { reason: reason.value });
-      reloadWith(v.id, "Not approved. The owner was told.");
+      reloadWith(v.id, "Rejected. The owner was told.");
     }));
     d.body.append(h("label", {}, "Reason (the owner sees it)", reason), slot);
     d.actions.append(reject, h("button", { type: "button", class: "btn ghost", text: "Cancel", onclick: () => d.dialog.close() }));
@@ -849,7 +860,7 @@
 
   function renderAdmin() {
     const rows = data.rows || [];
-    if (!rows.length) return h("p", { class: "empty", text: "No user endpoints yet. They show here once users add them on Sources." });
+    if (!rows.length) return h("p", { class: "empty", text: "No user endpoints yet." });
     const waiting = rows.filter((v) => v.status === "pending").length;
     return h("div", { class: "ep-root" },
       h("p", { class: "ep-note", text: waiting ? waiting + " waiting for approval." : "Nothing waiting for approval." }),

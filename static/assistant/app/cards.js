@@ -2,6 +2,7 @@
 import { actionLabel, askOf, callDetails, cardActions, clip, errorItem, itemKey, itemTitle, KINDS, PROPOSAL_ACTIONS, proposalItem, questionItem, relTime, traceResults } from "./state.js";
 import { CHAT_ID, chatUrl, esc, renderMarkdown } from "./md.js";
 import { finalAnswer, summarizes } from "./workspace.js";
+import { sep } from "../../chat/sep.js";
 
 const svg = (body, size = 20) => '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + "</svg>";
 export const ICONS = {
@@ -24,7 +25,7 @@ export const ICONS = {
 function source(item, now, priority) {
   if (!priority) return "";
   const k = KINDS[item.kind] || { tone: "info" };
-  const where = [priority, item.project?.name, item.fromChat && itemTitle(item)].filter(Boolean).join(" · ");
+  const where = [priority, item.project?.name, item.fromChat && itemTitle(item)].filter(Boolean).join(sep());
   const at = item.at ? relTime(item.at, now) : "";
   return '<div class="as-src"><i class="as-dot is-' + k.tone + '"></i><span>' + esc(where) + "</span>" +
     (at ? '<time datetime="' + esc(item.at) + '">' + esc(at) + "</time>" : "") + "</div>";
@@ -69,9 +70,9 @@ function headline(item, projects) {
       const { action, args } = item.proposal;
       const dest = args.destination;
       const target = dest ? [dest.project || "Outside projects", dest.chat || "New chat"].join(" / ") : "";
-      const place = dest ? [dest.host, dest.path, args.chat && "#" + args.chat].filter(Boolean).join(" · ") : "";
+      const place = dest ? [dest.host, dest.path, args.chat && "#" + args.chat].filter(Boolean).join(sep()) : "";
       const mode = item.delivery ? [args.mode === "steer" ? "Steer" : args.mode === "queue" ? "Queue" : "",
-        summarizes(item.proposal) ? "1 summary here" : DELIVERY[item.delivery]].filter(Boolean).join(" · ") : "";
+        summarizes(item.proposal) ? "1 summary here" : DELIVERY[item.delivery]].filter(Boolean).join(sep()) : "";
       return '<p class="as-ct is-big" dir="auto">' + (target ? esc(target) : t) + "</p>" +
         (place ? '<p class="as-destination" dir="auto">' + esc(place) + '</p>' : '') +
         (action === "watch" ? watchPreview(args, projects) : "") +
@@ -154,7 +155,7 @@ export function delegationCard(item, needs) {
     : ["waiting", "held", "paused"].includes(d.status) ? "wait"
     : d.status === "completed" ? "ok" : item.active || d.status === "watching" ? "run" : "info";
   const status = d.status.charAt(0).toUpperCase() + d.status.slice(1);
-  const label = watch || !item.active ? status : [status, DELIVERY[d.delivery]].filter(Boolean).join(" · ");
+  const label = watch || !item.active ? status : [status, DELIVERY[d.delivery]].filter(Boolean).join(sep());
   const waiting = item.active && d.chat && needs.find((i) => i.public_id === d.chat && !i.own &&
     ["question", "ask"].includes(i.kind));
   const review = waiting ? button({ id: "review", label: "Review " + (waiting.kind === "question" ? "question" : "request"), tone: "pri" }, itemKey(waiting)) : "";
@@ -180,7 +181,7 @@ function debugCalls(tools) {
       (call.issue ? '<p class="as-answer is-err">' + esc(call.issue) + '</p>' : '') +
       (call.code ? '<pre><code>' + esc(call.code) + '</code></pre>' : '') +
       (call.sources.length ? '<p>Sources: ' + esc(call.sources.join(", ")) + '</p>' : '') +
-      call.steps.map((step) => '<div class="as-step-call">' + callLine(step) + esc([step.source, step.detail].filter(Boolean).join(" · ")) + '</div>').join("") + '</div>';
+      call.steps.map((step) => '<div class="as-step-call">' + callLine(step) + esc([step.source && String(step.source).replace(" · ", sep()), step.detail].filter(Boolean).join(sep())) + '</div>').join("") + '</div>';
   }).join("") + '</details>';
 }
 

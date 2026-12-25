@@ -343,7 +343,7 @@
 :where(html.is-chat-root[data-chat-view="console"]) .chat-history-item.is-archived-project { opacity: 0.8; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-history-item.is-project .chat-history-title { align-items: flex-start; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-history-item.is-project .chat-history-title > :is(.chat-history-age, .chat-history-glyph, .chat-run-spin) { margin-top: 0.2rem; }
-:where(html.is-chat-root[data-chat-view="console"]) .chat-history-item.is-task .chat-history-name::after { content: " · task"; color: var(--steel); font-size: 0.72em; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-history-item.is-task .chat-history-name::after { content: " / task"; color: var(--steel); font-size: 0.72em; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-history-age > svg { display: block; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-history-draft {
   margin-right: 0.15rem;

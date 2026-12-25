@@ -164,13 +164,6 @@ window.fuseAnnounce = function fuseAnnounce(text, assertive) {
 // NanoGPT, Experiential Labs) opens a provider drawer per row; a scope with
 // [data-or-settings] has provider routing (order, precision floor, privacy)
 // saved to that URL.
-const ORDER_TEXT = {
-  "": (who) => `${who} weighs price, speed and uptime`,
-  price: () => "Cheapest provider first",
-  throughput: () => "Fastest provider first",
-  latency: () => "Quickest-to-start provider first",
-  quality: () => "Highest precision first, then cheapest",
-};
 const ORDER_NOTE = {
   "": (who) => `Listed by price; ${who} weighs price, speed and uptime per request.`,
   price: () => "In the order your requests try them: cheapest first.",
@@ -251,7 +244,6 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     settings.dataset.orBound = "1";
     const url = settings.dataset.orSettings;
     const who = settings.dataset.label || label;
-    const rule = settings.querySelector("[data-or-rule]");
     const unknownRow = settings.querySelector("[data-or-unknown]");
     const controls = () => Array.from(settings.querySelectorAll("[data-or-setting]"));
     const read = () => {
@@ -261,16 +253,6 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
         else if (el.getAttribute("aria-pressed") === "true") state[el.dataset.orSetting] = el.value;
       });
       return state;
-    };
-    const describe = (state) => {
-      const parts = [(ORDER_TEXT[state.sort || ""] || ORDER_TEXT[""])(who) + "."];
-      if (state.min_precision) {
-        const floor = state.min_precision === "fp16" ? "Only 16-bit weights" : "Only FP8 or better";
-        parts.push(floor + (state.precision_unknown ? ", or unpublished." : "."));
-      }
-      if (state.zdr) parts.push("Zero data retention only.");
-      else if (state.data_collection_deny) parts.push("Skips providers that may keep prompts.");
-      return parts.join(" ");
     };
     const show = (state) => {
       controls().forEach((el) => {
@@ -285,7 +267,6 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
         }
       });
       if (unknownRow) unknownRow.hidden = !state.min_precision;
-      if (rule) rule.textContent = describe(state);
     };
     let saved = read();
     show(saved);
@@ -1238,7 +1219,7 @@ if (artifactPage) {
     icon.hidden = !meta.icon;
     icon.textContent = meta.icon;
     artifactPage.querySelector("[data-artifact-title]").textContent = meta.title;
-    document.title = (meta.icon ? meta.icon + " " : "") + meta.title + " · Fuse";
+    document.title = (meta.icon ? meta.icon + " " : "") + meta.title + " - Fuse";
     frame.title = meta.title;
     if (!meta.owner) return;
     const back = artifactPage.querySelector(".artifact-back");
@@ -1262,7 +1243,7 @@ if (artifactPage) {
     versionSelect.replaceChildren(...history.map(({ version, note }) => {
       const latest = version === meta.version ? " (latest)" : "";
       const publicLabel = shared && version === (meta.shared_version || meta.version) ? " (shared)" : "";
-      return new Option(`v${version}${latest}${publicLabel}${note ? " · " + note.slice(0, 48) : ""}`, version);
+      return new Option(`v${version}${latest}${publicLabel}${note ? ", " + note.slice(0, 48) : ""}`, version);
     }));
     versionSelect.value = shown;
     const pin = menu.querySelector("select");
@@ -1492,7 +1473,7 @@ function renderProbe(el, data) {
       return `<li><span class="mark ${kind}">${mark}</span><span><b>${escapeText(c.name)}</b> <span class="detail">${escapeText(c.detail || "")}</span></span></li>`;
     })
     .join("");
-  const ms = data.ms ? ` · ${data.ms}ms` : "";
+  const ms = data.ms ? ` in ${data.ms}ms` : "";
   const head = data.ok
     ? `<p class="callout ok">Passed${ms}</p>`
     : `<p class="callout fault">Failed${ms}</p>`;
@@ -1507,7 +1488,7 @@ document.querySelectorAll(".probe").forEach((btn) => {
     btn.disabled = true;
     const label = btn.textContent;
     btn.textContent = "Testing…";
-    if (out) out.innerHTML = `<p class="pulse">Sending a short prompt and checking the wire…</p>`;
+    if (out) out.innerHTML = `<p class="pulse">Testing…</p>`;
     try {
       const r = await fetch("/admin/sources/" + encodeURIComponent(id) + "/test", {
         method: "POST",
@@ -2333,7 +2314,7 @@ window.fuseHold = function fuseHold(restore, same = () => true) {
         stop && stop !== "100" && "stops at " + stop + "%",
         some && models + " model" + (models === 1 ? "" : "s"),
       ].filter(Boolean);
-      if (out) out.textContent = parts.length ? parts.join(" · ") : "None";
+      if (out) out.textContent = parts.length ? parts.join(", ") : "None";
     };
     box.addEventListener("input", sync);
     box.addEventListener("change", sync);

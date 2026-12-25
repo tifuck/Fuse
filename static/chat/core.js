@@ -1,5 +1,6 @@
 // Shared helpers: formatting plus run predicates over S. No factories.
 import { S } from './state.js';
+import { sep } from './sep.js';
 import { runIsActive } from './traces/semantics.js';
 
 // Packed snapshots (?pack=1) carry each text/reasoning segment's length in
@@ -215,4 +216,4 @@ function fromHtml(html) {
   return tpl.content.firstElementChild;
 }
 
-export { deltaParts, escapeHtml, fromHtml, formatTokens, formatTurnDuration, formatTurnMeta, humanMs, messageRunLive, modelName, pageActive, runIsStopping, safeUrl, splitThink, untimed, usageInOut };
+export { deltaParts, escapeHtml, fromHtml, formatTokens, formatTurnDuration, formatTurnMeta, humanMs, messageRunLive, modelName, pageActive, runIsStopping, safeUrl, sep, splitThink, untimed, usageInOut };

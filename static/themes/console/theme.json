@@ -2,7 +2,7 @@
   "id": "console",
   "order": 0,
   "label": "Console",
-  "description": "Console is dense and terminal-like.",
+  "description": "Console is dense, like a terminal.",
   "font": "redhat",
   "wallpaper": "none",
   "scheme": "dark"

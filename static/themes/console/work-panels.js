@@ -31,7 +31,7 @@ function agentRowHtml(row, opts = {}) {
       ctx,
       commands ? `${commands} command${commands === 1 ? "" : "s"}` : "",
       alert,
-    ].filter(Boolean).join(" · ");
+    ].filter(Boolean).join(" / ");
     const id = deps.escapeHtml(row.id);
     const who = deps.escapeHtml(row.description || "subagent");
     // Each number is keyed so the runtime can bump the ones that changed.
@@ -97,7 +97,7 @@ function compactionMarkHtml(text, summary) {
       // summary itself is what reads first.
       const [, preamble = "", summaryText = handoff] = handoff.match(/^\[Compacted conversation\]\s*([\s\S]*?)\n\s*\n([\s\S]*)$/) || [];
       const note = preamble
-        ? `<details class="chat-compact-preamble"><summary>Context compacted<span> · handoff instructions to the model</span></summary>${deps.renderMarkdown(preamble, false, [])}</details>`
+        ? `<details class="chat-compact-preamble"><summary>Context compacted<span> / handoff instructions to the model</span></summary>${deps.renderMarkdown(preamble, false, [])}</details>`
         : "";
       return `<div class="chat-compact-handoff chat-md" data-compaction>${note}${deps.renderMarkdown(summaryText, false, [])}</div>`;
     }
@@ -123,11 +123,11 @@ function jobRowHtml(job, nowMs) {
       monitor ? "monitor" : "",
       label,
       Number.isFinite(events) && events > 0 ? `${events} event${events === 1 ? "" : "s"}` : "",
-    ].filter(Boolean).join(" · ");
+    ].filter(Boolean).join(" / ");
     const id = deps.escapeHtml(job.command_id || job.id);
     return (
       `<div class="chat-jobs-row is-${deps.escapeHtml(state)}${live ? " is-running" : ""}${monitor ? " is-monitor" : ""}" role="listitem" data-job-row="${id}">` +
-      `<button type="button" class="chat-jobs-output-link" data-show-job="${id}" title="${deps.escapeHtml(deps.toolText(title))}${meta ? " · " + deps.escapeHtml(meta) : ""}">` +
+      `<button type="button" class="chat-jobs-output-link" data-show-job="${id}" title="${deps.escapeHtml(deps.toolText(title))}${meta ? " / " + deps.escapeHtml(meta) : ""}">` +
       '<span class="chat-agents-dot" aria-hidden="true"></span>' +
       `<span class="chat-jobs-cmd">${deps.escapeHtml(deps.toolText(title))}</span>` +
       (meta ? `<span class="chat-jobs-meta">${deps.escapeHtml(meta)}</span>` : "") +

@@ -114,7 +114,7 @@
     panel.setAttribute("data-skill-review", "");
     const note = document.createElement("p");
     note.className = "skills-review-note";
-    note.textContent = (data.source ? "From github.com/" + data.source + " · not made by Fuse. " : "")
+    note.textContent = (data.source ? "From github.com/" + data.source + ", not made by Fuse. " : "")
       + "It has scripts that can run on your machines. Read every file before you turn it on.";
     panel.append(note);
     (data.files || []).forEach((file) => {
@@ -214,12 +214,10 @@
       const desc = document.createElement("p");
       desc.className = "skills-desc";
       desc.textContent = skill.description || "";
-      const badge = document.createElement("span");
-      badge.className = "skills-origin";
-      badge.textContent = originLabel(skill.origin);
       const toggle = document.createElement("label");
       toggle.className = "skills-toggle";
-      toggle.title = skill.enabled ? "On: loads in coding chats" : "Off: costs no tokens";
+      toggle.title = !skill.enabled ? "Off: costs no tokens"
+        : skill.origin === "bundled" ? "On: loads in coding chats. Off sends it back to the library" : "On: loads in coding chats";
       const box = document.createElement("input");
       box.type = "checkbox";
       box.setAttribute("role", "switch");
@@ -281,11 +279,17 @@
       }
       const meta = document.createElement("div");
       meta.className = "skills-row-meta";
-      meta.append(slug, badge);
+      meta.append(slug);
+      if (skill.origin !== "bundled") {
+        const origin = document.createElement("span");
+        origin.className = "skills-origin";
+        origin.textContent = originLabel(skill.origin);
+        meta.append(origin);
+      }
       if (skill.review) {
         const flag = document.createElement("span");
         flag.className = "skills-origin is-review";
-        flag.textContent = "scripts · review to turn on";
+        flag.textContent = "has scripts, review to turn on";
         meta.append(flag);
       }
       const copy = document.createElement("div");
@@ -317,6 +321,11 @@
   const libCats = library?.querySelector("[data-lib-cats]");
   const libList = library?.querySelector("[data-lib-list]");
   let libCat = "";
+  const libSub = inline ? headSub : library?.querySelector("[data-lib-sub]");
+  const LIB_SUB = {
+    library: "Built into Fuse and checked. Adding one turns it on.",
+    import: "From outside Fuse and not checked. Read a skill before you turn it on.",
+  };
   // The category row scrolls sideways on narrow screens; fade it while more is hidden.
   const fadeCats = () => libCats?.classList.toggle("is-scrolling", libCats.scrollWidth - libCats.scrollLeft - libCats.clientWidth > 2);
 
@@ -329,6 +338,7 @@
     library.querySelectorAll("[data-lib-pane]").forEach((pane) => {
       pane.hidden = pane.getAttribute("data-lib-pane") !== name;
     });
+    if (libSub) libSub.textContent = LIB_SUB[name];
   }
 
   function renderLibrary() {
@@ -422,7 +432,7 @@
       library.hidden = !on;
       home.forEach((el) => { el.hidden = on; });
       if (headTitle) headTitle.textContent = on ? "Add skills" : headText[0];
-      if (headSub) headSub.textContent = on ? "Built into Fuse and checked. Adding one turns it on." : headText[1];
+      if (headSub && !on) headSub.textContent = headText[1];
     };
     if (inline) {
       library.querySelector("[data-lib-back]")?.addEventListener("click", () => {
@@ -433,7 +443,8 @@
       new MutationObserver(() => { if (root.hidden) showLibrary(false); })
         .observe(root, { attributes: true, attributeFilter: ["hidden"] });
     }
-    root.querySelectorAll("[data-library-open]").forEach((button) => {
+    // The page's own buttons sit in its top bar, outside the list.
+    (inline ? root : document).querySelectorAll("[data-library-open]").forEach((button) => {
       button.addEventListener("click", () => {
         libTab(button.getAttribute("data-library-open"));
         renderLibrary();
@@ -569,7 +580,7 @@
       const data = await api("/skills/catalog?q=" + encodeURIComponent(q));
       if (gen !== searchGen) return;
       renderHits(data.skills || []);
-      if (!(data.skills || []).length) showErr(searchError, "No GitHub skills matched.");
+      if (!(data.skills || []).length) showErr(searchError, "No skills match.");
     } catch (err) {
       if (gen === searchGen) showErr(searchError, err.message);
     } finally {

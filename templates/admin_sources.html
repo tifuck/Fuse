@@ -1,18 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Sources · Fuse{% endblock %}
+{% block title %}Sources - Fuse{% endblock %}
 {% block page_title %}Sources{% endblock %}
-{% block page_lead %}<p>Site-wide backends every account can use. User-linked plans are on <a href="/admin/pools">Pools</a>.</p>{% endblock %}
 {% block body %}
 {% if error %}<p class="callout fault" role="alert">{{ error }}</p>{% endif %}
 {% if notice %}<p class="callout ok">{{ notice }}</p>{% endif %}
 <div class="stack-y">
 <nav class="settings-jump" aria-label="On this page">
   <a href="#providers">All sources</a>
-  <a href="#llama">Local inference</a>
-  <a href="#ollama">Ollama Cloud</a>
+  <a href="#llama">Local</a>
+  <a href="#ollama">Ollama</a>
   <a href="#openrouter">OpenRouter</a>
   <a href="#explabs">Experiential Labs</a>
-  <a href="#keyed">API-key providers</a>
+  <a href="#keyed">API keys</a>
   <a href="#compat">OpenAI-compatible</a>
   {% if endpoints_admin and endpoints_admin.enabled %}<a href="#endpoints">User endpoints</a>{% endif %}
   {% if speech %}<a href="#speech">Speech to text</a>{% endif %}
@@ -23,7 +22,7 @@
 {% if endpoints_admin and endpoints_admin.enabled %}
 <section class="panel" id="endpoints">
   <h2>User endpoints</h2>
-  <p class="aside">Inference servers users added. {% if endpoints_admin.approval %}Nobody but the owner can use one until you approve it, and every change waits for approval again; a new secret value under an existing header does not.{% else %}Approval is off (USER_ENDPOINTS_REQUIRE_APPROVAL): an endpoint whose checks pass is approved at once.{% endif %} Turn one off or delete it in All sources.</p>
+  <p class="aside">{% if endpoints_admin.approval %}Only its owner can use an endpoint until you approve it. Every change waits for approval again, except a new secret value under an existing header.{% else %}Approval is off (USER_ENDPOINTS_REQUIRE_APPROVAL): an endpoint whose checks pass is approved at once.{% endif %} Turn one off or delete it in All sources.</p>
   <div data-endpoints-mount="admin"></div>
   <script type="application/json" id="endpoints-data">{{ endpoints_admin|tojson }}</script>
   <script src="{{ asset('endpoints.js') }}" defer></script>
@@ -35,19 +34,18 @@
     <h2>All sources</h2>
     <form method="post" action="/admin/sources/refresh-models" class="head-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="btn ghost sm" type="submit">Refresh model lists</button>
+      <button class="btn ghost sm" type="submit" title="Lists also refresh on their own every 6 hours">Refresh model lists</button>
     </form>
   </div>
-  <p class="aside">Live model lists refresh on their own every 6 hours.</p>
   <div class="table-wrap">
     <table class="log">
-      <thead><tr><th>Provider</th><th>Takes</th><th class="tight">On</th><th class="tight"></th></tr></thead>
+      <thead><tr><th>Provider</th><th>Takes</th><th class="tight"><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
       {% for p in providers_overview %}
+      {% if loop.changed(p.group) %}<tr class="source-group"><th colspan="3" scope="colgroup">{{ p.group }}</th></tr>{% endif %}
       <tr>
-        <td data-label="Provider"><img class="provider-logo" src="{{ provider_logo_url(p.id) }}" alt="" aria-hidden="true"> {{ p.label }}{% if p.count > 1 %} <span class="dim">×{{ p.count }}</span>{% endif %} <span class="usage-sub">{{ p.group }}</span></td>
-        <td data-label="Takes">{% for k in p.kinds %}<span class="badge">{{ k }}</span> {% endfor %}</td>
-        <td data-label="On" class="tight">{% if p.enabled %}<span class="badge on">On</span>{% else %}<span class="badge off">Off</span>{% endif %}</td>
+        <td data-label="Provider"><img class="provider-logo" src="{{ provider_logo_url(p.id) }}" alt="" aria-hidden="true"> {{ p.label }}{% if p.count > 1 %} <span class="dim">×{{ p.count }}</span>{% endif %}{% if not p.enabled %} <span class="badge off">Off</span>{% endif %}</td>
+        <td data-label="Takes" class="dim">{{ p.kinds|join(', ')|capitalize }}</td>
         <td data-label="Actions" class="tight">
           <div class="row-actions">
             {% if p.source_id %}
@@ -77,7 +75,7 @@
     <input name="base_url" value="{{ s.base_url if s else '' }}" placeholder="http://192.168.1.20:8080/v1" required>
   </label>
   <label>API key
-    <input name="api_key" type="password" autocomplete="off" placeholder="{% if s and s.key_set %}Key is set — enter a new one to replace it{% else %}Optional{% endif %}">
+    <input name="api_key" type="password" autocomplete="off" placeholder="{% if s and s.key_set %}Saved. Enter a new key to replace it{% else %}Optional{% endif %}">
   </label>
   <label>Custom headers (one per line)
     <textarea name="headers" rows="2" autocomplete="off" spellcheck="false" placeholder="Optional, e.g. X-Api-Key: secret">{{ s.headers if s else '' }}</textarea>
@@ -88,32 +86,28 @@
   </label>
   <label class="check">
     <input type="checkbox" name="insecure" value="1"{% if s and s.insecure %} checked{% endif %}>
-    Skip TLS verify (self-signed / curl -k)
+    Skip TLS verification, for a self-signed certificate
   </label>
   <label class="check">
     <input type="checkbox" name="enabled" value="1"{% if not s or s.enabled %} checked{% endif %}>
-    Enabled — list and route its models for every user
+    List and route its models for every user
   </label>
   <button type="submit" class="btn">{{ 'Save' if s else 'Add server' }}</button>
 </form>
 {% endmacro %}
 <section class="panel" id="llama">
   <div class="account-head">
-    <div>
-      <p class="eyebrow">llama.cpp, vLLM, Ollama</p>
-      <h2>Local inference</h2>
-    </div>
+    <h2>Local servers</h2>
   </div>
-  <p class="aside">Servers on your network that speak OpenAI's <code>/v1</code>. Use the box's LAN address; tick skip-verify for a self-signed certificate. When two list the same model, the first one serves it.</p>
+  <p class="aside">llama.cpp, vLLM, Ollama or any other server that speaks OpenAI's <code>/v1</code>. When two list the same model, the first one serves it.</p>
   <div class="table-wrap">
     <table class="log keyed-admin">
-      <thead><tr><th>Server</th><th>Address</th><th class="tight">On</th><th class="tight"></th></tr></thead>
+      <thead><tr><th>Server</th><th>Address</th><th class="tight"><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
       {% for s in local_servers %}
       <tr>
-        <td data-label="Server">{{ s.name }}</td>
+        <td data-label="Server">{{ s.name }}{% if not s.enabled %} <span class="badge off">Off</span>{% endif %}</td>
         <td data-label="Address" class="mono">{{ s.base_url }}</td>
-        <td data-label="On" class="tight">{% if s.enabled %}<span class="badge on">On</span>{% else %}<span class="badge off">Off</span>{% endif %}</td>
         <td data-label="Actions" class="tight">
           <div class="row-actions">
             <button type="button" class="btn ghost sm probe" data-source="{{ s.id }}">Test</button>
@@ -126,10 +120,10 @@
           </div>
         </td>
       </tr>
-      <tr class="probe-row hidden" id="probe-{{ s.id }}"><td colspan="4"></td></tr>
+      <tr class="probe-row hidden" id="probe-{{ s.id }}"><td colspan="3"></td></tr>
       <tr class="keyed-admin-keys">
-        <td colspan="4">
-          <details>
+        <td colspan="3">
+          <details class="sources-how">
             <summary>Settings</summary>
             {{ local_server_form(s) }}
           </details>
@@ -137,8 +131,8 @@
       </tr>
       {% endfor %}
       <tr class="keyed-admin-keys">
-        <td colspan="4">
-          <details>
+        <td colspan="3">
+          <details class="sources-how">
             <summary>Add a server</summary>
             {{ local_server_form() }}
           </details>
@@ -152,35 +146,32 @@
 {% if speech %}
 <section class="panel" id="speech">
   <div class="account-head">
-    <div>
-      <p class="eyebrow">Dictation</p>
-      <h2>Speech to text</h2>
-    </div>
+    <h2>Speech to text</h2>
     <div class="head-actions">
-      {% if speech.enabled %}<span class="badge on">On</span>{% else %}<span class="badge off">Off</span>{% endif %}
+      {% if not speech.enabled %}<span class="badge off">Off</span>{% endif %}
       <button type="button" class="btn ghost sm probe" data-source="{{ speech.id }}">Test</button>
     </div>
   </div>
   <div class="probe-out hidden" id="probe-{{ speech.id }}"></div>
-  <p class="aside">One OpenAI-compatible <code>/v1/audio/transcriptions</code> server for every account, such as <a href="https://speaches.ai/">Speaches</a> with Parakeet or Whisper. Chat shows a mic while this is on. Audio passes through and is never stored. Test lists the server's models.</p>
+  <p class="aside">An OpenAI-compatible <code>/v1/audio/transcriptions</code> server, such as <a href="https://speaches.ai/">Speaches</a> with Parakeet or Whisper. Audio passes through Fuse and is never stored.</p>
   <form method="post" action="/admin/speech" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Base URL
       <input name="base_url" value="{{ speech.cfg.get('base_url', '') }}" placeholder="https://stt.example.com:8000/v1">
     </label>
     <label>API key
-      <input name="api_key" type="password" autocomplete="off" placeholder="{% if speech.key_set %}Key is set — enter a new one to replace it{% else %}Optional{% endif %}">
+      <input name="api_key" type="password" autocomplete="off" placeholder="{% if speech.key_set %}Saved. Enter a new key to replace it{% else %}Optional{% endif %}">
     </label>
     <label>Model
       <input name="model" value="{{ speech.cfg.get('model', '') }}" placeholder="istupakov/parakeet-tdt-0.6b-v3-onnx">
     </label>
     <label class="check">
       <input type="checkbox" name="insecure" value="1"{% if not speech.cfg.get('verify', 1) %} checked{% endif %}>
-      Skip TLS verify (self-signed / curl -k)
+      Skip TLS verification, for a self-signed certificate
     </label>
     <label class="check">
       <input type="checkbox" name="enabled" value="1"{% if speech.enabled %} checked{% endif %}>
-      Enabled — show the mic in chat for every user
+      Show the mic in chat for every user
     </label>
     <button type="submit" class="btn">Save speech to text</button>
   </form>
@@ -189,24 +180,21 @@
 
 <section class="panel" id="tts">
   <div class="account-head">
-    <div>
-      <p class="eyebrow">Read aloud</p>
-      <h2>Text to speech</h2>
-    </div>
+    <h2>Text to speech</h2>
     <div class="head-actions">
-      {% if tts.enabled and tts.cfg.get('tested') %}<span class="badge on">On</span>{% elif tts.enabled %}<span class="badge off">Not tested</span>{% else %}<span class="badge off">Off</span>{% endif %}
+      {% if not tts.enabled %}<span class="badge off">Off</span>{% elif not tts.cfg.get('tested') %}<span class="badge off">Not tested</span>{% endif %}
       <button type="button" class="btn ghost sm probe" data-source="{{ tts.id }}">Test</button>
     </div>
   </div>
   <div class="probe-out hidden" id="probe-{{ tts.id }}"></div>
-  <p class="aside">One OpenAI-compatible <code>/v1/audio/speech</code> server for every account, such as <a href="https://speaches.ai/">Speaches</a> with Kokoro. Replies get a Read aloud button once this is enabled and its Test passes; saving turns it off until the next Test. Code blocks, tables, links and long paths are skipped or shortened before reading.</p>
+  <p class="aside">An OpenAI-compatible <code>/v1/audio/speech</code> server, such as <a href="https://speaches.ai/">Speaches</a> with Kokoro. Saving turns it off until Test passes.</p>
   <form method="post" action="/admin/tts" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Base URL
       <input name="base_url" value="{{ tts.cfg.get('base_url', '') }}" placeholder="https://tts.example.com:8000/v1">
     </label>
     <label>API key
-      <input name="api_key" type="password" autocomplete="off" placeholder="{% if tts.key_set %}Key is set — enter a new one to replace it{% else %}Optional{% endif %}">
+      <input name="api_key" type="password" autocomplete="off" placeholder="{% if tts.key_set %}Saved. Enter a new key to replace it{% else %}Optional{% endif %}">
     </label>
     <label>Model
       <input name="model" value="{{ tts.cfg.get('model', '') }}" placeholder="speaches-ai/Kokoro-82M-v1.0-ONNX">
@@ -216,11 +204,11 @@
     </label>
     <label class="check">
       <input type="checkbox" name="insecure" value="1"{% if tts.cfg and not tts.cfg.get('verify', 1) %} checked{% endif %}>
-      Skip TLS verify (self-signed / curl -k)
+      Skip TLS verification, for a self-signed certificate
     </label>
     <label class="check">
       <input type="checkbox" name="enabled" value="1"{% if tts.enabled %} checked{% endif %}>
-      Enabled — show Read aloud on replies for every user once tested
+      Show Read aloud on replies for every user, once Test passes
     </label>
     <button type="submit" class="btn">Save text to speech</button>
   </form>
@@ -228,35 +216,32 @@
 
 <section class="panel" id="judge">
   <div class="account-head">
-    <div>
-      <p class="eyebrow">Auto mode</p>
-      <h2>Permission judge</h2>
-    </div>
+    <h2>Permission judge</h2>
     <div class="head-actions">
-      {% if judge.enabled and judge.cfg.get('tested') %}<span class="badge on">On</span>{% elif judge.enabled %}<span class="badge off">Not tested</span>{% else %}<span class="badge off">Off</span>{% endif %}
+      {% if not judge.enabled %}<span class="badge off">Off</span>{% elif not judge.cfg.get('tested') %}<span class="badge off">Not tested</span>{% endif %}
       <button type="button" class="btn ghost sm probe" data-source="{{ judge.id }}">Test</button>
     </div>
   </div>
   <div class="probe-out hidden" id="probe-{{ judge.id }}"></div>
-  <p class="aside">A small model on an OpenAI-compatible <code>/v1/chat/completions</code> server on this network that returns logprobs, such as llama.cpp with Qwen3-4B-Instruct. Once enabled and its Test passes, it decides Auto mode's asks for every user, in place of Jev over OpenRouter, so commands and paths never leave the network. Saving turns it off until the next Test.</p>
+  <p class="aside">A small model on an OpenAI-compatible <code>/v1/chat/completions</code> server that returns logprobs, such as llama.cpp with Qwen3-4B-Instruct. It replaces Jev over OpenRouter, so with a server on your network, commands and paths never leave it. Saving turns it off until Test passes.</p>
   <form method="post" action="/admin/judge" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Base URL
       <input name="base_url" value="{{ judge.cfg.get('base_url', '') }}" placeholder="https://judge.example.com:11437/v1">
     </label>
     <label>API key
-      <input name="api_key" type="password" autocomplete="off" placeholder="{% if judge.key_set %}Key is set — enter a new one to replace it{% else %}Optional{% endif %}">
+      <input name="api_key" type="password" autocomplete="off" placeholder="{% if judge.key_set %}Saved. Enter a new key to replace it{% else %}Optional{% endif %}">
     </label>
     <label>Model
       <input name="model" value="{{ judge.cfg.get('model', '') }}" placeholder="qwen3-4b-instruct-2507">
     </label>
     <label class="check">
       <input type="checkbox" name="insecure" value="1"{% if judge.cfg and not judge.cfg.get('verify', 1) %} checked{% endif %}>
-      Skip TLS verify (self-signed / curl -k)
+      Skip TLS verification, for a self-signed certificate
     </label>
     <label class="check">
       <input type="checkbox" name="enabled" value="1"{% if judge.enabled %} checked{% endif %}>
-      Enabled — judge Auto mode for every user once tested
+      Decide Auto mode's asks for every user, once Test passes
     </label>
     <button type="submit" class="btn">Save permission judge</button>
   </form>
@@ -264,18 +249,15 @@
 
 <section class="panel" id="ollama">
   <div class="account-head">
-    <div>
-      <p class="eyebrow">Ollama Cloud</p>
-      <h2>Rotating keys</h2>
-    </div>
+    <h2>Ollama Cloud</h2>
     <div class="head-actions">
-      {% if ollama and ollama['enabled'] %}<span class="badge on">On</span>{% else %}<span class="badge off">Off</span>{% endif %}
+      {% if not (ollama and ollama['enabled']) %}<span class="badge off">Off</span>{% endif %}
       {% if ollama %}<button type="button" class="btn ghost sm probe" data-source="{{ ollama['id'] }}">Test</button>{% endif %}
     </div>
   </div>
   <div class="probe-out hidden" {% if ollama %}id="probe-{{ ollama['id'] }}"{% endif %}></div>
   <p class="aside">Keys rotate per request; a key that runs out (429) cools down. Only models these keys can call are listed.</p>
-  <p class="usage-sub">{{ ollama_total }} key{{ 's' if ollama_total != 1 else '' }} · {{ ollama_ready }} ready · {{ ollama_cooling }} cooling · {{ ollama_problem }} problem{% if ollama_catalog %} · {{ ollama_catalog.free|length }} free · {{ ollama_catalog.gated|length }} paid hidden{% endif %}</p>
+  <p class="usage-sub facts"><span>{{ ollama_total }} key{{ 's' if ollama_total != 1 else '' }}</span><span>{{ ollama_ready }} ready</span><span>{{ ollama_cooling }} cooling</span><span>{{ ollama_problem }} with a problem</span>{% if ollama_catalog %}<span>{{ ollama_catalog.free|length }} free models</span><span>{{ ollama_catalog.gated|length }} paid hidden</span>{% endif %}</p>
   {% if ollama_keys %}
   <div class="table-wrap">
     <table class="log keys-table">
@@ -285,14 +267,14 @@
           <th class="tight">State</th>
           <th>Last</th>
           <th class="tight">Until</th>
-          <th class="tight"></th>
+          <th class="tight"><span class="visually-hidden">Actions</span></th>
         </tr>
       </thead>
       <tbody>
       {% for k in ollama_keys %}
       <tr{% if k.state_kind in ('off', 'cool') %} class="is-problem"{% endif %}>
         <td data-label="Key" class="mono">{{ k.prefix }}{% if k.label %} <span class="key-model">{{ k.label }}</span>{% endif %}</td>
-        <td data-label="State" class="tight"><span class="badge {{ k.state_kind }}">{{ k.state_label }}</span></td>
+        <td data-label="State" class="tight">{% if k.state_kind == 'on' %}{{ k.state_label }}{% else %}<span class="badge {{ k.state_kind }}">{{ k.state_label }}</span>{% endif %}</td>
         <td data-label="Last" class="mono nows">{% if k.last_label %}{{ k.last_label }}{% else %}—{% endif %}</td>
         <td data-label="Until" class="mono nows tight">{% if k.available_label %}{{ k.available_label }}{% else %}—{% endif %}</td>
         <td data-label="Actions" class="tight">
@@ -311,13 +293,13 @@
     {% if ollama_has_prev %}
     <a class="btn ghost sm" href="/admin/sources?keys={{ ollama_page - 1 }}">Previous</a>
     {% endif %}
-    <span class="pager-meta">{{ ollama_from }}–{{ ollama_to }} of {{ ollama_total }} · problems first</span>
+    <span class="pager-meta">{{ ollama_from }}–{{ ollama_to }} of {{ ollama_total }}, problems first</span>
     {% if ollama_has_next %}
     <a class="btn ghost sm" href="/admin/sources?keys={{ ollama_page + 1 }}">Next</a>
     {% endif %}
   </nav>
   {% elif ollama_total %}
-  <p class="pager-meta">{{ ollama_from }}–{{ ollama_to }} of {{ ollama_total }}{% if ollama_problem %} · problems first{% endif %}</p>
+  <p class="pager-meta">{{ ollama_from }}–{{ ollama_to }} of {{ ollama_total }}{% if ollama_problem %}, problems first{% endif %}</p>
   {% endif %}
   {% else %}
   <p class="empty">No Ollama Cloud keys yet.</p>
@@ -334,16 +316,16 @@
       <textarea name="keys" rows="3" placeholder="Paste new keys. Existing keys are kept."></textarea>
     </label>
     {% set ollama_site = ollama_cfg.get('site_access', 'everyone') %}
-    <label>These keys serve
+    <label>Site keys serve
       <select name="site_access">
         <option value="everyone"{% if ollama_site == 'everyone' %} selected{% endif %}>Everyone</option>
         <option value="admins"{% if ollama_site == 'admins' %} selected{% endif %}>Admins</option>
-        <option value="none"{% if ollama_site == 'none' %} selected{% endif %}>Nobody (personal keys only)</option>
+        <option value="none"{% if ollama_site == 'none' %} selected{% endif %}>Nobody</option>
       </select>
     </label>
     <label class="check">
       <input type="checkbox" name="enabled" value="1"{% if ollama and ollama['enabled'] %} checked{% endif %}>
-      Enabled — list and route Ollama Cloud models; users may add their own key on Sources
+      List and route Ollama Cloud models. Users may add their own key on Sources
     </label>
     <button type="submit" class="btn">Save Ollama</button>
   </form>
@@ -351,23 +333,19 @@
 
 <section class="panel" id="openrouter">
   <div class="account-head">
-    <div>
-      <p class="eyebrow">OpenRouter</p>
-      <h2>Personal keys only</h2>
-    </div>
+    <h2>OpenRouter</h2>
     <div class="head-actions">
-      {% if openrouter and openrouter['enabled'] %}<span class="badge on">On</span>{% else %}{% if openrouter %}<span class="badge off">Off</span>{% endif %}{% endif %}
-      {% if openrouter %}<button type="button" class="btn ghost sm probe" data-source="{{ openrouter['id'] }}">Test</button>{% endif %}
+      {% if openrouter and not openrouter['enabled'] %}<span class="badge off">Off</span>{% endif %}
+      {% if openrouter %}<button type="button" class="btn ghost sm probe" data-source="{{ openrouter['id'] }}" title="Reads the catalog only">Test</button>{% endif %}
     </div>
   </div>
   <div class="probe-out hidden" {% if openrouter %}id="probe-{{ openrouter['id'] }}"{% endif %}></div>
-  <p class="aside">No site-wide key: each user adds their own on <a href="/sources">Sources</a>. Test reads the catalog only.</p>
-  <p class="usage-sub">{{ openrouter_user_count }} personal key{{ 's' if openrouter_user_count != 1 else '' }} on Sources</p>
+  <p class="aside">Each user adds their own key on <a href="/sources">Sources</a>; there is no site key. {{ openrouter_user_count }} linked now.</p>
   <form method="post" action="/admin/sources/openrouter" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="check">
       <input type="checkbox" name="enabled" value="1"{% if openrouter and openrouter['enabled'] %} checked{% endif %}>
-      Enabled — route personal OpenRouter keys
+      Route personal OpenRouter keys
     </label>
     <button type="submit" class="btn">Save OpenRouter</button>
   </form>
@@ -375,31 +353,30 @@
 
 <section class="panel" id="explabs">
   <div class="account-head">
-    <div><p class="eyebrow">Experiential Labs</p><h2>Personal keys only</h2></div>
-    <span class="badge {{ 'on' if explabs and explabs['enabled'] else 'off' }}">{{ 'On' if explabs and explabs['enabled'] else 'Off' }}</span>
+    <h2>Experiential Labs</h2>
+    {% if not (explabs and explabs['enabled']) %}<span class="badge off">Off</span>{% endif %}
   </div>
-  <p class="aside">No shared key: each user adds their own on <a href="/sources">Sources</a>. Only <code>explabs/…</code> models use it.</p>
-  <p class="usage-sub">{{ explabs_user_count }} personal key{{ 's' if explabs_user_count != 1 else '' }} on Sources</p>
+  <p class="aside">Each user adds their own key on <a href="/sources">Sources</a>; there is no site key. {{ explabs_user_count }} linked now. Only <code>explabs/…</code> models use them.</p>
   <form method="post" action="/admin/sources/explabs" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="check"><input type="checkbox" name="enabled" value="1"{% if explabs and explabs['enabled'] %} checked{% endif %}> Enabled — route personal Experiential Labs keys</label>
+    <label class="check"><input type="checkbox" name="enabled" value="1"{% if explabs and explabs['enabled'] %} checked{% endif %}> Route personal Experiential Labs keys</label>
     <button type="submit" class="btn">Save Experiential Labs</button>
   </form>
 </section>
 
 <section class="panel" id="keyed">
   <div class="account-head">
-    <div><p class="eyebrow">API-key providers</p><h2>Personal keys, optional site keys</h2></div>
+    <h2>API keys</h2>
   </div>
-  <p class="aside">Users add their own keys on <a href="/sources">Sources</a>; each serves only its owner. A site key serves nobody until you choose who may use it.</p>
+  <p class="aside">A key a user adds on <a href="/sources">Sources</a> serves only them. A site key serves nobody until you choose who may use it.</p>
   <div class="table-wrap">
     <table class="log keyed-admin">
-      <thead><tr><th>Provider</th><th class="num tight">Personal</th><th class="num tight">Site keys</th><th class="tight">Site keys serve</th><th class="tight">On</th><th class="tight"></th></tr></thead>
+      <thead><tr><th>Provider</th><th class="num tight">Personal keys</th><th class="num tight">Site keys</th><th class="tight">Site keys serve</th><th class="tight">On</th><th class="tight"><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
       {% for p in keyed_admin %}
       <tr id="keyed-{{ p.id }}">
         <td data-label="Provider">{{ p.label }}</td>
-        <td data-label="Personal" class="mono num tight">{{ p.personal }}</td>
+        <td data-label="Personal keys" class="mono num tight">{{ p.personal }}</td>
         <td data-label="Site keys" class="mono num tight">{{ p.site|length }}</td>
         <td data-label="Site keys serve" class="tight">
           <select name="site_access" form="keyed-form-{{ p.id }}" aria-label="Who {{ p.label }} site keys serve">
@@ -418,7 +395,7 @@
       </tr>
       <tr class="keyed-admin-keys">
         <td colspan="6">
-          <details>
+          <details class="sources-how">
             <summary>{% if p.site %}{{ p.site|length }} site key{{ 's' if p.site|length != 1 else '' }}{% else %}Add a site key{% endif %}</summary>
             {% for k in p.site %}
             <form method="post" action="/admin/providers/{{ p.id }}/keys/{{ k.id }}/delete" class="row-actions" data-confirm="Remove this {{ p.label }} site key?">
@@ -446,17 +423,16 @@
 </section>
 
 {% if extras %}
-<section class="panel">
-  <h2>Other OpenAI-compatible</h2>
+<section class="panel" data-section="compat">
+  <h2>OpenAI-compatible</h2>
   <div class="table-wrap">
     <table class="log">
-      <thead><tr><th>Name</th><th class="num tight">Keys</th><th class="tight">On</th><th class="tight"></th></tr></thead>
+      <thead><tr><th>Name</th><th class="num tight">Keys</th><th class="tight"><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
       {% for s in extras %}
       <tr>
-        <td data-label="Name">{{ s['name'] }}</td>
+        <td data-label="Name">{{ s['name'] }}{% if not s['enabled'] %} <span class="badge off">Off</span>{% endif %}</td>
         <td data-label="Keys" class="mono num tight">{{ extra_counts.get(s['id'], 0) }}</td>
-        <td data-label="On" class="tight">{% if s['enabled'] %}<span class="badge on">On</span>{% else %}<span class="badge off">Off</span>{% endif %}</td>
         <td data-label="Actions" class="tight">
           <div class="row-actions">
             <button type="button" class="btn ghost sm probe" data-source="{{ s['id'] }}">Test</button>
@@ -471,7 +447,7 @@
           </div>
         </td>
       </tr>
-      <tr class="probe-row hidden" id="probe-{{ s['id'] }}"><td colspan="4"></td></tr>
+      <tr class="probe-row hidden" id="probe-{{ s['id'] }}"><td colspan="3"></td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -480,8 +456,7 @@
 {% endif %}
 
 <section class="panel" id="compat">
-  <h2>Add OpenAI-compatible</h2>
-  <p class="aside">Any other OpenAI-compatible upstream. The providers above have their own tabs.</p>
+  <h2>Add an OpenAI-compatible source</h2>
   <form method="post" action="/admin/sources" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="type" value="openai">
@@ -490,7 +465,7 @@
     <label>Keys (one per line) <textarea name="keys" rows="3"></textarea></label>
     <label>Rotation
       <select name="rotation">
-        <option value="sticky">Sticky (cache-aware, recommended)</option>
+        <option value="sticky">Sticky, keeps prompt caches (recommended)</option>
         <option value="every_request">Every request</option>
         <option value="round_robin">Round robin</option>
         <option value="none">None</option>

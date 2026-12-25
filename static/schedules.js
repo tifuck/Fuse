@@ -152,12 +152,6 @@
     return item.recur_kind === "watch";
   }
 
-  function kindLabel(item) {
-    if (item.kind_label) return item.kind_label;
-    if (isWatch(item)) return "Watch";
-    return item.recur_kind === "once" ? "Once" : "Repeats";
-  }
-
   function isActive(item) {
     return Boolean(item.enabled) && !item.paused;
   }
@@ -169,9 +163,9 @@
   function targetLabel(item) {
     if (item.target === "project") {
       const name = item.project_name || "Project";
-      return item.host_alias ? `${name} · ${item.host_alias}` : name;
+      return item.host_alias ? `${name} / ${item.host_alias}` : name;
     }
-    return "Chat";
+    return item.fresh_each_fire ? "New chat each run" : "One chat";
   }
 
   function chatHref(threadId) {
@@ -184,30 +178,30 @@
     return w.host_id ? "a machine" : "a removed machine";
   }
 
+  function restLabel(item) {
+    if (!item.enabled) return "Ended";
+    return item.paused ? "Paused" : "";
+  }
+
   // The live line under a task: when it runs next, or what its watch saw.
   function stateHtml(item) {
-    if (isWatch(item)) {
-      const w = item.watch;
-      if (!w) return `<span class="sched-muted">Watch details load with the next update.</span>`;
-      const parts = [];
-      const host = escapeHtml(hostLabel(item));
-      if (!item.enabled) parts.push(`Ended · watched ${host}`);
-      else if (item.paused) parts.push(`Paused · watch on ${host}`);
-      else parts.push(`Watching on <b>${host}</b>`);
-      parts.push(w.last_check_at ? `checked ${escapeHtml(fmtAgo(w.last_check_at))}` : "not checked yet");
-      if (w.last_exit !== null && w.last_exit !== undefined && w.last_exit !== "") parts.push(`exit ${escapeHtml(w.last_exit)}`);
-      let html = `<span>${parts.join(" · ")}</span>`;
+    const rest = restLabel(item);
+    const parts = rest ? [`<span class="sched-muted">${rest}</span>`] : [];
+    if (!rest && item.next_fire_at) parts.push(`<span>Next <b>${escapeHtml(fmtNext(item.next_fire_at))}</b></span>`);
+    const w = item.watch;
+    if (isWatch(item) && w) {
+      if (!w.host_id) parts.push(`<span class="sched-warn">Machine removed</span>`);
+      else if (w.host_online === false) parts.push(`<span class="sched-warn">Machine offline, checks resume when it reconnects</span>`);
+      parts.push(`<span>${w.last_check_at ? `Checked ${escapeHtml(fmtAgo(w.last_check_at))}` : "Not checked yet"}</span>`);
+      if (w.last_exit !== null && w.last_exit !== undefined && w.last_exit !== "") parts.push(`<span>Exit ${escapeHtml(String(w.last_exit))}</span>`);
       const check = checks[item.id];
       if (check && Date.now() - check.at < 60000) {
-        html += `<span class="sched-check ${check.hit ? "is-hit" : ""}">${check.hit ? "Condition holds" : "Condition does not hold"}</span>`;
+        parts.push(`<span class="sched-check ${check.hit ? "is-hit" : ""}">${check.hit ? "Condition holds" : "Condition does not hold"}</span>`);
       }
-      if (w.host_id && w.host_online === false) html += `<span class="sched-warn">Machine offline: checks wait until it reconnects.</span>`;
-      if (w.last_error) html += `<span class="sched-err" title="${escapeAttr(w.last_error)}">${escapeHtml(w.last_error)}</span>`;
-      return html;
     }
-    if (item.paused) return `<span>Paused</span>`;
-    if (item.enabled && item.next_fire_at) return `<span>Next <b>${escapeHtml(fmtNext(item.next_fire_at))}</b></span>`;
-    return `<span class="sched-muted">Ended</span>`;
+    if (item.last_fire_at) parts.push(`<span>Last run ${escapeHtml(fmtAgo(item.last_fire_at))}${item.last_status === "completed" ? ", done" : ""}</span>`);
+    if (w?.last_error) parts.push(`<span class="sched-err" title="${escapeAttr(w.last_error)}">${escapeHtml(w.last_error)}</span>`);
+    return parts.join("");
   }
 
   function limitsText(item) {
@@ -218,10 +212,10 @@
   }
 
   function rowHtml(item) {
-    const kind = kindLabel(item);
     const watch = isWatch(item);
     const fault = isFailing(item);
-    const status = item.last_status
+    // A finished run is said in the state line; the badge marks the rest.
+    const status = item.last_status && item.last_status !== "completed"
       ? `<span class="sched-status is-${escapeAttr(item.last_status)}" title="${escapeAttr(item.last_error || `Last run ${fmtWhen(item.last_fire_at)}`)}">${escapeHtml(statusLabel(item.last_status))}</span>`
       : "";
     const meta = [item.when || "", targetLabel(item), ...limitsText(item)].filter(Boolean);
@@ -240,18 +234,17 @@
       </label>
       <div class="sched-row-main">
         <div class="sched-row-head">
-          <span class="sched-kind is-${escapeAttr(kind.toLowerCase())}">${escapeHtml(kind)}</span>
           <button type="button" class="sched-name" data-act="open" aria-expanded="${openId === item.id}" title="${escapeAttr(item.name)}">${escapeHtml(item.name)}</button>
           ${status}
         </div>
-        <p class="sched-row-meta">${meta.map((m) => `<span>${escapeHtml(m)}</span>`).join("")}</p>
-        <p class="sched-row-state">${stateHtml(item)}</p>
+        <p class="sched-row-meta facts">${meta.map((m) => `<span>${escapeHtml(m)}</span>`).join("")}</p>
+        <p class="sched-row-state facts">${stateHtml(item)}</p>
         ${error}
       </div>
       <div class="sched-row-actions">
         <button type="button" class="btn sm ghost" data-act="run"${dis}>Run now</button>
         ${watch ? `<button type="button" class="btn sm ghost" data-act="check"${dis}>Check now</button>` : ""}
-        ${href ? `<a class="btn sm ghost" href="${href}">Chat</a>` : ""}
+        ${href ? `<a class="btn sm ghost" href="${href}">Open chat</a>` : ""}
         <button type="button" class="btn sm ghost" data-act="edit"${dis}>Edit</button>
         <button type="button" class="btn sm ghost sched-del" data-act="delete" aria-label="${escapeAttr(`Delete ${item.name}`)}"${dis}>Delete</button>
       </div>
@@ -260,6 +253,7 @@
 
   function renderSummary() {
     if (!summary) return;
+    root.classList.toggle("is-empty", !items.length);
     const counts = {
       active: items.filter(isActive).length,
       watching: items.filter((s) => isWatch(s) && isActive(s)).length,
@@ -282,7 +276,7 @@
       .filter((e) => e.at && e.at.getTime() <= horizon)
       .sort((a, b) => a.at - b.at);
     if (!due.length) {
-      upcoming.innerHTML = `<p class="sched-none">Nothing on the clock this week.</p>`;
+      upcoming.innerHTML = `<p class="sched-none">No runs scheduled.</p>`;
       return;
     }
     const today = window.fuseTime.dayNumber(now);
@@ -315,10 +309,9 @@
     list.innerHTML = items.map(rowHtml).join("");
   }
 
-  function factRow(label, value, { mono = false, raw = false } = {}) {
+  function factRow(label, value, { mono = false } = {}) {
     if (value === "" || value === null || value === undefined) return "";
-    const body = raw ? value : escapeHtml(value);
-    return `<div><dt>${escapeHtml(label)}</dt><dd${mono ? ' class="mono"' : ""}>${body}</dd></div>`;
+    return `<div><dt>${escapeHtml(label)}</dt><dd${mono ? ' class="mono"' : ""}>${escapeHtml(value)}</dd></div>`;
   }
 
   function watchHtml(item) {
@@ -355,7 +348,7 @@
     return `<ol class="sched-fires">${fires.map((row) => {
       const href = chatHref(row.thread_id);
       const fault = row.status === "failed" || row.status === "vault_locked";
-      const trigger = row.trigger === "watch" ? "Watch" : row.trigger === "manual" ? "Manual" : "";
+      const trigger = row.trigger === "manual" ? "Manual" : "";
       return `<li class="${fault ? "is-fault" : ""}">
         <span class="sched-when">${escapeHtml(fmtWhen(row.started_at))}</span>
         <span class="sched-fire-what"><span class="sched-status is-${escapeAttr(row.status)}">${escapeHtml(statusLabel(row.status))}</span>${trigger ? `<span class="sched-muted">${trigger}</span>` : ""}</span>
@@ -370,21 +363,22 @@
     detail.hidden = false;
     detailTitle.textContent = item.name;
     const watch = isWatch(item);
-    const runs = limitsText(item).join(" · ");
+    const when = item.when || "";
+    const zone = item.timezone || "";
     const next = (data?.preview || []).slice(0, 5);
     detailBody.innerHTML = `
       <dl class="sched-facts">
-        ${factRow("Starts", `${kindLabel(item)} · ${item.when || ""}`)}
+        ${watch ? "" : factRow("Starts", when)}
         ${factRow("Runs in", targetLabel(item))}
         ${factRow("Model", item.model || "")}
-        ${factRow("Timezone", item.timezone || "")}
-        ${factRow("Limits", runs)}
-        ${factRow("State", stateHtml(item), { raw: true })}
+        ${when.includes(`(${zone})`) ? "" : factRow("Timezone", zone)}
+        ${factRow("Limits", limitsText(item).join(", "))}
+        ${factRow("State", restLabel(item))}
       </dl>
       ${watch ? watchHtml(item) : ""}
       ${!watch && isActive(item) ? `<section class="sched-sub">
         <h3>Next runs</h3>
-        ${data ? (next.length ? `<ul class="sched-next">${next.map((t) => `<li>${escapeHtml(fmtNext(t))}</li>`).join("")}</ul>` : `<p class="sched-none">No more runs.</p>`) : `<p class="sched-none">Loading…</p>`}
+        ${data ? (next.length ? `<ul class="sched-next facts">${next.map((t) => `<li>${escapeHtml(fmtNext(t))}</li>`).join("")}</ul>` : `<p class="sched-none">No more runs.</p>`) : `<p class="sched-none">Loading…</p>`}
       </section>` : ""}
       <section class="sched-sub">
         <h3>History</h3>
@@ -410,7 +404,7 @@
       // A background refresh keeps what is shown and retries on the next
       // poll; a first load must not sit at "Loading…".
       if (first && openId === targetId && detailBody) {
-        detailBody.innerHTML = `<p class="sched-none">Could not load this task. It loads again on the next refresh.</p>`;
+        detailBody.innerHTML = `<p class="sched-none">Could not load this task. Trying again shortly.</p>`;
       }
     } finally {
       if (detailController === own) detailController = null;
@@ -472,7 +466,7 @@
       models.innerHTML = (cfg.models || []).map((m) => `<option value="${escapeAttr(m.id)}">${escapeHtml(m.name)}</option>`).join("");
     }
     if (projects) {
-      projects.innerHTML = (cfg.projects || []).map((p) => `<option value="${escapeAttr(p.id)}">${escapeHtml(p.name)} · ${escapeHtml(p.host_alias)}</option>`).join("");
+      projects.innerHTML = (cfg.projects || []).map((p) => `<option value="${escapeAttr(p.id)}">${escapeHtml(p.name)} / ${escapeHtml(p.host_alias)}</option>`).join("");
     }
     if (hostSel) {
       hostSel.innerHTML = (cfg.hosts || []).map((h) => `<option value="${escapeAttr(h.id)}">${escapeHtml(h.alias)}${h.online === false ? " (offline)" : ""}</option>`).join("");
@@ -482,7 +476,7 @@
   function selectTarget(select, id, label) {
     select.value = id ? String(id) : "";
     if (!select.value && select.options.length) {
-      const missing = new Option(`Unavailable — choose a ${label}`, "", false, true);
+      const missing = new Option(`Unavailable, choose a ${label}`, "", false, true);
       missing.disabled = true;
       select.prepend(missing);
       select.value = "";
@@ -561,6 +555,7 @@
     if (trigger === "once") {
       data.recur_kind = "once";
       data.once_at = instant("[data-f-once]", editing?.once_at, data.timezone);
+      if (!data.once_at) throw new Error("Choose when this task runs.");
     } else if (trigger === "watch") {
       const condition = $f("[data-f-condition]").value;
       const hostId = $f("[data-f-host]").value;
@@ -604,7 +599,7 @@
     // Latest edit wins: an older response must not overwrite a newer one.
     const seq = ++previewSeq;
     if (getSeg(triggerSeg) === "watch") {
-      preview.textContent = "Runs the prompt when a check's condition holds, at most once per wait.";
+      preview.textContent = "";
       return;
     }
     const name = $f("[data-f-name]").value.trim();
@@ -616,8 +611,8 @@
     try {
       const data = await api("/schedules/preview", { method: "POST", body: { ...payload(), id: editing?.id } });
       if (seq !== previewSeq) return;
-      const next = (data.preview || []).slice(0, 5).map(fmtWhen).join(" · ");
-      preview.textContent = next ? `Next: ${next}` : data.when || "";
+      const next = (data.preview || []).slice(0, 5).map((t) => `<span>${escapeHtml(fmtWhen(t))}</span>`).join("");
+      preview.innerHTML = next ? `<span>Next runs</span>${next}` : escapeHtml(data.when || "");
     } catch (error) {
       if (seq !== previewSeq) return;
       preview.textContent = error.message || "";

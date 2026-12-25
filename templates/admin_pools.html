@@ -1,7 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Pools · Fuse{% endblock %}
+{% block title %}Pools - Fuse{% endblock %}
 {% block page_title %}Pools{% endblock %}
-{% block page_lead %}<p>Who may route through linked subscriptions, and when an account is pulled out.</p>{% endblock %}
 {% block body %}
 {% if notice %}<p class="callout ok">{{ notice }}</p>{% endif %}
 <div class="set-page">
@@ -12,12 +11,15 @@
 
 <form method="post" action="/admin/pools" class="panel set" id="access">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <header class="set-head">
-    <h2>Who can use donated accounts</h2>
-    <p><strong>Shared</strong>: linked accounts may serve other users. Each owner chooses who (everyone on Fuse, anyone with pool access, people who share too, people they pick, or nobody) and on what terms, and requests use the caller's own accounts first. Off: everyone uses only what they linked. <strong>Open</strong>: users with no account of their own may use accounts shared with anyone with pool access. <strong>Everyone</strong>: owners may share with every signed-in user, which admits those users onto their accounts only; off, that choice reads as anyone with pool access.</p>
-  </header>
+  <header class="set-head"><h2>Who may use linked accounts</h2></header>
   <table class="pool-matrix">
-    <thead><tr><th scope="col">Pool</th><th scope="col">Linked</th><th scope="col">Shared</th><th scope="col">Open</th><th scope="col">Everyone</th></tr></thead>
+    <thead><tr>
+      <th scope="col">Pool</th>
+      <th scope="col">Linked</th>
+      <th scope="col">Shared<small>Linked accounts may serve other users, on terms each owner sets. Requests use the caller's own accounts first. Off: everyone uses only what they linked.</small></th>
+      <th scope="col">Open<small>Users with no account of their own may use accounts shared with anyone with pool access.</small></th>
+      <th scope="col">Everyone<small>Owners may share with every signed-in user, who then may use those accounts only. Off: that choice means anyone with pool access.</small></th>
+    </tr></thead>
     <tbody>
     {% for kind in pool_kinds %}
     {% set policy = pool_policies[kind] %}
@@ -39,7 +41,7 @@
 <section class="panel set" id="guards">
   <header class="set-head">
     <h2>Off-site usage guards</h2>
-    <p>Pull an account out of other users' routing for 24 hours when its quota rises without Fuse traffic (its owner is using it elsewhere). Its owner can still use it. Turning a guard off releases held accounts.</p>
+    <p>When an account's quota rises without Fuse traffic, a guard holds it from other users for 24 hours. Its owner can still use it. Turning a guard off releases held accounts.</p>
   </header>
   {% for kind in guard_kinds %}
   <form method="post" action="/admin/pools/guard/{{ kind }}" class="set-row">
@@ -51,7 +53,7 @@
     <div class="set-control">
       <label class="check">
         <input type="checkbox" name="offpool_usage_guard" value="1"{% if guards[kind] %} checked{% endif %}>
-        Hold accounts when usage rises off-site
+        Hold accounts<span class="visually-hidden"> of {{ pool_labels[kind] }} when usage rises off-site</span>
       </label>
       <button type="submit" class="btn ghost sm">Save</button>
     </div>

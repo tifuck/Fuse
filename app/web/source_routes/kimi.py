@@ -136,7 +136,7 @@ async def kimi_add(request: Request, api_key: str = Form(""), label: str = Form(
         _pool_flash[user["id"]] = ("err", err or "Could not add that key.", "kimi")
         return RedirectResponse("/sources", status_code=303)
     invalidate_model_cache("kimi")
-    _pool_flash[user["id"]] = ("ok", "Kimi Code key added to the pool.", "kimi")
+    _pool_flash[user["id"]] = ("ok", "Kimi Code key added.", "kimi")
     return RedirectResponse("/sources", status_code=303)
 
 

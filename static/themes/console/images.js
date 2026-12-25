@@ -55,7 +55,7 @@ function imagesWindowHtml() {
     const src = image ? image.preview_url || `data:${image.mime};base64,${image.data}` : "";
     const path = String(trace.path || "");
     const name = path.split(/[\\/]/).pop() || "Image";
-    const meta = [source, trace.host, deps.toolImageInfo(trace)].filter(Boolean).join(" · ");
+    const meta = [source, trace.host, deps.toolImageInfo(trace)].filter(Boolean).join(" / ");
     const pic = src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : '<span class="chat-images-gone">No preview</span>';
     return `<button type="button" class="chat-images-tile" role="listitem" data-images-item="${index}" data-src="${esc(src)}" data-name="${esc(name)}" data-path="${esc(path)}" data-meta="${esc(meta)}" aria-label="${esc(`Image ${index + 1}: ${name}`)}" title="${esc(path || name)}">
         <span class="chat-images-pic">${pic}</span>

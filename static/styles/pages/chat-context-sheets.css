@@ -193,10 +193,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  :where(html:not(.is-chat-root)) .settings-tools { margin-bottom: 0.65rem; }
 
   :where(html:not(.is-chat-root)) .settings-scroll { padding: 0.7rem 0.9rem 2.25rem; }
-  :where(html:not(.is-chat-root)) .settings-lead { font-size: var(--fs-md); max-width: none; margin-bottom: 0.7rem; }
   :where(html:not(.is-chat-root)) .settings-shell .chat-history-backdrop {
     display: none;
     position: absolute;

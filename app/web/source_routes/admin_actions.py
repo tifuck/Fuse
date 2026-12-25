@@ -233,7 +233,7 @@ async def admin_fetch_domains(
     save_domain_lists(black, white)
     _notices[user["id"]] = (
         f"Fetch domains saved. {len(black)} blocked"
-        + (f", {len(white)} allowed." if white else ". Whitelist empty — every other public domain is allowed.")
+        + (f", {len(white)} allowed." if white else ". Every other public domain is allowed.")
     )
     return RedirectResponse("/admin/web", status_code=303)
 
@@ -285,7 +285,8 @@ async def admin_ollama_save(
             status_code=400,
         )
     invalidate_model_cache("ollama")
-    _notices[user["id"]] = f"Ollama Cloud saved.{f' Added {added} key(s).' if added else ''}"
+    more = f" Added {added} key{'s' if added != 1 else ''}." if added else ""
+    _notices[user["id"]] = f"Ollama Cloud saved.{more}"
     return RedirectResponse("/admin/sources", status_code=303)
 
 
@@ -306,19 +307,19 @@ async def admin_pools_save(request: Request):
             cfg["open_access"] = form.get(f"{kind}_open_access", "0") in on
             cfg["allow_platform"] = form.get(f"{kind}_allow_platform", "0") in on
             conn.execute("UPDATE sources SET config=? WHERE id=?", (json.dumps(cfg), sid))
-    _notices[user["id"]] = "Shared pool access saved."
+    _notices[user["id"]] = "Pool access saved."
     return RedirectResponse("/admin/pools", status_code=303)
 
 
 _GUARD_SAVED = {
-    "grok": "Grok outside-usage guard saved.",
-    "zai": "Z.AI outside-usage guard saved.",
+    "grok": "Grok off-site usage guard saved.",
+    "zai": "Z.AI off-site usage guard saved.",
 }
 
 
 def _save_guard(user, kind: str, raw: str) -> RedirectResponse:
     pool_policy.set_guard(kind, raw in ("1", "on", "true"))
-    _notices[user["id"]] = _GUARD_SAVED.get(kind) or f"{pool_policy.POOL_LABELS[kind]} outside-usage guard saved."
+    _notices[user["id"]] = _GUARD_SAVED.get(kind) or f"{pool_policy.POOL_LABELS[kind]} off-site usage guard saved."
     return RedirectResponse("/admin/pools#guards", status_code=303)
 
 

@@ -63,10 +63,14 @@
 :where(html:not(.is-chat-root)) .settings-tools {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex: none;
+  order: 9;
   gap: 0.5rem;
-  margin: 0 0 0.75rem;
+  margin-left: auto;
 }
+/* The bar is 36px, 44px on touch: its buttons keep a rim of it. */
+html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { height: 26px; }
+@media (pointer: coarse) { html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { height: 36px; min-height: 0; } }
 :where(html:not(.is-chat-root)) .settings-tools:empty,
 :where(html:not(.is-chat-root)) .settings-tools:not(:has(*)) { display: none; }
 
@@ -101,16 +105,6 @@
   max-width: none;
   container: page / inline-size;
 }
-:where(html:not(.is-chat-root)) .settings-lead {
-  margin: 0 0 0.7rem;
-  max-width: 62ch;
-  color: var(--mute);
-  font-size: var(--fs-md);
-  line-height: 1.4;
-}
-:where(html:not(.is-chat-root)) .settings-lead:empty,
-:where(html:not(.is-chat-root)) .settings-lead:not(:has(*)) { display: none; }
-:where(html:not(.is-chat-root)) .settings-lead p { margin: 0; }
 :where(html:not(.is-chat-root)) .settings-shell .app-rail-nav {
   display: flex;
   flex-direction: column;
@@ -476,7 +470,6 @@
 }
 /* No top padding in the scroll box, so rows cannot pass above the search box. */
 html:root body.is-settings .settings-scroll:has(.set-find) { padding-top: 0; }
-html:root body.is-settings .settings-scroll:has(.set-find) > .settings-lead { margin-block: 0.75rem 0.35rem; }
 :where(html:not(.is-chat-root)) .set-search {
   position: relative;
   flex: 1 1 15rem;
@@ -561,7 +554,7 @@ label.check.set-switch input[type="checkbox"] { width: 2.1rem; height: 1.2rem; }
 :where(html:not(.is-chat-root)) .set-jump a:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse), (max-width: 800px) {
   body.is-settings :is(.btn, .set-switch),
-  body.is-settings :is(.set-jump, .settings-jump, .usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs, .uz-tabs, .uz-sort-bar) :is(button, a) { min-height: 44px; }
+  body.is-settings :is(.set-jump, .settings-jump, .usage-tabs, .uz-seg, .interval, .proj-tabs, .or-seg, .skills-tabs, .uz-tabs) :is(button, a) { min-height: 44px; }
 }
 @media (max-height: 540px) {
   :where(html:not(.is-chat-root)) .set-find { position: static; }
@@ -621,6 +614,7 @@ body.is-settings .panel.set { padding: 0; }
 .set-inline select { width: auto; }
 :where(html:not(.is-chat-root)) .set-control .is-off { opacity: 0.5; }
 .set-note { margin: 0 0 0.9rem; color: var(--mute); font-size: var(--fs-md); }
+.set-row.set-note { display: block; margin: 0; }
 .set-value { margin: 0; color: var(--mist); font-size: var(--fs-base); overflow-wrap: anywhere; }
 .set-foot {
   display: flex;
@@ -635,7 +629,7 @@ body.is-settings .panel.set { padding: 0; }
 .set-status:empty { display: none; }
 :where(html:not(.is-chat-root)) .set-status.is-ok { color: var(--ok); }
 :where(html:not(.is-chat-root)) .set-status.is-fault { color: var(--fault); }
-.set-link { display: inline-flex; align-items: center; gap: 0.35rem; }
+.set-link { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; }
 /* A details element's content sits in one anonymous box, so a memory row is
    a block, not the two-column grid of other rows. */
 /* Managed secrets: every row is the same three tracks (tick and name, value
@@ -716,10 +710,11 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"]:disab
   grid-row: 1 / span 2;
   padding: 0.3rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   color: var(--mist);
   font-size: var(--fs-sm);
 }
+html:is([data-chat-view="console"], [data-chat-view="tail"]) .set-mem > summary::after { border-radius: 0; }
 .set-mem[open] > summary::after { content: "Close"; color: var(--mute); }
 .set-mem > summary:hover::after { border-color: var(--mute); }
 .set-mem > summary span { overflow-wrap: anywhere; }
@@ -792,7 +787,7 @@ html[data-chat-console="true"] body.is-settings .set-appearance .ap-range::-moz-
 
 .pool-matrix { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .pool-matrix th, .pool-matrix td { padding: 0.55rem 1.1rem; border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
-.pool-matrix thead th { padding-top: 0.5rem; padding-bottom: 0.5rem; color: var(--mute); font: 500 0.62rem/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; background: color-mix(in srgb, var(--ink) 55%, var(--panel)); }
+.pool-matrix thead th { padding-top: 0.5rem; padding-bottom: 0.5rem; color: var(--mute); font: 500 0.62rem/1.3 var(--mono); background: color-mix(in srgb, var(--ink) 55%, var(--panel)); }
 .pool-matrix tbody th { font-weight: 500; color: var(--mist); overflow-wrap: anywhere; }
 :where(html:not(.is-chat-root)) .pool-matrix td.num { color: var(--mute); font-variant-numeric: tabular-nums; }
 .pool-matrix :is(th, td):nth-child(n+2) { width: 8rem; }

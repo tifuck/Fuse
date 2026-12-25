@@ -89,7 +89,7 @@
       uid: bundle.uid,
       vault: bundle.vault,
       hasSsh: hasSshHosts(),
-      message: "Unlock machines to use SSH. Your account password unwraps those secrets here — connector machines never need it.",
+      message: "Enter your account password to use SSH machines. Machines with the connector do not need it.",
       onUnlocked: () => {
         setVault("unlocked");
         reload();
@@ -180,12 +180,22 @@
     return "idle";
   }
 
-  function statusTitle(host) {
-    if (isAgent(host)) return host.online ? "Connector online" : "Connector offline";
-    if (!host.pinned) return "Not trusted yet";
-    if (host.last_error) return "Last check failed";
-    if (host.last_ok_at) return "Reachable";
-    return "Trusted";
+  // The state in a word or two, then when it was last true.
+  function statusParts(host) {
+    const ok = host.last_ok_at ? relWhen(host.last_ok_at) : "";
+    if (isAgent(host)) {
+      const stamp = host.last_ok_at || host.last_seen_at;
+      const when = stamp ? relWhen(stamp) : "";
+      if (host.online) return ["Online", when && `seen ${when}`];
+      return when ? ["Offline", `last seen ${when}`] : ["Never connected"];
+    }
+    if (!host.pinned) return ["Not trusted yet", ok && `last reachable ${ok}`];
+    if (host.last_error) return ["Last check failed", ok && `last reachable ${ok}`];
+    return ok ? ["Reachable", `checked ${ok}`] : ["Trusted", "not checked yet"];
+  }
+
+  function hostAddress(host) {
+    return `${host.username}@${host.hostname}${isAgent(host) ? "" : ":" + host.port}`;
   }
 
   function projectRow(host, p) {
@@ -194,10 +204,10 @@
     const icon = window.FuseProjects ? window.FuseProjects.icon(p, { size: 18, className: "hosts-proj-icon" }) : "";
     return (
       `<li class="hosts-proj${p.archived ? " is-archived" : ""}" data-project-row="${host.id}:${p.id}">` +
-      `<button type="button" class="hosts-proj-open" data-open-project="${host.id}:${p.id}" title="Start a new chat for ${esc(p.name)}">` +
+      `<button type="button" class="hosts-proj-open" data-open-project="${host.id}:${p.id}" >` +
       `<span class="hosts-proj-name">${icon}<span class="hosts-proj-label">${esc(p.name)}</span>${ro}${archived}</span>` +
-      `<span class="hosts-proj-path">${esc(p.remote_path)}</span>` +
-      `<span class="hosts-proj-go">New chat →</span>` +
+      `<span class="hosts-proj-path" title="${esc(p.remote_path)}">${esc(p.remote_path)}</span>` +
+      `<span class="hosts-proj-go">New chat</span>` +
       `</button>` +
       `<button type="button" class="hosts-ibtn" data-edit-project="${host.id}:${p.id}" title="Edit project" aria-label="Edit project ${esc(p.name)}">${ICON.edit}</button>` +
       `<button type="button" class="hosts-ibtn is-danger" data-del-project="${host.id}:${p.id}" title="Delete project" aria-label="Delete project ${esc(p.name)}">${ICON.x}</button>` +
@@ -224,59 +234,25 @@
 
   function hostFacts(host) {
     const agent = isAgent(host);
-    const facts = [];
-    facts.push({
-      label: "Address",
-      value: agent ? `${host.username}@${host.hostname}` : `${host.username}@${host.hostname}:${host.port}`,
-      mono: true,
-      trunc: true,
-    });
-    facts.push({ label: "Access", value: agent ? "connector" : `ssh · ${host.auth_type}` });
-    if (host.default_cwd) facts.push({ label: "Default path", value: host.default_cwd, mono: true, trunc: true });
+    const facts = [{ label: "Address", value: hostAddress(host) }];
+    if (agent) {
+      const version = host.agent_version ? ` v${host.agent_version}` : "";
+      const stale = version && latestAgent && olderThan(host.agent_version, latestAgent);
+      facts.push({ label: "Access", value: `Connector${version}${stale ? `, update to v${latestAgent} pending` : ""}` });
+    } else {
+      facts.push({ label: "Access", value: `SSH ${host.auth_type}` });
+    }
+    if (host.default_cwd) facts.push({ label: "Default path", value: host.default_cwd });
     if (agent && host.agent_os) {
       const raw = String(host.agent_os).toLowerCase();
       const osn = raw.startsWith("win") ? "Windows" : raw === "macos" ? "macOS" : host.agent_os;
       facts.push({ label: "OS", value: osn });
     }
-    if (agent && host.agent_version) {
-      const stale = latestAgent && olderThan(host.agent_version, latestAgent);
-      facts.push({ label: "Agent", value: "v" + host.agent_version + (stale ? ` · update pending (v${latestAgent} available)` : "") });
-    }
     if (!agent && host.fingerprint) {
-      facts.push({
-        label: "Fingerprint",
-        value: `${host.key_algo || ""} ${host.fingerprint}`.trim(),
-        mono: true,
-        trunc: true,
-      });
+      facts.push({ label: "Fingerprint", value: `${host.key_algo || ""} ${host.fingerprint}`.trim() });
     }
-    const stamp = host.last_ok_at || host.last_seen_at;
-    if (stamp) {
-      facts.push({
-        label: "Last check",
-        value: `${host.last_ok_at ? "ok" : "seen"} ${relWhen(stamp)}`,
-        title: fmtWhen(stamp),
-      });
-    }
-    const cells = facts
-      .map(
-        (f) =>
-          `<div><dt>${f.label}</dt><dd class="${f.mono ? "mono" : ""}${f.trunc ? " is-trunc" : ""}"${f.title ? ` title="${esc(f.title)}"` : ""}>${esc(f.value)}</dd></div>`
-      )
-      .join("");
+    const cells = facts.map((f) => `<div><dt>${f.label}</dt><dd>${esc(f.value)}</dd></div>`).join("");
     return `<dl class="hosts-facts">${cells}</dl>`;
-  }
-
-  function statusLine(host) {
-    const stamp = host.last_ok_at || host.last_seen_at;
-    const when = stamp ? relWhen(stamp) : "";
-    if (isAgent(host)) {
-      if (host.online) return "Online" + (when ? ` · seen ${when}` : "");
-      return when ? `Offline · last seen ${when}` : "Offline · never connected";
-    }
-    if (!host.pinned) return "Not trusted yet";
-    if (host.last_error) return "Last check failed" + (when ? ` · ok ${when}` : "");
-    return host.last_ok_at ? `Reachable · checked ${when}` : "Trusted · not checked yet";
   }
 
   // The selected machine: who it is and whether it is up, what it holds
@@ -286,14 +262,15 @@
     const projects = host.projects || [];
     const st = hostStatus(host);
     const testing = testingIds.has(Number(host.id));
+    const [state, when] = statusParts(host);
+    const stamp = host.last_ok_at || host.last_seen_at;
     const parts = [];
 
     parts.push(
       `<header class="hosts-pane-head">` +
       `<div class="hosts-pane-id">` +
-      `<p class="hosts-pane-kicker">${agent ? "Connector machine" : "SSH machine"}</p>` +
       `<h2>${esc(host.alias)}</h2>` +
-      `<p class="hosts-pane-status is-${st}"><span class="hosts-dot is-${st}" aria-hidden="true"></span>${esc(statusLine(host))}</p>` +
+      `<p class="hosts-pane-status facts is-${st}"${stamp ? ` title="${esc(fmtWhen(stamp))}"` : ""}><span><i class="hosts-dot is-${st}" aria-hidden="true"></i>${esc(state)}</span>${when ? `<span>${esc(when)}</span>` : ""}</p>` +
       `</div>` +
       `<div class="hosts-drawer-actions">` +
       `<button type="button" class="btn sm ghost" data-test="${host.id}"${testing ? " disabled" : ""}>${testing ? "Testing…" : "Test"}</button>` +
@@ -307,7 +284,7 @@
     if (!agent && !host.pinned) {
       parts.push(
         `<div class="hosts-warn">` +
-        `<p>Not trusted yet. Compare this machine's fingerprint before agents can connect.</p>` +
+        `<p>Compare its SSH fingerprint before agents can connect.</p>` +
         `<button type="button" class="btn sm" data-probe="${host.id}">Trust machine</button>` +
         `</div>`
       );
@@ -325,10 +302,10 @@
       `</div>` +
       (projects.length
         ? `<ul class="hosts-proj-list">${projects.map((p) => projectRow(host, p)).join("")}</ul>`
-        : `<p class="hosts-empty-proj">No projects yet. Add a folder on this machine to start working on it in chat.</p>`) +
+        : `<p class="hosts-empty-proj">No projects yet. Add a folder on this machine to work in it from chat.</p>`) +
       `</section>`
     );
-    return `<article class="hosts-pane hosts-drawer" data-detail-host-id="${host.id}">${parts.join("")}</article>`;
+    return `<article class="panel hosts-pane hosts-drawer" data-detail-host-id="${host.id}">${parts.join("")}</article>`;
   }
 
   function hostRow(host) {
@@ -337,18 +314,14 @@
     const current = currentHost();
     const on = Boolean(current && Number(current.id) === Number(host.id));
     const n = (host.projects || []).length;
-    const addr = agent ? `${host.username}@${host.hostname}` : `${host.username}@${host.hostname}:${host.port}`;
     const stamp = host.last_ok_at || host.last_seen_at;
     return (
       `<article class="hosts-row${on ? " is-on" : ""}" data-host-id="${host.id}" data-kind="${agent ? "agent" : "ssh"}">` +
-      `<button type="button" class="hosts-row-head" data-toggle-card="${host.id}" aria-pressed="${on}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="${esc(statusTitle(host))}${(bundle.hosts || []).length > 1 ? " · drag to reorder" : ""}">` +
+      `<button type="button" class="hosts-row-head" data-toggle-card="${host.id}" aria-pressed="${on}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="${esc([hostAddress(host), ...statusParts(host).filter(Boolean), (bundle.hosts || []).length > 1 ? "drag to reorder" : ""].filter(Boolean).join(", "))}">` +
       `<span class="hosts-dot is-${st}" aria-hidden="true"></span>` +
       `<span class="hosts-row-name"><b>${esc(host.alias)}</b></span>` +
-      `<span class="hosts-row-meta"><span class="hosts-chip">${agent ? "connector" : "ssh"}</span><span class="hosts-row-addr">${esc(addr)}</span></span>` +
-      `<span class="hosts-row-side">` +
-      `<span>${n} project${n === 1 ? "" : "s"}</span>` +
-      (stamp ? `<span class="hosts-when">${esc(relWhen(stamp))}</span>` : "") +
-      `</span>` +
+      (stamp ? `<span class="hosts-row-when">${esc(relWhen(stamp))}</span>` : "") +
+      `<span class="hosts-row-meta facts"><span>${n} project${n === 1 ? "" : "s"}</span>${agent ? "" : "<span>SSH</span>"}</span>` +
       `</button>` +
       `</article>`
     );
@@ -416,10 +389,10 @@
         if (item.kind === "dir") {
           return (
             `<li><button type="button" class="hosts-browse-item" data-browse-into="${esc(item.name)}">` +
-            `<span class="hosts-browse-kind">dir</span><span>${esc(item.name)}</span></button></li>`
+            `${esc(item.name)}/</button></li>`
           );
         }
-        return `<li class="hosts-browse-file"><span class="hosts-browse-kind">file</span><span>${esc(item.name)}</span></li>`;
+        return `<li class="hosts-browse-file">${esc(item.name)}</li>`;
       })
       .join("");
     const up = browseState.parent ? `<button type="button" class="btn sm ghost" data-browse-up>Up</button>` : "";
@@ -509,7 +482,7 @@
     });
     if (empty) empty.hidden = hosts.length > 0 || pending.length > 0 || wizardOpen || connectorOpen;
     list.innerHTML = hosts.length
-      ? `<p class="hosts-list-head">Machines <span>${hosts.length}</span></p>` + hosts.map(hostRow).join("")
+      ? hosts.map(hostRow).join("")
       : "";
     if (layout) layout.classList.toggle("is-solo", !hosts.length);
     const current = currentHost();
@@ -544,7 +517,7 @@
     const back = wizard.querySelector("[data-wizard-back]");
     const next = wizard.querySelector("[data-wizard-next]");
     back.hidden = n === 1;
-    next.textContent = n === 3 ? (wizardProbe ? "Trust & test" : "Probe") : n === 4 ? "Finish" : "Next";
+    next.textContent = n === 3 ? (wizardProbe ? "Trust and test" : "Read fingerprint") : n === 4 ? "Finish" : "Next";
   }
 
   function syncWizardAuth() {
@@ -574,7 +547,7 @@
     wizard.querySelector("[data-w-proj-path]").value = "";
     wizard.querySelector("[data-w-proj-ro]").checked = false;
     wizard.querySelector("[data-w-fingerprint]").hidden = true;
-    wizard.querySelector("[data-w-trust-status]").textContent = "Not probed yet.";
+    wizard.querySelector("[data-w-trust-status]").textContent = "Not read yet.";
     syncWizardAuth();
     wizardStep = 0;
     setStep(1);
@@ -631,7 +604,7 @@
         const hostname = wizard.querySelector("[data-w-hostname]").value.trim();
         const username = wizard.querySelector("[data-w-username]").value.trim();
         if (!alias || !hostname || !username) {
-          showErr(wizardError, "Nickname, hostname, and username are required.");
+          showErr(wizardError, "Enter a nickname, hostname and username.");
           flagFields(["[data-w-alias]", "[data-w-hostname]", "[data-w-username]"]);
           return;
         }
@@ -703,7 +676,7 @@
         }
         setBusy(true);
         if (!wizardProbe) {
-          wizard.querySelector("[data-w-trust-status]").textContent = "Probing…";
+          wizard.querySelector("[data-w-trust-status]").textContent = "Reading the fingerprint…";
           const probe = await api(`/hosts/${hid}/probe`, { method: "POST", body: "{}" });
           if (wizard.hidden || wizardHostId !== hid) return;
           wizardProbe = probe;
@@ -711,7 +684,7 @@
           fp.hidden = false;
           fp.textContent = `${wizardProbe.algorithm || ""} ${wizardProbe.fingerprint || ""}`.trim();
           wizard.querySelector("[data-w-trust-status]").textContent =
-            "Compare this fingerprint with the machine, then continue to pin and test.";
+            "Trust it only if both match.";
           setStep(3);
           return;
         }
@@ -744,7 +717,7 @@
           return;
         }
         if (!name || !path) {
-          showErr(wizardError, "Project name and working directory are required, or leave both blank to skip.");
+          showErr(wizardError, "Enter a name and a folder, or leave both empty.");
           flagFields(["[data-w-proj-name]", "[data-w-proj-path]"]);
           return;
         }
@@ -796,15 +769,15 @@
     const ready = Boolean(bundle.base);
     root.querySelectorAll(".hosts-connector .hosts-term, .hosts-connector-head .usage-sub").forEach((el) => { el.hidden = !ready; });
     if (connectorWait) connectorWait.hidden = !ready;
-    showErr(connectorError, ready ? "" : "This server has no public HTTPS address yet, so machines can't download the connector. Re-run the installer with --domain (or set PUBLIC_BASE_URL), or connect with SSH instead.");
+    showErr(connectorError, ready ? "" : "This server has no public HTTPS address yet, so machines cannot download the connector. Re-run the installer with --domain (or set PUBLIC_BASE_URL), or connect with SSH instead.");
     if (installLine) {
-      paintCommand(installLine, pairing.install || "Install code is shown only once. Cancel and create a new code.");
+      paintCommand(installLine, pairing.install || "The install code is shown only once. Cancel and connect again for a new one.");
     }
     if (installMac) {
-      paintCommand(installMac, pairing.install_mac || "Install code is shown only once. Cancel and create a new code.");
+      paintCommand(installMac, pairing.install_mac || "The install code is shown only once. Cancel and connect again for a new one.");
     }
     if (installWindows) {
-      paintCommand(installWindows, pairing.install_windows || "Install code is shown only once. Cancel and create a new code.");
+      paintCommand(installWindows, pairing.install_windows || "The install code is shown only once. Cancel and connect again for a new one.");
     }
     if (downloadWindows) {
       if (pairing.download_windows) {
@@ -817,7 +790,7 @@
       }
     }
     if (connectorWait) {
-      const exp = pairing.expires_at ? ` Code expires ${fmtWhen(pairing.expires_at)}.` : "";
+      const exp = pairing.expires_at ? ` The code in the line works once and expires ${fmtWhen(pairing.expires_at)}.` : "";
       connectorWait.textContent = "Waiting for this machine…" + exp;
     }
     paint();
@@ -847,7 +820,7 @@
       if (!bundle.pending.some((p) => p.id === pairing.id)) bundle.pending.unshift(pairing);
       showConnector(pairing);
     } catch (err) {
-      showErr(pageError, err.message || "Could not create install code");
+      showErr(pageError, err.message || "Could not create an install code");
     } finally {
       startingConnector = false;
       btns.forEach((b) => { b.disabled = false; });
@@ -970,7 +943,7 @@
           if (window.fuseUI) {
             window.fuseUI.vaultPrompt({
               error: "Unlock with your account password to add an SSH machine.",
-              message: "SSH machines keep their secrets wrapped with your account password.",
+              message: "SSH sign-ins are stored encrypted with your account password.",
               onUnlocked: () => {
                 setVault("unlocked");
                 openWizard();
@@ -1245,8 +1218,8 @@
         const id = probe.getAttribute("data-probe");
         const data = await api(`/hosts/${id}/probe`, { method: "POST", body: "{}" });
         const fp = `${data.algorithm || ""} ${data.fingerprint || ""}`.trim();
-        if (!fp) throw new Error("Probe did not return a fingerprint.");
-        if (await ask(`Trust this machine?\n${fp}`)) {
+        if (!fp) throw new Error("The machine returned no fingerprint.");
+        if (await ask(`Trust this machine? Only if its own fingerprint is this one:\n${fp}`, { confirmLabel: "Trust" })) {
           await api(`/hosts/${id}/trust`, {
             method: "POST",
             body: JSON.stringify({ algorithm: data.algorithm || "", fingerprint: data.fingerprint || "" }),
@@ -1257,7 +1230,8 @@
         await runTest(Number(test.getAttribute("data-test")));
         return;
       } else if (delHost) {
-        if (!(await ask("Remove this machine and its projects?", { confirmLabel: "Remove", danger: true }))) return;
+        const gone = findHost(delHost.getAttribute("data-del-host"));
+        if (!(await ask(`Remove “${gone ? gone.alias : "this machine"}” and its projects? Their chats become personal chats, and tasks that use it are paused.`, { confirmLabel: "Remove", danger: true }))) return;
         await api(`/hosts/${delHost.getAttribute("data-del-host")}`, { method: "DELETE" });
         await reload();
       } else if (delProj) {
@@ -1301,7 +1275,7 @@
         if (window.fuseUI) {
           window.fuseUI.vaultPrompt({
             error: err.message || "Unlock your machines with your account password.",
-            message: "SSH machines keep their secrets wrapped with your account password.",
+            message: "SSH sign-ins are stored encrypted with your account password.",
             onUnlocked: () => {
               setVault("unlocked");
               reload();

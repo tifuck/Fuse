@@ -17,9 +17,11 @@ function taskCardHtml(perm, msg) {
       ? (perm.watch_cooldown % 60 ? perm.watch_cooldown + " s" : perm.watch_cooldown / 60 + " min") : "";
     const coding = typeof perm.allow_coding === "boolean" ? (perm.allow_coding ? "Allowed" : "Off") : "";
     const complete = coding && (!check || (perm.watch_cwd && cooldown));
-    const rows = row("When", perm.when) + row("Check", check, true) + row("Directory", perm.watch_cwd, true)
+    // Drafts stored before 2026-12-25 join these two with a dot.
+    const slash = (value) => String(value || "").replace(/ · (?=[^·]*$)/, " / ");
+    const rows = row("When", slash(perm.when)) + row("Check", check, true) + row("Directory", perm.watch_cwd, true)
       + row("Fires on", perm.watch_rule) + row("Cooldown", cooldown)
-      + row("Runs in", perm.target) + row("Coding", coding) + row("Model", perm.model, true)
+      + row("Runs in", slash(perm.target)) + row("Coding", coding) + row("Model", perm.model, true)
       + row("Next", (perm.next_fires || []).map(fireLabel).join(", ")) + row("Prompt", perm.prompt);
     const foot = status === "pending"
       ? `<div class="chat-perm-actions"><button type="button" class="btn sm ghost" data-perm-reject>Discard</button>${complete ? '<button type="button" class="btn sm" data-perm-save>Confirm</button>' : '<span>Incomplete draft. Ask for a new one.</span>'}</div>`

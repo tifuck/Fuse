@@ -104,7 +104,7 @@
         profile: sentProfile,
         recaps: ctx.elements.recaps.checked,
         ...(ctx.elements.artifacts ? { artifacts: ctx.elements.artifacts.checked } : {}),
-        ...(ctx.elements.memory ? { memory: ctx.elements.memory.checked } : {}),
+        memory: ctx.elements.memory.checked,
         ...(ctx.elements.pick_model ? { pick_model: ctx.elements.pick_model.checked } : {}),
         ...(ctx.elements.suggestions ? { suggestions: ctx.elements.suggestions.checked } : {}),
         ...(ctx.elements.compact_at ? { compact_at: ctx.elements.compact_at.value === "" ? null : Number(ctx.elements.compact_at.value) } : {}),
@@ -121,15 +121,10 @@
     }
   });
 
-  // The Memory section's switch is a second control for Chat defaults' one.
+  // The Memory section's switch belongs to the Chat defaults form (its form
+  // attribute), but its change events do not bubble through that form.
   const memSwitch = root.querySelector("[data-memory-switch]");
-  if (memSwitch && ctx?.elements.memory) {
-    memSwitch.addEventListener("change", () => {
-      ctx.elements.memory.checked = memSwitch.checked;
-      saveCtx(memSwitch);
-    });
-    ctx.elements.memory.addEventListener("change", () => { memSwitch.checked = ctx.elements.memory.checked; });
-  }
+  memSwitch?.addEventListener("change", () => saveCtx(memSwitch));
 
   root.querySelectorAll("[data-memory-form]").forEach((form) => {
     const row = form.closest("[data-memory-id]");
@@ -144,7 +139,8 @@
           body: form.elements.body.value,
         });
         const desc = form.elements.description.value.trim().replace(/\s+/g, " ");
-        row.querySelector("summary span").textContent = [form.elements.type.value, row.dataset.memoryScope, desc].join(" · ");
+        row.querySelector("[data-memory-kind]").textContent = `${form.elements.type.value} / ${row.dataset.memoryScope}`;
+        row.querySelector("[data-memory-about]").textContent = desc;
         return "Saved.";
       });
     });
@@ -280,7 +276,7 @@
       return "Saved.";
     });
     const detect = web.querySelector("[data-web-detect]");
-    detect.addEventListener("click", async () => {
+    detect?.addEventListener("click", async () => {
       detect.disabled = true;
       status(out, "Reading public IPs…");
       try {

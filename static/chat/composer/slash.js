@@ -1,6 +1,6 @@
 // Slash palette, skills, composer suggestions, retry hint.
 import { S, draftKey } from '../state.js';
-import { escapeHtml } from '../core.js';
+import { escapeHtml, sep } from '../core.js';
 
 const SLASH_MAX = 24;
 const STASH_MAX = 20;
@@ -25,7 +25,7 @@ function paletteKicker(kind) {
   if (kind === "path") return ["Paths", "Tab to insert"];
   if (kind === "history") return ["Earlier prompts", "Enter to insert"];
   if (kind === "stash") return ["Stashed prompts", "Enter to restore"];
-  return ["Commands", "Tab to complete · Enter to select"];
+  return ["Commands", `Tab to complete${sep()}Enter to select`];
 }
 
 function slashValue(cmd, extra) {
@@ -462,7 +462,7 @@ export function createSlash(ctx) {
     if (S.slashIndex < 0) S.slashIndex = 0;
     turns.closeRewind();
     context.closeContextPop();
-    if (S.slashKicker) S.slashKicker.innerHTML = `Commands <span>Tab to complete · Enter to select</span>`;
+    if (S.slashKicker) S.slashKicker.innerHTML = `Commands <span>${paletteKicker("slash")[1]}</span>`;
     S.slashMenu.hidden = false;
     S.slashMenu.setAttribute("data-kind", "slash");
     S.slashList.innerHTML = "";

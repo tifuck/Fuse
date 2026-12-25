@@ -24,7 +24,6 @@
       <div class="skills-lib-list" data-lib-list></div>
     </div>
     <div class="skills-lib-pane skills-lib-import" id="skills-lib-import" role="tabpanel" data-lib-pane="import" hidden>
-      <p class="skills-lib-note">Skills from outside Fuse are not checked. Uploads with hidden characters are refused; read a skill before you turn it on.</p>
       <form class="skills-search" data-search-form>
         <label class="skills-find skills-query">
           <span class="visually-hidden">Search skills.sh</span>
@@ -37,7 +36,7 @@
       <div class="skills-hits" data-search-results></div>
       <form class="skills-upload" data-upload-form>
         <label class="hosts-field">
-          <span>Upload a .zip or SKILL.md</span>
+          <span>Or upload a .zip or SKILL.md</span>
           <input type="file" name="file" accept=".zip,.md,SKILL.md" data-upload-file>
         </label>
         <button type="submit" class="btn sm ghost">Install</button>
@@ -54,7 +53,7 @@
   <div class="skills-lib-head">
     <div>
       <h2 id="skills-library-title">Add skills</h2>
-      <p>Built into Fuse and checked. Adding one turns it on.</p>
+      <p data-lib-sub>Built into Fuse and checked. Adding one turns it on.</p>
     </div>
     <button type="button" class="skills-lib-x" data-dialog-close aria-label="Close">
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>

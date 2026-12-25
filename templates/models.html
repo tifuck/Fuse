@@ -1,7 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Models · Fuse{% endblock %}
+{% block title %}Models - Fuse{% endblock %}
 {% block page_title %}Models{% endblock %}
-{% block page_lead %}<p>Model ids your keys can call, and what a linked account would unlock.</p>{% endblock %}
 {% block body %}
 <div class="stack-y catalog-page" data-tab-root data-models>
   <div class="catalog-toolbar">
@@ -14,7 +13,7 @@
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.4 10.4L13.8 13.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       <input type="search" data-models-find placeholder="Find a model or id" autocomplete="off">
     </label>
-    <span class="catalog-sum">{{ available|length }} provider{{ '' if available|length == 1 else 's' }} unlocked · click an id to copy it</span>
+    <span class="catalog-sum">{{ available|length }} provider{{ '' if available|length == 1 else 's' }}</span>
   </div>
   <p class="catalog-none" data-models-none hidden>No models match.</p>
 
@@ -47,7 +46,7 @@
     {% for family in available %}{{ family_block(family) }}{% endfor %}
     {% else %}
     <section class="panel catalog-family">
-      <p class="empty">No models are unlocked yet. <a href="/sources">Link a source</a> to get ids here.</p>
+      <p class="empty">No models yet. <a href="/sources">Add a source</a> to unlock some.</p>
     </section>
     {% endif %}
   </div>

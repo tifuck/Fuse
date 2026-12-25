@@ -15,6 +15,7 @@
 // data-terminal-open on the chat root and sends "fuse-terminal" ({open});
 // a theme asks for a change with "fuse-terminal-set" ({open}).
 import { S } from './state.js';
+import { sep } from './core.js';
 import { cssColorHex, pasteNeedsConfirm, safeLink, screenText, terminalPalette } from './terminal/core.js';
 import { createSession } from './terminal/session.js';
 import { bindLineMode, createKeyBar } from './terminal/keybar.js';
@@ -384,7 +385,7 @@ export function createTerminal(ctx) {
       const ordered = [...shells].sort((a, b) => (b?.id === host.default_shell) - (a?.id === host.default_shell));
       for (const shell of ordered) {
         items.push({
-          name: shell ? `${host.alias} · ${shell.label}` : String(host.alias || "machine"),
+          name: shell ? `${host.alias}${sep()}${shell.label}` : String(host.alias || "machine"),
           detail: host.online ? (host.transport === "ssh" ? "SSH" : host.os === "windows" ? "Windows" : "connector") : "offline",
           disabled: !host.online,
           params: { host_id: host.id, ...(shell ? { shell: shell.id } : {}) },

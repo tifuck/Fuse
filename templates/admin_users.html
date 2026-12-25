@@ -1,7 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Users · Fuse{% endblock %}
+{% block title %}Users - Fuse{% endblock %}
 {% block page_title %}Users{% endblock %}
-{% block page_lead %}<p>Who can sign in. Allow an email to let someone register.</p>{% endblock %}
 {% block body %}
 {% if error %}<p class="callout fault" role="alert">{{ error }}</p>{% endif %}
 {% if notice %}<p class="callout ok">{{ notice }}</p>{% endif %}
@@ -11,21 +10,18 @@
   {% if users %}
   <div class="table-wrap">
     <table class="log">
-      <thead><tr><th>Email</th><th class="tight">Role</th><th class="num tight">Tokens</th><th class="num tight">Requests</th><th class="num tight">Cost</th><th class="tight">Created</th><th class="tight"></th></tr></thead>
+      <thead><tr><th>Email</th><th class="num tight">Tokens</th><th class="num tight">Requests</th><th class="num tight">Cost</th><th class="tight">Created</th><th class="tight"></th></tr></thead>
       <tbody>
       {% for u in users %}
       <tr>
-        <td data-label="Email">{{ u['email'] }}</td>
-        <td data-label="Role" class="tight">{% if u['is_admin'] %}<span class="badge admin">Admin</span>{% else %}<span class="badge">User</span>{% endif %}</td>
+        <td data-label="Email">{{ u['email'] }}{% if u['is_admin'] %} <span class="badge admin">Admin</span>{% endif %}{% if u['id'] == user['id'] %} <span class="badge">You</span>{% endif %}</td>
         <td data-label="Tokens" class="mono num tight">{{ '{:,}'.format(u['total_tokens']) }}</td>
         <td data-label="Requests" class="mono num tight">{{ '{:,}'.format(u['requests']) }}</td>
         <td data-label="Cost" class="mono num tight">{{ u['cost_label'] }}</td>
         <td data-label="Created" class="mono nows tight">{{ u['created_at'] | when }}</td>
-        <td data-label="Actions" class="tight">
+        <td{% if u['id'] != user['id'] %} data-label="Actions"{% endif %} class="tight">
+          {% if u['id'] != user['id'] %}
           <div class="row-actions">
-            {% if u['id'] == user['id'] %}
-            <span class="badge">You</span>
-            {% else %}
             {% if u['is_admin'] %}
             {% if admin_count > 1 %}
             <form method="post" action="/admin/users/{{ u['id'] }}/role" data-confirm="Remove admin from {{ u['email'] }}?">
@@ -47,8 +43,8 @@
               <button class="btn danger sm" type="submit">Delete</button>
             </form>
             {% endif %}
-            {% endif %}
           </div>
+          {% endif %}
         </td>
       </tr>
       {% endfor %}
@@ -60,17 +56,22 @@
   {% endif %}
 </section>
 <section class="panel">
-  <h2>Allowed emails</h2>
-  <p class="aside" style="margin-top:0">They register through the one-time invite link shown when you list them. Lost the link? Remove the email and list it again.</p>
+  <h2>Invites</h2>
+  <form method="post" action="/admin/users" class="key-create">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Email <input type="email" name="email" required maxlength="254" autocomplete="off"></label>
+    <button type="submit" class="btn">Invite</button>
+  </form>
+  <p class="aside">You get a one-time link to send. If it is lost, remove the email and invite it again.</p>
   {% if invites %}
   <div class="table-wrap">
     <table class="log">
-      <thead><tr><th>Email</th><th class="tight">Listed</th><th class="tight"></th></tr></thead>
+      <thead><tr><th>Email</th><th class="tight">Invited</th><th class="tight"></th></tr></thead>
       <tbody>
       {% for invite in invites %}
       <tr>
         <td data-label="Email">{{ invite['email'] }}</td>
-        <td data-label="Listed" class="mono nows tight">{{ invite['created_at'] | when }}</td>
+        <td data-label="Invited" class="mono nows tight">{{ invite['created_at'] | when }}</td>
         <td data-label="Actions" class="tight">
           <div class="row-actions">
             <form method="post" action="/admin/users/invites/{{ invite['id'] }}/delete">
@@ -84,14 +85,7 @@
       </tbody>
     </table>
   </div>
-  {% else %}
-  <p class="empty">No emails waiting to register.</p>
   {% endif %}
-  <form method="post" action="/admin/users" class="stack" style="margin-top:1rem">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Email <input type="email" name="email" required maxlength="254" autocomplete="off"></label>
-    <button type="submit" class="btn">Allow this email</button>
-  </form>
 </section>
 </div>
 {% endblock %}

@@ -289,7 +289,7 @@ def _when_label(item: dict) -> str:
         return f"Weekly {names} {item['at_local']} ({tz})"
     if item.get("at_local") and item.get("cron_expr", "").endswith("* * *"):
         return f"Daily {item['at_local']} ({tz})"
-    return item.get("cron_expr") or "Cron"
+    return f"Cron {item.get('cron_expr') or ''} ({tz})"
 
 
 def span_label(seconds) -> str:
@@ -415,7 +415,7 @@ def _assert_interval(item: dict) -> None:
     if kind == "every":
         sec = int(item.get("every_seconds") or 0)
         if sec < minimum:
-            raise ScheduleError("interval too frequent")
+            raise ScheduleError(f"too frequent: runs must be at least {minimum // 60} minutes apart")
         return
     if kind in ("once", "watch"):
         return
@@ -424,7 +424,7 @@ def _assert_interval(item: dict) -> None:
     if gap is None:
         raise ScheduleError("could not project cron fires")
     if gap < minimum:
-        raise ScheduleError("interval too frequent")
+        raise ScheduleError(f"too frequent: runs must be at least {minimum // 60} minutes apart")
 
 
 # The fields _assert_interval reads, after _normalize derives cron_expr from
@@ -1430,7 +1430,7 @@ def _alert_skipped(schedule, status, err) -> None:
     body = ("Skipped: sign in to Fuse to unlock this machine's saved SSH key." if status == "vault_locked"
             else f"Could not start: {err or 'error'}")
     task = loop.create_task(push.notify_user(schedule["user_id"], {
-        "title": f"Fuse · {schedule.get('name') or 'Task'}"[:140], "body": body[:220], "url": "/tasks",
+        "title": f"Fuse: {schedule.get('name') or 'Task'}"[:140], "body": body[:220], "url": "/tasks",
     }))
     _ALERT_TASKS.add(task)
     task.add_done_callback(_ALERT_TASKS.discard)

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Usage · Fuse{% endblock %}
+{% block title %}Usage - Fuse{% endblock %}
 {% block page_title %}Usage{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="{{ asset('usage.css') }}">{% endblock %}
 {% block body %}
@@ -9,7 +9,7 @@
     <div class="uz-bar-left">
       <div class="uz-seg uz-view-tabs" role="tablist" aria-label="Usage views" data-view-tabs>
         <button type="button" role="tab" data-view="overview" aria-selected="true" class="on">Overview</button>
-        <button type="button" role="tab" data-view="requests" aria-selected="false">Requests <span class="uz-tab-num" data-recent-count hidden></span></button>
+        <button type="button" role="tab" data-view="requests" aria-selected="false">Requests</button>
       </div>
     </div>
     <div class="uz-controls uz-dash-controls">
@@ -39,15 +39,13 @@
     </div>
   </header>
 
-  <div class="uz-context" data-usage-caption aria-live="polite">Loading usage…</div>
-
   <div class="uz-view" data-view-panel="overview">
-    <section class="uz-kpi-grid" aria-label="Summary" aria-live="polite">
+    <section class="uz-stats" aria-label="Summary" aria-live="polite">
       {% for id, label in [("tokens", "Tokens"), ("requests", "Requests"), ("cost", "Estimated cost"), ("cache", "Cache hit")] %}
-      <div class="uz-kpi" data-kpi="{{ id }}">
-        <p class="uz-kpi-top"><span>{{ label }}</span><span class="uz-pill" data-kpi-delta hidden></span></p>
-        <p class="uz-kpi-val" data-kpi-value>—</p>
-        <p class="uz-kpi-sub" data-kpi-sub>&nbsp;</p>
+      <div class="uz-stat" data-kpi="{{ id }}">
+        <p class="uz-stat-top"><span>{{ label }}</span><span class="uz-badge" data-kpi-delta hidden></span></p>
+        <p class="uz-stat-value" data-kpi-value>—</p>
+        <p class="uz-stat-sub facts" data-kpi-sub>&nbsp;</p>
       </div>
       {% endfor %}
     </section>
@@ -56,7 +54,7 @@
       <header class="uz-panel-head">
         <div>
           <h2 id="uz-chart-title" data-chart-title>Tokens</h2>
-          <p class="uz-sub" data-chart-sub>&nbsp;</p>
+          <p class="uz-sub facts" data-chart-sub>&nbsp;</p>
         </div>
         <div class="uz-panel-tools">
           <div class="uz-seg uz-seg-sm" role="group" aria-label="Chart metric" data-chart-mode>
@@ -95,22 +93,15 @@
           <button type="button" role="tab" data-tab="keys" aria-selected="false">Sources <span data-tab-count></span></button>
           {% if user['is_admin'] %}<button type="button" role="tab" data-tab="accounts" aria-selected="false" hidden>Accounts <span data-tab-count></span></button>{% endif %}
         </div>
-        <div class="uz-sort-bar" role="group" aria-label="Sort by" data-sort-bar>
+      </header>
+      <div role="tabpanel">
+        <div class="uz-bd-cols" role="group" aria-label="Sort by" data-sort-bar>
+          <span data-name-head>Provider</span>
+          <span>Share</span>
           <button type="button" data-sort="tokens" aria-sort="descending" class="on">Tokens</button>
           <button type="button" data-sort="requests">Requests</button>
           <button type="button" data-sort="cache_hit">Cache</button>
           <button type="button" data-sort="cost">Cost</button>
-        </div>
-      </header>
-      <div role="tabpanel">
-        <div class="uz-bd-cols" aria-hidden="true">
-          <span data-name-head>Provider</span>
-          <span>Share</span>
-          <span>Tokens</span>
-          <span>Requests</span>
-          <span>Cache</span>
-          <span>Cost</span>
-          <span></span>
         </div>
         <ul class="uz-bd-list" data-rows><li class="uz-empty">Loading…</li></ul>
       </div>
@@ -120,14 +111,14 @@
     <div class="uz-pair">
       <section class="uz-panel" aria-labelledby="uz-when-title">
         <header class="uz-panel-head">
-          <div><h2 id="uz-when-title">Activity pattern</h2><p class="uz-sub" data-heat-sub>Tokens by weekday and hour</p></div>
+          <div><h2 id="uz-when-title">Tokens by weekday and hour</h2><p class="uz-sub facts" data-heat-sub>&nbsp;</p></div>
         </header>
         <div class="uz-heat" data-heat></div>
       </section>
       <section class="uz-panel" aria-labelledby="uz-errors-title">
         <header class="uz-panel-head">
-          <div><h2 id="uz-errors-title">Reliability</h2><p class="uz-sub" data-errors-sub>&nbsp;</p></div>
-          <button type="button" class="btn ghost sm" data-inspect-failures hidden>Inspect failures</button>
+          <h2 id="uz-errors-title">Reliability</h2>
+          <button type="button" class="btn ghost sm" data-inspect-failures hidden>Show failed requests</button>
         </header>
         <div data-reliability></div>
       </section>
@@ -143,7 +134,7 @@
         </div>
         <div class="uz-seg uz-seg-sm" role="group" aria-label="Filter by status" data-req-filter>
           <button type="button" data-req-status="all" aria-pressed="true" class="on">All</button>
-          <button type="button" data-req-status="success" aria-pressed="false">OK</button>
+          <button type="button" data-req-status="success" aria-pressed="false">Succeeded</button>
           <button type="button" data-req-status="failed" aria-pressed="false">Failed</button>
           <button type="button" data-req-status="cancelled" aria-pressed="false">Cancelled</button>
         </div>

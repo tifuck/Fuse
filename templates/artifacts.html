@@ -1,7 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Artifacts · Fuse{% endblock %}
+{% block title %}Artifacts - Fuse{% endblock %}
 {% block page_title %}Artifacts{% endblock %}
-{% block page_lead %}<p>Pages, dashboards and documents made in chat. Private until you share one; a shared link shows what you choose.</p>{% endblock %}
 {% block body %}
 <div class="art-page" data-art-gallery>
   {% if error %}<p class="callout fault" role="alert">{{ error }}</p>{% endif %}
@@ -17,9 +16,9 @@
     <div class="proj-tabs" role="group" aria-label="Show">
       <button type="button" class="proj-tab is-on" data-art-filter="all" aria-pressed="true">All <span>{{ items|length }}</span></button>
       <button type="button" class="proj-tab" data-art-filter="public" aria-pressed="false">Shared <span>{{ items|selectattr('visibility', 'equalto', 'public')|list|length }}</span></button>
-      <button type="button" class="proj-tab" data-art-filter="private" aria-pressed="false">Private</button>
+      <button type="button" class="proj-tab" data-art-filter="private" aria-pressed="false">Private <span>{{ items|selectattr('visibility', 'equalto', 'private')|list|length }}</span></button>
     </div>
-    <span class="art-quota">{{ items|length + archived|length }} of {{ limit }}</span>
+    <span class="art-quota"{% if archived %} title="Archived ones count"{% endif %}>{{ items|length + archived|length }} of {{ limit }} used</span>
   </div>
   <ul class="art-list" aria-label="Artifacts">
     <li class="art-row art-head" aria-hidden="true"><span>Artifact</span><span>Access</span><span>Updated</span><span></span></li>
@@ -27,20 +26,20 @@
     <li class="art-row" data-art-row data-vis="{{ item.visibility }}" data-find="{{ (item.title ~ ' ' ~ (item.thread_title or ''))|lower }}">
       <div class="art-name">
         <a class="artifact-card-title" href="{{ item.url }}">{% if item.icon %}<span class="art-icon" aria-hidden="true">{{ item.icon }}</span>{% endif %}{{ item.title }}</a>
-        <span class="art-meta">v{{ item.version }}{% if item.shared_version %} · viewers see v{{ item.shared_version }}{% endif %}{% if item.thread_id %} · <a href="/chat?t={{ item.thread_id }}&amp;a={{ item.identifier }}">{{ item.thread_title or 'open its chat' }}</a>{% endif %}</span>
+        <span class="art-meta facts"><span>v{{ item.version }}</span>{% if item.shared_version %}<span>Viewers see v{{ item.shared_version }}</span>{% endif %}{% if item.thread_id %}<a href="/chat?t={{ item.thread_id }}&amp;a={{ item.identifier }}">{{ item.thread_title or 'Open its chat' }}</a>{% endif %}</span>
       </div>
-      <span class="art-access">{% if item.visibility == 'public' %}<span class="badge on">Shared</span>{% else %}<span class="badge off">Private</span>{% endif %}</span>
+      <span class="art-access">{% if item.visibility == 'public' %}<span class="badge on">Shared</span>{% else %}Private{% endif %}</span>
       <time class="art-when" datetime="{{ item.updated_at }}" data-art-when>{{ item.updated_at }}</time>
       <div class="row-actions art-actions">
-        <a class="btn sm" href="{{ item.url }}">View</a>
+        <a class="btn ghost sm" href="{{ item.url }}">View</a>
         {% if item.visibility == 'public' %}
-        <button type="button" class="btn ghost sm copy" data-copy="{{ item.share_url }}" title="Copy the share link">Copy link</button>
+        <button type="button" class="btn ghost sm copy" data-copy="{{ item.share_url }}">Copy link</button>
         {% else %}
         <form method="post" action="{{ item.url }}/visibility">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="visibility" value="public">
           <input type="hidden" name="next" value="/artifacts">
-          <button class="btn ghost sm" type="submit">Share</button>
+          <button class="btn ghost sm" type="submit" title="Makes a link anyone can view, without signing in">Share</button>
         </form>
         {% endif %}
         <details class="art-more">
@@ -75,8 +74,8 @@
   </ul>
   <p class="art-empty-filter" data-art-none hidden>No artifact matches.</p>
   {% else %}
-  <div class="art-empty">
-    <p>No artifacts yet. Ask for a chart, a dashboard, a PR walkthrough or a document in chat and it lands here. In chat, <kbd>/artifacts</kbd> lists them.</p>
+  <div class="panel proj-empty">
+    <p>No artifacts yet. Ask for a page, chart or document in chat.</p>
     <a class="btn sm" href="/chat">Open chat</a>
   </div>
   {% endif %}
@@ -89,14 +88,14 @@
       <li class="art-row is-archived">
         <div class="art-name">
           <span class="artifact-card-title">{% if item.icon %}<span class="art-icon" aria-hidden="true">{{ item.icon }}</span>{% endif %}{{ item.title }}</span>
-          <span class="art-meta">v{{ item.version }} · was {{ 'shared' if item.visibility == 'public' else 'private' }}</span>
+          <span class="art-meta">v{{ item.version }}</span>
         </div>
-        <span class="art-access"><span class="badge held">Archived</span></span>
+        <span class="art-access">Was {{ 'shared' if item.visibility == 'public' else 'private' }}</span>
         <time class="art-when" datetime="{{ item.updated_at }}" data-art-when>{{ item.updated_at }}</time>
         <div class="row-actions art-actions">
           <form method="post" action="{{ item.url }}/restore">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="btn sm" type="submit">Restore</button>
+            <button class="btn ghost sm" type="submit">Restore</button>
           </form>
           <form method="post" action="{{ item.url }}/delete" data-confirm="Delete “{{ item.title }}”? This cannot be undone.">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

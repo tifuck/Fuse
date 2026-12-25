@@ -785,7 +785,7 @@ def _parse_quota_summary(data: dict) -> list[dict]:
         span = {"5h": "5-hour", "weekly": "Weekly"}.get(window, window or "Quota")
         group = str(b.get("_group") or "").strip()
         group = {"Gemini Models": "Gemini", "Claude and GPT models": "Claude & GPT"}.get(group, group)
-        label = f"{group} · {span}" if group else (b.get("displayName") or b.get("display_name") or span)
+        label = f"{group} {span}" if group else (b.get("displayName") or b.get("display_name") or span)
         reset = str(b.get("resetTime") or b.get("reset_time") or "").strip()
         win = {"id": str(b.get("bucketId") or b.get("bucket_id") or label), "label": label, "group": group,
                "window": window, "percent": pct, "resets_at": reset}

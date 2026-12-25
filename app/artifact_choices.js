@@ -272,7 +272,7 @@
   }
 
   function lookLabel(look) {
-    return AVATAR ? AVATAR.lookLabel(look) : "";
+    return AVATAR ? AVATAR.lookLabel(look).replace(" · ", view === "console" ? " / " : " · ") : "";
   }
 
   function looks(section) {
