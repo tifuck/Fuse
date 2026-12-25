@@ -29,17 +29,18 @@ USAGE_BAND = 10.0
 # Per-account concurrent request ceiling. Concurrent first turns otherwise all
 # pick the same lowest-usage account before any usage lands, spiking one plan.
 MAX_IN_FLIGHT = 8
+# Process-wide across pooled providers, including streams. Bound a refusal
+# storm independently of pool size, without queueing behind long generations.
+MAX_POOL_IN_FLIGHT = 128
+MAX_ACCOUNTS = 3
 
 _failure_lock = threading.Lock()
 # Deadline per cooldown kind, each expiring on its own: an affinity_safe
 # cooldown (dead-stream blip, provider outage) may be bypassed to keep a
 # pinned conversation on the account that holds its warm cache; a hard one
 # (auth, quota, 429) must never be bypassed by affinity. A limit cooldown
-# (spent plan, credits, 429) only steers picks elsewhere: when nothing else
-# can serve, pick_account still hands one such account back per request, so
-# a limit is always the provider's live answer and never one Fuse kept. A
-# live hard cooldown outranks a limit, and a limit outranks an affinity_safe
-# blip.
+# (spent plan, credits, 429) can be lifted by a fresh usage reading or an
+# explicit user switch. A hard cooldown outranks a limit.
 _COOLDOWN_KINDS = ("hard", "safe", "limit")
 _cooldown_until: dict[int, dict[str, float]] = {}
 _in_flight: dict[int, int] = {}
@@ -56,7 +57,7 @@ def note_failure(cred_id: int, *, cooldown_seconds: float = 30.0, affinity_safe:
 
     Hard (default) cooldowns also displace a session's pinned affinity;
     affinity_safe ones only deprioritize the account for unpinned picks.
-    limit marks a usage/rate/credit limit: the account stays a last resort.
+    limit marks a usage/rate/credit limit, not an authentication failure.
     """
     if cooldown_seconds <= 0:
         return
@@ -167,8 +168,7 @@ def _limit_cooldown(cid: int) -> bool:
 
 # Kinds that bench an account. Request-specific rejections (context, content,
 # malformed, unknown model) say nothing about the account and are not kept.
-# Limits (usage, rate, credits) are never kept: a later request asks the
-# provider again (pick_account) instead of replaying an old answer.
+# A limit never replays another caller's rejection.
 _BENCH_KINDS = frozenset({
     "plan_required", "credentials", "permission", "overloaded", "server_error", "timeout",
 })
@@ -222,9 +222,19 @@ def _hard_cooldown(cid: int) -> bool:
     return _deadline(cid, "hard") > time.time()
 
 
-def reserve(cid: int) -> None:
+def reserve(cid: int, *, pinned: bool = False) -> bool:
+    """Atomic admission, including any health change since ranking."""
     with _failure_lock:
-        _in_flight[cid] = _in_flight.get(cid, 0) + 1
+        deadlines = _cooldown_until.get(cid, {})
+        now = time.time()
+        if (deadlines.get("hard", 0) > now or deadlines.get("limit", 0) > now
+                or not pinned and deadlines.get("safe", 0) > now):
+            return False
+        active = _in_flight.get(cid, 0)
+        if active >= MAX_IN_FLIGHT or sum(_in_flight.values()) >= MAX_POOL_IN_FLIGHT:
+            return False
+        _in_flight[cid] = active + 1
+        return True
 
 
 def release(cid: int) -> None:
@@ -439,6 +449,7 @@ def pick_account(
     hint_id: int | None = None,
     primary_id: int | None = None,
     why: list | None = None,
+    admit: bool = False,
 ):
     """The caller's primary account, then their own, then the least-used plan.
 
@@ -468,17 +479,10 @@ def pick_account(
     of its chat, so it runs on the account the chat is on (the user's pick
     included), and reuses the tools and system prompt its parent cached.
 
-    An account at the in-flight ceiling is skipped unless every candidate is
-    saturated, so load spreads instead of dog-piling the freshest account.
-
-    An account benched by a limit (note_failure(limit=True)) is skipped
-    while anything else can serve. When nothing can, one benched account is
-    returned anyway, healthiest usage read and own accounts first: the caller
-    sees the provider's live answer, never a limit Fuse remembered, and an
-    account whose plan was reset is used even before its cooldown ends. Only
-    one per request: once an account this request tried (exclude) is under a
-    limit, None, so the caller reports that answer instead of asking every
-    spent plan of the pool in turn.
+    Previews (catalog or badge) still identify a preferred account when
+    all are full or limited. A chat (admit=True) must acquire a slot: spread
+    new sessions, but fail fast rather than moving a warm pin to a cold
+    cache. Never probe a spent plan on every caller's behalf.
 
     why, when given, collects (cred, reason) for every account skipped as
     cooling, held, unauthed, plan or unreadable: explain_empty turns it into
@@ -568,36 +572,34 @@ def pick_account(
         row = (tier, 0 if cid == primary else 1 if mine else 2, rank, score, week_tok, cid, cred, extra)
         if limited:
             if why is not None:
-                why.append((cred, "cooling"))
-            spent.append(row)
+                why.append((cred, "limited" if admit else "cooling"))
+            if not admit:
+                spent.append(row)
         elif cooling:
             pinned.append(row)
         else:
             ready.append(row)
-    if prefer_id is not None:
-        want = int(prefer_id)
-        preferred = [row for row in ready if row[5] == want] or pinned
-        preferred = [row for row in preferred if in_flight(row[5]) < MAX_IN_FLIGHT] or preferred
-        if preferred:
-            return preferred[0][6], preferred[0][7]
-    if hint_id is not None:
-        for row in ready:
-            if row[5] == int(hint_id) and in_flight(row[5]) < MAX_IN_FLIGHT:
+    preferred = pinned or [row for row in ready if row[5] == prefer_id]
+    if preferred:
+        candidates = preferred
+    else:
+        candidates = sorted(ready, key=lambda r: (
+            r[5] != hint_id, r[0], r[1], r[2], r[3] // USAGE_BAND, r[4], r[3], r[5]))
+    for row in candidates:
+        if admit:
+            if reserve(row[5], pinned=bool(preferred)):
                 return row[6], row[7]
-    if not ready:
+            if why is not None:
+                why.append((row[6], "busy"))
+        elif preferred or in_flight(row[5]) < MAX_IN_FLIGHT:
+            return row[6], row[7]
+    if not admit:
+        if candidates:
+            return candidates[0][6], candidates[0][7]
         if spent and not any(_limit_cooldown(int(cid)) for cid in exclude):
-            # One benched account is asked per request: a plan reset early
-            # (on the provider's side) is only seen by asking. Fresh usage
-            # reads (tier) and the caller's own accounts go first.
             row = min(spent, key=lambda row: (row[0], row[1], _cooldown_end(row[5])))
             return row[6], row[7]
-        return None
-    top = min(row[0] for row in ready)
-    primary = [row for row in ready if row[0] == top]
-    available = [row for row in primary if in_flight(row[5]) < MAX_IN_FLIGHT] or primary
-    available.sort(key=lambda row: (row[1], row[2], row[3] // USAGE_BAND, row[4], row[3], row[5]))
-    best = available[0]
-    return best[6], best[7]
+    return None
 
 
 def _held_until(cred) -> float | None:
@@ -643,8 +645,7 @@ def explain_empty(kind: str, why: list, *, model: str = "", user_id: int | None 
     accounts this caller can use are out, and when the first one is back.
 
     `why` is pick_account's skip list. A benched account reports the error
-    that benched it (auth, permission, outage; never a limit, which
-    pick_account sends back upstream), not a bare "no accounts" 503 that
+    that benched it (auth, permission, outage), not a bare "no accounts" 503 that
     reads as a transient outage and is retried. The body is raw:
     api.invoke_chat annotates it like any provider error. Only the account's
     owner (user_id) or an admin sees that raw error; anyone else gets the
@@ -664,6 +665,14 @@ def explain_empty(kind: str, why: list, *, model: str = "", user_id: int | None 
                 "code": "model_not_shared"}})
         return ChatResult(status=403, model=model, body={"error": {
             "message": f"No {name} account in the pool is available to you.", "type": "permission_error"}})
+    if any(reason == "busy" for _, reason in why):
+        return ChatResult(status=503, model=model, response_headers={"Retry-After": "2"}, body={"error": {
+            "message": f"{name} is at capacity. Try again shortly.", "code": "service_unavailable"}})
+    limited = [_deadline(int(c["id"]), "limit") for c, reason in why if reason == "limited"]
+    if limited:
+        return ChatResult(status=429, model=model, body={"error": {
+            "message": f"The available {name} accounts have reached their limits.",
+            "code": "usage_limit_reached", "resets_at": math.ceil(min(limited))}})
     timed = []
     for cred, reason in why:
         cid = int(cred["id"])
