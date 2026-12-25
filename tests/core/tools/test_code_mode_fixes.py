@@ -462,6 +462,26 @@ def test_read_result_pages_count_towards_the_result_budget_and_its_refusal_holds
     assert mutated == [(None, "box", 3)]
 
 
+def test_queued_children_stop_when_an_earlier_result_exhausts_the_budget(monkeypatch):
+    monkeypatch.setattr(code_mode, "RESULT_BUDGET", 10)
+    monkeypatch.setattr(code_mode, "CHILD_CONCURRENCY", 1)
+
+    async def go():
+        k, runner = FakeKernel(), Recorder({"a": ("x" * 10, {"status": "done"})})
+        one = code_mode._Run(k, call=runner, paused=lambda: False, owner=())
+        one.on_call(msg(1, "read_file", {"path": "a"}))
+        one.on_call(msg(2, "read_file", {"path": "b"}))
+        one.on_call(msg(3, "write_file", {"path": "c", "content": "x", "host": "box"}))
+        one.on_call({**msg(4, "run_terminal_command", {"command": "make", "host": "box"}), "pending": [3]})
+        await settle(one)
+        assert runner.started == ["a"]
+        return k.replies()
+
+    replies = asyncio.run(go())
+    assert all("received 10 characters" in replies[n]["error"] for n in (2, 3))
+    assert "Not run: write_file was refused" in replies[4]["error"]
+
+
 def test_a_chats_taint_is_cleared_once_its_last_kernel_ends(monkeypatch):
     from app import permissions
 

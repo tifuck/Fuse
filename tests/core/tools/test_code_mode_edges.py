@@ -168,6 +168,15 @@ return rest;""", Runner(), owner=owner)
     assert value_of(out) == text[cut:]
 
 
+def test_a_cut_value_and_its_missing_slice_preserve_whole_surrogate_pairs():
+    whole = "a" + "\U0001F600" * 100000 + "b"
+    text, _ = run_code(r"'a' + '\u{1F600}'.repeat(100000) + 'b'", Runner())
+    head, marker, tail = value_of(text).split("\n")
+    start, end = map(int, re.search(r"\.slice\((\d+), (\d+)\)", marker).groups())
+    missing = whole.encode("utf-16-le")[start * 2:end * 2].decode("utf-16-le")
+    assert head + missing + tail == whole
+
+
 def test_outcomes_without_a_value_still_close_with_the_calls_line():
     recovered_note = ("[Fuse: no return value; showing finished call results below. End the code with an expression "
                       "or `return …` next time.]\n")
@@ -187,6 +196,11 @@ def test_outcomes_without_a_value_still_close_with_the_calls_line():
 def test_a_value_json_cannot_encode_is_explained_not_shown_as_python_none():
     text, _ = run_code("return () => 1;", Runner())
     assert not text.startswith("None") and "return" in value_of(text)
+
+
+def test_a_one_shot_run_does_not_offer_last_calls_for_a_retry():
+    text, trace = run_code("await read_file('a'); throw new Error('failed');", Runner())
+    assert trace["status"] == "error" and "read_file a: done" in text and "lastCalls" not in text
 
 
 def test_code_that_throws_an_empty_value_is_told_what_it_threw():
@@ -557,6 +571,18 @@ return r;""", Runner(), owner=owner)
     assert got["badType"].startswith("read_result takes an id and optional {offset, limit} numbers")
     assert got["noId"].startswith("no kept result")
     assert text.endswith("[Fuse: 7 calls: read_result×7]")
+
+
+def test_an_oversized_direct_page_keeps_its_next_offset_but_code_can_request_more(kept):
+    owner = (1, 1)
+    body = "a" * code_mode.READ_PAGE + "b" * code_mode.READ_PAGE
+    ident = code_mode.keep(owner, body)
+    args = json.dumps({"id": ident, "limit": len(body)})
+    text, _ = code_mode.read_direct(owner, args)
+    assert len(text) <= TOOL_RESULT_CHARS and f"offset: {code_mode.READ_PAGE}" in text
+    rest, _ = code_mode.read_direct(owner, json.dumps({"id": ident, "offset": code_mode.READ_PAGE}))
+    assert text.split("\n[Fuse:")[0] + rest == body
+    assert code_mode._read_kept(owner, args)["value"] == body
 
 
 def test_read_result_pages_never_split_an_emoji_and_their_offsets_read_on_whole(kept):
