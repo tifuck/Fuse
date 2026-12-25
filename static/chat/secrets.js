@@ -34,7 +34,7 @@ export function createSecrets(ctx) {
     globalThis.fuseAnnounce?.("Fuse found secrets in this project. Choose which to protect.", true);
     // Without Web Push (desktop app) a window nobody is looking at times out unseen.
     if (!(document.visibilityState === "visible" && document.hasFocus())) {
-      globalThis.fusePush?.show(S.currentId, "Fuse · Secrets found", "Choose which detected secrets to protect", () => {});
+      globalThis.fusePush?.show(S.currentId, "Fuse: Secrets found", "Choose which detected secrets to protect", () => {});
     }
   }
 

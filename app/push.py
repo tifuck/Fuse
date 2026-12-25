@@ -385,7 +385,7 @@ async def notify_run_done(user_id: int, thread_id, status: str, content: str = "
     return await notify_user(
         user_id,
         {
-            "title": (f"Fuse · {title}" if title else "Fuse")[:140],
+            "title": (f"Fuse: {title}" if title else "Fuse")[:140],
             "body": (body or "Reply finished.")[:220],
             "url": "/chat" + (f"?t={public}" if public else ""),
             "threadId": public,
@@ -417,7 +417,7 @@ async def notify_permission(user_id: int, thread_id, ask: dict) -> int:
     return await notify_user(
         user_id,
         {
-            "title": (f"Fuse · {title}" if title else "Fuse")[:140],
+            "title": (f"Fuse: {title}" if title else "Fuse")[:140],
             "body": body[:220],
             "url": "/chat" + (f"?t={public}" if public else ""),
             "threadId": public,

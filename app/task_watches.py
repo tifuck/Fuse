@@ -228,7 +228,7 @@ def _notify(user_id: int, name: str, body: str, *, url="/tasks") -> None:
     from . import push
 
     task = asyncio.get_running_loop().create_task(push.notify_user(user_id, {
-        "title": f"Fuse · {name or 'Task'}"[:140], "body": body[:220], "url": url,
+        "title": f"Fuse: {name or 'Task'}"[:140], "body": body[:220], "url": url,
     }))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)

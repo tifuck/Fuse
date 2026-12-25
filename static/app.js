@@ -1238,7 +1238,7 @@ if (artifactPage) {
     icon.hidden = !meta.icon;
     icon.textContent = meta.icon;
     artifactPage.querySelector("[data-artifact-title]").textContent = meta.title;
-    document.title = (meta.icon ? meta.icon + " " : "") + meta.title + " · Fuse";
+    document.title = (meta.icon ? meta.icon + " " : "") + meta.title + " - Fuse";
     frame.title = meta.title;
     if (!meta.owner) return;
     const back = artifactPage.querySelector(".artifact-back");

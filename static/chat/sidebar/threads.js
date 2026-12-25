@@ -211,7 +211,7 @@ export function createThreads(ctx) {
         setText(S.welcomeEl, "What are we building?");
       }
     }
-    const pageTitle = S.currentId && name && name !== "New chat" ? name + " · Fuse" : "Chat · Fuse";
+    const pageTitle = S.currentId && name && name !== "New chat" ? name + " - Fuse" : "Chat - Fuse";
     if (document.title !== pageTitle) document.title = pageTitle;
     composer.scheduleFitChatBar();
   }

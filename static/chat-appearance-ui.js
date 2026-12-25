@@ -158,7 +158,7 @@
     const name = document.createElement("span");
     name.textContent = spec.label;
     const hint = document.createElement("small");
-    hint.textContent = view === "console" ? String(spec.hint || "").replaceAll(" · ", ", ") : spec.hint;
+    hint.textContent = spec.hint;
     btn.append(art, name, hint);
     const group = spec.group || "";
     const style = spec.style || "";
@@ -279,7 +279,7 @@
       title.textContent = spec.label;
       const meta = document.createElement("small");
       const uses = VIEWS.filter((id) => views[id].backdrop === key).map((id) => VIEW_META[id].label || id);
-      meta.textContent = [`Added ${ago(spec.created)}`, uses.length ? `In use: ${uses.join(", ")}` : ""].filter(Boolean).join(view === "console" ? " / " : " · ");
+      meta.textContent = [`Added ${ago(spec.created)}`, uses.length ? `In use: ${uses.join(", ")}` : ""].filter(Boolean).join(", ");
       text.append(title, meta);
       row.append(radio, art, text);
       list.append(row);

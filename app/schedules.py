@@ -1430,7 +1430,7 @@ def _alert_skipped(schedule, status, err) -> None:
     body = ("Skipped: sign in to Fuse to unlock this machine's saved SSH key." if status == "vault_locked"
             else f"Could not start: {err or 'error'}")
     task = loop.create_task(push.notify_user(schedule["user_id"], {
-        "title": f"Fuse · {schedule.get('name') or 'Task'}"[:140], "body": body[:220], "url": "/tasks",
+        "title": f"Fuse: {schedule.get('name') or 'Task'}"[:140], "body": body[:220], "url": "/tasks",
     }))
     _ALERT_TASKS.add(task)
     task.add_done_callback(_ALERT_TASKS.discard)
