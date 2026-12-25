@@ -489,6 +489,7 @@ export function create(deps) {
         appearance?.setScheme?.(appearance.scheme === "light" ? "dark" : "light");
         syncScheme();
       } else if (t.matches("[data-theme-turn-act]")) {
+        if (t.dataset.themeTurnAct === "rewind") event.stopPropagation();
         turnAction(t);
       } else if (t.matches("[data-history-toggle]") && !matches("(max-width: 800px)")) {
         // Collapsing or expanding hides the toggle just used: focus moves to the other one.
@@ -653,13 +654,33 @@ export function create(deps) {
     });
   }
 
-  // Reply actions under a finished turn: copy, fork, pin, read aloud.
   async function turnAction(btn) {
     const kind = btn.dataset.themeTurnAct;
     const turn = btn.closest(".chat-turn");
-    // The whole reply's markdown, else every rendered block of it.
-    const text = (btn.closest("article")?._message?.content || "").trim()
-      || [...(turn?.querySelectorAll("[data-flow] > [data-content-block]") || [])].map((el) => el.innerText.trim()).join("\n\n");
+    if (kind === "rewind") {
+      const index = deps.messages.findIndex((msg) => msg.id === turn.dataset.messageId);
+      if (index < 0) return;
+      // The picker shows what would be removed. Never rewind on the first click.
+      act("rewind");
+      q(`[data-rewind-index="${index}"]`)?.focus();
+      return;
+    }
+    // Copy source markdown, including the hidden part of a folded prompt.
+    const text = turn.querySelector(":scope > [data-user-text]")?.dataset.userText
+      || (turn._message?.content || "").trim()
+      || [...turn.querySelectorAll("[data-flow] > [data-content-block]")].map((el) => el.innerText.trim()).join("\n\n");
+    if (kind === "edit") {
+      const input = q("[data-chat-input]");
+      if (!input || input.disabled || input.readOnly) return;
+      if (input.value && input.value !== text) {
+        window.FuseChatActions?.hint?.("Stash or clear your draft before editing this message.");
+        return;
+      }
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+      return;
+    }
     if (kind === "copy") {
       try {
         await navigator.clipboard.writeText(text);

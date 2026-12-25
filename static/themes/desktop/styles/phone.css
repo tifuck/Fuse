@@ -8,8 +8,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-dock > .chat-perm-queue .chat-ask { border-top-left-radius: var(--dk-comp-r); border-top-right-radius: var(--dk-comp-r); }
   & .chat-dock > .chat-perm-queue .chat-ask-track { left: var(--dk-comp-r); right: var(--dk-comp-r); }
   & .chat-turn.is-user:not(.is-auto-steps),
-  & .chat-turn.is-user:has(> .chat-user-files) > .chat-bubble { border-radius: 12px; }
-  & .chat-turn.is-user:not(.is-auto-steps):has(> .chat-user-files) { border-radius: 0; }
+  & .chat-turn.is-user:has(> .chat-user-files, > .dk-user-foot) > .chat-bubble { border-radius: 12px; }
+  & .chat-turn.is-user:not(.is-auto-steps):has(> .chat-user-files, > .dk-user-foot) { border-radius: 0; }
   /* The attach glyph shares a centre line with send. */
   & .dk-row2 [data-chat-attach] { border-radius: 50%; color: var(--dk-text); }
 

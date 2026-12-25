@@ -723,6 +723,7 @@ function updateAssistant(article, msg, live) {
         });
       }
     }
+    if (!live && article.previousElementSibling?.classList.contains("is-user")) deps.syncUserDate(article.previousElementSibling, msg);
     const usageBits = deps.formatTurnMeta(msg);
     // A reply without a work time (stored, imported) still gets its
     // actions; its usage bits stand in for the time.
@@ -732,7 +733,6 @@ function updateAssistant(article, msg, live) {
     const turnLine = (!live) && hasOutput ? deps.ccTurnLineHtml(msg, msg === deps.messages[deps.messages.length - 1], usage) : "";
     if (turnLine) {
       foot.hidden = false;
-      // Focusable so a tap on it shows a touch screen its actions (column.css).
       // Drawn again only when it changed: a new line drops its buttons' state
       // and a tapped line's focus.
       const html = `<span class="chat-console-turn" tabindex="-1">${turnLine}</span>`;

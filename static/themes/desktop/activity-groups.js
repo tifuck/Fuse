@@ -2,11 +2,8 @@ import { scriptErrorCodeHtml, scriptErrorParts } from '../../chat/traces/script-
 
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
-// A finished reply's line: its actions, then when it ended, then what it
-// took: "4m ago 3m 53s". usage: the stored-reply stand-in for
-// the work time.
+// Keep a settled line to actions and age. Its timestamp carries the run details.
 function ccTurnLineHtml(msg, latest, usage = "") {
-    // One run of text, so it reads and copies as one line: "4m ago 3m 53s".
     const ago = agoHtml(msg);
     const lead = ago ? " " : "";
     // A stopped or failed turn never finished: its outcome leads
@@ -21,16 +18,20 @@ function ccTurnLineHtml(msg, latest, usage = "") {
     const leadHtml = `<span class="dk-lead">${doing}</span>`;
     // What still holds the turn, or how it ended, leads; a plain work time follows the age.
     const line = pendingAgents || outcome ? `${leadHtml}${lead}${ago}` : `${ago}${lead}${leadHtml}`;
-    return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text">${[line, model, still ? `${deps.escapeHtml(still)} still running` : ""].filter(Boolean).join(" · ")}</span>`;
+    const status = pendingAgents || outcome || still;
+    const detail = [line, model, still ? `${deps.escapeHtml(still)} still running` : ""].filter(Boolean).join(" · ");
+    return `${turnActionsHtml(msg, latest)}<span class="dk-turn-text${status ? " is-status" : ""}">${status || !ago ? detail : ago}</span>`;
   }
 
 // A finished reply's actions: copy, fork, pin, read aloud. Desktop's
 // chrome.js runs the buttons.
-// Fork copies the whole chat, so it sits only under the last reply; a
+// Fork copies the whole chat; among replies only the latest offers it. A
 // subagent's replies (noActions) can be copied and read, not forked or pinned.
+const COPY_ACTION = ["copy", "Copy reply", '<rect x="5.2" y="5.2" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.8 5V3.8a1.2 1.2 0 0 0-1.2-1.2H4a1.2 1.2 0 0 0-1.2 1.2v5.6A1.2 1.2 0 0 0 4 10.6h1.2" fill="none" stroke="currentColor" stroke-width="1.3"/>'];
+const FORK_ACTION = ["fork", "Fork this chat", '<path d="M2 8h2c2.5 0 3.5-1.5 5-3l4-3M9 2h4v4M5 8c1.5 0 2.5 1.5 4 3l4 3M9 14h4v-4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>'];
 const TURN_ACTIONS = [
-  ["copy", "Copy reply", '<rect x="5.2" y="5.2" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.8 5V3.8a1.2 1.2 0 0 0-1.2-1.2H4a1.2 1.2 0 0 0-1.2 1.2v5.6A1.2 1.2 0 0 0 4 10.6h1.2" fill="none" stroke="currentColor" stroke-width="1.3"/>'],
-  ["fork", "Fork this chat", '<circle cx="4.5" cy="3.5" r="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11.5" cy="3.5" r="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="12.5" r="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 5v1.5a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V5M8 8.5V11" fill="none" stroke="currentColor" stroke-width="1.3"/>'],
+  COPY_ACTION,
+  FORK_ACTION,
   ["pin", "Pin chat", '<path d="M6 2.5h4l-.6 4 2.3 2.3H4.3L6.6 6.5zM8 8.8V13.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>'],
   ["speak", "Read aloud", '<path d="M2.8 6.2h2.2l3-2.6v8.8l-3-2.6H2.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M10.5 5.6a3.2 3.2 0 0 1 0 4.8M12.3 3.9a5.6 5.6 0 0 1 0 8.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'],
 ];
@@ -39,13 +40,27 @@ function agoText(at) {
     const s = (Date.now() - when.getTime()) / 1000;
     if (!Number.isFinite(s)) return "";
     if (s < 90) return "just now";
-    if (s < 3600) return `${Math.round(s / 60)}m ago`;
-    if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    const days = Math.floor(s / 86400);
+    if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
+    const weeks = Math.floor(days / 7);
+    if (weeks <= 4) return `${weeks} week${weeks === 1 ? "" : "s"} ago`;
     return when.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
 function isChatPinned() {
     const row = document.querySelector('[data-history-list] [data-row-open][aria-current="true"]')?.closest("[data-history-item]");
     return Boolean(row?.hasAttribute("data-pinned"));
+  }
+function actionButton(kind, text, icon, pressed = "") {
+    return `<button type="button" class="dk-act-btn" data-theme-turn-act="${kind}" aria-label="${text}" title="${text}"${pressed}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${icon}</svg></button>`;
+  }
+function userActionsHtml(hasText) {
+    const rewind = '<path d="M2 2.5v4h4M2.3 6.1a5.6 5.6 0 1 1 .6 5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>';
+    const edit = '<path d="M2 14l.8-3.4 8.1-8.1a1.8 1.8 0 0 1 2.6 2.6l-8.1 8.1L2 14zm7.8-10.4 2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>';
+    const buttons = [actionButton(...FORK_ACTION), actionButton("rewind", "Choose where to rewind", rewind)];
+    if (hasText) buttons.push(actionButton("edit", "Edit as a new message", edit), actionButton("copy", "Copy message", COPY_ACTION[2]));
+    return `<span class="dk-acts">${buttons.join("")}</span>`;
   }
 function turnActionsHtml(msg, latest) {
     const shown = TURN_ACTIONS.filter(([kind]) => kind === "copy" || (kind === "speak" ? Boolean(window.FuseChatSpeak)
@@ -55,7 +70,7 @@ function turnActionsHtml(msg, latest) {
       const text = kind === "pin" ? (pinned ? "Unpin chat" : "Pin chat") : label;
       const pressed = kind === "speak" ? ` aria-pressed="${Boolean(window.FuseChatSpeak.playing?.(msg.id))}"`
         : kind === "pin" ? ` aria-pressed="${pinned}"` : "";
-      return `<button type="button" class="dk-act-btn" data-theme-turn-act="${kind}" aria-label="${text}" title="${text}"${pressed}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${icon}</svg></button>`;
+      return actionButton(kind, text, icon, pressed);
     }).join("");
     return `<span class="dk-acts">${buttons}</span>`;
   }
@@ -78,7 +93,8 @@ function agoHtml(msg) {
     if (!ago) return "";
     agoTimer ||= setInterval(syncAgo, 30_000);
     const when = new Date(msg.endedAt);
-    return `<time class="dk-ago" datetime="${deps.escapeHtml(when.toISOString())}" title="${deps.escapeHtml(when.toLocaleString())}">${deps.escapeHtml(ago)}</time>`;
+    const title = [when.toLocaleString(), msg.elapsedMs != null && deps.ccDuration(msg.elapsedMs), msg.model].filter(Boolean).join(" · ");
+    return `<time class="dk-ago" datetime="${deps.escapeHtml(when.toISOString())}" title="${deps.escapeHtml(title)}">${deps.escapeHtml(ago)}</time>`;
   }
 
 function ccShellHint(trace) {
@@ -696,5 +712,5 @@ const CC_PR_VERBS = { created: "created", edited: "edited", merged: "merged", co
 
 const CC_LIVE_TOOLS = new Set(["run_terminal_command", "read_file", "grep", "glob", "list_dir"]);
 
-  return { ccTurnLineHtml, ccShellHint, ccPathHint, ccActivityText, ccRunning, ccSince, ccHeadline, ccLiveText, ccElapsedText, ccShellSuffix, ccThinkClock, syncConsoleClocks, workClocksLive, syncWorkClocks, ccGroupHtml, consoleActivityEntriesHtml, consoleActivityRows, CC_PR_VERBS, CC_LIVE_TOOLS };
+  return { userActionsHtml, ccTurnLineHtml, ccShellHint, ccPathHint, ccActivityText, ccRunning, ccSince, ccHeadline, ccLiveText, ccElapsedText, ccShellSuffix, ccThinkClock, syncConsoleClocks, workClocksLive, syncWorkClocks, ccGroupHtml, consoleActivityEntriesHtml, consoleActivityRows, CC_PR_VERBS, CC_LIVE_TOOLS };
 }
