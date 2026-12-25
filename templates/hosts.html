@@ -9,23 +9,19 @@
   <div class="hosts-workspace" data-workspace>
     <p class="callout fault" data-page-error role="alert" hidden></p>
 
-    <section class="hosts-empty" data-empty hidden>
-      <ol class="hosts-empty-steps">
-        <li><b>Run one command</b><span>on the machine. It installs the connector and signs in with a one-time code.</span></li>
-        <li><b>Add a project</b><span>Pick a folder on that machine.</span></li>
-        <li><b>Open it in chat</b><span>Agents read, edit and run commands there.</span></li>
-      </ol>
+    <section class="panel proj-empty hosts-empty" data-empty hidden>
+      <p>No machines yet. Connect one and chats can read files, edit them and run commands in its project folders.</p>
       <button type="button" class="btn sm" data-wizard-start>Connect a machine</button>
     </section>
 
     <div class="hosts-layout" data-hosts-layout>
-      <nav class="hosts-list" data-host-list aria-label="Machines"></nav>
+      <nav class="panel hosts-list" data-host-list aria-label="Machines"></nav>
       <div class="hosts-main">
 
     <section class="panel hosts-connector" data-connector hidden aria-labelledby="connector-title">
       <header class="hosts-connector-head">
         <h2 id="connector-title">Connect a machine</h2>
-        <p class="usage-sub">Paste one line into a terminal on that computer. It installs the connector and signs in with a one-time code. This page updates once the machine is online.</p>
+        <p class="usage-sub">Paste the line for its system into a terminal on that machine. It installs the connector, which lets your chats read and change files and run commands there.</p>
         <p class="hosts-wait" data-connector-wait role="status">Waiting for this machine…</p>
       </header>
       <p class="callout fault" data-connector-error role="alert" hidden></p>
@@ -42,7 +38,7 @@
           <button type="button" class="btn sm ghost copy" data-copy-from="[data-install-mac]">Copy</button>
         </div>
         <pre class="hosts-install mono"><code data-install-mac></code></pre>
-        <p class="hosts-term-note">To connect before anyone signs in, end it with <code>sudo sh</code> instead.</p>
+        <p class="hosts-term-note">To connect before anyone signs in, end it with <code>sudo sh</code>.</p>
       </div>
       <div class="hosts-term">
         <div class="hosts-term-head">
@@ -69,8 +65,7 @@
       <p class="callout fault" id="w-error" data-wizard-error role="alert" hidden></p>
 
       <div data-step="1">
-        <div class="section-heading"><h2 tabindex="-1">Where is this machine?</h2></div>
-        <p class="usage-sub">A short nickname is what chats will use. Hostname is the SSH address.</p>
+        <div class="section-heading"><h2 tabindex="-1">SSH address</h2></div>
         <div class="hosts-grid">
           <label class="hosts-field">
             <span>Nickname</span>
@@ -92,11 +87,11 @@
       </div>
 
       <div data-step="2" hidden>
-        <div class="section-heading"><h2 tabindex="-1">How should Fuse sign in?</h2></div>
-        <p class="usage-sub">SSH key is the default. A password works too. This is stored wrapped with your account password — not the site secret.</p>
+        <div class="section-heading"><h2 tabindex="-1">SSH sign-in</h2></div>
+        <p class="usage-sub">Stored encrypted with your account password, not with a server key.</p>
         <div class="hosts-grid">
           <label class="hosts-field">
-            <span>Auth</span>
+            <span>Sign in with</span>
             <select data-w-auth>
               <option value="key" selected>SSH key</option>
               <option value="password">Password</option>
@@ -112,22 +107,22 @@
             <input type="password" data-w-passphrase maxlength="1024" autocomplete="off">
           </label>
           <label class="hosts-field hosts-field-wide">
-            <span>Default path on this machine (optional)</span>
+            <span>Default path (optional)</span>
             <input data-w-cwd maxlength="400" placeholder="/srv" autocomplete="off">
           </label>
         </div>
       </div>
 
       <div data-step="3" hidden>
-        <div class="section-heading"><h2 tabindex="-1">Trust this machine</h2></div>
-        <p class="usage-sub">Fuse looks up the SSH host key and shows the fingerprint. Compare it with the machine before you trust it. Agents will not connect until it is pinned.</p>
+        <div class="section-heading"><h2 tabindex="-1">SSH fingerprint</h2></div>
+        <p class="usage-sub">Compare it with the machine's own before you trust it. Agents cannot connect until you do.</p>
         <p class="hosts-fingerprint mono" data-w-fingerprint hidden></p>
-        <p class="usage-sub" data-w-trust-status role="status">Not probed yet.</p>
+        <p class="usage-sub" data-w-trust-status role="status">Not read yet.</p>
       </div>
 
       <div data-step="4" hidden>
         <div class="section-heading"><h2 tabindex="-1">First project</h2></div>
-        <p class="usage-sub">Name it, pick a folder on the machine, and optionally make it read-only. You can skip and add projects later.</p>
+        <p class="usage-sub">Leave both empty to add projects later.</p>
         <div class="hosts-grid">
           <label class="hosts-field">
             <span>Project name</span>
@@ -136,13 +131,13 @@
           <label class="hosts-field hosts-field-wide">
             <span>Project folder</span>
             <span class="hosts-path-row">
-              <input data-w-proj-path maxlength="400" placeholder="Choose a folder" autocomplete="off" readonly title="Click to browse folders">
+              <input data-w-proj-path maxlength="400" placeholder="Choose a folder" autocomplete="off" readonly>
               <button type="button" class="btn sm ghost" data-w-browse>Browse</button>
             </span>
           </label>
           <label class="check hosts-check hosts-field-wide">
             <input type="checkbox" data-w-proj-ro>
-            <span>Read-only (no writes or shell on this project)</span>
+            <span>Read-only: no writes or commands in this project</span>
           </label>
         </div>
       </div>
@@ -162,10 +157,7 @@
   <dialog class="modal" data-edit-host-modal aria-labelledby="edit-host-title">
     <div class="modal-shell">
       <header class="modal-head">
-        <div>
-          <p class="metric-label">Machine</p>
-          <h2 id="edit-host-title">Edit machine</h2>
-        </div>
+        <h2 id="edit-host-title">Edit machine</h2>
         <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close machine editor">Close</button>
       </header>
       <p class="callout fault" data-edit-host-error role="alert" hidden></p>
@@ -186,10 +178,7 @@
   <dialog class="modal hosts-browse-modal" data-browse-modal aria-labelledby="browse-title">
     <div class="modal-shell">
       <header class="modal-head">
-        <div>
-          <p class="metric-label">Folders</p>
-          <h2 id="browse-title">Choose a folder</h2>
-        </div>
+        <h2 id="browse-title">Choose a folder</h2>
         <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close folder browser">Close</button>
       </header>
       <div data-browse-body></div>

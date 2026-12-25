@@ -7,7 +7,7 @@
 :where(html:not(.is-chat-root)) .hosts-wizard[hidden] {
   display: none !important;
 }
-/* Connect a machine: the two install lines as full-width terminal blocks.
+/* Connect a machine: one install line per system, each under its label.
    A line wraps instead of scrolling, so the whole command is always visible. */
 :where(html:not(.is-chat-root)) .hosts-connector:not([hidden]) {
   display: flex;
@@ -17,21 +17,15 @@
 }
 :where(html:not(.is-chat-root)) .hosts-connector > .callout { margin: 0; }
 .hosts-connector-head { display: flex; flex-direction: column; gap: 0.5rem; }
-.hosts-connector-head h2 { margin: 0; font: 600 1.05rem/1.35 var(--mono); letter-spacing: -0.02em; }
+.hosts-connector-head h2 { margin: 0; }
 :where(html:not(.is-chat-root)) .hosts-connector-head .usage-sub { margin: 0; max-width: 64ch; }
-.hosts-term {
-  min-width: 0;
-  border: 1px solid var(--line);
-  background: var(--ink);
-}
+.hosts-term { min-width: 0; }
 .hosts-term-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.3rem 0.35rem 0.3rem 0.85rem;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--mist) 3%, var(--panel));
+  margin-bottom: 0.35rem;
 }
 .hosts-os-label {
   flex: 1 1 auto;
@@ -42,7 +36,10 @@
 .hosts-os-label span { margin-left: 0.45rem; color: var(--mute); font-weight: 400; }
 .hosts-install {
   margin: 0;
-  padding: 0.85rem 1rem 0.9rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--ink);
   color: var(--mist);
   font: 0.84rem/1.6 var(--mono);
   white-space: pre-wrap;
@@ -57,8 +54,7 @@
 .hosts-install .sh-url { color: var(--brass); }
 .hosts-install .sh-op { color: var(--mute); }
 .hosts-term-note {
-  margin: 0;
-  padding: 0 1rem 0.8rem;
+  margin: 0.35rem 0 0;
   color: var(--mute);
   font-size: var(--fs-sm);
   line-height: 1.5;
@@ -103,39 +99,6 @@
 }
 :where(html:not(.is-chat-root)) .hosts-workspace > .callout { margin: 0; }
 
-/* First run: three numbered steps in one framed strip, then the action. */
-:where(html:not(.is-chat-root)) .hosts-empty:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1rem;
-  padding: 1.1rem 1.15rem 1.2rem;
-  border: 1px solid var(--line);
-  background: var(--panel);
-}
-.hosts-empty-steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: hosts-step;
-}
-.hosts-empty-steps li {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding-left: 0.75rem;
-  border-left: 2px solid color-mix(in srgb, var(--brass) 55%, var(--line));
-  counter-increment: hosts-step;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-}
-.hosts-empty-steps b { color: var(--mist); font: 600 0.82rem/1.4 var(--mono); }
-.hosts-empty-steps b::before { content: counter(hosts-step) ". "; color: var(--brass); }
-.hosts-empty-steps span { color: var(--mute); }
 
 :where(html:not(.is-chat-root)) .hosts-wizard:not([hidden]) {
   display: flex;
@@ -148,7 +111,8 @@
   flex-direction: column;
   gap: 0.75rem;
 }
-.hosts-wizard .section-heading { margin: 0; }
+body.is-settings .hosts-wizard .section-heading,
+.hosts-wizard > .callout { margin: 0; }
 :where(html:not(.is-chat-root)) .hosts-wizard .usage-sub { margin: 0; max-width: 62ch; }
 .hosts-steps {
   display: flex;
@@ -160,8 +124,6 @@
   border-bottom: 1px solid var(--line);
   font-family: var(--mono);
   font-size: var(--fs-xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--mute);
 }
 :where(html:not(.is-chat-root)) .hosts-steps [data-step-dot].is-on { color: var(--brass); }
@@ -209,10 +171,9 @@
 }
 .hosts-check span { color: var(--mist); text-transform: none; letter-spacing: 0; font-size: inherit; }
 
-/* —— Machine rows —— */
 /* —— List + detail ——
-   Left: every machine as a chat-sidebar row (status, name, how it connects,
-   project count). Right: the selected machine. Stacks under 900px. */
+   Left: every machine as a chat-sidebar row (status, name, when it was last
+   seen, project count). Right: the selected machine. Stacks under 900px. */
 .hosts-layout {
   display: grid;
   grid-template-columns: minmax(16rem, 21rem) minmax(0, 1fr);
@@ -229,20 +190,6 @@
   max-height: calc(100dvh - var(--chat-bar-h, 3.2rem) - 1.5rem);
   overflow-y: auto;
   overscroll-behavior: contain;
-  min-width: 0;
-  border: 1px solid var(--line);
-  background: var(--panel);
-}
-.hosts-list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0;
-  padding: 0.55rem 0.85rem;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--ink) 55%, var(--panel));
-  color: var(--mute);
-  font: 0.62rem/1.3 var(--mono);
 }
 .hosts-row + .hosts-row { border-top: 1px solid var(--line); }
 .hosts-row-head { -webkit-touch-callout: none; }
@@ -251,7 +198,7 @@
 .hosts-row-head {
   display: grid;
   grid-template-columns: 0.5rem minmax(0, 1fr) auto;
-  grid-template-areas: "dot name name" ". meta side";
+  grid-template-areas: "dot name when" ". meta meta";
   align-items: center;
   gap: 0.2rem 0.65rem;
   width: 100%;
@@ -271,6 +218,7 @@
   flex-shrink: 0;
   width: 0.5rem;
   height: 0.5rem;
+  border-radius: 50%;
   background: color-mix(in srgb, var(--mute) 70%, transparent);
 }
 :where(html:not(.is-chat-root)) .hosts-dot.is-ok { background: var(--status-done); }
@@ -286,33 +234,8 @@
   white-space: nowrap;
 }
 :where(html:not(.is-chat-root)) .hosts-row.is-on .hosts-row-name b { color: var(--mist); }
-.hosts-row-meta { grid-area: meta; display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
-.hosts-chip {
-  flex-shrink: 0;
-  padding: 0 0.3rem;
-  border: 1px solid var(--line);
-  color: var(--mute);
-  font: 0.58rem/1.45 var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.hosts-row-addr {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--mute);
-  font: 0.7rem/1.4 var(--mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hosts-row-side {
-  grid-area: side;
-  display: flex;
-  gap: 0.5rem;
-  color: var(--mute);
-  font: 0.68rem/1.4 var(--mono);
-  white-space: nowrap;
-}
-.hosts-when::before { content: "· "; }
+.hosts-row-meta { grid-area: meta; color: var(--mute); font: 0.7rem/1.4 var(--mono); }
+.hosts-row-when { grid-area: when; color: var(--mute); font: 0.7rem/1.4 var(--mono); white-space: nowrap; }
 
 /* Detail pane */
 :where(html:not(.is-chat-root)) .hosts-detail[hidden] { display: none; }
@@ -320,9 +243,9 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border: 1px solid var(--line);
-  background: var(--panel);
+  overflow: clip;
 }
+body.is-settings .panel:is(.hosts-list, .hosts-pane) { padding: 0; }
 .hosts-pane-head {
   display: flex;
   flex-wrap: wrap;
@@ -333,27 +256,15 @@
   border-bottom: 1px solid var(--line);
 }
 .hosts-pane-id { min-width: 0; }
-.hosts-pane-kicker {
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--mute);
-  font: 0.62rem/1.3 var(--mono);
-}
-.hosts-pane-head h2 {
-  margin: 0.2rem 0 0;
-  overflow-wrap: anywhere;
-  font: 600 1.05rem/1.35 var(--mono);
-  letter-spacing: -0.02em;
-}
-.hosts-pane-status {
-  display: flex;
+.hosts-pane-head h2 { margin: 0; overflow-wrap: anywhere; }
+.hosts-pane-status { margin: 0.25rem 0 0; color: var(--mute); font: 0.74rem/1.4 var(--mono); }
+.hosts-pane-status > :first-child {
+  display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  margin: 0.3rem 0 0;
   color: color-mix(in srgb, var(--mist) 76%, var(--mute));
-  font: 0.74rem/1.4 var(--mono);
 }
-.hosts-pane-status.is-err { color: var(--fault); }
+.hosts-pane-status.is-err > :first-child { color: var(--fault); }
 .hosts-drawer-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .hosts-drawer-actions .danger { margin-inline-start: 0.5rem; }
 :where(html:not(.is-chat-root)) .hosts-pane > .callout { margin: 0.85rem 1.15rem 0; }
@@ -371,56 +282,31 @@
 }
 .hosts-warn p { margin: 0; color: var(--mist); font-size: var(--fs-sm); }
 
-/* Facts: a ruled key/value strip. */
+/* Facts: label over value, side by side. */
 .hosts-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-  gap: 0;
-  margin: 0.85rem 1.15rem 0;
-  border-top: 1px solid var(--line);
-  border-left: 1px solid var(--line);
-}
-.hosts-facts > div {
   display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  min-width: 0;
-  padding: 0.5rem 0.7rem;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.hosts-facts dt {
+  flex-wrap: wrap;
+  gap: 0.75rem 2.25rem;
   margin: 0;
-  color: var(--mute);
-  font: 0.6rem/1.3 var(--mono);
+  padding: 0.85rem 1.15rem;
 }
-.hosts-facts dd { margin: 0; min-width: 0; color: var(--mist); font: 0.76rem/1.45 var(--mono); overflow-wrap: anywhere; }
-:where(html:not(.is-chat-root)) .hosts-facts .mono { font-size: var(--fs-xs); }
+.hosts-facts > div { min-width: 0; }
+.hosts-facts dt { margin: 0; color: var(--mute); font: 0.7rem/1.4 var(--mono); }
+.hosts-facts dd { margin: 0.1rem 0 0; color: var(--mist); font: 0.78rem/1.45 var(--mono); overflow-wrap: anywhere; }
 
 /* Projects on this machine */
-.hosts-projects { padding: 1rem 1.15rem 1.1rem; }
+.hosts-projects { border-top: 1px solid var(--line); }
 .hosts-sub {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin: 0 0 0.6rem;
+  padding: 0.65rem 1rem 0.65rem 1.15rem;
 }
-.hosts-sub h3 {
-  margin: 0;
-  color: var(--mute);
-  font: 0.62rem/1.3 var(--mono);
-}
-.hosts-sub h3 span { margin-left: 0.35rem; color: var(--mist); }
-.hosts-proj-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--ink) 45%, var(--panel));
-}
-.hosts-proj { display: flex; align-items: center; gap: 0.5rem; padding-right: 0.35rem; }
-.hosts-proj + .hosts-proj { border-top: 1px solid var(--line); }
+.hosts-sub h3 { margin: 0; font: 600 0.82rem/1.4 var(--mono); }
+.hosts-sub h3 span { margin-left: 0.35rem; color: var(--mute); font-weight: 400; }
+.hosts-proj-list { margin: 0; padding: 0; list-style: none; }
+.hosts-proj { display: flex; align-items: center; gap: 0.5rem; padding: 0 0.75rem 0 1.15rem; border-top: 1px solid var(--line); }
 .hosts-proj:hover { background: color-mix(in srgb, var(--mist) 4%, transparent); }
 .hosts-proj.is-archived .hosts-proj-open { opacity: 0.68; }
 .hosts-proj-open {
@@ -430,7 +316,7 @@
   gap: 1rem;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 0.55rem 0.75rem;
+  padding: 0.55rem 0;
   border: 0;
   background: none;
   color: var(--mist);
@@ -460,26 +346,17 @@
 }
 .hosts-proj-open:hover .hosts-proj-go { color: var(--brass); }
 .hosts-ibtn.is-danger:hover { color: var(--fault); }
-.hosts-empty-proj {
-  margin: 0;
-  padding: 1rem;
-  border: 1px dashed var(--line);
-  color: var(--mute);
-  font-size: var(--fs-sm);
-  text-align: center;
-}
+.hosts-empty-proj { margin: 0; padding: 0.1rem 1.15rem 0.95rem; color: var(--mute); font-size: var(--fs-sm); }
 
 @container page (max-width: 54rem) {
   .hosts-layout { grid-template-columns: minmax(0, 1fr); }
   .hosts-list { position: static; max-height: none; overflow: visible; }
 }
 @media (max-width: 720px) {
-  .hosts-empty-steps { grid-template-columns: minmax(0, 1fr); }
   .hosts-pane-head { padding: 0.8rem 0.85rem; }
   :where(html:not(.is-chat-root)) .hosts-pane > .callout,
-:where(html:not(.is-chat-root)) .hosts-warn,
-:where(html:not(.is-chat-root)) .hosts-facts { margin-left: 0.85rem; margin-right: 0.85rem; }
-  .hosts-projects { padding: 0.9rem 0.85rem 1rem; }
+:where(html:not(.is-chat-root)) .hosts-warn { margin-left: 0.85rem; margin-right: 0.85rem; }
+  .hosts-facts, .hosts-sub, .hosts-proj, .hosts-empty-proj { padding-left: 0.85rem; padding-right: 0.85rem; }
   .hosts-drawer-actions { width: 100%; }
   .hosts-drawer-actions .danger { margin-inline-start: auto; }
 }
@@ -508,7 +385,7 @@
 :where(html:not(.is-chat-root)) .hosts-field select {
   width: 100%;
   min-height: var(--control);
-  background: var(--raise);
+  background-color: var(--raise);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 0.45rem 0.65rem;
@@ -516,12 +393,6 @@
 :where(html:not(.is-chat-root)) .hosts-field :is(input, textarea, select):focus-visible { border-color: var(--focus-ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 35%, transparent); outline: none; }
 :where(html:not(.is-chat-root)) .hosts-field textarea { min-height: 8rem; }
 .hosts-field-wide { grid-column: 1 / -1; }
-.hosts-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin: 0;
-}
 .hosts-path-row {
   display: flex;
   gap: 0.4rem;
@@ -537,15 +408,6 @@
   gap: 0.4rem;
   align-items: center;
   margin-bottom: 0.4rem;
-}
-.hosts-browse-path {
-  flex: 1 1 12rem;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--brass);
-  font-size: var(--fs-sm);
 }
 .hosts-crumbs {
   display: flex;
@@ -586,8 +448,6 @@
 .hosts-browse-list li { margin: 0; border-bottom: 1px solid var(--line); }
 .hosts-browse-list li:last-child { border-bottom: 0; }
 .hosts-browse-item {
-  display: flex;
-  gap: 0.65rem;
   width: 100%;
   text-align: left;
   padding: 0.35rem 0.55rem;
@@ -597,19 +457,10 @@
 }
 .hosts-browse-item:hover { color: var(--brass); background: var(--panel); }
 .hosts-browse-file {
-  display: flex;
-  gap: 0.65rem;
   padding: 0.35rem 0.55rem;
   font-family: var(--mono);
   font-size: var(--fs-sm);
   color: var(--mute);
-}
-.hosts-browse-kind {
-  flex: 0 0 2.2rem;
-  color: var(--mute);
-  font-size: var(--fs-2xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .hosts-browse-loading { margin: 0.4rem 0 0; }
 :where(html:not(.is-chat-root)) .hosts-browse-modal .modal-actions { margin-top: 0.9rem; }
