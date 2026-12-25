@@ -129,7 +129,15 @@ def _matches_user(candidate, expected):
             candidate.startswith("[Fuse context —") and candidate.endswith("\n\n" + expected))
     if isinstance(expected, list) and isinstance(candidate, list):
         # Saved rows keep large images as references; display rows inline.
-        return chat_images.canonical_content(candidate) == chat_images.canonical_content(expected)
+        # The session tail is on the last text part, not a separate row.
+        from .chat_generation.messages import _append_text, session_tail_of
+
+        candidate = chat_images.canonical_content(candidate)
+        expected = chat_images.canonical_content(expected)
+        if candidate == expected:
+            return True
+        tail = session_tail_of(candidate)
+        return bool(tail) and candidate == _append_text(expected, tail)
     return False
 
 
@@ -392,7 +400,7 @@ def finalize(conn, run, request, display, message):
     boundary = 0
     for row, digest in zip(source, input_hashes):
         # Runs created before image references hashed the inline row.
-        if digest not in (_row_hash(row), hashlib.sha256(_json(row).encode()).hexdigest()):
+        if digest != _row_hash(row) and digest != hashlib.sha256(_json(row).encode()).hexdigest():
             break
         boundary += 1
     visible = message.get("content") or ""
