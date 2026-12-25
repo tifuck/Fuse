@@ -176,6 +176,13 @@ int session_loop(void) {
             cJSON *ptys = cJSON_AddArrayToObject(hello, "ptys");
             for (int i = 0; i < n; i++) cJSON_AddItemToArray(ptys, cJSON_CreateString(ids[i]));
         }
+        {
+            /* Commands it started before a restart go on; one missing here is lost. */
+            char ids[JOBS_HELD_MAX][16];
+            int n = jobs_held(ids);
+            cJSON *jobs = cJSON_AddArrayToObject(hello, "jobs");
+            for (int i = 0; i < n; i++) cJSON_AddItemToArray(jobs, cJSON_CreateString(ids[i]));
+        }
         char *hs = cJSON_PrintUnformatted(hello);
         cJSON_Delete(hello);
         if (!hs || ws_send_text(&t, hs) != 0) {

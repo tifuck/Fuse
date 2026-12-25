@@ -142,6 +142,20 @@ func TestAutoUpdateWaitsForJobsAndUndeliveredResults(t *testing.T) {
 	}
 }
 
+// What a hello lists: a job once, running or with frames not sent yet.
+func TestHeldJobsForHello(t *testing.T) {
+	s := &session{jobs: newJobHub()}
+	if ids := s.heldJobs(); ids == nil || len(ids) != 0 {
+		t.Fatalf("a fresh connector holds nothing: %v", ids)
+	}
+	s.jobs.live["live"] = &liveJob{id: "live", cancel: make(chan struct{})}
+	s.results = []jobRes{{T: "chunk", ID: "live"}, {T: "chunk", ID: "ended"}, {T: "res", ID: "ended"}}
+	s.refusals = []jobRes{{T: "res", ID: "refused"}}
+	if ids := strings.Join(s.heldJobs(), ","); ids != "live,ended,refused" {
+		t.Fatalf("held jobs: %s", ids)
+	}
+}
+
 func TestConcurrentCancellationIsIdempotent(t *testing.T) {
 	h := newJobHub()
 	h.live["job"] = &liveJob{id: "job", cancel: make(chan struct{})}

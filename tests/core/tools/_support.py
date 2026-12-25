@@ -581,7 +581,7 @@ class FakeConnector:
     def _path(self, path):
         return self.fs.home + path[1:] if path.startswith("~") else path
 
-    async def __call__(self, user_id, host_id, op, args, timeout=30, on_chunk=None):
+    async def __call__(self, user_id, host_id, op, args, timeout=30, on_chunk=None, job_id=None):
         self.calls.append((op, dict(args)))
         if op in self.overrides:
             answer = self.overrides[op]

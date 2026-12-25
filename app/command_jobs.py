@@ -12,10 +12,17 @@ Monitor jobs are thread-owned background watches: stdout (or WebSocket text)
 is split into 200ms line batches and delivered as <monitor_event> envelopes
 while running; stderr is retained and never emitted as events. Stop of the
 spawning turn does not cancel them.
+
+A background command or monitor on a connector machine outlives this process:
+the connector runs it under the job's id and queues its output while Fuse is
+away. detach() lets go of those jobs at shutdown and recover() waits for them
+at boot; what a job needs beyond its columns is in resume_state. Every other
+running job (SSH, WebSocket, run_code, foreground) ends with the process.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 import time
@@ -55,6 +62,9 @@ MAX_TIMEOUT_MS = BACKGROUND_MAX_MS
 # terminal result (connectors return their buffered output right after their
 # deadline kill; the agent-call itself allows timeout_ms + 10s).
 _RUNNER_GRACE_S = 12.0
+USER_STOPPED = "Stopped by the user"
+# At shutdown, how long saving the jobs left on connectors may take.
+DETACH_S = 3.0
 
 _live: dict[str, dict] = {}
 _schema_ready = False
@@ -115,6 +125,7 @@ def create_schema(conn) -> None:
         ("max_events", "INTEGER NOT NULL DEFAULT 1"),
         ("delivered_event_seq", "INTEGER NOT NULL DEFAULT 0"),
         ("description", "TEXT NOT NULL DEFAULT ''"),
+        ("resume_state", "TEXT"),
     ):
         if name not in columns:
             conn.execute(f"ALTER TABLE command_jobs ADD COLUMN {name} {declaration}")
@@ -124,14 +135,143 @@ def create_schema(conn) -> None:
 
 
 def recover() -> None:
-    """Startup honesty pass: executors died with the process; never claim running."""
+    """Startup honesty pass: executors died with the process; never claim running.
+
+    A job its connector may still hold is waited for instead (_adopt). Runs
+    before the chat runs are recovered: a Stop saved before the restart then
+    finds the job it has to end."""
     ensure_schema()
+    rows = [dict(row) for row in db.fetchall(
+        "SELECT * FROM command_jobs WHERE finished_at IS NULL AND status IN ('running','cancelling')"
+    )]
+    agents = {row["id"] for row in db.fetchall("SELECT id FROM user_hosts WHERE auth_type='agent' AND disabled=0")} if rows else set()
+    for row in rows:
+        if row["host_id"] not in agents or not row["background"] or row["kind"] == "code" or row["source"] == "ws":
+            continue
+        if row["status"] == "cancelling":
+            # The cancel may never have reached the connector.
+            from . import agent_hub
+
+            agent_hub._remember_cancel((int(row["user_id"]), int(row["host_id"])), row["id"])
+        elif row["notify"]:
+            try:
+                _adopt(row)
+            except Exception:
+                logger.exception("Could not take up command job %s again", row["id"])
+    kept = [row["id"] for row in rows if row["id"] in _live]
+    marks = f" AND id NOT IN ({','.join('?' for _ in kept)})" if kept else ""
     with db.tx() as conn:
         conn.execute(
             "UPDATE command_jobs SET status='interrupted', error='service restarted',"
             " termination_confirmed=0, output_incomplete=1, finished_at=?"
-            " WHERE finished_at IS NULL AND status IN ('running','cancelling')",
-            (db.now(),),
+            f" WHERE finished_at IS NULL AND status IN ('running','cancelling'){marks}",
+            (db.now(), *kept),
+        )
+    _requeue_results()
+
+
+def _load_state(row) -> dict:
+    try:
+        state = json.loads(row["resume_state"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _adopt(row: dict) -> None:
+    """Supervise a job an earlier process started, from what its row holds.
+    The command is never sent again: agent_hub.attach waits for the connector."""
+    from . import agent_hub, workspace
+
+    state = _load_state(row)
+    rec = _start_rec(
+        runner=workspace.attach_runner(row, state), job_id=row["id"], user_id=row["user_id"], host_id=row["host_id"],
+        host=row["host"], thread_id=row["thread_id"], run_id=row["run_id"], command=row["command"], cwd=row["cwd"],
+        background=True, timeout_ms=row["timeout_ms"], kind=row["kind"], source=row["source"], url=row["url"],
+        pattern=row["pattern"], max_events=row["max_events"], description=row["description"],
+    )
+    elapsed = row_elapsed_ms(row) or 0
+    events = [item for item in state.get("events") or [] if isinstance(item, dict)]
+    rec.update(
+        adopted=True, notify=True, started=time.monotonic() - elapsed / 1000,
+        out=str(row["out"] or ""), out_head=str(state.get("head") or ""), out_bytes=int(row["out_bytes"] or 0),
+        out_chars=int(row["out_chars"] or 0), err=str(state.get("err") or ""), err_live=str(state.get("err_live") or ""),
+        # Output on its way when the last process ended is gone.
+        output_incomplete=True,
+        event_count=int(row["event_count"] or 0), delivered_event_seq=int(row["delivered_event_seq"] or 0),
+        event_seq=max(int(state.get("seq") or 0), int(row["delivered_event_seq"] or 0)),
+        _held_lines=state.get("lines") or {},
+    )
+    if state.get("moved"):
+        left = int(row["timeout_ms"]) - elapsed
+        rec["background_deadline"] = time.monotonic() + max(left / 1000, agent_hub.HOLD_SECONDS + 5)
+    if _is_monitor(rec) and rec["event_count"] >= rec["max_events"]:
+        # Its last event was saved, its end was not. Cancelled once it waits,
+        # so the connector is told as well.
+        rec["_max_events_hit"] = True
+        asyncio.get_running_loop().call_soon(rec["task"].cancel)
+    if not events:
+        return
+    rec["queued_events" if rec["run_id"] else "pending_events"] = events
+    if rec["run_id"]:
+        # Saved before it was queued: the process may have ended in between.
+        # A finished run takes none of them; the thread's wake does.
+        for item in events:
+            _queue_again(rec["run_id"], item["envelope"], monitor_mod.event_receipt_id(rec["id"], item["seq"]))
+
+
+def _queue_again(run_id: str, envelope: str, child_id: str) -> None:
+    from . import chat_store
+
+    try:
+        chat_store.queue_child_result(str(run_id), envelope, child_id=child_id)
+    except Exception:
+        logger.exception("Queueing %s again failed", child_id)
+
+
+def _requeue_results() -> None:
+    """Queue the results live subagents were still owed. The process may have
+    ended between saving a result and queueing it, and only the subagent's own
+    queue delivers it (the thread's envelopes are the main agent's)."""
+    for row in db.fetchall(
+        "SELECT j.* FROM command_jobs j JOIN chat_runs r ON r.id=j.run_id"
+        " WHERE j.notify=1 AND j.delivered=0"
+        " AND j.status IN ('completed','timed_out','cancelled','interrupted','lost')"
+        " AND r.parent_run_id IS NOT NULL AND r.status IN ('queued','running')"
+    ):
+        # As _deliver: the agent's own kill was its answer.
+        if row["status"] != "cancelled" or row["kind"] == "monitor" or row["error"].startswith(USER_STOPPED):
+            _queue_again(row["run_id"], notification(dict(row)), row["id"])
+
+
+async def detach() -> None:
+    """Shutdown: leave background jobs running on their connectors, for the
+    next process to recover."""
+    from . import agent_hub
+
+    mine = {rec["id"]: rec["task"] for rec in list(_live.values())
+            if rec.get("connector") and rec.get("background") and rec.get("notify") and rec.get("status") == "running"}
+    tasks = [mine[job_id] for job_id in agent_hub.release(mine)]
+    if tasks:
+        await asyncio.wait(tasks, timeout=DETACH_S)
+
+
+def _save_detached(rec: dict) -> None:
+    ensure_schema()
+    with db.tx() as conn:
+        row = conn.execute("SELECT status,resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
+        if row is None or row["status"] != "running":
+            return
+        # The events in the row stay: they are the ones no receipt has taken.
+        state = {
+            **_load_state(row), "head": rec.get("out_head") or "", "err": rec.get("err") or "",
+            "err_live": rec.get("err_live") or "", "seq": int(rec.get("event_seq") or 0),
+            "lines": rec.get("_held_lines") or {}, "moved": rec.get("background_deadline") is not None,
+        }
+        conn.execute(
+            "UPDATE command_jobs SET `out`=?, out_bytes=?, out_chars=?, resume_state=? WHERE id=?",
+            ((rec.get("out") or "").encode("utf-8", "replace").decode("utf-8"), int(rec.get("out_bytes") or 0),
+             int(rec.get("out_chars") or 0), json.dumps(state), rec["id"]),
         )
 
 
@@ -343,6 +483,7 @@ def _start_rec(
         "err": "",
         "pending_events": [],
         "event_seq": 0,
+        "connector": bool(getattr(runner, "connector", False)),
     }
     if kind == "monitor":
         # Monitor event persistence/delivery is ordered through one writer
@@ -484,7 +625,11 @@ async def launch_async(**kwargs) -> dict:
 def _cancelled_before_start(rec: dict, task) -> None:
     # Cancellation before the first step never enters _supervise's finally.
     if task.cancelled() and rec.get("status") not in TERMINAL:
-        rec["termination_confirmed"] = True  # the executor never started
+        rec["termination_confirmed"] = not rec.get("adopted")  # the executor never started
+        if rec.get("adopted"):
+            from . import agent_hub
+
+            agent_hub._remember_cancel((rec["user_id"], rec["host_id"]), rec["id"])
         # In-memory state lands synchronously so observers of the finished
         # task already see a terminal status; only the writes are deferred.
         _apply_finish(rec, status="cancelled", exit_code=None, error="cancelled by request")
@@ -511,7 +656,9 @@ def _is_monitor(rec: dict) -> bool:
     return str(rec.get("kind") or "") == "monitor"
 
 
-def _persist_monitor_count(rec: dict) -> None:
+def _persist_monitor_event(rec: dict, envelope: str, seq: int) -> None:
+    """Save the count and, for a watch that can outlive this process, the event
+    itself until its receipt (_apply_delivery) takes it out."""
     ensure_schema()
     try:
         with db.tx() as conn:
@@ -522,6 +669,15 @@ def _persist_monitor_count(rec: dict) -> None:
                 "UPDATE command_jobs SET event_count=? WHERE id=? AND event_count<?",
                 (count, rec["id"], count),
             )
+            if not rec.get("connector"):
+                return
+            row = conn.execute("SELECT status,resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
+            if row is None or row["status"] != "running":
+                return
+            state = _load_state(row)
+            events = [*(state.get("events") or []), {"seq": int(seq), "envelope": envelope}]
+            state.update(seq=int(seq), events=events[-monitor_mod.MAX_PENDING_EVENTS:])
+            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps(state), rec["id"]))
     except Exception:
         logger.exception("Failed to persist monitor event count %s", rec["id"])
 
@@ -571,6 +727,7 @@ def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
 def _wrap_monitor_sink(rec: dict, sink):
     rec["_pattern"] = monitor_mod.compile_pattern(rec.get("pattern") or "")
     batcher = monitor_mod.LineBatcher(rec, lambda lines, overflow=0: _on_monitor_batch(rec, lines, overflow))
+    batcher.restore(rec.get("_held_lines") or {})
     rec["batcher"] = batcher
     rec["watch"] = None
 
@@ -582,10 +739,11 @@ def _wrap_monitor_sink(rec: dict, sink):
         _append_err(rec, text)
 
     def incomplete(value=True) -> None:
-        rec["output_incomplete"] = bool(value)
+        rec["output_incomplete"] = bool(value) or bool(rec.get("adopted"))
 
     wrapped.incomplete = incomplete
     wrapped.err = err
+    wrapped.job_id = rec["id"]
     original_incomplete = getattr(sink, "incomplete", None)
     if original_incomplete:
         wrapped.incomplete = incomplete
@@ -601,7 +759,7 @@ async def _monitor_writer(rec: dict) -> None:
             return
         envelope, seq = item
         try:
-            await asyncio.to_thread(_persist_monitor_count, rec)
+            await asyncio.to_thread(_persist_monitor_event, rec, envelope, seq)
             await _deliver_monitor_event(rec, envelope, seq)
         except asyncio.CancelledError:
             raise
@@ -610,6 +768,8 @@ async def _monitor_writer(rec: dict) -> None:
 
 
 async def _supervise(rec: dict, runner) -> None:
+    from . import agent_hub
+
     job_id = rec["id"]
 
     def sink(text: str) -> None:
@@ -617,8 +777,9 @@ async def _supervise(rec: dict, runner) -> None:
 
     def incomplete(value=True) -> None:
         # A connector supplied only a prefix/partial output, not a stream tail.
-        rec["output_incomplete"] = bool(value)
+        rec["output_incomplete"] = bool(value) or bool(rec.get("adopted"))
 
+    sink.job_id = job_id
     sink.incomplete = incomplete
     sink.err_live = lambda text: _append_err_live(rec, text)
     batcher = None
@@ -659,6 +820,10 @@ async def _supervise(rec: dict, runner) -> None:
         # before this wait, ends it sooner.
         limit = rec.get("background_deadline")
         outer = rec["timeout_ms"] / 1000 + grace
+        if rec.get("adopted"):
+            # Its time went on while Fuse was away. Past it, the connector still
+            # gets its reconnect time to bring the result.
+            outer = max(outer - elapsed_ms(rec) / 1000, agent_hub.HOLD_SECONDS + 5)
         if limit is not None:
             outer = min(outer, max(0.0, limit - time.monotonic()))
         async with asyncio.timeout(outer) as deadline:
@@ -696,6 +861,14 @@ async def _supervise(rec: dict, runner) -> None:
             exit_code=code,
             error="",
         )
+    except agent_hub.Released:
+        # detach(): no terminal state, the job goes on without this process.
+        rec["_held_lines"] = batcher.freeze() if batcher is not None else {}
+        await drain_writer()
+        try:
+            await asyncio.to_thread(_save_detached, rec)
+        except Exception:
+            logger.exception("Failed to save job %s for the next start", job_id)
     except asyncio.CancelledError:
         # Uncancel before the terminal writes: a cancellation landing on one
         # of the awaited persists must not skip the job's final state.
@@ -760,7 +933,7 @@ def _apply_finish(rec: dict, *, status: str, exit_code: int | None, error: str) 
         rec["termination_confirmed"] = False
     duration = int((time.monotonic() - rec["started"]) * 1000)
     if status == "cancelled" and rec.get("user_cancelled"):
-        error = "Stopped by the user; do not restart it unless the user asks. " + error
+        error = f"{USER_STOPPED}; do not restart it unless the user asks. " + error
     rec.update(
         {
             "status": status,
@@ -784,7 +957,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
             conn.execute(
                 "UPDATE command_jobs SET status=?, exit_code=?, error=?, `out`=?, out_bytes=?,"
                 " duration_ms=?, finished_at=?, out_chars=?, output_incomplete=?, termination_confirmed=?,"
-                " event_count=?, max_events=?, background=?, description=?, notify=(notify OR ?)"
+                " event_count=?, max_events=?, background=?, description=?, notify=(notify OR ?), resume_state=NULL"
                 " WHERE id=? AND status IN ('running','cancelling','cancelled')",
                 (
                     status,
@@ -1033,6 +1206,15 @@ def _apply_delivery(conn, ids: list[str], scope: tuple[int, int] | None = None):
             "UPDATE command_jobs SET delivered_event_seq=? WHERE id=? AND delivered_event_seq<?" + where,
             (int(seq), job_id, int(seq), *args),
         )
+        row = conn.execute(
+            "SELECT resume_state FROM command_jobs WHERE id=? AND resume_state IS NOT NULL" + where + " FOR UPDATE",
+            (job_id, *args),
+        ).fetchone()
+        if row is not None:
+            # By exact number: a later, shorter batch can be taken first.
+            state = _load_state(row)
+            state["events"] = [item for item in state.get("events") or [] if item["seq"] not in sequences]
+            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps(state), job_id))
 
     def settle():
         for job_id, sequences in events.items():
@@ -1266,6 +1448,9 @@ def mark_notified(rec: dict) -> None:
         # Also saves a move to the background (arm_background, on the loop).
         conn.execute("UPDATE command_jobs SET notify=1, background=?, timeout_ms=? WHERE id=?",
                      (int(bool(rec.get("background"))), int(rec["timeout_ms"]), str(rec["id"])))
+        if rec.get("background_deadline") is not None:
+            # Its limit is Fuse's own: the connector knows only a later kill.
+            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps({"moved": True}), str(rec["id"])))
 
 
 async def _withdraw_delivery(rec: dict) -> None:
@@ -1581,6 +1766,12 @@ def job_status(user_id: int, job_id: str) -> str | None:
         "SELECT status FROM command_jobs WHERE id=? AND user_id=?", (str(job_id), int(user_id))
     )
     return str(row["status"]) if row else None
+
+
+def is_running(user_id: int, job_id: str) -> bool:
+    """A background job this process supervises and nobody has stopped."""
+    rec = _live.get(str(job_id))
+    return bool(rec and rec.get("user_id") == int(user_id) and rec.get("background") and rec.get("status") == "running")
 
 
 def _kill_logged(job_id: str, user_id: int) -> None:

@@ -402,10 +402,11 @@ async def lifespan(app: FastAPI):
         from .sources.token_store import claim_refresh_ownership
 
         claim_refresh_ownership()
-        chat_store.recover_runs()
         from . import command_jobs
 
+        # First: ending a run stopped before the restart ends its commands too.
         command_jobs.recover()
+        chat_store.recover_runs()
         from . import terminal
 
         terminal.recover()
@@ -509,6 +510,13 @@ async def lifespan(app: FastAPI):
             await asyncio.gather(retention_task, return_exceptions=True)
         await chat_recaps.drain()
         await chat_runs.stop()
+        try:
+            from . import command_jobs
+
+            # Before the hub drains: that would fail them.
+            await command_jobs.detach()
+        except Exception:
+            logger.exception("Failed while leaving commands on their connectors")
         try:
             from . import code_mode
 

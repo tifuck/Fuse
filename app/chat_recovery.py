@@ -123,8 +123,17 @@ def _settle_tools(message, user_id, conn=None):
                 tool["status"] = "interrupted"
             if child:
                 tool["execution_status"] = child
-        else:
+        elif not _command_runs_on(tool, user_id):
             tool["status"] = "interrupted"
+
+
+def _command_runs_on(tool, user_id) -> bool:
+    """A background command or monitor that did not end with the reply (or the
+    process) that started it: its row stays running until its result."""
+    from . import command_jobs
+
+    return (tool.get("name") in ("run_terminal_command", "monitor") and bool(tool.get("child_id"))
+            and command_jobs.is_running(user_id, str(tool["child_id"])))
 
 
 def _force_terminal(run_id, status, message, *, expected_stop=None):
@@ -500,7 +509,7 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         "text": USER_RESUME_NOTICE if by_user else RESUME_NOTICE,
     })
     for tool in message.get("tools") or []:
-        if isinstance(tool, dict) and tool.get("status") in ("running", "progress"):
+        if isinstance(tool, dict) and tool.get("status") in ("running", "progress") and not _command_runs_on(tool, row["user_id"]):
             tool["status"] = "interrupted"
     try:
         message = chats.parse_messages(

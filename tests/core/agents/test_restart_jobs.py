@@ -1,0 +1,377 @@
+"""Background commands and monitors on a connector outlive a Fuse restart.
+
+The connector is a fake socket that keeps its jobs across the restart, as the
+real one does: it lists them in its next hello and goes on answering. A
+restart here is what the process loses: every module global, and at a clean
+one what app.main's shutdown runs first (command_jobs.detach).
+"""
+import asyncio
+import json
+
+import pytest
+
+from app import agent_hub, chat_runs, chat_store, command_jobs, db, hosts, monitor, workspace
+from tests.core.agents._support import ConnectorWS, agent_host
+from tests.core.helpers import quick_user, run_async, wait_until_async
+from tests.core.tools._support import launch, new_run, new_thread
+
+
+@pytest.fixture
+def box(fresh_db, monkeypatch):
+    monkeypatch.setattr(monitor, "BATCH_S", 0)
+    monkeypatch.setattr(chat_runs, "schedule_wake", lambda uid, tid: None)
+    uid = quick_user()
+    host, token = agent_host(uid)
+    command_jobs._live.clear()
+    yield Box(uid, host["id"], token)
+    command_jobs._live.clear()
+
+
+class Box:
+    def __init__(self, uid, hid, token):
+        self.uid, self.hid, self.token = uid, hid, token
+        self.ws = self.task = None
+
+    async def connect(self, **hello):
+        self.ws = ConnectorWS({"v": 1, "t": "hello", "token": self.token, "ver": "1.18.0", "inst": "p1", **hello})
+        self.task = asyncio.create_task(agent_hub.handle_socket(self.ws))
+        await wait_until_async(lambda: (agent_hub._conns.get((self.uid, self.hid)) or {}).get("ws") is self.ws)
+
+    async def drop(self):
+        self.ws.drop()
+        await asyncio.wait_for(self.task, 5)
+
+    async def start(self, *, kind="command", **kwargs):
+        make = workspace._make_monitor_agent_runner if kind == "monitor" else workspace._make_agent_runner
+        runner = make(self.uid, self.hid, "make", "/srv/app", 60_000)
+        rec = await launch(self.uid, runner, host_id=self.hid, kind=kind, **kwargs)
+        if kind == "command":
+            await command_jobs.hand_off(rec)
+        await wait_until_async(lambda: self.ws.jobs())
+        assert [job["id"] for job in self.ws.jobs()] == [rec["id"]]  # the connector knows it by the job's own id
+        return rec
+
+    def say(self, job_id, data, stream="out"):
+        self.ws.inbox.put_nowait(json.dumps({"v": 1, "t": "chunk", "id": job_id, "stream": stream, "data": data}))
+
+    async def restart(self, *, clean=True):
+        """The old process ends, the new one recovers its jobs."""
+        old = [rec["task"] for rec in command_jobs._live.values()]
+        await self.drop()
+        if clean:
+            await command_jobs.detach()
+        stored = {row["id"]: dict(row) for row in db.fetchall("SELECT * FROM command_jobs")}
+        # What a dead process no longer does: write.
+        command_jobs._live.clear()
+        for held in agent_hub._held.values():
+            held["task"].cancel()
+        for state in (agent_hub._conns, agent_hub._held, agent_hub._cancel_replay, agent_hub._released):
+            state.clear()
+        assert clean is all(task.done() for task in old)
+        command_jobs.recover()
+        return stored
+
+
+def row(job_id):
+    return db.fetchone("SELECT * FROM command_jobs WHERE id=?", (job_id,))
+
+
+async def settled(job_id):
+    rec = command_jobs._live[job_id]
+    await asyncio.wait_for(asyncio.shield(rec["future"]), 5)
+    return rec
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_a_background_command_goes_on_across_a_restart(box, clean):
+    _, tid, run_id = new_run(box.uid)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(thread_id=tid, run_id=run_id)
+        box.say(rec["id"], "one\n")
+        box.say(rec["id"], "warned\n", "err")
+        await wait_until_async(lambda: rec.get("err_live"))
+        stored = await box.restart(clean=clean)
+        assert stored[rec["id"]]["status"] == "running" and stored[rec["id"]]["finished_at"] is None
+        await box.connect(jobs=[rec["id"]])
+        box.say(rec["id"], "two\n")
+        await wait_until_async(lambda: "two" in command_jobs._live[rec["id"]]["out"])
+        [listed] = command_jobs.list_thread_jobs(box.uid, tid)
+        assert (listed["id"], listed["status"]) == (rec["id"], "running")
+        box.ws.reply(rec["id"], ok=True, exit=0, truncated=False, termination_confirmed=True)
+        await settled(rec["id"])
+        # Never sent again and never cancelled.
+        assert box.ws.jobs() == [] and box.ws.cancels() == []
+        await box.drop()
+        return rec["id"]
+
+    job_id = run_async(body())
+    done = row(job_id)
+    assert (done["status"], done["exit_code"], done["resume_state"]) == ("completed", 0, None)
+    # A clean restart keeps the earlier output, a crash says that some is missing.
+    assert done["out"] == ("one\ntwo\n[stderr]\nwarned\n" if clean else "two\n")
+    assert done["output_incomplete"] == 1
+    queued = chat_store.take_child_results(run_id)
+    assert len(queued) == 1 and f'<command_result id="{job_id}" state="completed">' in queued[0]
+
+
+@pytest.mark.parametrize("hello", [{"jobs": []}, {}, {"jobs": "x"}, {"jobs": ["0" * 12, 7]}])
+def test_a_job_the_connector_no_longer_holds_is_interrupted_as_before(box, hello):
+    async def body():
+        await box.connect()
+        rec = await box.start()
+        await box.restart()
+        await box.connect(**hello)
+        await settled(rec["id"])
+        assert box.ws.cancels() == []
+        await box.drop()
+        return rec["id"]
+
+    done = row(run_async(body()))
+    assert (done["status"], done["error"], done["output_incomplete"], done["termination_confirmed"]) == (
+        "interrupted", "service restarted", 1, 0)
+
+
+def test_a_job_whose_connector_stays_away_is_interrupted(box, monkeypatch):
+    async def body():
+        await box.connect()
+        rec = await box.start()
+        monkeypatch.setattr(agent_hub, "HOLD_SECONDS", 0.01)
+        await box.restart()
+        await settled(rec["id"])
+        # As before: a silent command nobody waits for is left alone.
+        await box.connect(jobs=[rec["id"]])
+        await box.drop()
+        assert box.ws.cancels() == []
+        return rec["id"]
+
+    done = row(run_async(body()))
+    assert (done["status"], done["error"]) == ("interrupted", "service restarted")
+
+
+def test_only_connector_jobs_in_the_background_are_waited_for(box):
+    async def body():
+        ids = {}
+        for name, values in {
+            "foreground": {"background": 0, "notify": 0}, "code": {"kind": "code"}, "ws": {"kind": "monitor", "source": "ws"},
+            "other_host": {"host_id": box.hid + 1000}, "kept": {},
+        }.items():
+            job_id = ids[name] = f"{len(ids):012x}"
+            fields = {"id": job_id, "user_id": box.uid, "host_id": box.hid, "command": "make", "background": 1, "notify": 1,
+                      "timeout_ms": 60_000, "status": "running", "created_at": db.now(), "started_at": db.now(), **values}
+            db.execute(f"INSERT INTO command_jobs ({','.join(fields)}) VALUES ({','.join('?' for _ in fields)})", tuple(fields.values()))
+        command_jobs.recover()
+        states = {name: row(job_id)["status"] for name, job_id in ids.items()}
+        hosts.patch_host(box.uid, box.hid, {"disabled": True})
+        command_jobs._live.clear()
+        command_jobs.recover()
+        return states, row(ids["kept"])["status"]
+
+    states, disabled = run_async(body())
+    assert states == {"foreground": "interrupted", "code": "interrupted", "ws": "interrupted", "other_host": "interrupted",
+                      "kept": "running"}
+    assert disabled == "interrupted"
+
+
+def test_a_monitor_keeps_its_count_numbers_and_partial_line(box):
+    _, tid = new_thread(box.uid)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(kind="monitor", thread_id=tid, max_events=3, pattern="ERROR")
+        box.say(rec["id"], "ERROR one\nERR")
+        await wait_until_async(lambda: rec["pending_events"])
+        await box.restart()
+        await box.connect(jobs=[rec["id"]])
+        box.say(rec["id"], "OR two\n")
+        now = command_jobs._live[rec["id"]]
+        await wait_until_async(lambda: len(now["pending_events"]) == 2)
+        items = command_jobs.pending_envelopes(box.uid, tid)
+        box.say(rec["id"], "ERROR three\n")
+        await settled(rec["id"])
+        # The third event was the last: the watch ends and the connector is told.
+        assert box.ws.cancels() == [rec["id"]]
+        await box.drop()
+        return rec["id"], items
+
+    job_id, items = run_async(body())
+    assert [item["id"] for item in items] == [f"{job_id}:e1", f"{job_id}:e2"]
+    assert "ERROR one" in items[0]["envelope"] and "ERROR two" in items[1]["envelope"]
+    assert (row(job_id)["status"], row(job_id)["event_count"]) == ("completed", 3)
+
+
+def test_a_crash_neither_loses_nor_repeats_a_monitors_events(box):
+    _, tid = new_thread(box.uid)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(kind="monitor", thread_id=tid, max_events=9)
+        for n in range(1, 4):
+            box.say(rec["id"], f"line {n}\n")
+            await wait_until_async(lambda: len(rec["pending_events"]) == n)
+        # Taken out of order, as a wake that fits only a shorter batch does.
+        command_jobs.mark_delivered([f"{rec['id']}:e2"], user_id=box.uid, thread_id=tid)
+        for _ in range(2):  # a second crash finds the same
+            await box.restart(clean=False)
+            left = [item["id"] for item in command_jobs.pending_envelopes(box.uid, tid)]
+            assert left == [f"{rec['id']}:e1", f"{rec['id']}:e3"]
+            await box.connect(jobs=[rec["id"]])
+        box.say(rec["id"], "line 4\n")
+        await wait_until_async(lambda: len(command_jobs._live[rec["id"]]["pending_events"]) == 3)
+        last = command_jobs.pending_envelopes(box.uid, tid)[-1]
+        command_jobs.kill(rec["id"], box.uid)
+        await settled(rec["id"])
+        await box.drop()
+        return rec["id"], last
+
+    job_id, last = run_async(body())
+    assert last["id"] == f"{job_id}:e4" and "line 4" in last["envelope"]
+
+
+def test_a_monitor_that_had_reached_its_last_event_ends(box):
+    _, tid = new_thread(box.uid)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(kind="monitor", thread_id=tid, max_events=5)
+        await box.restart(clean=False)
+        command_jobs._live.clear()
+        agent_hub._held.clear()
+        db.execute("UPDATE command_jobs SET event_count=5 WHERE id=?", (rec["id"],))
+        command_jobs.recover()
+        await settled(rec["id"])
+        await box.connect(jobs=[rec["id"]])
+        await wait_until_async(lambda: box.ws.cancels() == [rec["id"]])
+        await box.drop()
+        return rec["id"]
+
+    assert row(run_async(body()))["status"] == "completed"
+
+
+def _child_run(uid):
+    _, _, parent = new_run(uid)
+    _, tid, child = new_run(uid)
+    db.execute("UPDATE chat_runs SET parent_run_id=? WHERE id=?", (parent, child))
+    return tid, child
+
+
+def test_a_subagents_job_reports_to_that_subagent(box):
+    tid, child = _child_run(box.uid)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(thread_id=tid, run_id=child)
+        await box.restart()
+        await box.connect(jobs=[rec["id"]])
+        box.ws.reply(rec["id"], ok=True, exit=0, out="built\n", truncated=False)
+        await settled(rec["id"])
+        await box.drop()
+
+    run_async(body())
+    [envelope] = chat_store.take_child_results(child)
+    assert "built" in envelope
+    assert command_jobs.pending_envelopes(box.uid, tid) == []  # never the main agent's
+
+
+def test_a_result_saved_but_not_queued_before_a_crash_reaches_its_subagent(box, monkeypatch):
+    tid, child = _child_run(box.uid)
+
+    async def never(rec):
+        pass
+
+    async def body():
+        await box.connect()
+        rec = await box.start(thread_id=tid, run_id=child)
+        monkeypatch.setattr(command_jobs, "_deliver", never)
+        box.ws.reply(rec["id"], ok=True, exit=0, out="built\n", truncated=False)
+        await settled(rec["id"])
+        assert chat_store.take_child_results(child) == []
+        for _ in range(2):
+            command_jobs.recover()
+        await box.drop()
+
+    run_async(body())
+    assert len(chat_store.take_child_results(child)) == 1
+
+
+@pytest.mark.parametrize("kind, ends", [("command", True), ("monitor", False)])
+def test_a_stop_from_before_the_restart_ends_the_runs_commands_not_its_monitors(box, kind, ends):
+    _, tid, run_id = new_run(box.uid)
+    db.execute("UPDATE chat_runs SET status='running' WHERE id=?", (run_id,))
+
+    async def body():
+        await box.connect()
+        rec = await box.start(kind=kind, thread_id=tid, run_id=run_id)
+        db.execute("UPDATE chat_runs SET cancel_requested=1 WHERE id=?", (run_id,))
+        await box.restart(clean=False)
+        chat_store.recover_runs()
+        if ends:
+            await settled(rec["id"])
+        await box.connect(jobs=[rec["id"]])
+        if ends:
+            await wait_until_async(lambda: box.ws.cancels() == [rec["id"]])
+        state = row(rec["id"])["status"]
+        if not ends:
+            assert box.ws.cancels() == []
+            command_jobs.kill(rec["id"], box.uid)
+            await settled(rec["id"])
+        await box.drop()
+        return state
+
+    assert run_async(body()) == ("cancelled" if ends else "running")
+
+
+def test_a_kill_on_its_way_at_the_restart_still_reaches_the_connector(box):
+    async def body():
+        await box.connect()
+        rec = await box.start()
+        db.execute("UPDATE command_jobs SET status='cancelling' WHERE id=?", (rec["id"],))
+        await box.restart(clean=False)
+        assert row(rec["id"])["status"] == "interrupted"
+        await box.connect(jobs=[rec["id"]])
+        await wait_until_async(lambda: box.ws.cancels() == [rec["id"]])
+        await box.drop()
+
+    run_async(body())
+
+
+def test_time_goes_on_while_fuse_is_away(box, monkeypatch):
+    monkeypatch.setattr(agent_hub, "HOLD_SECONDS", -4.99)  # leaves 10 ms past a deadline that has gone by
+
+    async def body():
+        await box.connect()
+        rec = await box.start()
+        monkeypatch.setattr(command_jobs, "_RUNNER_GRACE_S", 0)
+        await box.drop()
+        await command_jobs.detach()
+        command_jobs._live.clear()
+        agent_hub._held.clear()
+        db.execute("UPDATE command_jobs SET started_at='2020-01-01T00:00:00Z' WHERE id=?", (rec["id"],))
+        monkeypatch.setattr(agent_hub, "_expire_held", lambda key, held: asyncio.sleep(0))
+        command_jobs.recover()
+        await settled(rec["id"])
+        return rec["id"]
+
+    done = row(run_async(body()))
+    assert done["status"] == "timed_out" and done["termination_confirmed"] == 0
+
+
+def test_a_running_background_command_keeps_its_row_in_a_resumed_reply(box):
+    from app import chat_recovery
+
+    async def body():
+        await box.connect()
+        rec = await box.start()
+        await box.restart()
+        message = {"tools": [
+            {"name": "run_terminal_command", "status": "running", "child_id": rec["id"]},
+            {"name": "get_command_output", "status": "running", "child_id": rec["id"]},
+            {"name": "run_terminal_command", "status": "running", "child_id": "0" * 12},
+        ]}
+        chat_recovery._settle_tools(message, box.uid)
+        command_jobs.kill(rec["id"], box.uid)
+        await settled(rec["id"])
+        return [tool["status"] for tool in message["tools"]]
+
+    assert run_async(body()) == ["running", "interrupted", "interrupted"]

@@ -851,6 +851,26 @@ A change MariaDB cannot make online on a table over 64 MB stops the start
 `command_jobs`, `usage_events`) do it in code instead. Supported: MariaDB 10.5
 and newer.
 
+## Commands across a restart
+
+A background command or monitor on a connector machine goes on while Fuse
+restarts (`app/command_jobs.py`). It runs there under its `command_jobs` id, and
+the connector queues its output meanwhile.
+
+- **Shutdown:** `detach()` runs after the chat runs stop and before the hub
+  drains. It ends the wait without a cancel or a terminal state and saves the
+  output so far (`resume_state` holds what has no column).
+- **Boot:** `recover()` runs before the chat runs are recovered, so a Stop
+  saved earlier still ends its commands. It supervises each job again and
+  never sends the command a second time.
+- **Hello:** the connector lists the jobs it holds (`jobs`, from 1.18.0). One
+  that is missing, or whose connector stays away for `HOLD_SECONDS`, ends as
+  `interrupted`.
+- **Events:** a monitor event is saved before it is delivered and leaves
+  `resume_state` with its receipt, so a crash neither loses nor repeats it.
+- SSH commands, WebSocket monitors, `run_code` and foreground commands end with
+  the process.
+
 ## Connector releases
 
 Bump `agent/VERSION`, then `make -C agent dist` builds every SKU into

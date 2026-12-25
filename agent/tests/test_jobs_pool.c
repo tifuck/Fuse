@@ -38,7 +38,20 @@ static void *session(void *unused) {
     return NULL;
 }
 
+/* What a hello lists: a job once, running or with frames not sent yet. */
+static void test_held(void) {
+    char ids[JOBS_HELD_MAX][16];
+    assert(jobs_held(ids) == 0);
+    assert(job_admit("live") == 1);
+    assert(send_chunk("live", "out", "x", 1) == 0);
+    assert(send_chunk("ended", "out", "x", 1) == 0);
+    send_res(NULL, "ended", 1, 0, "", "", "");
+    assert(jobs_held(ids) == 2);
+    assert(!strcmp(ids[0], "live") && !strcmp(ids[1], "ended"));
+}
+
 int main(void) {
+    test_held();
     pthread_t drain;
     assert(pthread_create(&drain, NULL, session, NULL) == 0);
     char buf[160];

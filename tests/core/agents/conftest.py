@@ -14,6 +14,7 @@ def _clear():
     agent_hub._held.clear()
     agent_hub._online.clear()
     agent_hub._cancel_replay.clear()
+    agent_hub._released.clear()
     agent_hub._dropped_at.clear()
     agent_hub._started_at = None
     agent_hub._stat_watch.clear()
