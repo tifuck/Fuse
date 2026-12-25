@@ -164,13 +164,6 @@ window.fuseAnnounce = function fuseAnnounce(text, assertive) {
 // NanoGPT, Experiential Labs) opens a provider drawer per row; a scope with
 // [data-or-settings] has provider routing (order, precision floor, privacy)
 // saved to that URL.
-const ORDER_TEXT = {
-  "": (who) => `${who} weighs price, speed and uptime`,
-  price: () => "Cheapest provider first",
-  throughput: () => "Fastest provider first",
-  latency: () => "Quickest-to-start provider first",
-  quality: () => "Highest precision first, then cheapest",
-};
 const ORDER_NOTE = {
   "": (who) => `Listed by price; ${who} weighs price, speed and uptime per request.`,
   price: () => "In the order your requests try them: cheapest first.",
@@ -251,7 +244,6 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
     settings.dataset.orBound = "1";
     const url = settings.dataset.orSettings;
     const who = settings.dataset.label || label;
-    const rule = settings.querySelector("[data-or-rule]");
     const unknownRow = settings.querySelector("[data-or-unknown]");
     const controls = () => Array.from(settings.querySelectorAll("[data-or-setting]"));
     const read = () => {
@@ -261,16 +253,6 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
         else if (el.getAttribute("aria-pressed") === "true") state[el.dataset.orSetting] = el.value;
       });
       return state;
-    };
-    const describe = (state) => {
-      const parts = [(ORDER_TEXT[state.sort || ""] || ORDER_TEXT[""])(who) + "."];
-      if (state.min_precision) {
-        const floor = state.min_precision === "fp16" ? "Only 16-bit weights" : "Only FP8 or better";
-        parts.push(floor + (state.precision_unknown ? ", or unpublished." : "."));
-      }
-      if (state.zdr) parts.push("Zero data retention only.");
-      else if (state.data_collection_deny) parts.push("Skips providers that may keep prompts.");
-      return parts.join(" ");
     };
     const show = (state) => {
       controls().forEach((el) => {
@@ -285,7 +267,6 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
         }
       });
       if (unknownRow) unknownRow.hidden = !state.min_precision;
-      if (rule) rule.textContent = describe(state);
     };
     let saved = read();
     show(saved);
@@ -1507,7 +1488,7 @@ document.querySelectorAll(".probe").forEach((btn) => {
     btn.disabled = true;
     const label = btn.textContent;
     btn.textContent = "Testing…";
-    if (out) out.innerHTML = `<p class="pulse">Sending a short prompt and checking the wire…</p>`;
+    if (out) out.innerHTML = `<p class="pulse">Testing…</p>`;
     try {
       const r = await fetch("/admin/sources/" + encodeURIComponent(id) + "/test", {
         method: "POST",

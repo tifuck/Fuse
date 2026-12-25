@@ -787,7 +787,7 @@ html[data-chat-console="true"] body.is-settings .set-appearance .ap-range::-moz-
 
 .pool-matrix { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .pool-matrix th, .pool-matrix td { padding: 0.55rem 1.1rem; border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
-.pool-matrix thead th { padding-top: 0.5rem; padding-bottom: 0.5rem; color: var(--mute); font: 500 0.62rem/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; background: color-mix(in srgb, var(--ink) 55%, var(--panel)); }
+.pool-matrix thead th { padding-top: 0.5rem; padding-bottom: 0.5rem; color: var(--mute); font: 500 0.62rem/1.3 var(--mono); background: color-mix(in srgb, var(--ink) 55%, var(--panel)); }
 .pool-matrix tbody th { font-weight: 500; color: var(--mist); overflow-wrap: anywhere; }
 :where(html:not(.is-chat-root)) .pool-matrix td.num { color: var(--mute); font-variant-numeric: tabular-nums; }
 .pool-matrix :is(th, td):nth-child(n+2) { width: 8rem; }

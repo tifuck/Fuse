@@ -305,7 +305,7 @@ html[data-chat-console="true"] body.is-settings .head-actions-label {
 }
 
 /* —— Tables (Tasks, Usage, Sources, Keys, Admin) —— */
-html[data-chat-console="true"] body.is-settings .settings-shell :is(.sched-table, .uz-table, .source-table, .param-table, .ml-table, .keys-table) thead th,
+html[data-chat-console="true"] body.is-settings .settings-shell :is(.sched-table, .uz-table, .source-table, .param-table, .ml-table, .keys-table, .pool-matrix) thead th,
 html[data-chat-console="true"] body.is-settings .settings-shell :is(.proj-head, .art-head),
 html[data-chat-console="true"] body.is-settings .settings-shell .uz-bd-cols :is(span, button) {
   color: var(--mute);
