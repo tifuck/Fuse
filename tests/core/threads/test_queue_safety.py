@@ -90,6 +90,26 @@ def test_browser_copy_after_receipt_pruning_needs_explicit_release(fresh_db):
     assert chat_queue.put(uid, tid, item, release=True) is False
 
 
+def test_releasing_a_root_slot_wakes_another_threads_queue_without_a_sweep(fresh_db, monkeypatch):
+    uid = quick_user()
+    _, run = _busy_thread(uid)
+    waiting = chats.create_thread(uid, model="offline")
+    tid = pk(uid, waiting["id"])
+    monkeypatch.setattr(chat_children, "LIVE_ROOT_RUNS", 1)
+    monkeypatch.setattr(chat_runs, "_capacity_waiters", {})
+
+    async def scenario():
+        assert await chat_runs.queue_message(uid, tid, {"id": "q", "text": "first"}) == (False, False)
+        assert not runs_of(uid, tid)
+        await chat_runs.start(chat_runs.internal_request(uid), {"id": uid}, run)
+        await settle()
+
+    with fake_provider(text_frames("finished"), text_frames("next")):
+        run_async(scenario())
+    assert [r["status"] for r in runs_of(uid, tid)] == ["completed"]
+    assert not chat_runs._capacity_waiters and not chat_queue.pending_threads()
+
+
 def test_capacity_sweep_retries_even_the_first_turn(fresh_db):
     uid = quick_user()
     thread = chats.create_thread(uid, model="offline")
