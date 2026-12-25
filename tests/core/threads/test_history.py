@@ -152,6 +152,21 @@ def test_a_call_id_recycled_in_a_later_round_is_renamed_with_its_result():
     assert rows[5]["tool_calls"][0]["id"] == "call_1"
 
 
+def test_many_recycled_ids_keep_the_cached_prefix_without_quadratic_rehashing():
+    rows = []
+    for n in range(100):
+        rows.extend([{"role": "assistant", "tool_calls": [_grep_call("call_1")]},
+                     {"role": "tool", "tool_call_id": "call_1", "content": str(n)}])
+    prefix = chat_history.for_model(rows[:100], "offline")
+    with patch.object(chat_history.hashlib, "sha256", wraps=chat_history.hashlib.sha256) as digest:
+        out = chat_history.for_model(rows, "offline")
+    assert digest.call_count <= len(rows)
+    assert out[:100] == prefix
+    ids = [m["tool_calls"][0]["id"] for m in out[::2]]
+    assert len(set(ids)) == 100
+    assert ids == [m["tool_call_id"] for m in out[1::2]]
+
+
 def test_a_duplicate_call_id_with_one_result_answers_the_other_call_before_the_next_row():
     rows = [
         {"role": "user", "content": "go"},

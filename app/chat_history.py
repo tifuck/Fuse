@@ -61,6 +61,7 @@ def for_model(messages, model):
     # Some backends recycle tool-call IDs across requests. Full replay must
     # keep every call/result pair unambiguous without mutating saved history.
     seen = set()
+    last_collision = {}
     pending: dict[str, list[str]] = {}
     answered: set[str] = set()
     paired: list[dict] = []
@@ -87,9 +88,14 @@ def for_model(messages, model):
                 if not replacement or replacement in seen:
                     # Hash the original id, not this row's position. An insert
                     # above a collision must not rename every later call.
-                    replacement = "fuse_" + hashlib.sha256(f"{call_index}:{ident}".encode()).hexdigest()[:32]
+                    # Resume the same hash chain rather than walking it from
+                    # the start each round when a backend always sends call_1.
+                    key = (call_index, ident)
+                    seed = last_collision.get(key, f"{call_index}:{ident}")
+                    replacement = "fuse_" + hashlib.sha256(seed.encode()).hexdigest()[:32]
                     while replacement in seen:
                         replacement = "fuse_" + hashlib.sha256(replacement.encode()).hexdigest()[:32]
+                    last_collision[key] = replacement
                 seen.add(replacement)
                 pending.setdefault(ident, []).append(replacement)
                 calls.append({**call, "id": replacement})
