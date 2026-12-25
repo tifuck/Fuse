@@ -550,7 +550,7 @@
     const key = "u-" + id;
     const scheme = raw.scheme === "light" ? "light" : "dark";
     const created = String(raw.created || new Date().toISOString());
-    BACKDROPS[key] = { label: String(raw.name || "Custom").slice(0, 40), hint: `Yours · ${scheme}`, group: "yours", scheme, custom: true, created };
+    BACKDROPS[key] = { label: String(raw.name || "Custom").slice(0, 40), hint: `Yours, ${scheme}`, group: "yours", scheme, custom: true, created };
     return key;
   }
 
