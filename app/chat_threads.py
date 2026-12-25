@@ -652,6 +652,7 @@ _SEARCH_MESSAGE_WINDOW = 500
 _SEARCH_MESSAGE_BYTES = 32 * 1024 * 1024
 # Words past this many are ignored: each one adds a pass over the transcripts.
 _SEARCH_WORDS = 8
+_SEARCH_LIMIT = 50
 def search_words(q: str) -> list[str]:
     """The query's distinct words, lowercased. A hit matches every one, in any
     order, each in its title, project, host or messages."""
@@ -687,10 +688,11 @@ def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
     ]
     where = " AND ".join(f"({meta} OR {body})" for body in content)
     where_args = [arg for word, forms in zip(words, variants) for arg in ((_like(word),) * 3 + tuple(_like(f) for f in forms))]
-    rows = db.fetchall(
-        f"""SELECT {_THREAD_LIST_COLS}, hit.score, SUBSTRING(t.messages, 1, {_SNIPPET_HEAD + 1}) AS messages_head
-           FROM (SELECT id, score FROM (
-                SELECT m.id, m.score, ROW_NUMBER() OVER (
+    # Rank once, then page the transcript reads. Only the message window
+    # can contribute hidden hits; all-metadata hits already rank first.
+    candidates = db.fetchall(
+        f"""SELECT id, archived FROM (
+                SELECT m.id, m.archived, ROW_NUMBER() OVER (
                     PARTITION BY m.archived ORDER BY m.score DESC, m.updated_at DESC, m.id DESC) AS n
                 FROM (SELECT t.id, t.archived, t.updated_at, {score} AS score
                     FROM chat_threads t
@@ -709,15 +711,43 @@ def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
                          WHERE before_bytes < ?) win ON win.id=t.id
                     WHERE t.user_id=? AND t.archived IN (0,1) AND {LISTED_SQL} AND {where}) m
                 ) ranked
-             WHERE n <= 50) hit
-           JOIN chat_threads t ON t.id=hit.id
-           LEFT JOIN user_hosts h ON h.id=t.host_id
-           LEFT JOIN user_projects p ON p.id=t.project_id
-           LEFT JOIN chat_schedules s ON s.id=t.schedule_id
-           ORDER BY hit.score DESC, t.updated_at DESC, t.id DESC""",
+             WHERE n <= ? ORDER BY n""",
         (*meta_args, user_id, _SEARCH_MESSAGE_WINDOW, user_id, _SEARCH_MESSAGE_WINDOW, _SEARCH_MESSAGE_BYTES,
-         user_id, *where_args),
+         user_id, *where_args, _SEARCH_MESSAGE_WINDOW + _SEARCH_LIMIT),
     )
+    ranked = ([], [])
+    for row in candidates:
+        ranked[row["archived"]].append(row["id"])
+    out = ([], [])
+    waiting = waiting_thread_ids(user_id) if candidates else set()
+    for offset in range(0, max(map(len, ranked)), _SEARCH_LIMIT):
+        ids = [ident for hits, result in zip(ranked, out) if len(result) < _SEARCH_LIMIT
+               for ident in hits[offset:offset + _SEARCH_LIMIT]]
+        if not ids:
+            break
+        rows = db.fetchall(
+            f"""SELECT {_THREAD_LIST_COLS}, SUBSTRING(t.messages, 1, {_SNIPPET_HEAD + 1}) AS messages_head
+               FROM chat_threads t
+               LEFT JOIN user_hosts h ON h.id=t.host_id
+               LEFT JOIN user_projects p ON p.id=t.project_id
+               LEFT JOIN chat_schedules s ON s.id=t.schedule_id
+               WHERE t.user_id=? AND {LISTED_SQL} AND t.id IN ({','.join('?' for _ in ids)})""",
+            (user_id, *ids),
+        )
+        by_id = {row["id"]: row for row in rows}
+        snippets = _search_snippets(user_id, rows, words)
+        for ident in ids:
+            if ident not in snippets:
+                continue
+            row = by_id[ident]
+            result = out[1 if row["archived"] else 0]
+            if len(result) < _SEARCH_LIMIT:
+                view = _view(row)
+                view["waiting"] = ident in waiting
+                view["snippet"] = snippets[ident]
+                result.append(view)
+    return out
+def _search_snippets(user_id, rows, words):
     needed, snippets, rest = {}, {}, []
     for row in rows:
         shown = " ".join(str(row[key] or "") for key in ("title", "project_name", "host_alias")).lower()
@@ -737,17 +767,8 @@ def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
             found, snippets[row["id"]] = _scan_messages(_messages(row["messages"]), words, needed[row["id"]])
             if found != needed[row["id"]]:
                 needed[row["id"]] = None
-    out = ([], [])
-    waiting = waiting_thread_ids(user_id) if rows else set()
-    for row in rows:
-        # The words matched only an automated turn: nothing the row could show.
-        if needed[row["id"]] is None:
-            continue
-        view = _view(row)
-        view["waiting"] = int(row["id"]) in waiting
-        view["snippet"] = snippets.get(row["id"]) or ""
-        out[1 if row["archived"] else 0].append(view)
-    return out
+    # The words matched only an automated turn: nothing the row could show.
+    return {ident: snippet for ident, snippet in snippets.items() if needed[ident] is not None}
 def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, observed_thread_cursor: int | None = None,
                queued=(), mark_read=False, tail_size=0, on_tail=None):
     """mark_read: the page is showing the thread, which clears its finished-run

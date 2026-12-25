@@ -152,63 +152,49 @@ async def _upstream_events(resp: httpx.Response):
 
 class _CallBook:
     def __init__(self):
-        self.order: list[str] = []
-        self.calls: dict[str, dict] = {}
+        self.calls: list[dict] = []
 
     def add(self, item_id: str, call_id: str, name: str, arguments: str, output_index=None) -> dict:
         rec = {
-            "index": len(self.order),
+            "index": len(self.calls),
+            "item_id": item_id,
             "id": call_id,
             "name": name,
             "arguments": arguments,
             "output_index": output_index,
         }
-        # Two items without an id, or two items reusing one id, must not share a record.
-        key = item_id or f"_call{len(self.order)}"
-        if key in self.calls:
-            key = f"{key}#{output_index if output_index is not None else len(self.order)}"
-        self.calls[key] = rec
-        self.order.append(key)
+        self.calls.append(rec)
         return rec
 
-    def get(self, item_id: str) -> dict | None:
-        return self.calls.get(item_id)
-
-    def find(self, event: dict) -> dict | None:
-        """The call an argument or item event belongs to: by output index,
-        else by item id, else by call id. Parallel calls whose
-        events named another id used to land nowhere, and the model's calls
-        ran with empty arguments."""
+    def find(self, event: dict) -> dict:
+        """Known identifiers must agree on one call. Some servers reuse an
+        item id or send a different one on argument events."""
         item = event.get("item") if isinstance(event.get("item"), dict) else {}
         call_id = str(item.get("call_id") or event.get("call_id") or "")
-        index = event.get("output_index")
-        # An item id can name more than one call; the output index is the one
-        # this event belongs to. Fall back to the id only when it is unique.
-        if index is not None:
-            for rec in self.calls.values():
-                if rec["output_index"] == index:
-                    return rec
         item_id = str(event.get("item_id") or item.get("id") or "")
-        rec = self.calls.get(item_id)
-        if rec:
-            return rec
-        for rec in self.calls.values():
-            if call_id and rec["id"] == call_id:
-                return rec
-        return None
+        candidates = None
+        for key, value in (("output_index", event.get("output_index")), ("id", call_id), ("item_id", item_id)):
+            if value is None or value == "":
+                continue
+            matches = {rec["index"] for rec in self.calls if rec[key] == value}
+            if matches:
+                candidates = matches if candidates is None else candidates & matches
+        if not candidates or len(candidates) != 1:
+            raise UpstreamProtocolError("upstream tool call identity is missing or ambiguous")
+        return self.calls[candidates.pop()]
 
     def tool_calls(self) -> list[dict]:
         return [
             {
-                "id": self.calls[i]["id"],
+                "id": rec["id"],
                 "type": "function",
                 "function": {
-                    "name": self.calls[i]["name"],
-                    "arguments": self.calls[i]["arguments"] or "{}",
+                    "name": rec["name"],
+                    "arguments": rec["arguments"] or "{}",
                 },
             }
-            for i in self.order
-            if self.calls[i]["name"]
+            for rec in self.calls
+            if rec["name"]
         ]
 
 
@@ -348,7 +334,7 @@ class _Translator:
                 item_id = str(item.get("id") or "")
                 rec = self.book.add(
                     item_id,
-                    str(item.get("call_id") or item.get("id") or f"call_{len(self.book.order)}"),
+                    str(item.get("call_id") or item.get("id") or f"call_{len(self.book.calls)}"),
                     str(item.get("name") or ""),
                     str(item.get("arguments") or ""),
                     event.get("output_index"),
@@ -374,14 +360,14 @@ class _Translator:
             item = event.get("item") if isinstance(event.get("item"), dict) else {}
             if item.get("type") == "function_call":
                 rec = self.book.find(event)
-                return self._settle(rec, item.get("arguments")) if rec else None
+                return self._settle(rec, item.get("arguments"))
             block = reasoning_block(item, self.account)
             if block:
                 self.pending.append(block)
             return None
         if etype == "response.function_call_arguments.delta":
             rec = self.book.find(event)
-            if rec and event.get("delta"):
+            if event.get("delta"):
                 rec["arguments"] += str(event.get("delta"))
                 return self._chunk(
                     {"tool_calls": [{"index": rec["index"], "function": {"arguments": str(event.get("delta"))}}]}
@@ -389,7 +375,7 @@ class _Translator:
             return None
         if etype == "response.function_call_arguments.done":
             rec = self.book.find(event)
-            return self._settle(rec, event.get("arguments")) if rec else None
+            return self._settle(rec, event.get("arguments"))
         if etype == "response.completed":
             response = event.get("response") if isinstance(event.get("response"), dict) else {}
             if not response:
@@ -416,7 +402,7 @@ class _Translator:
         return None
 
     def _final_chunks(self) -> list[bytes]:
-        finish = self.finish or ("tool_calls" if self.book.order else "stop")
+        finish = self.finish or ("tool_calls" if self.book.calls else "stop")
         held = self._flush()
         out = ([held] if held else []) + [self._chunk({}, finish)]
         if self.usage:
@@ -525,7 +511,7 @@ async def _aggregate(resp: httpx.Response, model: str, account=None) -> dict:
                 if item.get("type") == "function_call":
                     translator.book.add(
                         str(item.get("id") or ""),
-                        str(item.get("call_id") or item.get("id") or f"call_{len(translator.book.order)}"),
+                        str(item.get("call_id") or item.get("id") or f"call_{len(translator.book.calls)}"),
                         str(item.get("name") or ""),
                         str(item.get("arguments") or ""),
                         event.get("output_index"),
@@ -534,7 +520,7 @@ async def _aggregate(resp: httpx.Response, model: str, account=None) -> dict:
                 item = event.get("item") if isinstance(event.get("item"), dict) else {}
                 if item.get("type") == "function_call":
                     rec = translator.book.find(event)
-                    if rec and item.get("arguments"):
+                    if item.get("arguments"):
                         rec["arguments"] = str(item.get("arguments"))
                     continue
                 block = reasoning_block(item, account)
@@ -542,11 +528,11 @@ async def _aggregate(resp: httpx.Response, model: str, account=None) -> dict:
                     thinking.append(block)
             elif etype == "response.function_call_arguments.delta":
                 rec = translator.book.find(event)
-                if rec and event.get("delta"):
+                if event.get("delta"):
                     rec["arguments"] += str(event.get("delta"))
             elif etype == "response.function_call_arguments.done":
                 rec = translator.book.find(event)
-                if rec and event.get("arguments") is not None:
+                if event.get("arguments") is not None:
                     rec["arguments"] = str(event.get("arguments") or "") or rec["arguments"] or "{}"
             elif etype == "response.completed":
                 response = event.get("response") if isinstance(event.get("response"), dict) else {}

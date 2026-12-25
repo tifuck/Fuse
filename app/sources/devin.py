@@ -27,7 +27,7 @@ from .. import accounts, db
 from ..config import settings
 from ..crypto import encrypt
 from ..proxy import UsageStream, interrupted_usage, transport_phase
-from .base import ChatResult
+from .base import ChatResult, UnsupportedInput, check_attachments
 from . import devin_proto as proto
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
 from . import http_pool, pool_policy, pool_refresh
@@ -70,7 +70,6 @@ from .devin_payload import (
     DEFAULT_STOP,
     _catalog_meta,
     _cascade_id_for,
-    _has_remote_image,
     _meta,
     _messages_to_prompts,
     _tools_from_body,
@@ -584,12 +583,10 @@ class DevinSource:
             last = ChatResult(status=503, body={"error": "No Devin accounts in the pool"})
             requested = body.get("model") or DEVIN_MODELS[0]
             model = listed_upstream(requested) or upstream_id(requested)
-            if _has_remote_image(body.get("messages")):
-                return ChatResult(
-                    status=400,
-                    body={"error": {"message": "Devin accepts only base64 data-URI images, not image URLs"}},
-                    model=model,
-                )
+            try:
+                check_attachments(body.get("messages"), image_roles=("user", "assistant", "tool"), inline_only=True)
+            except UnsupportedInput as exc:
+                return exc.result(model)
             payload = drop_cache_routing_fields(body)
             effort = payload.get("reasoning_effort")
             if not isinstance(effort, str):

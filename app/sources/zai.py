@@ -13,7 +13,7 @@ from .. import accounts, db, provider_errors
 from ..config import settings
 from ..crypto import encrypt
 from ..proxy import UsageStream, openai_chat, transport_phase
-from .base import ChatResult
+from .base import ChatResult, UnsupportedInput
 from .grok import apply_usage_guard, is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, lift_cooldown, note_failure, pick_account, release, reserve
 from . import http_pool, pool_policy, pool_refresh
@@ -623,7 +623,10 @@ async def _start_plan_chat(body: dict, user_id: int | None) -> tuple[ChatResult 
     jwt = acct["jwt"]
     prepared = _chat_payload(body)
     upstream = zcode.upstream_model(model)
-    payload = anthropic_messages.build_payload(prepared, upstream, max_tokens=32768)
+    try:
+        payload = anthropic_messages.build_payload(prepared, upstream, max_tokens=32768)
+    except UnsupportedInput as exc:
+        return exc.result(model), ""
     if prepared.get("reasoning_effort") in ("low", "high", "max"):
         payload["output_config"] = {"effort": prepared["reasoning_effort"]}
     headers = {**zcode.headers(user_id, jwt), "x-api-key": jwt, "anthropic-version": "2023-06-01",

@@ -74,6 +74,25 @@ test('fences: languages, tildes, longer fences, quotes, list items, unclosed str
   assert.deepEqual(kinds(slip), ['paragraph', 'code'], '"text```lang" with code below is a model slip, not prose');
 });
 
+test('fences keep literal tabs in code, including Makefile recipes', async () => {
+  const { parseBlocks } = await md();
+  const body = 'all:\n\t@echo done\n\t\tmore\n  \tmixed';
+  const open = `${T}makefile\n${body}`;
+  assert.equal(parseBlocks(open)[0].text, body);
+  assert.equal(parseBlocks(`${open}\n${T}`)[0].text, body);
+  assert.equal(parseBlocks(`${T}\n\t${T}\n${T}`)[0].text, `\t${T}`, 'a tab is too deep to close');
+});
+
+test('fences remove only structural indentation in tab-indented lists', async () => {
+  const { parseBlocks } = await md();
+  const [list] = parseBlocks('- Build:\n\t- Recipe:\n\t  ~~~make\n\t  all:\n\t  \t\n\t  \t@echo ok\n\t  ~~~\n- Next');
+  assert.equal(list.items.length, 2);
+  const nested = list.items[0].children[1];
+  const code = nested.items[0].children[1];
+  assert.deepEqual([code.type, code.closed, code.text], ['code', true, 'all:\n\t\n\t@echo ok']);
+  assert.equal(parseBlocks(`\t${T}\n    \tcmd\n\t${T}`)[0].text, '\tcmd');
+});
+
 test('a fence line 4+ spaces deeper than the opener does not close it: a diff of a markdown file', async () => {
   const { parseBlocks } = await md();
   const diff = ['+1. Start:', '+   ' + T + 'bash', '+   git a', '+   ' + T, '    ' + T + 'bash', '    git b', '    ' + T, '+done'];

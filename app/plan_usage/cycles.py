@@ -332,18 +332,19 @@ def _belongs(provider: str, group: str, model: str) -> bool:
 
 
 def _full(points: list[Point], until: float | None = None) -> list[tuple[float, float]]:
-    """Blocked after the cap through the next reading, retirement or reset.
-    The last capped reading can still block a sibling meter until its reset."""
+    """Blocked after the cap through the next reading or retirement.
+    Spans have inclusive ends at second precision; a reset second belongs
+    to the new window, even if the last reading before it was capped."""
     spans = []
     for i, p in enumerate(points):
         if p.pct < CAPPED:
             continue
-        end = p.reset
+        end = p.reset - 1 if p.reset else None
         if i + 1 < len(points):
             nxt = points[i + 1]
             end = min(end or nxt.t, nxt.t)
-            if nxt.reset and nxt.span and p.t < nxt.reset - nxt.span < end:
-                end = nxt.reset - nxt.span
+            if nxt.reset and nxt.span and p.t < nxt.reset - nxt.span <= end:
+                end = nxt.reset - nxt.span - 1
         elif until is not None:
             end = min(end or until, until)
         if end and end > p.t:
@@ -455,7 +456,7 @@ def _plan_at(periods, when: str) -> int | None:
 def build(cred_id: int, *, full: bool = False) -> int | None:
     """Recompute the account's cycles that its kept readings cover: the
     current ones (a span back plus a day), or every one when full. None
-    means a pending price walk deferred this account."""
+    means a pending price walk or concurrent plan edit deferred this account."""
     now = time.time()
     cutoff = now - KEEP_DAYS * 86400
     span = 7 * 86400
@@ -483,11 +484,12 @@ def build(cred_id: int, *, full: bool = False) -> int | None:
     provider = rows[-1]["provider"]
     # Each plan period after the first starts new cycles, also where the
     # readings name no plan (a change the owner dated on /plans).
-    periods = db.fetchall("""SELECT cp.started_at, p.tier FROM credential_plans cp LEFT JOIN sub_plans p ON p.id=cp.plan_id
-                             WHERE cp.credential_id=? ORDER BY cp.started_at, cp.id""", (cred_id,))
+    period_sql = """SELECT cp.id, cp.plan_id, cp.started_at, cp.ended_at, p.tier
+                    FROM credential_plans cp LEFT JOIN sub_plans p ON p.id=cp.plan_id
+                    WHERE cp.credential_id=? ORDER BY cp.started_at, cp.id"""
+    periods = db.fetchall(period_sql, (cred_id,))
     bounds = sorted({ts(p["started_at"]) for p in periods[1:]})
-    current = db.fetchone("SELECT id, plan_id, started_at FROM credential_plans WHERE credential_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
-                          (cred_id,))
+    current = max((p for p in periods if p["ended_at"] is None), key=lambda p: p["id"], default=None)
     measure_since = since
     period_start = None
     # Mixed sources can have unmarked paid traffic in their history.
@@ -575,14 +577,15 @@ def build(cred_id: int, *, full: bool = False) -> int | None:
                        "reset_pct": cycle["gave"],
                        "computed_at": stamp})
     with db.tx() as conn:
+        # A concurrent correction can change cycle boundaries, offers and
+        # exclusions. Never relabel measurements made against an older plan.
+        if conn.execute(period_sql + db.for_update(conn), (cred_id,)).fetchall() != periods:
+            queue_rebuild(conn, cred_id)
+            return None
         # A stalled price walk must not freeze every other account.
         pending = {r["key"] for r in conn.execute("SELECT key FROM schema_meta WHERE key LIKE 'reprice_pending:%'")}
         if pending and any(db._reprice_marker(provider, model) in pending for model in {e["model"] for e in events}):
             return None
-        # An owner can correct the tier while this build measures events.
-        # Resolve it under the same lock as set_account, through the cycle writes.
-        periods = conn.execute("SELECT plan_id, started_at, ended_at FROM credential_plans WHERE credential_id=? ORDER BY started_at, id"
-                               + db.for_update(conn), (cred_id,)).fetchall()
         for value in values:
             value["plan_id"] = _plan_at(periods, value["end_at"])
         if current and any(series.values()):
@@ -607,7 +610,7 @@ def build_due() -> int:
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = f"v9:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
+    prices_at = f"v10:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
     now = time.time()

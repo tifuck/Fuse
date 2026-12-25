@@ -31,11 +31,10 @@ _SKIP_SUFFIXES = (".pdf", ".zip", ".gz", ".tar", ".png", ".jpg", ".jpeg", ".gif"
 _background: set[asyncio.Task] = set()
 
 
-def _pick(results: list[QueryResult], max_pages: int, user_id: int | None = None) -> list[tuple[str, str]]:
-    """(url, query) to read: each query's best hit first, then second-best."""
+def _pick(results: list[QueryResult], max_pages: int, user_id: int | None = None) -> dict[str, str]:
+    """One URL per canonical key: each query's best hit first, then second-best."""
     depth = 3 if len(results) == 1 else 2 if len(results) <= 3 else 1
-    picks: list[tuple[str, str]] = []
-    seen: set[str] = set()
+    picks: dict[str, str] = {}
     for rank in range(depth):
         for item in results:
             if rank >= len(item.hits):
@@ -45,10 +44,9 @@ def _pick(results: list[QueryResult], max_pages: int, user_id: int | None = None
                 continue
             key = canonical_url(hit.url)
             path = key.split("?", 1)[0].lower()
-            if not key or key in seen or path.endswith(_SKIP_SUFFIXES) or is_host_blocked(hit.url, user_id):
+            if not key or key in picks or path.endswith(_SKIP_SUFFIXES) or is_host_blocked(hit.url, user_id):
                 continue
-            seen.add(key)
-            picks.append((hit.url, item.query))
+            picks[key] = hit.url
             if len(picks) >= max_pages:
                 return picks
     return picks
@@ -60,12 +58,18 @@ def _settle(task: asyncio.Task) -> None:
         task.exception()  # retrieved: a failed warm-up is not worth a log line
 
 
-def _excerpts(pages: list[tuple[str, str, str]], budget: int) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for url, query, text in pages:
-        excerpt = best_excerpt(text, query, budget)
-        if excerpt:
-            out[canonical_url(url)] = excerpt
+def _excerpts(results: list[QueryResult], pages: dict[str, str], budget: int) -> list[QueryResult]:
+    excerpts: dict[tuple[str, str], str] = {}
+    out = []
+    for item in results:
+        hits = []
+        for hit in item.hits:
+            key = canonical_url(hit.url)
+            pair = (key, item.query)
+            if key in pages and pair not in excerpts:
+                excerpts[pair] = best_excerpt(pages[key], item.query, budget)
+            hits.append(replace(hit, excerpt=excerpts.get(pair, "")))
+        out.append(replace(item, hits=hits))
     return out
 
 
@@ -82,13 +86,13 @@ async def attach_excerpts(
     picks = _pick(results, max_pages, user_id)
     if not picks:
         return results
-    tasks: dict[asyncio.Task, tuple[str, str]] = {}
-    for url, query in picks:
+    tasks: dict[asyncio.Task, str] = {}
+    for key, url in picks.items():
         task = asyncio.create_task(
             fetch_url(url, user_id=user_id, allowed=set(), rate_kind="prefetch"),
             name="search-prefetch",
         )
-        tasks[task] = (url, query)
+        tasks[task] = key
     try:
         done, pending = await asyncio.wait(tasks, timeout=deadline)
     except asyncio.CancelledError:
@@ -98,23 +102,18 @@ async def attach_excerpts(
     for task in pending:
         _background.add(task)
         task.add_done_callback(_settle)
-    pages: list[tuple[str, str, str]] = []
+    pages: dict[str, str] = {}
     for task in done:
         if task.cancelled() or task.exception() is not None:
             continue
         extract, _, _ = task.result()
         if extract is None or extract.kind not in ("html", "text", "json"):
             continue
-        url, query = tasks[task]
-        pages.append((url, query, extract.full_text or extract.text))
+        pages[tasks[task]] = extract.full_text or extract.text
     if not pages:
         return results
     budget = EXCERPT_CHARS if len(picks) <= 3 else EXCERPT_CHARS_MANY
-    excerpts = await asyncio.to_thread(_excerpts, pages, budget)
     logger.info(
-        "fuse.search excerpts user=%s picked=%s read=%s late=%s", user_id, len(picks), len(excerpts), len(pending)
+        "fuse.search excerpts user=%s picked=%s read=%s late=%s", user_id, len(picks), len(pages), len(pending)
     )
-    return [
-        replace(item, hits=[replace(hit, excerpt=excerpts.get(canonical_url(hit.url), "")) for hit in item.hits])
-        for item in results
-    ]
+    return await asyncio.to_thread(_excerpts, results, pages, budget)

@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 
-from .base import map_effort
+from .base import UnsupportedInput, check_attachments, map_effort
 from .claude_catalog import _meta_for, default_effort, efforts_for
 
 _THINKING_OFF = frozenset({"none", "off", "disabled"})
@@ -81,7 +81,7 @@ def _user_blocks(content) -> list[dict]:
                 text = str(part.get("text") or "")
                 if text:
                     blocks.append({"type": "text", "text": text})
-            elif kind == "image_url":
+            elif kind in ("image_url", "input_image"):
                 image = _image_block(part)
                 if image:
                     blocks.append(image)
@@ -149,6 +149,15 @@ def _tool_use_block(call: dict) -> dict | None:
         "name": name[:64],
         "input": parsed,
     }
+
+
+def stop_sequences(stop) -> list[str]:
+    if stop is None:
+        return []
+    stops = [stop] if isinstance(stop, str) else stop
+    if not isinstance(stops, list) or not all(isinstance(s, str) and s for s in stops):
+        raise UnsupportedInput("stop must be a non-empty string or a list of non-empty strings")
+    return stops
 
 
 def _tool_choice(choice, parallel) -> dict | None:
@@ -262,6 +271,7 @@ def convert_messages(body: dict, *, mid_system: bool = False) -> tuple[list[dict
             pending_results.clear()
 
     rows = [msg for msg in body.get("messages") or [] if isinstance(msg, dict)]
+    check_attachments(rows, image_roles=("user", "tool"))
     for at, msg in enumerate(rows):
         role = msg.get("role")
         if role in ("system", "developer"):
@@ -432,13 +442,9 @@ def build_messages_payload(body: dict, model: str) -> dict:
             payload["temperature"] = body["temperature"]
         if isinstance(body.get("top_p"), (int, float)) and not isinstance(body.get("top_p"), bool):
             payload["top_p"] = body["top_p"]
-    stop = body.get("stop")
-    if isinstance(stop, str) and stop:
-        payload["stop_sequences"] = [stop[:64]]
-    elif isinstance(stop, list):
-        seqs = [str(item)[:64] for item in stop if isinstance(item, str) and item][:4]
-        if seqs:
-            payload["stop_sequences"] = seqs
+    stops = stop_sequences(body.get("stop"))
+    if stops:
+        payload["stop_sequences"] = stops
     return payload
 
 
