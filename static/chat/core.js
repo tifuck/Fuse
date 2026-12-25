@@ -16,6 +16,12 @@ function untimed(segment) {
   return rest;
 }
 
+// What stands between two facts on one line: Console prints a slash (or what
+// the line needs there instead), the other views a middle dot.
+function sep(slash = " / ") {
+  return globalThis.document?.documentElement?.dataset?.chatView === "console" ? slash : " · ";
+}
+
 function escapeHtml(value) {
   return String(value || "")
     .replace(/&/g, "&amp;")
@@ -215,4 +221,4 @@ function fromHtml(html) {
   return tpl.content.firstElementChild;
 }
 
-export { deltaParts, escapeHtml, fromHtml, formatTokens, formatTurnDuration, formatTurnMeta, humanMs, messageRunLive, modelName, pageActive, runIsStopping, safeUrl, splitThink, untimed, usageInOut };
+export { deltaParts, escapeHtml, fromHtml, formatTokens, formatTurnDuration, formatTurnMeta, humanMs, messageRunLive, modelName, pageActive, runIsStopping, safeUrl, sep, splitThink, untimed, usageInOut };

@@ -1,5 +1,6 @@
 // Agents list, badges, live dock, open/reset.
 import { S } from '../state.js';
+import { sep } from '../core.js';
 import { resetAgentView } from './view.js';
 
 function agentLive(status) {
@@ -147,7 +148,7 @@ export function createLive(ctx) {
     if (row.cancel_requested && agentLive(row.status)) {
       const stamp = Date.parse(row.cancel_requested_at || "");
       const secs = Number.isFinite(stamp) ? Math.max(0, (Date.now() - stamp) / 1000) : 0;
-      if (secs >= 30) return "wedged · force stop";
+      if (secs >= 30) return `wedged${sep(", ")}force stop`;
       return secs >= 15 ? `stopping ${ui.formatActivityClock(secs)}` : "stopping";
     }
     if (!agentLive(row.status) && agentBusy(row)) return "running";
@@ -335,7 +336,7 @@ export function createLive(ctx) {
     if (shimmer) shimmer.hidden = !live && !stalled;
     if (stalled) {
       ui.setLivePhase(S.agentLiveDock, "stalled");
-      ui.setLiveLabelText(S.agentLiveLabel, ("stalled · no progress"));
+      ui.setLiveLabelText(S.agentLiveLabel, `stalled${sep(", ")}no progress`);
       if (S.agentLiveSpin && (S.agentLiveSpin.firstChild || S.agentLiveSpin.dataset.spinSet)) {
         S.agentLiveSpin.replaceChildren();
         delete S.agentLiveSpin.dataset.spinSet;

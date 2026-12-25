@@ -271,6 +271,9 @@ test('console: spawns that started nothing fold into one row that opens to each 
     escapeHtml: (text) => String(text),
     stepOpenAt: (open, key) => Boolean(open[key]),
     agentModelParts: (trace) => trace.model ? { provider: 'zai', name: 'GLM 5.4' } : null,
+    consoleCallState: (trace, presentation) => presentation.state,
+    toolHeadHtml: ({ line }) => line,
+    toolIcon: () => '',
   };
   const agents = [
     { key: 'a', entry: { trace: { name: 'spawn_subagent', status: 'running', child_id: 'c1', description: 'Map', model: 'zai/glm-5.4', agent_work_ms: 2000 } } },
@@ -279,13 +282,20 @@ test('console: spawns that started nothing fold into one row that opens to each 
   ];
   const { ccAgentsGroupHtml } = (await import('../../static/themes/console/call-progress.js')).create(deps);
   const html = ccAgentsGroupHtml(agents, false, { 'agents-a:fails': true });
-  assert.ok(html.includes('<b>Spawned</b> 1 subagent, ') && html.includes('2 could not start'));
+  assert.ok(html.includes('>Agent<') && html.includes('>spawned 1, <') && html.includes('2 could not start'));
   // A started child's row names its model, never its state or clock.
-  assert.ok(html.includes('zai · GLM 5.4') && !html.includes('data-cc-clock') && !html.includes('2s'));
+  assert.ok(html.includes('>zai/GLM 5.4<') && !html.includes('data-cc-clock') && !html.includes('2s'));
   assert.equal((html.match(/data-spawn-fails=/g) || []).length, 1);
   assert.ok(html.includes('prompt is required ×2') && html.includes('is-fails-open'));
   assert.equal((html.match(/chat-console-agent-why/g) || []).length, 2);
-  assert.ok(ccAgentsGroupHtml(agents.slice(1), false, {}).includes('<b>Could not start</b> 2 subagents'));
+  assert.ok(ccAgentsGroupHtml(agents.slice(1), false, {}).includes('>2 could not start<'));
+  // The larger count comes first; a tie reads spawned first.
+  const mix = (...resumed) => ccAgentsGroupHtml(resumed.map((on, i) => ({ key: 'm' + i,
+    entry: { trace: { name: 'spawn_subagent', status: 'done', child_id: 'c' + i, resumed: on } } })), false, {});
+  assert.ok(mix(false, true, false).includes('>spawned 2, resumed 1<'));
+  assert.ok(mix(true, false, true).includes('>resumed 2, spawned 1<'));
+  assert.ok(mix(true, false).includes('>spawned 1, resumed 1<'));
+  assert.ok(mix(true).includes('>resumed 1<'));
 });
 
 test('desktop: the Finished divider follows the family, not the row', async () => {

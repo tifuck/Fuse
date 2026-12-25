@@ -236,11 +236,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   min-height: var(--console-row);
 }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-agents > .chat-step-main > .chat-step-head {
-  min-height: var(--console-row);
-  font: var(--console-type)/var(--console-leading) var(--mono);
-}
-
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step-label .chat-tool-host {
   line-height: 1;
 }

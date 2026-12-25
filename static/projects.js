@@ -90,7 +90,7 @@
       P.icon(p, { size: 20, className: "proj-card-icon" }) +
       `<span class="proj-card-text"><span class="proj-card-title"><span class="proj-card-name">${esc(p.name)}</span>${badges}</span>` +
       `<span class="proj-card-path">${esc(p.remote_path)}</span></span></button>` +
-      `<span class="proj-cell proj-host" title="${esc(alias)}${state.label ? " · " + state.label : ""}"><i class="proj-dot ${state.cls}" aria-hidden="true"></i><span>${esc(alias)}</span>${state.label ? `<span class="visually-hidden">, ${state.label}</span>` : ""}</span>` +
+      `<span class="proj-cell proj-host" title="${esc(alias)}${state.label ? ", " + state.label : ""}"><i class="proj-dot ${state.cls}" aria-hidden="true"></i><span>${esc(alias)}</span>${state.label ? `<span class="visually-hidden">, ${state.label}</span>` : ""}</span>` +
       `<span class="proj-cell proj-chats">${sessions ? `${sessions}<span class="proj-unit"> chat${sessions === 1 ? "" : "s"}</span>` : '<span class="proj-none">none</span>'}</span>` +
       `<span class="proj-cell proj-when">${when ? esc(when) : '<span class="proj-none">—</span>'}</span>` +
       `<span class="proj-actions">` +

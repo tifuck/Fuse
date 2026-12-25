@@ -93,7 +93,7 @@
 /* Main's state and count follow its name, not the subagent columns, so they
    stay put when the tree unfolds. */
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main > .chat-agents-pick { display: flex; grid-column: 1 / 4; }
-:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main .chat-agents-doing::before { content: "· "; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main .chat-agents-doing::before { content: "/ "; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main .chat-agents-head { flex: none; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-tree {
   display: flex;
@@ -146,7 +146,7 @@
   white-space: nowrap;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-provider { opacity: 0.6; }
-:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-provider::after { content: " · "; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-provider::after { content: "/"; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-time {
   text-align: right;
   font-variant-numeric: tabular-nums;

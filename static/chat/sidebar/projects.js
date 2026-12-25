@@ -1,6 +1,6 @@
 // Projects: rows, pickers, menus, move-to-project.
 import { S } from '../state.js';
-import { escapeHtml } from '../core.js';
+import { escapeHtml, sep } from '../core.js';
 import { newSession } from '../state.js';
 import { ensureArchive } from '../sync/stream.js';
 
@@ -86,13 +86,13 @@ export function createProjects(ctx) {
     S.projects.forEach((item) => {
       if (item.archived) return;
       const key = projectKey(item.host_id, item.id);
-      seen.set(key, item.host_alias ? `${item.name || "Project"} · ${item.host_alias}` : (item.name || "Project"));
+      seen.set(key, item.host_alias ? `${item.name || "Project"}${sep()}${item.host_alias}` : (item.name || "Project"));
     });
     S.threads.forEach((item) => {
       if (item.kind !== "project" || item.project_id == null) return;
       const key = projectKey(item.host_id, item.project_id);
       if (!seen.has(key)) {
-        seen.set(key, item.host_alias ? `${item.project_name || "Project"} · ${item.host_alias}` : (item.project_name || "Project"));
+        seen.set(key, item.host_alias ? `${item.project_name || "Project"}${sep()}${item.host_alias}` : (item.project_name || "Project"));
       }
     });
     return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));

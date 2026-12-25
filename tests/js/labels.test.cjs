@@ -550,7 +550,7 @@ test('a failed Console run_code drops its top-line error when opened and skips a
   const withFailedChild = consoleCodeFold(base, failedPres, [
     { key: 'c0', trace: { name: 'search_replace', path: 'a.py', status: 'error', error: 'identical', output: 'Error: identical' } },
   ], false, {}, 'k0');
-  assert.equal(withFailedChild.status, '1 call: edited 1 file · Error: old_string and new_string are identical');
+  assert.equal(withFailedChild.status, '1 call: edited 1 file / Error: old_string and new_string are identical');
   assert.equal(withFailedChild.openStatus, '1 call: edited 1 file');
   assert.doesNotMatch(withFailedChild.full, />Error<\/span>\(/);
 
@@ -563,7 +563,7 @@ test('a failed Console run_code drops its top-line error when opened and skips a
     ],
     false, {}, 'k2',
   );
-  assert.equal(grepMissing.status, '2 calls: ran 1 shell command, searched for 1 pattern · Error: No such file or directory');
+  assert.equal(grepMissing.status, '2 calls: ran 1 shell command, searched for 1 pattern / Error: No such file or directory');
   assert.equal(grepMissing.openStatus, '2 calls: ran 1 shell command, searched for 1 pattern');
 
   const shFailed = consoleCodeFold(
@@ -572,7 +572,7 @@ test('a failed Console run_code drops its top-line error when opened and skips a
     [{ key: 'c0', trace: { name: 'run_terminal_command', status: 'error', command: 'scripts/test.sh js', exit_code: 1 } }],
     false, {}, 'k3',
   );
-  assert.equal(shFailed.status, '1 call: ran 1 shell command · Error: exit 1');
+  assert.equal(shFailed.status, '1 call: ran 1 shell command / Error: exit 1');
 
   const scriptOnly = consoleCodeFold({ ...base, error: 'line 1: SyntaxError: bad' }, failedPres, [], false, {}, 'k1');
   // The script's own error names itself and its line; opened, it quotes that line.
@@ -600,12 +600,12 @@ test('a Console run_code that threw after its calls draws the error in its sourc
       'Calls that finished before the error (1):\n- run_terminal_command git status: done, exit 0',
   }, { state: 'error', running: false, failed: true, interrupted: false },
   [{ key: 'c0', trace: { name: 'run_terminal_command', status: 'done', command: 'git status' } }], false, {}, 'k');
-  assert.equal(fold.status, '1 call: ran 1 shell command · Script error on line 4');
+  assert.equal(fold.status, '1 call: ran 1 shell command / Script error on line 4');
   assert.equal(fold.openStatus, '1 call: ran 1 shell command');
   // The error has no row of its own: the source's line names it, and the source opens to it.
   const [tree, source] = fold.full.split('<div class="chat-console-codetree is-source">');
   assert.doesNotMatch(tree, /ctx is not defined/, 'the error is not a row among the calls');
-  assert.match(source, /7 lines of JavaScript<\/span><span class="chat-console-codemeta chat-console-codeerr"><span class="chat-console-dim"> · <\/span>error on line 4: ReferenceError: ctx is not defined</);
+  assert.match(source, /7 lines of JavaScript<\/span><span class="chat-console-codemeta chat-console-codeerr"><span class="chat-console-dim"> \/ <\/span>error on line 4: ReferenceError: ctx is not defined</);
   assert.match(source, /is-errline">[^\n]*?const wctx = \(p\) => ctx\(p\);<\/span><\/div><div class="chat-console-nline is-ctx is-errnote">[^\n]*?ReferenceError: ctx is not defined</, 'what was thrown, under the line that threw it');
   assert.match(source, /head: await wctx\("a\.py"\),<\/span><\/div><div class="chat-console-nline is-ctx is-errnote is-quiet">[^\n]*?called from here</);
   assert.match(source, /\(a hint\)/);

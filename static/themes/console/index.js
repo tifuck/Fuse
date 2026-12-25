@@ -370,6 +370,7 @@ export function createConsoleTheme(runtime) {
     get ccTokens() { return theme.ccTokens; },
     get cleanToolOutput() { return theme.cleanToolOutput; },
     get compactPath() { return theme.compactPath; },
+    get consoleCallState() { return theme.consoleCallState; },
     get consoleChangeText() { return theme.consoleChangeText; },
     get consoleDetailHtml() { return theme.consoleDetailHtml; },
     get consoleDiffHtml() { return theme.consoleDiffHtml; },
@@ -394,6 +395,8 @@ export function createConsoleTheme(runtime) {
     get toolBackground() { return runtime.toolBackground; },
     get toolPresentation() { return rowPresentation; },
     get agentModelParts() { return runtime.agentModelParts; },
+    get toolHeadHtml() { return theme.toolHeadHtml; },
+    get toolIcon() { return theme.toolIcon; },
     get toolStepHtml() { return theme.toolStepHtml; },
   }));
   Object.assign(theme, createActivityGroups({

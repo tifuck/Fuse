@@ -1,6 +1,6 @@
 // Context meter: token estimation, occupancy, compaction.
 import { S } from './state.js';
-import { escapeHtml, formatTokens } from './core.js';
+import { escapeHtml, formatTokens, sep } from './core.js';
 import { newSession } from './state.js';
 import { acceptPool } from './poolbadge.js';
 
@@ -376,14 +376,14 @@ export function createContext(ctx) {
       history: " (earlier messages changed)",
       provider: " (the provider dropped its cache)",
     }[event.reason] || "";
-    picker.pinHint("cache:" + id, `Cache miss · ${formatTokens(uncached)} of ${formatTokens(prompt)} input tokens uncached${why}`);
+    picker.pinHint("cache:" + id, `Cache miss${sep(": ")}${formatTokens(uncached)} of ${formatTokens(prompt)} input tokens uncached${why}`);
   }
 
     // The model switch warning: the new model has no cache for this chat.
     function warnModelCacheReset(nextId) {
     const warm = warmCache();
     if (!warm || warm.model === nextId) return;
-    picker.setHint(`New model, cold cache · next reply sends ${formatTokens(warm.prompt)} tokens uncached`);
+    picker.setHint(`New model, cold cache${sep(": ")}next reply sends ${formatTokens(warm.prompt)} tokens uncached`);
   }
 
     // The effort switch warning. Anthropic, OpenAI and Kimi document that a
@@ -403,8 +403,8 @@ export function createContext(ctx) {
     const known = EFFORT_RESETS_TYPES.has(model.type) || EFFORT_RESETS_ID.test(model.id);
     const tokens = formatTokens(warm.prompt);
     const text = known
-      ? `New effort, cold cache · next reply sends ${tokens} tokens uncached. ${picker.effortLabel(warm.effort)} keeps the cache.`
-      : `New effort may reset the cache · up to ${tokens} tokens uncached. ${picker.effortLabel(warm.effort)} keeps it.`;
+      ? `New effort, cold cache${sep(": ")}next reply sends ${tokens} tokens uncached. ${picker.effortLabel(warm.effort)} keeps the cache.`
+      : `New effort may reset the cache${sep(": ")}up to ${tokens} tokens uncached. ${picker.effortLabel(warm.effort)} keeps it.`;
     picker.pinHint(key, text, {
       label: "Don't warn again",
       run: () => { try { localStorage.setItem(S.STORE_EFFORT_CACHE_WARN, "off"); } catch (_) {} },
@@ -588,7 +588,7 @@ export function createContext(ctx) {
     const usedLabel = formatTokens(snap.used);
     const limitLabel = formatTokens(snap.limit);
     const pct = Math.round(ratio * 100);
-    const title = `${usedLabel} / ${limitLabel} tokens (${pct}%)${snap.refreshing ? " · updating" : ""}`;
+    const title = `${usedLabel} / ${limitLabel} tokens (${pct}%)${snap.refreshing ? sep(", ") + "updating" : ""}`;
     if (S.contextFill) {
       const offset = S.CONTEXT_RING * (1 - ratio);
       S.contextFill.style.strokeDasharray = String(S.CONTEXT_RING);
@@ -675,7 +675,7 @@ export function createContext(ctx) {
         picker.releaseHint("compact", data.reason === "cancelled" ? "Compaction cancelled." : "Not enough history to compact yet.");
       } else {
         const shown = meter || (here ? contextSnapshot() : null);
-        picker.releaseHint("compact", shown ? "Context compacted · " + formatTokens(shown.used) + " / " + formatTokens(shown.limit) + " tokens." : "Context compacted.");
+        picker.releaseHint("compact", shown ? "Context compacted" + sep(": ") + formatTokens(shown.used) + " / " + formatTokens(shown.limit) + " tokens." : "Context compacted.");
         if (here) {
           S.contextWarned = false;
           S.contextAlertHidden = false;

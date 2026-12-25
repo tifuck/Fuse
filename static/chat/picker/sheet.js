@@ -1,5 +1,6 @@
 // Picker button/sheet placement, composer hint.
 import { S } from '../state.js';
+import { sep } from '../core.js';
 import { renderPool } from '../poolbadge.js';
 import { shortModelName } from './list.js';
 
@@ -232,7 +233,7 @@ export function createSheet(ctx) {
       btn.querySelector("span").dataset.short = shortModelName(model.name);
       btn.querySelector("small").textContent = think;
       list.paintEffort(btn.querySelector("small"), effort, model);
-      btn.title = (agent ? "Subagent model: " : "") + (think ? model.id + " · " + think : model.id);
+      btn.title = (agent ? "Subagent model: " : "") + (think ? model.id + sep() + think : model.id);
     } else {
       // Choose a model first: nothing is picked for this chat yet.
       btn.classList.add("is-unset");

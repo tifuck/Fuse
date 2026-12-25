@@ -141,14 +141,15 @@
       <label class="check set-switch"><input type="checkbox" role="switch" data-memory-switch{% if context.memory %} checked{% endif %}> Models can save and recall memories</label>
     </div>
   </div>
+  {% set dot = '/' if chat_view_for(request) == 'console' else '·' %}
   {% for m in memories %}
   <details class="set-row set-mem" data-memory-id="{{ m.id }}" data-memory-scope="{{ m.project or 'global' }}">
-    <summary class="set-label"><strong>{{ m.name }}</strong><span>{{ m.type }} · {{ m.project or "global" }} · {{ m.description }}</span></summary>
+    <summary class="set-label"><strong>{{ m.name }}</strong><span>{{ m.type }} {{ dot }} {{ m.project or "global" }} {{ dot }} {{ m.description }}</span></summary>
     <form class="set-control" data-memory-form>
       <label><span>Type</span> <select name="type">{% for t in memory_types %}<option value="{{ t }}"{% if t == m.type %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
       <label><span>Description</span> <input name="description" maxlength="150" value="{{ m.description }}"></label>
       <label><span>Memory</span> <textarea name="body" rows="5">{{ m.body }}</textarea></label>
-      <p class="set-inline">Updated {{ m.updated_at | when }}{% if m.thread %} · <a href="/chat?t={{ m.thread }}">saved in this chat</a>{% endif %}</p>
+      <p class="set-inline">Updated {{ m.updated_at | when }}{% if m.thread %} {{ dot }} <a href="/chat?t={{ m.thread }}">saved in this chat</a>{% endif %}</p>
       <div class="set-inline">
         <button type="submit" class="btn sm">Save</button>
         <button type="button" class="btn danger sm" data-memory-delete>Delete</button>

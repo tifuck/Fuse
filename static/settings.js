@@ -144,7 +144,7 @@
           body: form.elements.body.value,
         });
         const desc = form.elements.description.value.trim().replace(/\s+/g, " ");
-        row.querySelector("summary span").textContent = [form.elements.type.value, row.dataset.memoryScope, desc].join(" · ");
+        row.querySelector("summary span").textContent = [form.elements.type.value, row.dataset.memoryScope, desc].join(document.documentElement.dataset.chatView === "console" ? " / " : " · ");
         return "Saved.";
       });
     });

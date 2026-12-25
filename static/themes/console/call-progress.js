@@ -122,7 +122,7 @@ function ccAgentProgressHtml(trace) {
 // and model. How the child is doing shows in the agents strip, not here.
 function ccSpawnModel(trace) {
     const model = deps.agentModelParts(trace);
-    return model ? [model.provider, model.name].filter(Boolean).join(" · ") : "";
+    return model ? [model.provider, model.name].filter(Boolean).join("/") : "";
   }
 
 function ccSpawnLine(trace) {
@@ -490,17 +490,16 @@ function consoleAutoStepsHtml(msg) {
     return out.join("");
   }
 
-// Subagents started together (or one on its own): "Spawned N subagents"
-// ("Resumed" for task_id calls), then one line per child: its name, then in
-// an aligned column its type and the provider and model it runs on. How a
-// child is doing shows in the agents strip. Calls that started nothing share one last row,
+// Subagents started together (or one on its own): one call row, as skills
+// print: Agent(spawned 2, resumed 1), the larger count first, then one line
+// per child: its name, then in an aligned column its type and the
+// provider/model it runs on. Calls that started nothing share one last row,
 // which a tap opens to each call and the whole of why it failed.
 // What a running child is doing shows in the agents strip, not here.
 function ccAgentsGroupHtml(agents, live, stepOpen) {
     const rows = agents.map(({ entry }) => ({ trace: entry.trace, presentation: deps.toolPresentation(entry.trace, live) }));
-    const running = rows.some((row) => row.presentation.running);
-    const failed = rows.some((row) => row.presentation.failed);
-    const stopped = rows.some((row) => row.presentation.interrupted);
+    const states = rows.map((row) => deps.consoleCallState(row.trace, row.presentation));
+    const state = ["running", "error", "interrupted"].find((name) => states.includes(name)) || "done";
     // A call refused before a child existed started nothing: the header
     // counts it apart instead of as spawned.
     const refused = ({ trace, presentation }) => presentation.failed && !trace.child_id;
@@ -511,47 +510,44 @@ function ccAgentsGroupHtml(agents, live, stepOpen) {
     const nameOf = (trace) => deps.ccFlat(deps.agentSubject(trace) || trace.description || "") || "subagent";
     const whyOf = (trace) => deps.ccFlat(deps.providerErrorLine(deps.ccFlat(trace.error || trace.summary)) || "").replace(/^subagent( failed)?:?\s*/i, "") || "failed";
     const last = rows.length - unstarted - (unstarted ? 0 : 1);
-    const noun = (k) => k === 1 ? "subagent" : "subagents";
-    const started = !n ? "" : !resumed ? `<b>Spawned</b> ${n} ${noun(n)}`
-      : resumed === n ? `<b>Resumed</b> ${n} ${noun(n)}`
-      : `<b>Spawned</b> ${n - resumed}, <b>resumed</b> ${resumed} ${noun(n)}`;
-    const head = !unstarted ? started
-      : n ? `${started}, <span class="chat-console-agent-outcome is-error">${unstarted} could not start</span>`
-      : `<b>Could not start</b> ${unstarted} ${noun(unstarted)}`;
+    const counts = [["spawned", n - resumed], ["resumed", resumed]].filter(([, k]) => k).sort((a, b) => b[1] - a[1]).map(([word, k]) => `${word} ${k}`);
+    if (unstarted) counts.push(`<span class="chat-console-agent-outcome is-error">${unstarted} could not start</span>`);
+    const line = `<span class="chat-console-call"><span class="chat-tool-action">Agent</span><span class="chat-console-paren">(</span>` +
+      `<span class="chat-console-val">${counts.join(", ")}</span><span class="chat-console-paren">)</span></span>`;
+    const head = deps.toolHeadHtml({ line, title: rows.map(({ trace }) => nameOf(trace)).join(", "), expandable: false, contextHost: "",
+      running: state === "running", failed: state === "error", interrupted: state === "interrupted" });
     const items = rows.filter((row) => !refused(row)).map(({ trace }, index) => {
       const type = String(trace.subagent_type || "").trim();
-      const tags = [trace.resumed ? "resumed" : "", type && type !== "general-purpose" ? type : "", ccSpawnModel(trace)].filter(Boolean).join(" · ");
+      const tags = [trace.resumed ? "resumed" : "", type && type !== "general-purpose" ? type : "", ccSpawnModel(trace)].filter(Boolean).join("   ");
       const id = deps.escapeHtml(trace.child_id || "");
       return (
         `<li class="chat-console-agent${trace.child_id ? " is-openable" : ""}"${id ? ` data-open-agent="${id}" role="button" tabindex="0" title="Open subagent"` : ""}>` +
         `<span class="chat-console-branch" aria-hidden="true">${index === last ? "└" : "├"}</span>` +
-        `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(nameOf(trace))}</span></span>` +
+        `<span class="chat-console-agent-name"><b class="chat-console-agent-label">${deps.escapeHtml(nameOf(trace))}</b></span>` +
         `<span class="chat-console-agent-type">${deps.escapeHtml(tags)}</span></li>`
       );
     }).join("") + (unstarted ? (() => {
       // Each reason once, with how many calls gave it.
-      const counts = new Map();
-      fails.forEach(({ trace }) => counts.set(whyOf(trace), (counts.get(whyOf(trace)) || 0) + 1));
-      const summary = [...counts].map(([why, k]) => k > 1 ? `${why} ×${k}` : why).join(", ");
+      const reasons = new Map();
+      fails.forEach(({ trace }) => reasons.set(whyOf(trace), (reasons.get(whyOf(trace)) || 0) + 1));
+      const summary = [...reasons].map(([why, k]) => k > 1 ? `${why} ×${k}` : why).join(", ");
       const openKey = `agents-${agents[0].key}:fails`;
       const open = Boolean(stepOpen && deps.stepOpenAt(stepOpen, openKey));
       const label = unstarted === 1 ? nameOf(fails[0].trace) : `${unstarted} calls`;
       return (
         `<li class="chat-console-agent is-refused" data-spawn-fails="${deps.escapeHtml(openKey)}" role="button" tabindex="0" aria-expanded="${open}" title="Show why">` +
         `<span class="chat-console-branch" aria-hidden="true">└</span>` +
-        `<span class="chat-console-agent-name"><span class="chat-console-agent-label">${deps.escapeHtml(label)}</span></span>` +
-        `<span class="chat-console-agent-type"></span>` +
+        `<span class="chat-console-agent-name"><b class="chat-console-agent-label">${deps.escapeHtml(label)}</b></span>` +
         `<span class="chat-console-agent-stats is-reason"><span class="chat-console-agent-reason">${deps.escapeHtml(deps.ccClip(summary, 90))}</span></span>` +
         `<span class="chat-console-agent-clock"><span class="chat-console-agent-outcome is-error">failed</span></span></li>` +
         fails.map(({ trace }) => `<li class="chat-console-agent-why"><b>${deps.escapeHtml(nameOf(trace))}</b> ${deps.escapeHtml(whyOf(trace))}</li>`).join("")
       );
     })() : "");
     const openFails = unstarted && stepOpen && deps.stepOpenAt(stepOpen, `agents-${agents[0].key}:fails`);
-    const state = running ? `is-running${failed ? " is-errored" : ""}` : failed ? "is-error" : stopped ? "is-interrupted" : "is-done";
     return (
-      `<li class="chat-step is-console-group is-console-agents ${state}" data-step="agents-${deps.escapeHtml(agents[0].key)}">` +
-      `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-step-label">${head}</span></div>` +
+      `<li class="chat-step is-console-call is-agent is-${state}" data-tool="spawn_subagent" data-state="${state}" data-step="agents-${deps.escapeHtml(agents[0].key)}">` +
+      `<span class="chat-step-node" aria-hidden="true">${deps.toolIcon("spawn_subagent", false, false)}</span>` +
+      `<div class="chat-step-main">${head}` +
       `<ul class="chat-console-agent-tree${openFails ? " is-fails-open" : ""}">${items}</ul></div></li>`
     );
   }
