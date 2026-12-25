@@ -759,10 +759,10 @@ async def chat_thread_get(request: Request, thread_id: str):
         if early and len(thread.get("messages", ())) > THREAD_TAIL:
             older = chat_images.link_attachments(chats.resolve_thread_pk(user["id"], thread_id), thread["messages"][:-THREAD_TAIL])
             rest = {key: thread[key] for key in ("id", "revision", "event_cursor", "thread_cursor")}
+            rest.update(rest=True, meter=thread["compaction"]["meter"])
             if pack:
-                older = chats.pack_segment_text(older)
                 rest["segments_packed"] = True
-            return _json_line({**rest, "rest": True, "messages": older, "meter": thread["compaction"]["meter"]})
+            return _older_chunks(rest, older)
         pk = chats.resolve_thread_pk(user["id"], thread_id)
         # Not in the stored view: a summary this process is writing now.
         compacting = chat_runtime.compacting(user["id"], pk)
@@ -789,7 +789,9 @@ async def chat_thread_get(request: Request, thread_id: str):
     async def body():
         try:
             yield first.result()
-            yield await load
+            chunks = await load
+            while (chunk := await asyncio.to_thread(next, chunks, None)) is not None:
+                yield chunk
         finally:
             load.cancel()
 
@@ -807,6 +809,23 @@ def _json_bytes(value) -> bytes:
 
 def _json_line(value) -> bytes:
     return _json_bytes(value) + b"\n"
+
+
+def _older_chunks(rest, messages):
+    # Keep the two-line format for linked chats and cached snapshots. Pack
+    # and encode bounded batches as the network takes them, not one enormous
+    # string that holds the GIL and delays other requests (including Send).
+    def rows(batch):
+        return chats.pack_segment_text(batch) if rest.get("segments_packed") else batch
+
+    if len(messages) <= THREAD_TAIL:
+        yield _json_line({**rest, "messages": rows(messages)})
+        return
+    yield _json_bytes(rest)[:-1] + b',"messages":['
+    for start in range(0, len(messages), THREAD_TAIL):
+        batch = rows(messages[start:start + THREAD_TAIL])
+        yield (b"," if start else b"") + _json_bytes(batch)[1:-1]
+    yield b"]}\n"
 
 
 def _json(value, status_code: int = 200, headers=None) -> Response:

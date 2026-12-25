@@ -30,6 +30,7 @@ export function createSend(ctx) {
 
     function openRewind() {
     if (!S.rewindPanel || !S.rewindList) return;
+    if (S.partialTranscript) return picker.setHint("This chat is still loading. Try again in a moment.");
     if (traces.runIsActive(S.activeRun) || S.sending) return;
     if (!net.requireLive()) return;
     composer.closeSlash();
@@ -54,6 +55,7 @@ export function createSend(ctx) {
     if (traces.runIsActive(S.activeRun) || S.sending || S.messages[index - 1]?.role !== "user") return;
     // Only the final turn is retryable; anything earlier would drop later turns.
     if (index < S.messages.length - 1) return;
+    if (S.partialTranscript) return picker.setHint("This chat is still loading. Try again in a moment.");
     const previous = S.messages[index - 1];
     const snap = sidebar.snapshotMessages();
 
@@ -210,8 +212,18 @@ export function createSend(ctx) {
     function withTranscript(thread) {
     if (thread.messages_from == null) return thread;
     const { messages_from: from, base_revision: base, after_id: after, ...rest } = thread;
-    if (S.partialTranscript || Number(base) !== Number(S.serverRevision) || from > S.messages.length ||
-        (from > 0 && S.messages[from - 1].id !== after)) return null;
+    if (Number(base) !== Number(S.serverRevision)) return null;
+    if (S.partialTranscript) {
+      // Only a proved append can extend a tail. It stays partial until
+      // openThread joins the prefix or reconcileThread reads a full copy.
+      const tail = S.historyTail;
+      if (!tail?.waiting || base !== tail.revision || thread.revision !== base + 1 || thread.id !== S.currentId ||
+          from !== tail.offset + S.messages.length || !after || after !== S.messages.at(-1)?.id) return null;
+      tail.revision = thread.revision;
+      tail.appends.push({ from, ids: thread.messages.map(msg => msg.id) });
+      return { ...rest, partial: true, messages: S.messages.concat(thread.messages) };
+    }
+    if (from > S.messages.length || (from > 0 && S.messages[from - 1].id !== after)) return null;
     const messages = S.messages.slice(0, from);
     messages.push(...thread.messages);
     return { ...rest, messages };
@@ -221,6 +233,10 @@ export function createSend(ctx) {
     const usedPending = extraAttachments == null;
     const attachments = usedPending ? S.pendingAttachments.slice() : extraAttachments.slice();
     if (S.sending || S.loading || (traces.runIsActive(S.activeRun) && !S.pendingTurn)) return;
+    if (S.partialTranscript && (opts?.truncatedTo != null || S.pendingTurn?.body.replace_from != null || opts?.queueBody)) {
+      picker.setHint("This chat is still loading. Try again in a moment.");
+      return false;
+    }
     // A queued item goes only into the chat it was queued in.
     if (opts?.origin != null && opts.origin !== S.currentId) return false;
     if (!net.requireLive()) return;
@@ -231,7 +247,8 @@ export function createSend(ctx) {
       return;
     }
     transcript.dismissRecaps();
-    S.navigation += 1;
+    // An append must not supersede the download it still needs.
+    if (!S.partialTranscript) S.navigation += 1;
     const gen = S.generation;
     const origin = S.currentId;
     const originDraft = draftKey();
@@ -277,8 +294,8 @@ export function createSend(ctx) {
       // A retry uses the saved pre-send transcript. A reload above the storage
       // cap has only the request, so take the usual snapshot before flushing.
       const queued = opts?.queueBody;
-      const retrySnap = !queued && !S.partialTranscript && S.pendingTurn?.undoSnap;
-      const undoSnap = opts?.undoSnap || (retrySnap ? null : sidebar.snapshotMessages());
+      const retrySnap = !queued && S.pendingTurn?.undoSnap;
+      const undoSnap = opts?.undoSnap || (retrySnap || S.partialTranscript ? null : sidebar.snapshotMessages());
       await sync.flushPending();
       if (gen !== S.generation) return;
 
@@ -316,7 +333,7 @@ export function createSend(ctx) {
       if (!queued && !prior) sync.setPendingTurn({
         id: S.currentId,
         // An unconfirmed send may have been discarded during the flush.
-        undoSnap: undoSnap || sidebar.snapshotMessages(),
+        undoSnap: undoSnap || (S.partialTranscript ? null : sidebar.snapshotMessages()),
         body: {
           text,
           attachments,
@@ -377,14 +394,20 @@ export function createSend(ctx) {
         composer.resizeInput();
       }
       const thread = data.thread && withTranscript(net.unpackThread(data.thread));
+      // History may have finished between the POST and its append receipt.
+      let before = request.undoSnap || undoSnap;
+      if (!before && thread && !thread.partial && data.thread.messages_from != null) before = sidebar.snapshotMessages();
       // Kept through a full read, so the transcript does not shrink under it.
       if (thread) {
         pending.remove();
         sync.acceptThread(thread);
-      } else await sync.reconcileThread().catch(() => {});
+      } else {
+        if (S.partialTranscript) S.historyTail.waiting = false;
+        await sync.reconcileThread().catch(() => {});
+      }
       // Run events that came before this reply come again from its cursor.
       if (S.sendRaced) { S.sendRaced = false; sync.replayGap(); }
-      sidebar.rememberUndo(request.undoSnap || undoSnap);
+      if (!thread?.partial && gen === S.generation) sidebar.rememberUndo(before);
       if (retrying && gen === S.generation && S.queuedTurns?.length) queue.loadQueue();
       // The acknowledgment is a consistent snapshot. If the socket already
       // applied later progress of this run, acceptThread keeps that reply.

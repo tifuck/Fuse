@@ -325,31 +325,58 @@ export function createThreads(ctx) {
     if (nav !== S.navigation) return;
     const expectedGeneration = ++S.generation;
     const current = () => expectedGeneration === S.generation && nav === S.navigation;
-    // Long threads stream their newest messages first: paint those at once,
-    // then merge the complete transcript through the snapshot reconcile path.
-    let opened = false;
+    // The tail already names the revision a new turn must append to. Keep
+    // the transcript read-only, but don't make Send wait for the prefix.
+    let head = null;
     let workLeft = false;
     let data;
     try {
       data = await net.fetchThreadSnapshot(id, (partial) => {
-        if (opened || !current()) return;
+        if (head || !current()) return;
+        if (partial.id !== id || !Number.isSafeInteger(partial.event_cursor) || !Number.isSafeInteger(partial.revision) ||
+            !Number.isSafeInteger(partial.message_count) || !partial.messages?.length || partial.message_count <= partial.messages.length) throw new Error("Invalid chat tail.");
         pending.clear?.();
-        opened = true;
+        head = partial;
         workLeft = !snapshotWork(partial).agents;
         showOpenedThread(partial, gone);
+        // Do not let a fresh append overtake a queue being restored.
+        S.loading = Boolean(partial.queued_count || S.queuedTurns.length || S.pendingTurn?.body.replace_from != null);
+        composer.syncComposer();
       }, abort.signal, pending.preview);
     } catch (error) {
       // A replaced navigation is not a chat that failed to open.
       if (abort.signal.aborted) return;
+      if (head && current() && S.partialTranscript) sync.syncFailure(error);
       throw error;
     }
     if (!current()) return;
     pending.clear?.();
     if (opening === abort) opening = null;
-    if (!opened) showOpenedThread(data, gone);
+    if (!head) showOpenedThread(data, gone);
     else {
-      if (S.partialTranscript) sync.acceptThread(data);
-      if (workLeft) loadWork(data);
+      S.loading = false;
+      // Never reapply the old run, settings, queue or cursors over a send
+      // or socket event. Only the missing prefix belongs to this download.
+      if (S.partialTranscript) {
+        const tail = S.historyTail;
+        if (data.id === head.id && data.revision === head.revision && data.event_cursor === head.event_cursor &&
+            data.thread_cursor === head.thread_cursor && data.messages.length === head.message_count &&
+            tail.waiting && tail.revision === S.serverRevision &&
+            head.messages.every((msg, i) => msg.id === S.messages[i]?.id && msg.id === data.messages[tail.offset + i]?.id)) {
+          S.messages = data.messages.slice(0, tail.offset).concat(S.messages);
+          transcript.setPartialTranscript(false);
+          undo.finishAppends();
+          if (data.compaction?.meter && S.viewCursor === head.event_cursor) context.acceptMeter(data.compaction.meter);
+          transcript.paint();
+        } else {
+          // A replacement snapshot, interrupted download or revision we
+          // cannot account for: only a fresh full read can finish this view.
+          tail.waiting = false;
+          await sync.reconcileThread(true);
+          if (!current()) return;
+        }
+      }
+      if (workLeft) loadWork({ ...data, messages: S.messages, run: S.activeRun });
     }
     // A kept snapshot's meter is up to its TTL old, and the account it names
     // may have lost its pin since: read the account the next request uses.
@@ -376,6 +403,7 @@ export function createThreads(ctx) {
       if (!abort.signal.aborted && opening === abort) { pending.clear?.(); opening = null; }
       if (nav === S.navigation) {
         S.loading = false;
+        if (S.partialTranscript && S.historyTail) S.historyTail.waiting = false;
         composer.syncComposer();
         if (!S.streaming) turns.drainQueue();
       }
@@ -404,6 +432,7 @@ export function createThreads(ctx) {
     // setActive shows the log again in this same task, so nothing flashes.
     if (S.log._threadId !== data.id) S.log.hidden = true;
     transcript.setPartialTranscript(Boolean(data.partial));
+    S.historyTail = data.partial ? { offset: data.message_count - data.messages.length, revision: data.revision, waiting: true, appends: [] } : null;
     if (!gone) {
       S.drafts.set(draftKey(), S.input.value);
       S.draftFiles.set(draftKey(), S.pendingAttachments);
@@ -429,6 +458,7 @@ export function createThreads(ctx) {
     S.threadAutoCompact = null;
     context.acceptAutoCompact(data.compaction);
     S.threadRecaps = transcript.visibleRecaps(data);
+    S.dismissedQuestion = data.dismissed_question || "";
     S.messages = (data.messages || []).map(openedMessage);
     S.serverRevision = data.revision;
     perms.acceptPermThread(data);

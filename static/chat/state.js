@@ -228,6 +228,7 @@ function initState() {
   S.sendRaced = false;
   S.loading = false;
   S.partialTranscript = false;
+  S.historyTail = null;
   S.healRunId = "";
   S.stoppingRunId = "";
   S.STORE_PENDING_TURN = "fuse.chat.pendingTurn";

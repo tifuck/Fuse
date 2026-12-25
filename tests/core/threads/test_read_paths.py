@@ -266,6 +266,22 @@ def test_early_tail_precedes_a_cold_meter_and_rejoins_the_same_read(fresh_db):
         assert hit.json()["unchanged"] is True
 
 
+def test_early_snapshot_batches_older_messages_without_changing_the_wire_format(fresh_db):
+    from tests.core.auth._support import sign_in, web_client
+
+    uid = make_user()
+    thread = _long_thread(uid, turns=2 * chat_web.THREAD_TAIL + 1)
+    url = f"/chat/threads/{thread['id']}?pack=1"
+    with web_client() as web:
+        sign_in(web, uid)
+        whole = web.get(url).json()
+        with patch.object(chats, "pack_segment_text", wraps=chats.pack_segment_text) as pack:
+            head, rest = map(json.loads, web.get(url + "&stream=split&early=1").text.splitlines())
+    assert rest["rest"] and rest["segments_packed"]
+    assert rest["messages"] + head["messages"] == whole["messages"]
+    assert all(len(call.args[0]) <= chat_web.THREAD_TAIL for call in pack.call_args_list)
+
+
 def test_a_thread_unchanged_at_the_cursor_a_page_kept_answers_unchanged(fresh_db):
     from tests.core.auth._support import sign_in, web_client
 

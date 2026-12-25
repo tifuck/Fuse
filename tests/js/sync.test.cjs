@@ -14,6 +14,8 @@ const { createRender, longestRun } = require('../../static/chat/sidebar/render.j
 const { runIsActive } = require('../../static/chat/traces/semantics.js');
 const { readQueue, writeQueueItem, pendingQueueDeletes } = require('../../static/chat/turns/queue-store.js');
 const { createThreads } = require('../../static/chat/sidebar/threads.js');
+const { createUndo } = require('../../static/chat/sidebar/undo.js');
+const { createMerge } = require('../../static/chat/traces/merge.js');
 const { createSpinners } = require('../../static/chat/sidebar/spinners.js');
 const { createProjects } = require('../../static/chat/sidebar/projects.js');
 const { changeRows } = require('../../static/chat/sync/notices.js');
@@ -52,7 +54,8 @@ const deps = (named) => Object.assign(Object.fromEntries(COLLABORATORS.map((k) =
 function baseState(overrides = {}) {
   Object.assign(S, {
     currentId: 't', generation: 1, navigation: 0, transcriptDirty: false, dirty: false, settingsDirty: false,
-    streaming: false, sending: false, loading: false, stoppingRunId: '', serverRevision: 3, viewCursor: 0, threadWatermark: 0,
+    streaming: false, sending: false, loading: false, partialTranscript: false, historyTail: null,
+    stoppingRunId: '', serverRevision: 3, viewCursor: 0, threadWatermark: 0,
     cursor: 0, replayedThrough: 0, gapReplayFrom: 0, activeRun: null, messages: [], contextCut: null,
     completedJobs: new Map(), agentLifecycle: new Map(), agentLifecycleEpoch: 0, modelsById: new Map(), modelId: 'offline',
     pendingTurns: new Map(), queuedTurns: [], acceptedQueueCommands: new Set(), sendNowRuns: new Set(),
@@ -623,19 +626,82 @@ test('opening a chat restores context and tools before mirroring its queue', asy
   assert.deepEqual([posted[0].model, posted[0].context, posted[0].tools, posted[0].reasoning_effort], ['new', 'for b', ['code_none'], 'high']);
 });
 
-function makeSend(api) {
+function makeSend(api, extra = {}) {
   // The pending bubble is built from theme markup through a <template>.
   global.document = { createElement: () => ({ className: '', setAttribute: noop, append: noop, remove: noop, textContent: '', content: { firstElementChild: { remove: noop } } }) };
   global.requestAnimationFrame = (fn) => fn();
   S.log.after = noop;
   const persist = createPersist({});
   return createSend(deps({
-    net: stub({ requireLive: () => true, api }),
+    net: stub({ requireLive: () => true, api, unpackThread: (data) => data }),
     sync: stub({ flushPending: async () => {}, setPendingTurn: persist.setPendingTurn }),
     sidebar: stub({ snapshotMessages: () => [] }),
     overlays: stub(), panels: stub({ enabledTools: () => [] }), picker: stub({ currentEffort: () => 'low' }), queue: stub(),
+    ...extra,
   }));
 }
+
+test('Send appends to a streamed tail; the prefix preserves live progress and completes the undo point', async () => {
+  const msg = (id, role) => ({ id, role, content: id });
+  const rows = [msg('u1', 'user'), msg('a1', 'assistant'), msg('u2', 'user'), msg('a2', 'assistant')];
+  const full = { id: 'long', revision: 3, event_cursor: 10, thread_cursor: 9, messages: rows, running: false, model: 'm' };
+  baseState({ threads: [full], archivedThreads: [], modelsById: new Map([['m', {}]]), drafts: new Map(), draftFiles: new Map(),
+    permCards: new Map(), input: { value: '' }, socket: null, searchOpen: false, loadEpoch: 0,
+    root: { classList: { contains: () => false }, querySelector: () => null } });
+  let finish, posted;
+  const net = stub({ requireLive: () => true, fetchThreadSnapshot: (id, show) => new Promise(resolve => {
+    finish = () => resolve(full);
+    show({ ...full, partial: true, message_count: rows.length, messages: rows.slice(2) });
+  }) });
+  const transcript = stub({ setPartialTranscript: value => { S.partialTranscript = value; }, captureThreadViewport: () => ({}) });
+  const undo = createUndo(deps({ net, traces: { ...createMerge({}), runIsActive } }));
+  const sync = stub({ ...createApply(deps({ transcript, sidebar: stub(undo) })), setPendingTurn: createPersist({}).setPendingTurn });
+  const threads = createThreads(deps({ net, sync, transcript, undo, render: stub(), drawer: stub(), spinners: stub() }));
+  const send = makeSend(async (url, opts) => {
+    posted = JSON.parse(opts.body);
+    return { thread: { ...full, revision: 4, event_cursor: 12, thread_cursor: 12, messages_from: 4, after_id: 'a2', base_revision: 3,
+      messages: [msg('u3', 'user'), msg('a3', 'assistant')], run: { id: 'r', message_id: 'a3', status: 'running' } } };
+  }, { sync, sidebar: undo });
+  const previous = window.matchMedia;
+  window.matchMedia = () => ({ matches: false });
+  try {
+    const opening = threads.openThread('long');
+    await tick();
+    assert.equal(S.loading, false);
+    assert.throws(() => undo.snapshotMessages(), /still loading/);
+    assert.equal(undo.mutateTranscript(() => assert.fail('edited a tail')), false);
+    assert.equal(await send.completeTurn('replace', [], { truncatedTo: 0 }), false);
+    assert.equal(await send.completeTurn('append', null), true);
+    assert.equal(posted.expected_revision, 3);
+    assert.ok(posted.command_id && !('messages' in posted) && !('replace_from' in posted));
+    assert.equal(S.partialTranscript, true);
+    assert.deepEqual(S.messages.map(m => m.id), ['u2', 'a2', 'u3', 'a3']);
+    assert.deepEqual(S.undoStack, []);
+    S.viewCursor = 14;
+    S.messages.at(-1).content = 'streamed';
+    finish();
+    await opening;
+    assert.equal(S.partialTranscript, false);
+    assert.deepEqual([S.serverRevision, S.viewCursor, S.activeRun.id, S.messages.at(-1).content], [4, 14, 'r', 'streamed']);
+    assert.deepEqual(S.messages.map(m => m.id), ['u1', 'a1', 'u2', 'a2', 'u3', 'a3']);
+    assert.deepEqual(S.undoStack.at(-1).map(m => m.id), ['u1', 'a1', 'u2', 'a2']);
+  } finally { window.matchMedia = previous; }
+});
+
+test('a mismatched append receipt requests the whole thread, never promoting the tail', async () => {
+  baseState({ partialTranscript: true, historyTail: { offset: 10, revision: 3, waiting: true, appends: [] }, loadEpoch: 0,
+    messages: [{ id: 'a', role: 'assistant' }], input: { value: '' }, pendingAttachments: [], drafts: new Map(), draftFiles: new Map() });
+  const reads = [];
+  const apply = createApply(deps({ net: stub({ queuedParam: () => '', unpackThread: d => d,
+    api: async url => { reads.push(url); return { unchanged: true }; } }) }));
+  const send = makeSend(async () => ({ thread: { id: 't', revision: 4, event_cursor: 6, base_revision: 3,
+    messages_from: 11, after_id: 'different', messages: [] } }), {
+    sync: stub({ ...apply, setPendingTurn: createPersist({}).setPendingTurn }),
+  });
+  await send.completeTurn('append', null);
+  assert.deepEqual(reads, ['/chat/threads/t?pack=1']);
+  assert.equal(S.partialTranscript, true);
+});
 
 test('an accepted send is no longer unconfirmed when the chat changed mid-request', async () => {
   baseState({ currentId: 't1', input: { value: '' }, pendingAttachments: [], drafts: new Map(), draftFiles: new Map(), threadContext: '' });
