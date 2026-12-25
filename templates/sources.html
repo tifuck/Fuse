@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Sources - Fuse{% endblock %}
 {% block page_title %}Sources{% endblock %}
+{% block page_actions %}
+<button type="button" class="btn sm" data-dialog-open="source-picker" aria-haspopup="dialog">Add source</button>
+{% endblock %}
 {% block body %}
 {% macro source_auth(a) -%}
   {%- if not a.authed %} <span class="badge held">Auth failed</span>{% endif -%}
@@ -561,7 +564,6 @@
     {{ rail_link(id, title, sub, hidden=True) }}
     {% endfor %}
   </nav>
-  <button type="button" class="btn sources-add" data-dialog-open="source-picker" aria-haspopup="dialog">Add source</button>
   <div class="sources-pane">
     <button type="button" class="sources-back" data-sources-back>All sources</button>
 
