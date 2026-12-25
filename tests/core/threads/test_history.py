@@ -2,9 +2,12 @@
 really sent, whatever the page re-serializes, while explicit edits and
 deletions stay effective and runs never leak across accounts."""
 import copy
+from unittest.mock import patch
 
-from app import chat_history, chats
-from tests.core.helpers import fake_provider, make_user, run_async, run_turn, text_frames, tool_call_frames
+from app import chat_history, chat_runs, chat_store, chats
+from app.chat_generation import policy
+from tests.core.helpers import fake_provider, make_user, run_async, run_turn, text_frames, tool_call_frames, wait_run
+from tests.core.runs._support import status_provider
 
 from ._support import fake_tools
 
@@ -82,6 +85,29 @@ def test_copied_message_ids_do_not_recover_another_accounts_runs(fresh_db):
 
     assert not any(RESULT == m.get("content") for m in _tool_rows(sent))
     assert not any(RESULT in str(m.get("content")) and RECOVERED not in str(m.get("content")) for m in sent)
+
+
+def test_text_only_search_sends_the_question_without_session_data_or_files(fresh_db):
+    uid = make_user()
+    thread = chats.create_thread(uid, model="offline", tools=["web_search"])
+    attachment = {"kind": "text", "mime": "text/plain", "name": "notes.txt", "data": "private notes"}
+    refused = (400, {"error": {"message": "this model does not support tools"}})
+
+    async def ask():
+        run = chat_store.start_turn(uid, thread["id"], "python pathlib", thread["revision"], None,
+                                    attachments=[attachment])["run"]
+        task = await chat_runs.start(chat_runs.internal_request(uid), {"id": uid}, run)
+        await wait_run(task)
+
+    with patch.dict(policy._capability, clear=True), patch("app.search.egress.available", return_value=True), \
+            patch("app.search.engine.search_bulk", return_value=[]) as search, \
+            status_provider(refused, text_frames("one"), text_frames("two")) as provider:
+        run_async(ask())
+        run_async(run_turn(uid, "python tempfile", thread=chats.get_thread(uid, thread["id"])))
+
+    assert [call.args[0] for call in search.await_args_list] == [["python pathlib"], ["python tempfile"]]
+    sent = str(provider.bodies[1]["messages"][-1]["content"])
+    assert "private notes" in sent and "[Fuse session context" in sent
 
 
 def _grep_call(ident):
