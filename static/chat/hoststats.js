@@ -79,8 +79,8 @@ export function createHostStats() {
   const card = S.root?.querySelector("[data-host-stats]");
   const slot = (name) => card?.querySelector(`[data-hs-${name}]`);
   const el = card ? {
-    alias: slot("alias"), cpu: slot("cpu"), ram: slot("ram"), disk: slot("disk"), rx: slot("rx"), tx: slot("tx"),
-    hostSlice: slot("host-slice"), diskSlice: slot("disk-slice"), netSlice: slot("net-slice"),
+    alias: slot("alias"), cpu: slot("cpu"), ram: slot("ram"), disk: slot("disk"), vol: slot("vol"), rx: slot("rx"), tx: slot("tx"),
+    hostSlice: slot("host-slice"), diskSlice: slot("disk-slice"), volSlice: slot("vol-slice"), netSlice: slot("net-slice"),
     cpuHist: slot("cpu-hist"), toggle: slot("toggle"), pop: slot("pop"),
   } : null;
   const history = { cpu: [] };
@@ -133,8 +133,8 @@ export function createHostStats() {
     frame = 0;
     shown = null;
     card.classList.add("is-stale");
-    for (const node of [el.cpu, el.ram, el.disk, el.rx, el.tx]) set(node, "–", "");
-    for (const name of ["cpu", "ram", "disk"]) {
+    for (const node of [el.cpu, el.ram, el.disk, el.vol, el.rx, el.tx]) set(node, "–", "");
+    for (const name of ["cpu", "ram", "disk", "vol"]) {
       card.style.removeProperty(`--hs-${name}`);
       card.style.removeProperty(`--hs-${name}-tone`);
     }
@@ -206,6 +206,10 @@ export function createHostStats() {
       set(el.disk, Math.round(v.disk) + "%", loadTone(Math.round(v.disk)));
       meter("disk", v.disk);
     }
+    if (el.vol && v.vol !== undefined) {
+      set(el.vol, Math.round(v.vol) + "%", loadTone(Math.round(v.vol)));
+      meter("vol", v.vol);
+    }
     set(el.rx, shortRate(v.rx));
     set(el.tx, shortRate(v.tx));
   }
@@ -250,8 +254,10 @@ export function createHostStats() {
     card.classList.remove("is-stale");
     set(el.alias, alias || "machine");
     if (el.diskSlice) el.diskSlice.hidden = !d.disk;
+    if (el.volSlice) el.volSlice.hidden = !d.vol;
     const next = { cpu: d.cpu, ram: pct(memUsed, memTotal), rx, tx };
     if (d.disk) next.disk = d.disk[0];
+    if (d.vol) next.vol = pct(d.vol[0], d.vol[1]);
     show(next);
     remember(history.cpu, cpu);
     if (el.cpuHist) set(el.cpuHist, loadBlocks(history.cpu));
@@ -320,7 +326,7 @@ export function createHostStats() {
   }
 
   // Whatever does not fit between the composer's own controls goes:
-  // the machine name first, then the network, then the disk, then the whole card.
+  // storage first, then the machine name, the network, the disk, then the whole card.
   function room() {
     const row = card.parentElement;
     const groups = [...row.querySelectorAll(":scope > [data-box-group]")];
@@ -342,7 +348,7 @@ export function createHostStats() {
     const key = `${card.parentElement.clientWidth}|${Math.round(space)}|${[el.cpu, el.ram, el.disk, el.rx, el.tx, el.alias].map((n) => n?.textContent.length).join(",")}`;
     if (key === fitKey) return;
     fitKey = key;
-    const steps = [el.hostSlice, el.netSlice, el.diskSlice].filter(Boolean);
+    const steps = [el.volSlice, el.hostSlice, el.netSlice, el.diskSlice].filter(Boolean);
     card.classList.remove("is-squeezed");
     steps.forEach((node) => node.classList.remove("is-dropped"));
     for (const node of steps) {
