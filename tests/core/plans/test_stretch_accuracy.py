@@ -53,9 +53,9 @@ def test_only_affected_points_on_the_affected_day_have_uncertain_weight():
     points = [_point(0, 0), _point(10, 10), _point(DAY + 10, 15), _point(DAY + 20, 35), _point(2 * DAY + 10, 55)]
     events = [_event(5), _event(DAY - 5), _event(DAY + 5), _event(DAY + 15), _event(2 * DAY + 5)]
     parts = json.loads(_measure(points, events)["parts"])
-    assert [(p["pct"], p["uncertain"], p["uncertain_pct"]) for p in parts] == [
-        (10, False, 0), (25, True, 5), (20, False, 0)]
-    assert parts[1]["from_day"] == "2026-01-05"
+    assert [(p["from_day"], p["day"], p["pct"], p["uncertain"], p["uncertain_pct"]) for p in parts] == [
+        ("2026-01-05", "2026-01-05", 10, False, 0), ("2026-01-05", "2026-01-06", 5, True, 5),
+        ("2026-01-06", "2026-01-06", 20, False, 0), ("2026-01-07", "2026-01-07", 20, False, 0)]
 
 
 def test_unknown_promo_eligibility_excludes_the_whole_stretch_not_other_days():
