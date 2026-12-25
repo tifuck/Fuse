@@ -4,7 +4,6 @@ import { paintPortrait } from "../avatar/pose.js";
 import * as S from "./state.js";
 import { api, commandId, serverNow, setCsrf } from "./net.js";
 import { createStream } from "./stream.js";
-import { mountAssistantVoice } from "./voice.js";
 import { chatUrl, esc, renderMarkdown, wireMarkdown } from "./md.js";
 import { ICONS, delegationCard, handoffLine, messageBody, waitingCard, workRow } from "./cards.js";
 import { activityGroups, handoffState, railHtml, summarizes, windowStart, workspaceWindow } from "./workspace.js";
@@ -46,22 +45,15 @@ const app = {
 
 // ---- shell ----------------------------------------------------------------
 
-const mount = document.querySelector("[data-assistant]");
-mount.innerHTML = '<div class="as" data-mode="thread">' +
-  '<header class="as-top">' +
-  '<div class="as-who"><button type="button" class="as-av" data-av="hero"></button><b data-name></b></div>' +
-  '<div class="as-nav"><button type="button" class="as-ib as-set" data-act="search" aria-label="Search chats" title="Search chats" aria-haspopup="dialog">' + ICONS.search + '<span>Search</span></button>' +
+const root = document.querySelector("[data-assistant]");
+const $ = (sel) => root.querySelector(sel);
+$(".as-nav").innerHTML = '<button type="button" class="as-ib as-set" data-act="search" aria-label="Search chats" title="Search chats" aria-haspopup="dialog">' + ICONS.search + '<span>Search</span></button>' +
   '<button type="button" class="as-ib as-set" data-act="history" aria-label="History" title="History">' + ICONS.history + '<span>History</span></button>' +
   '<button type="button" class="as-ib as-set as-toggle-activity" data-act="activity" aria-label="Activity" title="Activity" aria-haspopup="dialog">' + ICONS.activity + '<span>Activity</span><b class="as-count" data-count></b></button>' +
   '<button type="button" class="as-ib as-set" data-act="menu" aria-label="Settings" title="Settings" aria-haspopup="dialog">' + ICONS.settings + '<span>Settings</span></button>' +
   '<a class="as-back" href="' + esc(backHref) + '" aria-label="' + backLabel + '" title="' + backLabel + ' (Ctrl+J)">' + ICONS.chats +
-  '<span class="as-back-l">' + backLabel + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>" +
-  "</div></header>" +
-  '<div class="as-stage"><main class="as-scroll" data-scroll aria-label="Conversation" tabindex="0"><div class="as-column" data-column>' +
-  '<button type="button" class="as-act is-ghost as-older" data-act="older" hidden>Earlier messages</button>' +
-  '<section class="as-intro" data-welcome hidden></section>' +
-  '<div class="as-log" data-log role="log" aria-label="Messages"></div>' +
-  '<p class="as-live" data-live role="status"></p></div></main>' +
+  '<span class="as-back-l">' + backLabel + '</span><span class="as-back-s">' + (fromChat ? "Chat" : "Chats") + "</span></a>";
+$(".as-stage").insertAdjacentHTML("beforeend",
   '<footer class="as-dock"><div class="as-column">' +
   '<button class="as-act as-latest" data-act="latest" hidden>Latest messages ↓</button>' +
   '<button type="button" class="as-act as-update" data-act="update" aria-live="polite" hidden></button>' +
@@ -70,7 +62,8 @@ mount.innerHTML = '<div class="as" data-mode="thread">' +
   '<textarea rows="1" data-input aria-label="Message" enterkeyhint="send"></textarea>' +
   '<div class="as-tools"><button type="button" class="as-model" data-act="model" aria-haspopup="dialog"></button>' +
   '<span class="as-spacer"></span><button class="as-act is-pri as-send" data-send type="submit">' + ICONS.send + '</button></div>' +
-  '</form></div></footer></div>' +
+  '</form></div></footer>');
+root.insertAdjacentHTML("beforeend",
   '<aside class="as-rail" data-rail aria-label="Active work" hidden>' +
   '<header><h2>Activity</h2><button class="as-ib" data-act="collapse-rail" aria-label="Hide sidebar" title="Hide sidebar">' + ICONS.next + '</button></header>' +
   '<div data-groups></div><button class="as-act is-ghost" data-act="activity">All activity ' + ICONS.next + '</button></aside>' +
@@ -84,11 +77,8 @@ mount.innerHTML = '<div class="as" data-mode="thread">' +
   '<div class="as-md as-written" data-written></div>' +
   '<nav class="as-stats" data-stats aria-label="At a glance"></nav>' +
   '<div class="as-panels" data-panels></div></div></div></dialog>' +
-  '<div class="as-toast" data-toast role="status" aria-live="polite"></div>' +
-  "</div>";
+  '<div class="as-toast" data-toast role="status" aria-live="polite"></div>');
 
-const root = mount.firstElementChild;
-const $ = (sel) => root.querySelector(sel);
 const el = {
   drawer: $("[data-activity]"), name: $("[data-name]"), who: $(".as-who"), avatar: $("[data-av]"),
   since: $("[data-since]"), btext: $("[data-btext]"), stats: $("[data-stats]"), panels: $("[data-panels]"),
@@ -97,6 +87,7 @@ const el = {
   scroll: $("[data-scroll]"), log: $("[data-log]"), live: $("[data-live]"), older: $('[data-act="older"]'), latest: $('[data-act="latest"]'),
   update: $('[data-act="update"]'), input: $("[data-input]"), form: $("[data-composer]"), send: $("[data-send]"), model: $('[data-act="model"]'), brief: $('[data-act="brief"]'),
 };
+el.avatar.disabled = false;
 portrait(el.avatar);
 wireMarkdown(root);
 const toast = createToast($("[data-toast]"));
@@ -1053,10 +1044,12 @@ window.addEventListener("pageswap", (e) => {
 
 fitViewport(root);
 if (el.input.value) fitInput();
-mountAssistantVoice({
-  input: el.input, form: el.form, config: config.speech,
-  renderAvatar: () => avatarSvg(app.model.profile.avatar, "idle", { uid: "as-voice" }),
-});
+if (config.speech) {
+  import("./voice.js").then(({ mountAssistantVoice }) => mountAssistantVoice({
+    input: el.input, form: el.form, config: config.speech,
+    renderAvatar: () => avatarSvg(app.model.profile.avatar, "idle", { uid: "as-voice" }),
+  })).catch((error) => console.warn("assistant voice", error));
+}
 paintNow();
 loadThread();
 loadReceipts();

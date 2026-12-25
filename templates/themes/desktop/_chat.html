@@ -7,8 +7,12 @@
 {% include "themes/desktop/_composer.html" %}
 {#- Right after the composer, before first paint: an empty chat's tiles and
     saved draft (chat-empty-boot.js). prompt-tiles.js also serves composer/library.js. -#}
+{% if request.query_params.get('t') %}
+<script src="{{ asset('chat/composer/prompt-tiles.js') }}" defer></script>
+{% else %}
 <script src="{{ asset('chat/composer/prompt-tiles.js') }}"></script>
 <script src="{{ asset('chat-empty-boot.js') }}" data-uid="{{ chat_config.uid }}"></script>
+{% endif %}
   </div>
 {% include "themes/desktop/_artifact.html" %}
 {% include "themes/desktop/_inspector.html" %}

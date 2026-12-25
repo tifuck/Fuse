@@ -29,3 +29,5 @@
 @import url("base/spinner-future.css");
 /* The terminal (static/chat/terminal.js). */
 @import url("terminal.css");
+/* The Protect secrets window. */
+@import url("secrets.css");

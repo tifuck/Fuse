@@ -2,7 +2,7 @@
 // the transcript on screen, by the agent that viewed them.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { imageGroups, viewedIn } = require('../../static/chat/images-core.js');
+const { createMediaCheck, imageGroups, viewedIn } = require('../../static/chat/images-core.js');
 
 const pic = (id, extra = {}) => ({ id, name: 'read_file', path: `/srv/${id}.png`, status: 'done', image: { mime: 'image/png', preview_url: `/x/${id}` }, ...extra });
 
@@ -10,6 +10,27 @@ test('only finished read_file calls that came back as a picture count', () => {
   const messages = [{ tools: [pic('a'), pic('b', { status: 'running' }), pic('c', { status: 'error' }), { id: 'd', name: 'read_file', path: '/srv/d.txt', status: 'done' },
     { id: 'e', name: 'grep', status: 'done', image: {} }] }, null, { tools: [pic('f')] }];
   assert.deepEqual(viewedIn(messages).map((trace) => trace.id), ['a', 'f']);
+});
+
+test('streamed media checks only the live reply and its steered prefixes until the next snapshot', () => {
+  let reads = 0;
+  const old = { get id() { reads++; return 'old'; }, get tools() { reads++; return []; } };
+  const prefix = { id: 'prefix', tools_live: true, tools: [] };
+  const live = { id: 'live', tools: [pic('a', { status: 'running' })] };
+  const messages = [old, prefix, live];
+  const unchanged = createMediaCheck((rows) => viewedIn(rows).map((trace) => trace.id).join(','));
+  assert.equal(unchanged(messages, live.id, false), false);
+  reads = 0;
+  live.content = 'more text';
+  assert.equal(unchanged(messages, live.id, true), true);
+  assert.equal(reads, 0);
+  live.tools[0].status = 'done';
+  assert.equal(unchanged(messages, live.id, true), false);
+  prefix.tools = [pic('b')];
+  assert.equal(unchanged(messages, live.id, true), false);
+  assert.equal(unchanged(messages, live.id, true), true);
+  assert.equal(unchanged([...messages], live.id, true), false);
+  assert.equal(unchanged(messages, live.id, false), false);
 });
 
 test('the main view holds main, then each subagent with pictures, oldest first', () => {

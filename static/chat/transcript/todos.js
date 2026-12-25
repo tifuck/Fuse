@@ -167,9 +167,8 @@ export function createTodos(ctx) {
 
     // The newest list in the thread, and whether its message is the thread's last
   // reply (an old finished list never reappears under a later turn).
-  function mainTodoCandidate() {
-    let latest = true;
-    for (let i = S.messages.length - 1; i >= 0; i -= 1) {
+  function newestTodo(end, start, latest, fallback) {
+    for (let i = end - 1; i >= start; i -= 1) {
       const msg = S.messages[i];
       if (!msg || msg.role !== "assistant") continue;
       const state = latestTodoState(msg);
@@ -178,7 +177,25 @@ export function createTodos(ctx) {
       if (todoCompacted(msg)) return null;
       latest = false;
     }
-    return null;
+    return fallback;
+  }
+
+  // Text deltas cannot change a settled turn's list. A steer can still
+  // update earlier tools in this run; a snapshot replaces the array.
+  let prefix;
+  function mainTodoCandidate() {
+    const id = S.streaming && S.activeRun?.message_id;
+    const { messages } = S;
+    if (!id) {
+      prefix = null;
+      return newestTodo(messages.length, 0, true, null);
+    }
+    if (prefix?.messages !== messages || prefix.length !== messages.length || prefix.id !== id) {
+      const first = messages.findIndex(msg => msg?.tools_live || msg?.id === id);
+      if (first < 0) return newestTodo(messages.length, 0, true, null);
+      prefix = { messages, length: messages.length, id, first, candidate: newestTodo(first, 0, false, null) };
+    }
+    return newestTodo(messages.length, prefix.first, true, prefix.candidate);
   }
 
     function mainTodoActive() {
