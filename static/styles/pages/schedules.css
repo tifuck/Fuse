@@ -214,7 +214,12 @@ body.is-settings .settings-shell .sched-page .sched-row-actions .btn.ghost.sched
 .sched-open { font-size: var(--fs-sm); }
 
 /* —— Form —— */
-.sched-modal { width: min(42rem, calc(100% - 2rem)); }
+/* Center within the visible viewport, even when the keyboard pans it. */
+.sched-modal {
+  width: min(42rem, calc(100% - 2rem));
+  inset-block: var(--sheet-top, 0px) calc(100% - var(--sheet-top, 0px) - var(--sheet-height, 100dvh));
+  max-height: calc(var(--sheet-height, 100dvh) - 2rem);
+}
 .sched-fieldset { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
 .sched-fieldset legend { margin-bottom: 0.5rem; padding: 0; color: var(--mute); font-size: var(--fs-xs); }
 .sched-seg { align-self: flex-start; max-width: 100%; }
@@ -261,7 +266,17 @@ body.is-settings .settings-shell .sched-page .sched-row-actions .btn.ghost.sched
   :where(html:not(.is-chat-root)) .sched-seg button { height: 2.5rem; }
 }
 @media (max-width: 640px) {
-  .sched-modal { width: 100%; max-width: none; max-height: 100dvh; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  .sched-modal {
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    height: auto;
+    margin: 0;
+    padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+    border: 0;
+    border-radius: 0;
+  }
+  .sched-modal .modal-actions { padding-bottom: max(0.5rem, var(--safe-bottom)); }
   .sched-seg { align-self: stretch; }
   :where(html:not(.is-chat-root)) .sched-seg button { flex: 1; min-width: 0; }
   :where(html:not(.is-chat-root)) .sched-modal :is(input, select, textarea) { font-size: 16px; }
