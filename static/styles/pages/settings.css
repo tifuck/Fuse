@@ -64,8 +64,13 @@
   display: flex;
   align-items: center;
   flex: none;
+  order: 9;
   gap: 0.5rem;
+  margin-left: auto;
 }
+/* The bar is 36px, 44px on touch: its buttons keep a rim of it. */
+html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { height: 26px; }
+@media (pointer: coarse) { html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { height: 36px; } }
 :where(html:not(.is-chat-root)) .settings-tools:empty,
 :where(html:not(.is-chat-root)) .settings-tools:not(:has(*)) { display: none; }
 
