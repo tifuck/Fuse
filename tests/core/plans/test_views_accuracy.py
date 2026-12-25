@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app import db
-from app.plan_usage import catalog, views
+from app.plan_usage import catalog, cycles, rules, views
 from tests.core.plans import _support
 from tests.core.plans._support import account, at, epoch, event, reading
 from tests.core.usage._support import user
@@ -191,6 +191,20 @@ def test_small_clipped_offer_is_actual_use_but_not_enough_to_project(plan):
     month = views.page(uid, False, 7)["accounts"][0]["month"]
     assert month["offer_usd"] == 0 and month["possible_usd"] == round(20 * views.MONTH / WEEK, 4)
     assert views.account(uid, False, cred, at(2 * DAY), at(9 * DAY))["cycles"][-1]["offer_usd"] is None
+
+
+def test_midnight_carry_does_not_hide_a_later_same_day_rise_or_offer(plan, monkeypatch):
+    uid, cred, _ = plan
+    today = 8 * DAY
+    monkeypatch.setattr(rules, "OFFERS", (rules.Offer("claude", at(today), at(today + DAY), 2, "Double"),))
+    for offset, pct in [(-10, 0), (-1, 0), (5, 5), (15, 15)]:
+        reading(cred, today + offset, [{"k": "7d", "span": WEEK, "pct": pct, "reset": epoch(today + DAY)}], plan="max")
+    for offset, usd in [(-5, 2), (1, 2), (10, 6)]:
+        event(uid, cred, today + offset, usd * 1_000_000)
+    assert cycles.build(cred) == 1
+    (cycle,) = views.account(uid, False, cred, at(today), at(today + DAY))["cycles"]
+    assert (cycle["capacity_usd"], cycle["offer_usd"]) == (30, 3)
+    assert views.page(uid, False, 7)["accounts"][0]["month"]["offer_usd"] == 4
 
 
 def test_cross_midnight_stretch_must_fit_wholly_in_selection(plan):
