@@ -20,6 +20,29 @@ def test_chats_with_different_notes_share_the_project_and_memory_prefix():
     assert second.startswith(prefix) and "alpha" in tail and "alpha" not in second
 
 
+def test_fresh_turn_refreshes_changed_project_rules_but_keeps_the_prefix_when_unchanged(ssh_host):
+    from unittest.mock import AsyncMock, patch
+
+    from app import hosts
+    from tests.core.helpers import fake_provider, run_async, run_turn, text_frames
+
+    uid = ssh_host.uid
+    project = hosts.add_project(uid, ssh_host.host_id, {"name": "example", "remote_path": ssh_host.root})
+    thread = chats.create_thread(uid, model="offline", kind="project", host_id=ssh_host.host_id,
+                                 project_id=project["id"])
+    rules = [("", ""), ("AGENTS.md", "rule-v1"), ("AGENTS.md", "rule-v1"), ("AGENTS.md", "rule-v2")]
+    with patch("app.workspace.load_project_agents", new=AsyncMock(side_effect=rules)), \
+            fake_provider(*(text_frames("ok") for _ in rules)) as provider:
+        for i in range(len(rules)):
+            _, run = run_async(run_turn(uid, f"task {i}", thread=thread))
+            assert run["status"] == "completed"
+            thread = chats.get_thread(uid, thread["id"])
+    prompts = [request["messages"][0]["content"] for request in provider.bodies]
+    assert "rule-v1" not in prompts[0] and "rule-v1" in prompts[1]
+    assert prompts[1] == prompts[2]
+    assert "rule-v2" in prompts[3] and "rule-v1" not in prompts[3]
+
+
 def test_memory_after_a_project_binding_uses_the_project_in_the_same_turn(ssh_host):
     uid = ssh_host.uid
     thread, tid = new_thread(uid)
@@ -61,6 +84,24 @@ def test_pack_lookup_does_not_repeat_preloaded_schemas_but_names_still_return_pa
     assert rec["status"] == "done" and result["already_loaded"] == loaded and not result.get("tools")
     text, _ = run_tool("search_tools", {"names": ["read_file"]}, uid=1, loaded=loaded)
     assert "path" in json.loads(text)["tools"][0]["parameters"]["properties"]
+
+
+def test_discovery_index_fits_and_keeps_all_tool_names():
+    for author in (False, True):
+        raw = agent_catalog.pack_search_result([], added=[], index_only=True, author=author)
+        assert json.loads(raw).get("index") == agent_catalog.index()
+
+
+def test_recall_keeps_all_requested_bodies_in_the_model_result(fresh_db):
+    from app.chat_generation.tool_jobs import _tool_result_clip
+
+    uid = quick_user()
+    names = [f"entry-{i}" for i in range(memory.RECALL_MAX)]
+    for name in names:
+        memory.save(uid, name=name, type="user", description="Style", body="x" * memory.BODY_MAX)
+    text, trace = run_tool("recall", {"names": names}, uid=uid, session={"memory": "full"})
+    assert trace["status"] == "done" and len(text) > 40_000
+    assert _tool_result_clip("recall", text) == text
 
 
 def test_todo_acknowledgement_keeps_the_full_plan_only_on_the_trace():

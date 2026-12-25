@@ -722,6 +722,12 @@ def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
         return
     matched = [ln for ln in lines if not monitor_mod.is_batch_note(ln)]
     added = len(matched) + max(0, int(overflow or 0))
+    # Unchecked lines don't consume max_events. Warn once rather than letting
+    # a stream of overlong lines wake the model indefinitely without a match.
+    if not added:
+        if rec.get("_warned_unchecked"):
+            return
+        rec["_warned_unchecked"] = True
     if added > room:
         # max_events counts matching lines: nothing past the cap is delivered.
         if len(matched) > room:

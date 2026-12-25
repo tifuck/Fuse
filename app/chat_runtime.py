@@ -4,6 +4,7 @@ import asyncio
 import collections
 import contextlib
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -104,7 +105,6 @@ from .chat_generation.tool_jobs import (
     add_step_tip,
     add_tip,
     apply_skill_preload,
-    fold_preload_skill,
     jobs_from_calls,
     page_tip,
 )
@@ -519,7 +519,8 @@ def _plain_rows(messages: list[dict]) -> list[dict]:
     """The transcript as a model that takes no tools is sent it."""
     from . import chat_history
 
-    return chat_history.text_only(fold_preload_skill(messages))
+    # Synthetic load_skill pairs are already rendered in their original turn.
+    return chat_history.text_only(messages)
 
 
 def handoff_state(user_id: int, thread_id, skills: list[str], run_id: str | None = "") -> str:
@@ -1157,6 +1158,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     prompt_context = {"instructions": prefs["instructions"], "profile": prefs["profile"],
                       "thread_context": thread_context,
                       **({"assistant": assistant_ctx["prompt"]} if assistant_ctx else {})}
+    if project_agents:
+        # Invalidate on a confirmed project rules change without keeping a second copy.
+        rules = f"{project_agents_name}\n{project_agents}"
+        prompt_context["project_rules"] = hashlib.sha256(rules.encode()).hexdigest()
     schemas = copy.deepcopy(prompt_snapshot.get("tools", candidate_schemas))
     prompt_refreshed = False
     # Attaching the chat to a project, editing its path, detaching it or

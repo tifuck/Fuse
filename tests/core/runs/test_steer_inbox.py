@@ -187,6 +187,45 @@ def test_an_arrival_cuts_a_blocked_wait_short_only_for_its_own_run(fresh_db):
     assert other == (True, "")
 
 
+def test_monitor_burst_cannot_keep_cutting_short_waits_or_delay_real_results():
+    async def body():
+        work = asyncio.get_running_loop().create_future()
+        run = "monitor-burst"
+        first = asyncio.create_task(run_inbox.wait_or_arrival(work, 5, run))
+        await asyncio.sleep(0)
+        run_inbox.arrived(run, "watch:e1")
+        assert await first == (False, "watch:e1")
+        for important in ("steer:s1", "command-id", "watch"):
+            with run_inbox.listen(run) as arrival:
+                run_inbox.arrived(run, "watch:e2")
+                run_inbox.arrived(run, "other-watch:e1")
+                run_inbox.arrived(run, important)
+                assert await asyncio.wait_for(arrival, 1) == important
+        assert not work.done()
+        work.set_result(None)
+
+    run_async(body())
+
+
+def test_throttled_monitor_wakes_only_the_original_wait(monkeypatch):
+    async def body():
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(run_inbox, "_monitor_until", {"waiting": run_inbox.time.monotonic() + 5})
+        with patch.object(loop, "call_later") as timer:
+            with run_inbox.listen("waiting") as arrival:
+                run_inbox.arrived("waiting", "watch:e1")
+                await asyncio.sleep(0)
+                delay, notify, *args = timer.call_args.args
+                assert 0 < delay <= 5 and not arrival.done()
+                notify(*args)
+                assert arrival.result() == "watch:e1"
+        with run_inbox.listen("waiting") as next_wait:
+            notify(*args)
+            assert not next_wait.done()
+
+    run_async(body())
+
+
 def test_steer_acceptance_signals_the_live_run(fresh_db):
     uid = quick_user()
     thread = chats.create_thread(uid, model="offline", tools=[])

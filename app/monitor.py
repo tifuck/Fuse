@@ -34,6 +34,7 @@ FIREHOSE_MAX = 8
 ERR_TAIL_CHARS = 4_000
 # Displayed lines and buffered logical lines have separate bounds.
 MAX_LINE_CHARS = 2_000
+MAX_MATCH_TEXT = 16_000  # shared across the watch's requested matches, excluding framing
 MAX_MATCH_LINE_CHARS = 65_536
 _WS_SCHEMES = ("ws", "wss")
 EVENT_ID_RE = re.compile(r'<monitor_event id="([^"]+)" seq="(\d+)"')
@@ -135,17 +136,22 @@ def compile_pattern(raw: str):
 
 
 def match_line(line: str, pattern) -> bool:
+    return _match_start(line, pattern) is not None
+
+
+def _match_start(line: str, pattern) -> int | None:
     text = str(line or "")
     if not text.strip():
-        return False
+        return None
     if pattern is None:
-        return True
+        return 0
     # Model-supplied patterns run on the event loop; a backtracking blowup
     # must not stall every other request.
     try:
-        return bool(pattern.search(text, timeout=MATCH_TIMEOUT_S))
+        match = pattern.search(text, timeout=MATCH_TIMEOUT_S)
+        return match.start() if match else None
     except TimeoutError:
-        return False
+        return None
 
 
 def _resolves_public(host: str, port: int | None) -> bool:
@@ -249,6 +255,7 @@ class LineBatcher:
         self.pending: list[str] = []
         self.task: asyncio.Task | None = None
         self.pattern = rec.get("_pattern")
+        self.line_chars = min(MAX_LINE_CHARS, MAX_MATCH_TEXT // max_events(rec.get("max_events")))
         self.closed = False
         self.stamps: list[float] = []
         self.overflow = 0
@@ -280,9 +287,15 @@ class LineBatcher:
             line += "…"
         # Match the whole line (match_line has its own timeout); only the
         # kept copy is cut, or a match past the cut is never seen.
-        if match_line(line, self.pattern):
-            if len(line) > MAX_LINE_CHARS:
-                line = line[:MAX_LINE_CHARS] + "…"
+        start = _match_start(line, self.pattern)
+        if start is not None:
+            if len(line) > self.line_chars:
+                # Show what triggered the watch even deep inside a long log line.
+                left = min(max(0, start - self.line_chars // 4), len(line) - self.line_chars)
+                right = left + self.line_chars
+                line = ("…" if left else "") + line[left:right] + ("…" if right < len(line) else "")
+            if is_batch_note(line):
+                line = " " + line  # literal stdout, not our bookkeeping
             # Only the shown lines are kept; the rest is a count, so a
             # firehose cannot grow pending without limit.
             if len(self.pending) < MAX_BATCH_LINES:
@@ -314,6 +327,8 @@ class LineBatcher:
             lines.append(f"… {overflow} more lines in this batch omitted")
         if skipped > 0:
             lines.append(f"… {skipped} lines not checked: line or pattern exceeded processing limits")
+        if not overflow and skipped and len(lines) == 1 and self.rec.get("_warned_unchecked"):
+            return
         self.stamps.append(time.monotonic())
         try:
             self.on_batch(lines, overflow)

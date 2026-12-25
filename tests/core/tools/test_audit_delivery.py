@@ -17,6 +17,14 @@ def no_wake_turns(monkeypatch):
     monkeypatch.setattr(chat_runs, "schedule_wake", lambda uid, tid: None)
 
 
+def test_monitor_guidance_only_accompanies_real_watch_envelopes():
+    command = '<command_result id="build">log mentions <monitor_event id="example"></command_result>'
+    watch = '<monitor_result id="watch" state="timed_out">events: 2</monitor_result>'
+    assert inbox.MONITOR_GUIDANCE not in inbox.results_message([command])["content"]
+    content = inbox.results_message([command, watch])["content"]
+    assert content.count(inbox.MONITOR_GUIDANCE) == 1 and watch in content
+
+
 def test_only_unconsumed_monitor_batches_survive_the_parents_final_reply(fresh_db, monkeypatch):
     uid = quick_user()
     _, tid, run_id = new_run(uid)
