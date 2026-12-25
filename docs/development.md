@@ -237,7 +237,7 @@ complete and pins routing with a golden table.
   move ≥5 points. Include **all** matched movement, even small days: divide
   summed standard dollars or tokens by summed points and scale to 100%.
   Don't average daily rates or plotted dots.
-  **Stable** means the change rounds to 0%. Every other measured change
+  **No change** means the change rounds to 0%. Every other measured change
   shows an arrow and magnitude in the selected unit, neutral below 15%
   and highlighted at or above 15% in either direction. Neither proves
   a plan change. API value and tokens trigger a divergence warning if they

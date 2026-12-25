@@ -4,7 +4,7 @@
     ./venv/bin/python -m scripts.qa.plans_seed [--reset]
 
 Run from the dev tree after scripts.qa.dev_qa_account. Gives the QA login
-six disabled pool accounts ("QA plans · …", emails on .invalid) with three
+six disabled pool accounts ("QA plans …", emails on .invalid) with three
 weeks of quota readings, the Fuse usage behind them (recorded through
 db.record_usage, so every rollup stays consistent), their plan periods and
 one provider report, then builds their cycles. History should recover the
@@ -36,20 +36,20 @@ EMAIL = "qa@dev.fuse.invalid"
 DAYS = 21
 # label, provider, plan name, model, {window: (span s, USD per 100%)}, tokens per request
 ACCOUNTS = (
-    ("QA plans · Claude Max", "claude", "max", "claude-opus-5",
+    ("QA plans Claude Max", "claude", "max", "claude-opus-5",
      {"5h": (5 * 3600, 31.0), "7d": (7 * 86400, 124.0)}, (240_000, 208_000, 9_600)),
-    ("QA plans · Claude Pro", "claude", "pro", "claude-opus-5",
+    ("QA plans Claude Pro", "claude", "pro", "claude-opus-5",
      {"5h": (5 * 3600, 6.0), "7d": (7 * 86400, 24.0)}, (40_000, 34_000, 1_500)),
-    ("QA plans · Z.AI Pro", "zai", "pro", "glm-5.3",
+    ("QA plans Z.AI Pro", "zai", "pro", "glm-5.3",
      {"5h": (5 * 3600, 2.5), "7d": (7 * 86400, 12.0)}, (50_000, 44_000, 2_000)),
     # History › Weekly › By account, 30 days, default prices and no custom offers:
     # 30 identical requests/day at $0.03 (Plus) or $0.22 (Pro). Plus stays $9
     # per week (0%); Pro goes from $66 to $82.50 (+25% in both USD and tokens).
-    ("QA plans · ChatGPT Plus", "chatgpt", "plus", "gpt-6-sol",
+    ("QA plans ChatGPT Plus", "chatgpt", "plus", "gpt-6-sol",
      {"5h": (5 * 3600, 3.0), "7d": (7 * 86400, 9.0)}, (30_000, 25_000, 1_500)),
-    ("QA plans · ChatGPT Pro 100", "chatgpt", "prolite", "gpt-6-sol",
+    ("QA plans ChatGPT Pro 100", "chatgpt", "prolite", "gpt-6-sol",
      {"7d": (7 * 86400, 66.0)}, (200_000, 160_000, 10_800)),
-    ("QA plans · Claude Ultra", "claude", "max_20x", "claude-opus-5",
+    ("QA plans Claude Ultra", "claude", "max_20x", "claude-opus-5",
      {"5h": (5 * 3600, 64.0), "7d": (7 * 86400, 255.0)}, (480_000, 416_000, 19_200)),
 )
 FABLE = "claude-fable-5"  # on Claude Max, every third session
@@ -67,7 +67,7 @@ def _seed_account(uid: int, label: str, provider: str, plan: str, model: str, wi
     source = db.fetchone("SELECT id FROM sources WHERE type=? ORDER BY id LIMIT 1", (provider,))
     if source is None:
         raise SystemExit(f"no {provider} source on this instance")
-    email = label.lower().replace("qa plans · ", "qa-plans-").replace(" ", "-").replace(".", "") + "@dev.fuse.invalid"
+    email = label.lower().replace("qa plans ", "qa-plans-").replace(" ", "-").replace(".", "") + "@dev.fuse.invalid"
     cred = accounts.add_credential(source["id"], label, "qa-invalid", extra={"email": email}, donated_by=uid, disabled=True)
     rng = random.Random(label)
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
