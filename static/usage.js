@@ -1,5 +1,5 @@
 /* Usage page (/usage): fetches /usage.json for the chosen range, provider,
-   billing filter and scope; renders Overview (4 KPIs, interactive stacked
+   billing filter and scope; renders Overview (summary strip, interactive stacked
    chart + inline token mix, proportional-bar breakdown with inline drawers,
    side-by-side activity heatmap and reliability) and a dedicated Requests tab.
    Relies on escapeText() from app.js and window.fuseTime from time.js. */
@@ -15,8 +15,10 @@
   const PROVIDER_ORDER = ["zai", "claude", "antigravity", "grok", "chatgpt", "openrouter", "mimo", "kimi", "llama", "devin", "cursor", "ollama", "explabs", "nanogpt", "refuseless", "openai"];
   const PALETTE = ["--uz-s1", "--uz-s2", "--uz-s3", "--uz-s4", "--uz-s5", "--uz-s6", "--uz-s7", "--uz-s8", "--uz-s9", "--uz-s10"];
   const MIX = { uncached: "--uz-s1", cached: "--uz-s3", write: "--uz-s6", visible: "--uz-s4", reasoning: "--uz-s5" };
-  const RANGE_TEXT = { "30m": "Last 30 minutes", "6h": "Last 6 hours", "24h": "Last 24 hours", "3d": "Last 3 days", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" };
-  const RANGES = Object.keys(RANGE_TEXT);
+  // What each range's changes are measured against; all time has nothing before it.
+  const PREVIOUS = { "30m": "previous 30 minutes", "6h": "previous 6 hours", "24h": "previous 24 hours", "3d": "previous 3 days", "7d": "previous 7 days", "30d": "previous 30 days", all: "" };
+  const RANGES = Object.keys(PREVIOUS);
+  const STATUS_TEXT = { success: "Succeeded", failed: "Failed", cancelled: "Cancelled" };
   const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const ROWS_PREVIEW = 8;
 
@@ -85,6 +87,10 @@
   }
   function plural(n, word) {
     return `${intFmt.format(n)} ${word}${n === 1 ? "" : "s"}`;
+  }
+  // Cells of a .facts row; empty ones are left out.
+  function facts(list) {
+    return [].concat(list).filter(Boolean).map((text) => `<span>${esc(text)}</span>`).join("");
   }
   function when(value, opts) {
     const d = new Date(value);
@@ -260,24 +266,7 @@
     if (b && b.dataset.tab !== state.tab) selectTab(b.dataset.tab);
   });
 
-  /* —— Context line & filter selects —— */
-  function renderCaption() {
-    const el = $("[data-usage-caption]");
-    const provider = state.provider ? (data.provider_options || []).find((p) => p.id === state.provider)?.name || state.provider : "";
-    const picked = (data.account_options || []).find((u) => "user:" + u.id === state.scope);
-    const who = data.scope === "all" ? "All accounts" : picked ? picked.email : "Your account";
-    const tail = lifetime()
-      ? data.range.first_at ? `since ${esc(sinceText())}` : "no usage recorded yet"
-      : `vs previous ${esc((RANGE_TEXT[data.range.id] || "").replace("Last ", ""))}`;
-    const chips = [];
-    if (provider) {
-      chips.push(`<button type="button" class="uz-filter-chip" data-clear-provider title="Clear provider filter"><i class="uz-dot" style="background:${providerColor(state.provider)}"></i>${esc(provider)} ×</button>`);
-    }
-    if (data.include_paid === false) {
-      chips.push('<button type="button" class="uz-filter-chip" data-clear-billing title="Show all usage">Subscriptions only ×</button>');
-    }
-    el.innerHTML = `<span class="uz-ctx-text"><b>${esc(RANGE_TEXT[data.range.id] || "")}</b> · ${esc(who)} · ${tail}</span>${chips.length ? `<span class="uz-ctx-chips">${chips.join("")}</span>` : ""}`;
-  }
+  /* —— Filter selects —— */
   function renderProviderOptions() {
     const sel = $("[data-usage-provider]");
     const options = data.provider_options || [];
@@ -313,13 +302,13 @@
     const el = root.querySelector(`[data-kpi="${id}"]`);
     el.querySelector("[data-kpi-value]").innerHTML = value;
     const subEl = el.querySelector("[data-kpi-sub]");
-    subEl.textContent = sub || "\u00a0";
-    subEl.className = "uz-kpi-sub" + (subCls ? " " + subCls : "");
+    subEl.innerHTML = facts(sub) || "&nbsp;";
+    subEl.className = "uz-stat-sub facts" + (subCls ? " " + subCls : "");
     const d = el.querySelector("[data-kpi-delta]");
     d.textContent = b.text;
-    d.className = "uz-pill " + b.cls;
+    d.className = "uz-badge " + b.cls;
     d.hidden = !b.text;
-    d.title = b.text ? "Change vs previous period" : "";
+    d.title = b.text ? `Change from the ${PREVIOUS[data.range.id]}` : "";
     el.title = title;
   }
   function renderStats() {
@@ -329,13 +318,13 @@
     const days = Math.max(1, data.activity_days || 1);
     const output = s.output || s.completion;
     const mixTitle = (data.mix || []).filter((p) => p.tokens).map((p) => `${p.name}: ${intFmt.format(p.tokens)} (${pct(p.share)})`).join("\n");
-    setStat("tokens", compact(s.tokens), s.empty ? "No traffic in range" : `${compact(s.prompt)} in · ${compact(output)} out`, vs(s.token_change), { title: mixTitle });
+    setStat("tokens", compact(s.tokens), s.empty ? "" : [`${compact(s.prompt)} in`, `${compact(output)} out`], vs(s.token_change), { title: mixTitle });
 
     const reqSubCls = s.success_rate !== null && s.success_rate < 80 ? "is-bad" : s.success_rate !== null && s.success_rate < 97 ? "is-warn" : "";
     setStat(
       "requests",
       intFmt.format(s.requests),
-      s.success_rate === null ? "No requests" : s.failed ? `${pct(s.success_rate)} ok · ${intFmt.format(s.failed)} failed` : `${pct(s.success_rate)} succeeded`,
+      s.success_rate === null ? "" : [`${pct(s.success_rate)} succeeded`, s.failed ? `${intFmt.format(s.failed)} failed` : ""],
       vs(s.request_change),
       {
         title: s.requests ? `${intFmt.format(s.ok_requests)} succeeded, ${intFmt.format(s.failed)} failed, ${intFmt.format(s.cancelled)} cancelled` : "",
@@ -345,9 +334,9 @@
 
     const noRates = !s.pricing_coverage && !s.cost;
     let costSub = "";
-    if (s.empty) costSub = "No traffic in range";
-    else if (noRates) costSub = "No rates configured";
-    else if (s.paid_cost && s.subscription_cost) costSub = `${money(s.subscription_cost)} subs · ${money(s.paid_cost)} paid`;
+    if (s.empty) costSub = "";
+    else if (noRates) costSub = "No rates set";
+    else if (s.paid_cost && s.subscription_cost) costSub = [`${money(s.subscription_cost)} subs`, `${money(s.paid_cost)} paid`];
     else if (lifetime()) costSub = `${money(s.cost / days)} / day`;
     else if (s.pricing_coverage < 100) costSub = `${s.pricing_coverage}% priced`;
     else if (s.blended !== null) costSub = `${money(s.blended * 1e6)} / 1M tokens`;
@@ -361,10 +350,10 @@
     setStat(
       "cache",
       pct(s.cache_hit),
-      s.empty ? "No traffic in range" : cacheSub,
+      s.empty ? "" : cacheSub,
       s.cache_hit === null ? none : vs(s.cache_hit_change, { unit: " pts", good: "up" }),
       {
-        title: s.prompt ? `${intFmt.format(s.cached)} of ${intFmt.format(s.prompt)} input tokens read from cache${saved ? `; about ${money(s.cache_saved)} saved at list rates` : ""}` : "",
+        title: s.prompt ? `${intFmt.format(s.cached)} of ${intFmt.format(s.prompt)} input tokens read from cache${saved ? `, about ${money(s.cache_saved)} saved at list rates` : ""}` : "",
         subCls: saved ? "is-good" : "",
       }
     );
@@ -421,11 +410,11 @@
       if (point.cost) head.push(money(point.cost));
       if (point.failed) head.push(`${point.failed} failed`);
       tip.innerHTML =
-        `<strong>${esc(bucketLabel(point.at))}</strong><span class="head">${esc(head.join(" · "))}</span>` +
+        `<strong>${esc(bucketLabel(point.at))}</strong><span class="head facts">${facts(head)}</span>` +
         rows
           .map(
             (r) =>
-              `<span class="line"><i class="uz-dot" style="background:${r.color}"></i><span>${esc(r.name)}</span><b>${esc(m.fmt(r.v))} · ${total ? Math.round((r.v * 100) / total) : 0}%</b></span>`
+              `<span class="line"><i class="uz-dot" style="background:${r.color}"></i><span>${esc(r.name)}</span><b>${esc(m.fmt(r.v))}</b><small>${total ? Math.round((r.v * 100) / total) : 0}%</small></span>`
           )
           .join("");
       tip.hidden = false;
@@ -480,8 +469,12 @@
       const m = MODE[state.mode];
       $("[data-chart-title]").textContent = `${m.title} by ${state.group}`;
       const s = data.summary;
-      const total = state.mode === "cost" ? money(s.cost) : intFmt.format(s[m.total]);
-      $("[data-chart-sub]").textContent = `${total} total · ${data.range.bucket} buckets`;
+      const bucket = data.range.bucket;
+      $("[data-chart-sub]").innerHTML = facts([
+        state.mode === "tokens" && s.tokens >= 1000 ? `${intFmt.format(s.tokens)} total` : "",
+        bucket[0].toUpperCase() + bucket.slice(1) + (/ly$/.test(bucket) ? "" : " bars"),
+        lifetime() && data.range.first_at ? `Since ${sinceText()}` : "",
+      ]);
       const points = data.series || [];
       const max = Math.max(0, ...points.map((p) => Number(p[m.total]) || 0));
       const series = seriesList();
@@ -491,7 +484,7 @@
       const activeSeries = series.filter((x) => points.some((p) => segValue(p, x.id) > 0));
       renderLegend(activeSeries, points);
       if (!max) {
-        el.innerHTML = `<p class="uz-empty">${state.mode === "cost" && s.tokens ? "No rates configured for these models yet." : "No recorded requests in this range."}</p>`;
+        el.innerHTML = `<p class="uz-empty">${state.mode === "cost" && s.tokens ? "No rates set for these models." : "No requests in this range."}</p>`;
         return;
       }
       const minStep = w < 560 ? 3 : 5;
@@ -556,7 +549,7 @@
     const hasOther = (points || []).some((p) => segValue(p, "other") > 0);
     el.innerHTML =
       series
-        .map((s) => `<span title="${esc(s.name)}${s.note ? " · " + esc(s.note) : ""}"><i class="uz-dot" style="background:${s.color}"></i><span class="n">${esc(s.name)}</span>${s.note ? `<em>${esc(s.note)}</em>` : ""}</span>`)
+        .map((s) => `<span title="${esc(s.name)}${s.note ? ", " + esc(s.note) : ""}"><i class="uz-dot" style="background:${s.color}"></i><span class="n">${esc(s.name)}</span>${s.note ? `<em>${esc(s.note)}</em>` : ""}</span>`)
         .join("") +
       (hasOther ? `<span><i class="uz-dot" style="background:${cssVar("--uz-other")}"></i>Other ${state.group === "provider" ? "providers" : "models"}</span>` : "");
     el.hidden = !series.length && !hasOther;
@@ -567,19 +560,17 @@
     const strip = $("[data-mix-strip]");
     const mix = (data.mix || []).filter((p) => p.tokens > 0);
     const s = data.summary;
-    const facts = [];
+    const rates = [];
     const priced = s.pricing_coverage > 0 || s.cost > 0;
-    const partial = s.priced < s.requests ? " (priced)" : "";
-    if (priced && s.blended !== null) facts.push(["Cost / 1M tokens" + partial, money(s.blended * 1e6)]);
-    if (priced && s.cost_per_request !== null) facts.push(["Cost / request" + partial, money(s.cost_per_request)]);
-    if (s.cache_saved_known && s.cache_saved) facts.push(["Saved by cache", money(s.cache_saved), "good"]);
-    if (s.per_request !== null) facts.push(["Tokens / request", compact(s.per_request)]);
-    if (s.prompt) facts.push(["Output / 1K in", compact((s.output * 1000) / s.prompt)]);
-    if (s.output && s.reasoning) facts.push(["Reasoning share", pct((s.reasoning * 100) / s.output)]);
-    if (s.peak_at) facts.push(["Busiest bucket", `${tickLabel(s.peak_at)} · ${compact(s.peak_tokens)}`]);
-    if (s.models_used) facts.push(["Models used", intFmt.format(s.models_used)]);
+    const only = s.priced < s.requests ? "priced " : "";
+    if (priced && s.blended !== null) rates.push([`Cost / 1M ${only}tokens`, money(s.blended * 1e6)]);
+    if (priced && s.cost_per_request !== null) rates.push([`Cost / ${only}request`, money(s.cost_per_request)]);
+    if (s.per_request !== null) rates.push(["Tokens / request", compact(s.per_request)]);
+    if (s.prompt) rates.push(["Output / 1K input", compact((s.output * 1000) / s.prompt)]);
+    if (s.output && s.reasoning) rates.push(["Reasoning / output", pct((s.reasoning * 100) / s.output)]);
+    if (s.peak_at) rates.push(["Peak, " + tickLabel(s.peak_at), compact(s.peak_tokens)]);
 
-    strip.hidden = !mix.length && !facts.length;
+    strip.hidden = !mix.length && !rates.length;
     if (strip.hidden) return;
     $("[data-mix-bar]").innerHTML = mix
       .map((p) => `<span style="flex:${p.tokens} 1 0;background:${cssVar(MIX[p.id])}" title="${esc(p.name)} ${pct(p.share)}"></span>`)
@@ -588,10 +579,10 @@
       .map((p) => `<span title="${intFmt.format(p.tokens)} tokens"><i class="uz-dot" style="background:${cssVar(MIX[p.id])}"></i>${esc(p.name)} <b>${compact(p.tokens)}</b> <small>${pct(p.share, p.share >= 10 ? 0 : 1)}</small></span>`)
       .join("");
     const toggle = $("[data-rates-toggle]");
-    toggle.hidden = !facts.length;
+    toggle.hidden = !rates.length;
     const wrap = $("[data-rates-wrap]");
-    $("[data-facts]").innerHTML = facts.map(([k, v, cls]) => `<div><dt>${esc(k)}</dt><dd class="${cls || ""}">${esc(v)}</dd></div>`).join("");
-    const openRates = state.ratesOpen && facts.length > 0;
+    $("[data-facts]").innerHTML = rates.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("");
+    const openRates = state.ratesOpen && rates.length > 0;
     wrap.classList.toggle("is-open", openRates);
     wrap.toggleAttribute("inert", !openRates);
     wrap.setAttribute("aria-hidden", openRates ? "false" : "true");
@@ -600,15 +591,15 @@
   /* —— Breakdown rows (proportional bars + inline drawers) —— */
   function costCell(r) {
     if (r.cost_known || r.cost) return money(r.cost);
-    if (r.cost_known === false) return '<span class="uz-quiet" title="No price configured for these models">no rate</span>';
+    if (r.cost_known === false) return '<span class="uz-quiet" title="No rate set for these models">no rate</span>';
     return '<span class="uz-quiet">—</span>';
   }
   function change(r) {
     if (lifetime()) return null;
-    if (r.is_new) return "New this period";
+    if (r.is_new) return "New";
     if (r.token_change === null || r.token_change === undefined) return null;
     const n = Number(r.token_change);
-    return `${n > 0 ? "↑" : n < 0 ? "↓" : "→"} ${Math.abs(n).toFixed(Math.abs(n) >= 100 ? 0 : 1).replace(/\.0$/, "")}% vs previous`;
+    return `${n > 0 ? "↑" : n < 0 ? "↓" : "→"} ${Math.abs(n).toFixed(Math.abs(n) >= 100 ? 0 : 1).replace(/\.0$/, "")}%`;
   }
   function tok(n) {
     return [compact(n), `${intFmt.format(n)} tokens`];
@@ -631,7 +622,7 @@
       meta: (r) => plural(r.models, "model"),
       color: (r) => providerColor(r.id),
       detail: (r) => ({
-        facts: [["Input", tok(r.prompt)], ["Output", tok(r.output || r.completion)], ["Reasoning", tok(r.reasoning)], ["Cached", tok(r.cached)], ["Failed", failedText(r)], ["Period delta", change(r)]],
+        facts: [["Input", tok(r.prompt)], ["Output", tok(r.output || r.completion)], ["Reasoning", tok(r.reasoning)], ["Cached", tok(r.cached)], ["Failed", failedText(r)], ["Vs " + PREVIOUS[data.range.id], change(r)]],
         action: state.provider === r.id ? "" : `<button type="button" class="btn ghost sm" data-pick-provider="${esc(r.id)}">Filter to ${esc(r.name)}</button>`,
       }),
     },
@@ -646,10 +637,10 @@
           ["Input", tok(r.prompt)],
           ["Output", tok(r.output || r.completion)],
           ["Reasoning", tok(r.reasoning)],
-          ["Tokens / req", r.per_request ? compact(r.per_request) : "—"],
-          ["Cost / 1M", r.per_million !== null && r.per_million !== undefined ? money(r.per_million) : "—"],
+          ["Tokens / request", r.per_request ? compact(r.per_request) : "—"],
+          ["Cost / 1M tokens", r.per_million !== null && r.per_million !== undefined ? money(r.per_million) : "—"],
           ["Failed", failedText(r)],
-          ["Period delta", change(r)],
+          ["Vs " + PREVIOUS[data.range.id], change(r)],
         ],
         extra: r.spark ? trendSvg(r.spark, providerColor(r.provider)) : "",
         action: state.provider === r.provider ? "" : `<button type="button" class="btn ghost sm" data-pick-provider="${esc(r.provider)}">Filter to ${esc(r.provider_label)}</button>`,
@@ -660,7 +651,7 @@
       rows: () => data.keys || [],
       key: (r) => r.kind + r.id,
       name: (r) => r.name,
-      meta: (r) => (r.kind === "chat" ? "Dashboard chat, agents & tasks" : r.prefix ? r.prefix + "…" : "API key"),
+      meta: (r) => (r.kind === "chat" ? "Includes tasks" : r.prefix ? r.prefix + "…" : "API key"),
       color: () => "",
       detail: (r) => ({
         facts: [["Last active", r.last_at ? `${when(r.last_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} (${ago(r.last_at)})` : "—"], ["Input", tok(r.prompt)], ["Failed", failedText(r)]],
@@ -672,16 +663,16 @@
       rows: () => data.users || [],
       key: (r) => r.id,
       name: (r) => r.email,
-      meta: (r) => r.providers.slice(0, 3).map((p) => p.name).join(", ") + (r.providers.length > 3 ? ` +${r.providers.length - 3}` : ""),
+      meta: (r) => (r.providers.length === 1 ? r.providers[0].name : plural(r.providers.length, "provider")),
       color: () => "",
       bar: (r) => r.providers.map((p) => (p.tokens ? `<span style="flex:${p.tokens} 1 0;background:${providerColor(p.id)}"></span>` : "")).join(""),
       detail: (r) => ({
         facts: [["Failed", failedText(r)]],
-        extra: `<div class="uz-chips">${r.providers
+        extra: `<div class="uz-mix-inline">${r.providers
           .filter((p) => p.tokens || p.requests)
-          .map((p) => `<span class="uz-chip" title="${esc(p.name)}: ${intFmt.format(p.tokens)} tokens, ${plural(p.requests, "request")}"><i class="uz-dot" style="background:${providerColor(p.id)}"></i>${esc(p.name)} <b>${compact(p.tokens)}</b>${p.cost ? `<em>${money(p.cost)}</em>` : ""}</span>`)
+          .map((p) => `<span title="${esc(p.name)}: ${intFmt.format(p.tokens)} tokens, ${plural(p.requests, "request")}"><i class="uz-dot" style="background:${providerColor(p.id)}"></i>${esc(p.name)} <b>${compact(p.tokens)}</b>${p.cost ? ` <small>${money(p.cost)}</small>` : ""}</span>`)
           .join("")}</div>`,
-        action: `<button type="button" class="btn ghost sm" data-pick-user="${r.id}">Filter to account</button>`,
+        action: `<button type="button" class="btn ghost sm" data-pick-user="${r.id}">Filter to this account</button>`,
       }),
     },
   };
@@ -733,17 +724,17 @@
         const bar = tab.bar
           ? `<span class="uz-bd-track uz-bd-stack">${tab.bar(r)}</span>`
           : `<span class="uz-bd-track"><span class="uz-bd-fill" style="width:${barW.toFixed(1)}%${color ? ";background:" + color : ""}"></span></span>`;
-        const failFlag = r.failed ? `<span class="uz-bd-fail" title="${intFmt.format(r.failed)} failed">· ${intFmt.format(r.failed)} failed</span>` : "";
+        const failFlag = r.failed ? `<span class="uz-bd-fail">${intFmt.format(r.failed)} failed</span>` : "";
         return `<li class="uz-bd-item${isOpen ? " is-open" : ""}">
           <button type="button" class="uz-bd-btn" data-row="${esc(id)}" aria-expanded="${isOpen}" aria-controls="uz-detail-${i}">
             <span class="uz-bd-id">
               <span class="uz-bd-title">${color ? `<i class="uz-dot" style="background:${color}"></i>` : ""}<strong title="${esc(name)}">${esc(name)}</strong></span>
-              <span class="uz-bd-meta">${esc(tab.meta(r))}${failFlag}</span>
+              <span class="uz-bd-meta facts"><span>${esc(tab.meta(r))}</span>${failFlag}</span>
             </span>
             <span class="uz-bd-bar" aria-hidden="true">${bar}</span>
             <span class="uz-bd-num uz-bd-tokens"><b>${compact(r.tokens)}</b><small>${pct(share, share >= 10 ? 0 : 1)}</small></span>
             <span class="uz-bd-num uz-bd-req"><b>${intFmt.format(r.requests)}</b><small class="uz-m-lbl"> req</small></span>
-            <span class="uz-bd-num uz-bd-cache">${hit === null ? '<span class="uz-quiet">—</span>' : `<span class="uz-cache-pill">${pct(hit, 0)}</span>`}</span>
+            <span class="uz-bd-num uz-bd-cache">${hit === null ? '<span class="uz-quiet">—</span>' : `${pct(hit, 0)}<small class="uz-m-lbl"> cached</small>`}</span>
             <span class="uz-bd-num uz-bd-cost">${costCell(r)}</span>
             <svg class="uz-bd-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
@@ -789,22 +780,22 @@
     });
     const max = Math.max(0, ...grid.flat());
     const tz = window.fuseTime.zone();
-    $("[data-heat-sub]").textContent = `Last ${data.activity_days}d · ${tz}`;
+    $("[data-heat-sub]").innerHTML = facts([data.activity_days === 1 ? "Last day" : `Last ${data.activity_days} days`, tz]);
     if (!max) {
-      el.innerHTML = '<div class="uz-heat-empty">No activity in this range.</div>';
+      el.innerHTML = '<p class="uz-empty">No requests in these days.</p>';
       return;
     }
     const heat = cssVar("--uz-heat");
     const track = cssVar("--uz-track");
     const shade = (v) => (v ? `color-mix(in srgb, ${heat} ${Math.round(14 + 86 * Math.sqrt(v / max))}%, ${track})` : "");
-    let html = '<div class="uz-heat-grid" role="img" aria-label="Token activity by weekday and hour"><span></span>';
+    let html = '<div class="uz-heat-grid" role="img" aria-label="Tokens by weekday and hour"><span></span>';
     for (let h = 0; h < 24; h += 1) html += `<span class="h">${h % 6 === 0 ? h : ""}</span>`;
     const byDay = grid.map((row) => row.reduce((a, b) => a + b, 0));
     const byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((a, row) => a + row[h], 0));
     grid.forEach((row, d) => {
       html += `<span class="d">${DAYS[d]}</span>`;
       row.forEach((v, h) => {
-        const t = `${DAYS[d]} ${String(h).padStart(2, "0")}:00 — ${intFmt.format(v)} tokens, ${plural(reqs[d][h], "request")}`;
+        const t = `${DAYS[d]} ${String(h).padStart(2, "0")}:00: ${intFmt.format(v)} tokens, ${plural(reqs[d][h], "request")}`;
         html += `<span class="c" style="${v ? "background:" + shade(v) : ""}" title="${esc(t)}"></span>`;
       });
     });
@@ -813,7 +804,7 @@
     const peakHour = byHour.indexOf(Math.max(...byHour));
     const hourText = new Date(Date.UTC(2000, 0, 1, peakHour)).toLocaleTimeString([], { hour: "numeric", timeZone: "UTC" });
     const scale = [0.1, 0.3, 0.55, 0.8, 1].map((f) => `<i style="background:${shade(f * max)}"></i>`).join("");
-    html += `<div class="uz-heat-foot"><span>Peak: <b>${DAYS[peakDay]}</b> around <b>${esc(hourText)}</b></span><span class="uz-scale"><span>Less</span>${scale}<span>More</span></span></div>`;
+    html += `<div class="uz-heat-foot"><span class="facts"><span>Busiest day <b>${DAYS[peakDay]}</b></span><span>Busiest hour <b>${esc(hourText)}</b></span></span><span class="uz-scale"><span>Less</span>${scale}<span>More</span></span></div>`;
     el.innerHTML = html;
     el.onclick = (ev) => {
       const cell = ev.target.closest(".c");
@@ -824,23 +815,20 @@
   /* —— Reliability —— */
   function renderReliability() {
     const el = $("[data-reliability]");
-    const sub = $("[data-errors-sub]");
     const inspectBtn = $("[data-inspect-failures]");
     const s = data.summary;
     const hasFailedLog = (data.recent || []).some((r) => r.status === "failed");
     inspectBtn.hidden = !(s.failed && hasFailedLog);
     if (!s.requests) {
-      sub.textContent = "\u00a0";
       el.innerHTML = '<p class="uz-empty">No requests in this range.</p>';
       return;
     }
-    sub.textContent = s.failed ? `${intFmt.format(s.failed)} of ${plural(s.requests, "request")} failed` : `All ${plural(s.requests, "request")} succeeded`;
     const parts = [
       ["Succeeded", s.ok_requests, "var(--uz-good)"],
       ["Failed", s.failed, "var(--uz-bad)"],
       ["Cancelled", s.cancelled, "var(--mute)"],
     ];
-    let html = `<p class="uz-rel-big">${pct(s.success_rate)}<small>success rate</small></p>`;
+    let html = `<p class="uz-rel-big">${pct(s.success_rate)}<small>succeeded</small></p>`;
     html += `<div class="uz-rel-bar">${parts.filter((p) => p[1]).map((p) => `<span style="flex:${p[1]} 1 0;background:${p[2]}" title="${p[0]} ${intFmt.format(p[1])}"></span>`).join("")}</div>`;
     html += `<div class="uz-rel-key">${parts.map((p) => `<span><i class="uz-dot" style="background:${p[2]}"></i>${p[0]} <b>${intFmt.format(p[1])}</b></span>`).join("")}</div>`;
     const failing = (data.models || []).filter((m) => m.failed).sort((a, b) => b.failed - a.failed).slice(0, 3);
@@ -856,15 +844,12 @@
   function renderRecent() {
     const body = $("[data-recent]");
     const all = data.recent || [];
-    const countEl = $("[data-recent-count]");
-    countEl.textContent = all.length ? String(all.length) : "";
-    countEl.hidden = !all.length;
     const rows = state.reqStatus === "all" ? all : all.filter((r) => r.status === state.reqStatus);
     $("[data-recent-sub]").textContent = all.length
-      ? state.reqStatus === "all" ? `Latest ${all.length} requests` : `${rows.length} of latest ${all.length} (${state.reqStatus})`
-      : "No requests in this range";
+      ? state.reqStatus === "all" ? `Latest ${all.length}` : `${rows.length} of the latest ${all.length}`
+      : "\u00a0";
     if (!rows.length) {
-      body.innerHTML = `<tr><td colspan="7" class="uz-empty">${all.length ? `No ${state.reqStatus} requests in the latest ${all.length}.` : "No requests in this range."}</td></tr>`;
+      body.innerHTML = `<tr><td colspan="7" class="uz-empty">${all.length ? `None of the latest ${all.length} requests ${state.reqStatus === "success" ? "succeeded" : state.reqStatus === "failed" ? "failed" : "were cancelled"}.` : "No requests in this range."}</td></tr>`;
       return;
     }
     body.innerHTML = rows
@@ -880,8 +865,8 @@
           <td class="num uz-cell-in">${intFmt.format(r.prompt)}<small>${cachedPct ? cachedPct + "% cached" : ""}</small></td>
           <td class="num uz-cell-out">${intFmt.format(r.output)}<small>${r.reasoning ? compact(r.reasoning) + " reasoning" : ""}</small></td>
           <td class="num uz-cell-cost">${cost}</td>
-          <td class="uz-cell-status"><span class="uz-status ${esc(r.status)}">${esc(r.status)}</span></td>
-          <td class="uz-cell-io">${esc(time)} · ${esc(via)} · ${compact(r.prompt)} in${cachedPct ? ` (${cachedPct}% cached)` : ""} · ${compact(r.output)} out · ${cost}</td>
+          <td class="uz-cell-status"><span class="uz-status ${esc(r.status)}">${esc(STATUS_TEXT[r.status] || r.status)}</span></td>
+          <td class="uz-cell-io"><span class="facts"><span>${esc(time)}</span><span>${esc(via)}</span><span>${compact(r.prompt)} in${cachedPct ? ` (${cachedPct}% cached)` : ""}</span><span>${compact(r.output)} out</span>${r.cost || r.cost_known ? `<span>${cost}</span>` : ""}</span></td>
         </tr>`;
       })
       .join("");
@@ -890,7 +875,6 @@
   function paint() {
     slots.clear();
     data.series_models.forEach((s) => modelColor(s.id));
-    renderCaption();
     renderProviderOptions();
     renderUserOptions();
     renderStats();
@@ -905,13 +889,13 @@
 
   function fail() {
     data = null;
-    const msg = "Usage data could not be loaded. Try again shortly.";
+    const msg = "Usage could not be loaded. Try again shortly.";
     $("[data-plot]").innerHTML = `<p class="uz-empty">${msg}</p>`;
     root.querySelectorAll("[data-kpi-value]").forEach((el) => (el.textContent = "—"));
-    root.querySelectorAll("[data-kpi-sub]").forEach((el) => (el.textContent = "Load failed"));
+    root.querySelectorAll("[data-kpi-sub]").forEach((el) => (el.textContent = "\u00a0"));
     root.querySelectorAll("[data-kpi-delta]").forEach((el) => (el.hidden = true));
-    ["[data-heat]", "[data-reliability]"].forEach((s) => ($(s).innerHTML = `<p class="uz-empty">${msg}</p>`));
-    $("[data-rows]").innerHTML = `<li class="uz-empty">${msg}</li>`;
+    ["[data-heat]", "[data-reliability]"].forEach((s) => ($(s).innerHTML = '<p class="uz-empty">Not loaded.</p>'));
+    $("[data-rows]").innerHTML = '<li class="uz-empty">Not loaded.</li>';
     $("[data-rows-more]").hidden = true;
     $("[data-recent]").innerHTML = `<tr><td colspan="7" class="uz-empty">${msg}</td></tr>`;
   }
@@ -962,11 +946,7 @@
   root.addEventListener("click", (e) => {
     const p = e.target.closest("[data-pick-provider]");
     const u = e.target.closest("[data-pick-user]");
-    const cp = e.target.closest("[data-clear-provider]");
-    const cb = e.target.closest("[data-clear-billing]");
     if (p) state.provider = p.dataset.pickProvider;
-    else if (cp) state.provider = "";
-    else if (cb) state.billing = "all";
     else if (u) {
       state.scope = "user:" + u.dataset.pickUser;
       selectTab("providers", false);

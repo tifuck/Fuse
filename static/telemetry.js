@@ -1,6 +1,6 @@
 /* Admin tool telemetry: builds the dashboard inside [data-telemetry-dashboard],
    fetches /admin/telemetry.json for the chosen range and filters, and paints
-   the summary strip, the time-series chart (plain SVG), the phase split, the
+   the summary strip, the time-series chart (plain SVG), the phases, the
    tabbed breakdown and the cause/dimension panels. An opened issue loads real
    failure samples from /admin/tool-failures.
    Rates and deltas arrive as fractions (0.05 = 5%). Every string from the
@@ -15,7 +15,6 @@
   const compactFmt = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
   const intFmt = new Intl.NumberFormat();
   const RANGES = ["6h", "24h", "7d", "30d", "90d", "1y"];
-  const RANGE_TEXT = { "6h": "Last 6 hours", "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "1y": "Last year" };
   const FILTERS = ["tool", "phase", "model", "mode", "agent", "os", "cause"];
   const FILTER_OPTIONS = { tool: "tools", phase: "phases", model: "models", mode: "modes", agent: "agents", os: "oses", cause: "causes" };
   const FILTER_TEXT = { tool: "Tool", phase: "Phase", model: "Model", mode: "Mode", agent: "Agent", os: "OS", cause: "Cause" };
@@ -25,18 +24,16 @@
   const STATUS_TEXT = { ok: "OK", error: "Error", exit: "Non-zero exit", refused: "Refused", not_run: "Not run", interrupted: "Interrupted", moved: "Moved to background" };
   const PHASES = [["direct", "Direct"], ["code", "run_code"], ["code_bg", "run_code (bg)"], ["job", "Jobs"], ["agent", "Subagents"]];
   const PHASE_TEXT = Object.fromEntries(PHASES);
-  const CAUSES = ["fuse", "model", "command", "environment", "limit", "user", "policy", "cascade"];
-  const SPREAD = { all_models: ["all models", "is-all"], some_models: ["some models", "is-some"], one_model_used_it: ["one model used it", "is-one"] };
   const VERDICTS = ["allow", "ask", "deny"];
   const LATENCY = [["lt100", "< 100 ms"], ["lt1s", "100 ms – 1 s"], ["lt10s", "1 s – 10 s"], ["ge10s", "≥ 10 s"]];
   const KPIS = [["calls", "Calls"], ["failure", "Failure rate"], ["exit", "Exit rate"], ["repeat", "Repeat rate"], ["p95", "Est. p95 latency"]];
-  const TABS = [["tools", "Tools"], ["models", "Models"], ["matrix", "Tool × Model"], ["issues", "Issues"], ["code", "run_code health"], ["jobs", "Jobs & subagents"], ["judge", "Judge (Jev)"]];
+  const TABS = [["tools", "Tools"], ["models", "Models"], ["matrix", "Tool × Model"], ["issues", "Issues"], ["code", "run_code health"], ["jobs", "Jobs & subagents"], ["judge", "Judge"]];
   const DIMS = [["mode", "Mode"], ["agent", "Agent"], ["os", "OS"], ["source", "Source"]];
   const MODES = [["volume", "Volume"], ["failures", "Failures"], ["rate", "Rates"]];
   const LOW_SAMPLE = 5;
   const WARN_RATE = 0.03;
   const BAD_RATE = 0.1;
-  const NO_DATA = "No telemetry in this window yet";
+  const NO_DATA = "No calls in this range.";
 
   const state = { range: "7d", filters: Object.fromEntries(FILTERS.map((f) => [f, ""])), mode: "volume", line: false, tab: "tools", dim: "mode" };
   const sorts = {
@@ -58,45 +55,36 @@
 
   let data = null;
   let controller = null;
+  // The page's actions sit in the bar, outside root.
+  const jsonLink = document.querySelector("[data-tm-json]");
+  const copyButton = document.querySelector("[data-tm-copy]");
 
   /* —— Shell: static markup, no server strings —— */
-  const X_ICON = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
   const CHEV = '<svg class="uz-chev" viewBox="0 0 12 12" aria-hidden="true" width="12" height="12"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const seg = (attr, items, cls, name) =>
     `<div class="uz-seg ${cls}" role="group" aria-label="${name}" data-${attr}s>${items.map(([id, text]) => `<button type="button" data-${attr}="${id}" aria-pressed="false">${text}</button>`).join("")}</div>`;
   root.innerHTML = `
-  <header class="uz-bar tm-head">
-    <div class="tm-head-main">
-      <p class="tm-head-title"><b data-tm-window>Tool telemetry</b><span class="tm-keep" data-tm-keep hidden></span></p>
-      <p class="tm-head-meta" data-tm-caption aria-live="polite">Loading telemetry…</p>
-    </div>
-    <div class="tm-head-tools">
-      ${seg("range", RANGES.map((r) => [r, r]), "uz-range tm-range", "Time range")}
-      <div class="tm-actions">
-        <a class="tm-act" href="/admin/telemetry.json" data-tm-json target="_blank" rel="noopener">Raw JSON</a>
-        <button type="button" class="tm-act" data-tm-copy>Copy JSON URL</button>
-      </div>
-    </div>
+  <header class="uz-bar">
+    <p class="uz-sub facts" data-tm-caption aria-live="polite">&nbsp;</p>
+    ${seg("range", RANGES.map((r) => [r, r]), "uz-range tm-range", "Time range")}
   </header>
-  <div class="tm-filterbar">
-    <div class="tm-filters" role="group" aria-label="Filters">
-      ${FILTERS.map((f) => `<label class="uz-select"><span class="visually-hidden">${FILTER_TEXT[f]}</span><select data-tm-filter="${f}" aria-label="${FILTER_TEXT[f]}"><option value="">All ${FILTER_ALL[f]}</option></select></label>`).join("")}
-    </div>
-    <div class="tm-chips-row" data-tm-chips hidden></div>
+  <div class="tm-filters" role="group" aria-label="Filters">
+    ${FILTERS.map((f) => `<label class="uz-select"><span class="visually-hidden">${FILTER_TEXT[f]}</span><select data-tm-filter="${f}" aria-label="${FILTER_TEXT[f]}"><option value="">All ${FILTER_ALL[f]}</option></select></label>`).join("")}
+    <button type="button" class="btn ghost sm" data-tm-clear hidden>Clear filters</button>
   </div>
   <p class="callout fault" role="alert" data-tm-error hidden></p>
-  <section class="tm-kpis" aria-label="Summary">
-    ${KPIS.map(([id, text]) => `<div class="tm-kpi" data-kpi="${id}">
-      <p class="tm-kpi-top"><span>${text}</span><span class="uz-badge" data-kpi-delta hidden></span></p>
-      <div class="tm-kpi-row"><p class="tm-kpi-value" data-kpi-value>—</p><div class="tm-kpi-spark" data-kpi-spark></div></div>
-      <p class="tm-kpi-sub" data-kpi-sub>&nbsp;</p>
+  <section class="uz-stats tm-stats" aria-label="Summary">
+    ${KPIS.map(([id, text]) => `<div class="uz-stat" data-kpi="${id}">
+      <p class="uz-stat-top"><span>${text}</span><span class="uz-badge" data-kpi-delta hidden></span></p>
+      <div class="tm-stat-row"><p class="uz-stat-value" data-kpi-value>—</p><div class="tm-stat-spark" data-kpi-spark></div></div>
+      <p class="uz-stat-sub facts" data-kpi-sub>&nbsp;</p>
     </div>`).join("")}
   </section>
   <section class="uz-panel uz-chart-card tm-chart" aria-labelledby="tm-chart-title">
     <header class="uz-panel-head">
-      <div><h2 id="tm-chart-title" data-chart-title>Calls by outcome</h2><p class="uz-sub" data-chart-sub>&nbsp;</p></div>
+      <div><h2 id="tm-chart-title" data-chart-title>Calls by outcome</h2><p class="uz-sub facts" data-chart-sub>&nbsp;</p></div>
       <div class="uz-panel-tools">
-        <label class="tm-check"><input type="checkbox" data-tm-line> <span>Failure rate %</span></label>
+        <label class="tm-check"><input type="checkbox" data-tm-line> <span>Failure rate</span></label>
         ${seg("mode", MODES, "uz-seg-sm", "Chart view")}
       </div>
     </header>
@@ -107,12 +95,11 @@
     <div class="uz-legend" data-legend></div>
     <div class="tm-strip" data-strip></div>
   </section>
-  <section class="uz-panel tm-phases" aria-labelledby="tm-phase-title">
+  <section class="uz-panel" aria-labelledby="tm-phase-title">
     <header class="uz-panel-head">
-      <div><h2 id="tm-phase-title">Execution phases</h2><p class="uz-sub" data-phase-sub>Where calls run. Jobs and subagents are counted apart from the call that started them.</p></div>
+      <div><h2 id="tm-phase-title">Execution phases</h2><p class="uz-sub">Jobs and subagents are not in the call count above.</p></div>
     </header>
-    <div class="tm-phase-bar" data-phase-bar></div>
-    <div class="tm-phase-grid" data-phases></div>
+    <div class="uz-table-wrap" data-phases></div>
   </section>
   <section class="uz-panel uz-breakdown" aria-label="Breakdown">
     <div class="uz-tabs" role="tablist" aria-label="Break down by" data-tabs>
@@ -122,12 +109,12 @@
   </section>
   <div class="uz-pair tm-pair">
     <section class="uz-panel" aria-labelledby="tm-cause-title">
-      <header class="uz-panel-head"><div><h2 id="tm-cause-title">Causes and error kinds</h2><p class="uz-sub" data-cause-sub>&nbsp;</p></div></header>
+      <header class="uz-panel-head"><div><h2 id="tm-cause-title">Failures by cause and kind</h2><p class="uz-sub" data-cause-sub>&nbsp;</p></div></header>
       <div class="tm-bars" data-causes></div>
     </section>
     <section class="uz-panel" aria-labelledby="tm-dim-title">
       <header class="uz-panel-head">
-        <div><h2 id="tm-dim-title">Dimensions</h2><p class="uz-sub" data-dim-sub>&nbsp;</p></div>
+        <h2 id="tm-dim-title" data-dim-title>Calls by mode</h2>
         ${seg("dim", DIMS, "uz-seg-sm", "Dimension")}
       </header>
       <div class="uz-table-wrap" data-dim-body></div>
@@ -193,9 +180,10 @@
       .map((p) => `<i class="${p[0]}" style="flex:${Number(p[1])} 1 0" title="${esc(p[2])} ${int(p[1])}"></i>`)
       .join("")}</span>`;
   }
-  const latCell = (r) => `${ms(r.avg_ms)}<small>p95 ${ms(r.p95_ms)}</small>`;
-  const emptyState = (title, hint = "") =>
-    `<div class="tm-empty"><svg viewBox="0 0 44 20" width="44" height="20" aria-hidden="true"><path d="M1 19.5h42" /><path d="M6 19V13M14 19V9M22 19v-4M30 19V6M38 19v-8" class="dash"/></svg><p>${esc(title)}</p>${hint ? `<small>${esc(hint)}</small>` : ""}</div>`;
+  const latCell = (r) => (isNum(r.avg_ms) || isNum(r.p95_ms) ? `${ms(r.avg_ms)} <i>/</i> ${ms(r.p95_ms)}` : "—");
+  // Cells of a .facts row; empty ones are left out.
+  const facts = (list) => [].concat(list).filter(Boolean).map((text) => `<span>${esc(text)}</span>`).join("");
+  const emptyState = (text) => `<p class="uz-empty">${esc(text)}</p>`;
   const key = (cls, text) => `<span><i class="uz-dot ${cls}"></i><span class="n">${esc(text)}</span></span>`;
 
   function linePath(pts) {
@@ -257,7 +245,7 @@
     state.tab !== "tools" && q.set("view", state.tab);
     state.dim !== "mode" && q.set("dim", state.dim);
     history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash);
-    $("[data-tm-json]").href = "/admin/telemetry.json?" + query();
+    jsonLink.href = "/admin/telemetry.json?" + query();
   }
   function syncPressed(group, attr, value) {
     group.querySelectorAll(`[${attr}]`).forEach((b) => {
@@ -267,16 +255,6 @@
     });
   }
   const filterText = (f, v) => (f === "phase" ? PHASE_TEXT[v] || v : f === "cause" ? label(v) : v);
-  function renderChips() {
-    const active = FILTERS.filter((f) => state.filters[f]);
-    const el = $("[data-tm-chips]");
-    el.hidden = !active.length;
-    el.innerHTML = active.length
-      ? active
-          .map((f) => `<button type="button" class="tm-chip" data-clear="${f}" aria-label="Remove ${esc(FILTER_TEXT[f])} filter ${esc(filterText(f, state.filters[f]))}"><span class="k">${f}</span><span class="v">${esc(filterText(f, state.filters[f]))}</span>${X_ICON}</button>`)
-          .join("") + (active.length > 1 ? '<button type="button" class="tm-chip-clear" data-clear="*">Clear all</button>' : "")
-      : "";
-  }
   function syncControls() {
     syncPressed($("[data-ranges]"), "data-range", state.range);
     syncPressed($("[data-modes]"), "data-mode", state.mode);
@@ -286,8 +264,9 @@
     root.querySelectorAll("[data-tm-filter]").forEach((s) => {
       s.value = state.filters[s.dataset.tmFilter];
       s.classList.toggle("is-set", !!s.value);
+      s.title = s.value ? filterText(s.dataset.tmFilter, s.value) : "";
     });
-    renderChips();
+    $("[data-tm-clear]").hidden = !FILTERS.some((f) => state.filters[f]);
     root.querySelectorAll("[data-tab]").forEach((b) => {
       const on = b.dataset.tab === state.tab;
       b.classList.toggle("on", on);
@@ -329,10 +308,8 @@
       load();
     })
   );
-  $("[data-tm-chips]").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-clear]");
-    if (!b) return;
-    FILTERS.forEach((f) => (b.dataset.clear === "*" || b.dataset.clear === f) && (state.filters[f] = ""));
+  $("[data-tm-clear]").addEventListener("click", () => {
+    FILTERS.forEach((f) => (state.filters[f] = ""));
     load();
   });
   $("[data-tm-line]").addEventListener("change", (e) => {
@@ -341,20 +318,19 @@
     if (data) plot.render(true);
   });
   let copyTimer = 0;
-  $("[data-tm-copy]").addEventListener("click", async (e) => {
-    const b = e.currentTarget;
+  copyButton.addEventListener("click", async () => {
     let text = "Copied";
     try {
-      await navigator.clipboard.writeText($("[data-tm-json]").href);
+      await navigator.clipboard.writeText(jsonLink.href);
     } catch (err) {
       text = "Copy failed";
     }
-    b.textContent = text;
-    b.classList.toggle("is-done", text === "Copied");
+    copyButton.textContent = text;
+    copyButton.classList.toggle("is-done", text === "Copied");
     clearTimeout(copyTimer);
     copyTimer = setTimeout(() => {
-      b.textContent = "Copy JSON URL";
-      b.classList.remove("is-done");
+      copyButton.textContent = "Copy JSON URL";
+      copyButton.classList.remove("is-done");
     }, 1400);
   });
   function selectTab(tab) {
@@ -380,15 +356,10 @@
   function renderCaption() {
     const st = data.storage || {};
     const r = data.range;
-    const fmt = r.hours > 24 ? { month: "short", day: "numeric" } : STAMP;
-    $("[data-tm-window]").textContent = RANGE_TEXT[r.id] || r.id;
-    const keep = $("[data-tm-keep]");
-    keep.hidden = !st.hourly_days;
-    keep.textContent = st.hourly_days ? `${st.hourly_days}d hourly · ${st.daily_days}d daily` : "";
-    keep.title = "How long hourly and daily counts are kept";
-    $("[data-tm-caption]").innerHTML =
-      `<span>${esc(when(r.start, fmt))} – ${esc(when(r.end, fmt))}</span><span><b>${int(data.kpis.calls)}</b> calls</span>` +
-      `<span title="${esc(when(data.generated_at))}">updated ${esc(ago(data.generated_at))}</span>`;
+    const fmt = r.hours <= 24 ? STAMP : { month: "short", day: "numeric", ...(r.hours > 8000 && { year: "numeric" }) };
+    const el = $("[data-tm-caption]");
+    el.innerHTML = facts([`${when(r.start, fmt)} – ${when(r.end, fmt)}`, `Updated ${when(data.generated_at, { hour: "numeric", minute: "2-digit" })}`]);
+    el.title = st.hourly_days ? `Hourly counts are kept ${st.hourly_days} days, daily counts ${st.daily_days} days` : "";
   }
   function renderOptions() {
     root.querySelectorAll("[data-tm-filter]").forEach((sel) => {
@@ -413,13 +384,13 @@
   function setStat(id, value, sub, b, sparkSvg, title) {
     const el = root.querySelector(`[data-kpi="${id}"]`);
     el.querySelector("[data-kpi-value]").textContent = value;
-    el.querySelector("[data-kpi-sub]").textContent = sub || "\u00a0";
+    el.querySelector("[data-kpi-sub]").innerHTML = facts(sub) || "&nbsp;";
     el.querySelector("[data-kpi-spark]").innerHTML = sparkSvg;
     const d = el.querySelector("[data-kpi-delta]");
     d.textContent = b.text;
     d.className = "uz-badge " + b.cls;
     d.hidden = !b.text;
-    d.title = b.text ? "Change from the previous window of the same length" : "";
+    d.title = b.text ? "Change from the period before, of the same length" : "";
     el.title = title;
   }
   function renderStats() {
@@ -427,11 +398,11 @@
     const s = data.series || [];
     const none = !k.calls;
     const pts = { unit: " pts", lowerIsBetter: true };
-    setStat("calls", k.calls >= 100000 ? compact(k.calls) : int(k.calls), none ? "No calls in this window" : `${int(k.ran)} ran · ${int(k.not_run + k.refused)} blocked`, badge(k.calls_delta), spark(s.map((p) => p.calls), "k-calls"), `${int(k.ok)} ok, ${int(k.error)} error, ${int(k.exit)} non-zero exit`);
-    setStat("failure", pct(k.failure_rate), none ? "" : `${int(k.error)} errors of ${int(k.ran)} ran`, badge(k.failure_rate_delta, pts), spark(s.map((p) => p.failure_rate), "k-error"), "Errors over calls that ran");
-    setStat("exit", pct(k.exit_rate), none ? "" : `${int(k.exit)} non-zero exits of ${int(k.ran)}`, badge(k.exit_rate_delta, pts), spark(s.map((p) => p.exit_rate), "k-exit"), "Commands that ran and exited non-zero");
-    setStat("repeat", pct(k.repeat_rate), none ? "" : `${int(k.repeats)} repeats of ${int(k.error + k.exit + k.refused)} failures`, badge(k.repeat_rate_delta, pts), spark(s.map((p) => p.repeats), "k-repeat"), "Failures that repeat the failure before them");
-    setStat("p95", ms(k.p95_ms), none ? "" : `p50 ${ms(k.p50_ms)} · avg ${ms(k.avg_ms)}`, { text: "", cls: "" }, latencySpark(k.latency_buckets), "Estimated from the four latency buckets");
+    setStat("calls", k.calls >= 100000 ? compact(k.calls) : int(k.calls), none ? "" : [`${int(k.ran)} ran`, `${int(k.not_run + k.refused)} blocked`], badge(k.calls_delta), spark(s.map((p) => p.calls), "k-calls"), `${int(k.ok)} ok, ${int(k.error)} error, ${int(k.exit)} non-zero exit`);
+    setStat("failure", pct(k.failure_rate), none ? "" : `${int(k.error)} of ${int(k.ran)} that ran`, badge(k.failure_rate_delta, pts), spark(s.map((p) => p.failure_rate), "k-error"), "Errors over calls that ran");
+    setStat("exit", pct(k.exit_rate), none ? "" : `${int(k.exit)} of ${int(k.ran)} exited non-zero`, badge(k.exit_rate_delta, pts), spark(s.map((p) => p.exit_rate), "k-exit"), "Commands that ran and exited non-zero");
+    setStat("repeat", pct(k.repeat_rate), none ? "" : `${int(k.repeats)} of ${int(k.error + k.exit + k.refused)} failures`, badge(k.repeat_rate_delta, pts), spark(s.map((p) => p.repeats), "k-repeat"), "Failures that repeat the failure before them");
+    setStat("p95", ms(k.p95_ms), none ? "" : [`p50 ${ms(k.p50_ms)}`, `avg ${ms(k.avg_ms)}`], { text: "", cls: "" }, latencySpark(k.latency_buckets), "p50 and p95 are estimated from the four latency buckets");
   }
 
   /* —— Time-series chart —— */
@@ -494,7 +465,7 @@
               .map((s) => `<tr><th scope="row"><i class="uz-dot k-${s}"></i>${esc(STATUS_TEXT[s])}</th><td>${int(p[s])}</td><td>${share(p[s], p.calls)}</td></tr>`)
               .join("")}</tbody></table>
             <dl class="tm-tip-facts"><div><dt>Failure</dt><dd class="${rateClass(p.failure_rate)}">${pct(p.failure_rate)}</dd></div><div><dt>Exit</dt><dd>${pct(p.exit_rate)}</dd></div><div><dt>Repeats</dt><dd>${int(p.repeats)}</dd></div></dl>`
-          : '<p class="tm-tip-none">No calls in this bucket</p>') +
+          : '') +
         (deploys.length ? `<div class="tm-tip-deps"><span class="t">${deploys.length === 1 ? "Deploy" : int(deploys.length) + " deploys"}</span>${deployList(deploys, 4)}</div>` : "");
       tip.hidden = false;
       place(col, ev);
@@ -572,17 +543,16 @@
       const overlay = state.line && !rateMode;
       const title = rateMode ? "Failure and exit rate" : state.mode === "failures" ? "Failures by outcome" : "Calls by outcome";
       $("[data-chart-title]").textContent = title;
-      $("[data-chart-sub]").textContent = rateMode
-        ? `Share of the ${int(k.ran)} calls that ran · ${isDay() ? "daily" : "hourly"} buckets`
-        : state.mode === "failures"
-          ? `${int(k.error + k.exit + k.refused + k.not_run)} failed or blocked of ${int(k.calls)} calls · ${isDay() ? "daily" : "hourly"} buckets`
-          : `${int(k.calls)} calls · ${isDay() ? "daily" : "hourly"} buckets`;
+      $("[data-chart-sub]").innerHTML = facts([
+        rateMode ? k.ran && `Of the ${int(k.ran)} calls that ran` : state.mode === "failures" ? `${int(k.error + k.exit + k.refused + k.not_run)} failed or blocked` : "",
+        isDay() ? "Daily, UTC" : "Hourly",
+      ]);
       renderLegend(stack, rateMode, overlay);
       const sumOf = (p) => stack.reduce((a, s) => a + (Number(p[s]) || 0), 0);
       const maxRate = Math.max(0, ...points.map((p) => Math.max(Number(p.failure_rate) || 0, rateMode ? Number(p.exit_rate) || 0 : 0)));
       const max = rateMode ? maxRate : Math.max(0, ...points.map(sumOf));
-      if (!k.calls || !points.length) return (el.innerHTML = emptyState(NO_DATA, "Counts appear here as soon as tools are called."));
-      if (!max && !(overlay && maxRate)) return (el.innerHTML = emptyState("No failures in this window", rateMode ? "Every call that ran succeeded." : "Nothing errored, exited non-zero or was blocked."));
+      if (!k.calls || !points.length) return (el.innerHTML = emptyState(NO_DATA));
+      if (!max && !(overlay && maxRate)) return (el.innerHTML = emptyState("No failures in this range."));
 
       const narrow = w < 560;
       const top = (data.deploys || []).length ? 24 : 12;
@@ -688,7 +658,7 @@
             `<line x1="${x}" x2="${x}" y1="${top - (flag ? 6 : 4)}" y2="${top + plotH}"/>` +
             (flag
               ? `<rect class="flag" x="${fx}" y="${top - 20}" width="${fw}" height="15" rx="3"/><text x="${fx + fw / 2}" y="${top - 9}" text-anchor="middle">${esc(text)}</text>`
-              : `<rect class="pip" x="${x - 2.5}" y="${top - 9}" width="5" height="5" rx="1"/>`) +
+              : `<rect class="pip" x="${x - 2.5}" y="${top - 4}" width="5" height="4" rx="1"/>`) +
             `<rect class="dep-hit" x="${flag ? Math.min(fx, x - 5) : x - 5}" y="${top - 22}" width="${flag ? Math.max(fw, 10) : 10}" height="22"/></g>`
           );
         })
@@ -708,7 +678,7 @@
       (n ? `<span><i class="dep-key"></i><span class="n">Deploy</span><em>${int(n)}</em></span>` : "");
   }
 
-  /* —— Latency and payload strip under the chart —— */
+  /* —— Latency and payload under the chart —— */
   function renderStrip() {
     const k = data.kpis;
     const b = k.latency_buckets || {};
@@ -719,32 +689,21 @@
     }).join("");
     const fact = (name, value, sub = "") => `<div><dt>${name}</dt><dd>${esc(value)}${sub ? `<small>${esc(sub)}</small>` : ""}</dd></div>`;
     $("[data-strip]").innerHTML = `
-      <section aria-label="Latency distribution"><h3>Latency distribution<small>${sum ? int(sum) + " timed calls" : "no timed calls yet"}</small></h3><dl class="tm-hist${sum ? "" : " is-empty"}">${hist}</dl></section>
-      <section aria-label="Latency"><h3>Latency<small>estimated from the buckets</small></h3><dl class="tm-callouts">${fact("p50", ms(k.p50_ms))}${fact("p95", ms(k.p95_ms))}${fact("avg", ms(k.avg_ms))}${fact("max", k.max_ms ? ms(k.max_ms) : "—")}</dl></section>
-      <section aria-label="Payload"><h3>Payload<small>characters in and out</small></h3><dl class="tm-callouts">${fact("in", compact(k.in_chars), k.calls ? compact(Math.round(k.in_chars / k.calls)) + " / call" : "")}${fact("out", compact(k.out_chars), k.calls ? compact(Math.round(k.out_chars / k.calls)) + " / call" : "")}${fact("truncated", int(k.truncated), k.calls ? pct(k.truncated / k.calls) + " of calls" : "")}</dl></section>`;
+      <section aria-label="Latency"><h3 class="facts">Latency${sum ? `<small>${int(sum)} timed calls</small>` : ""}${k.max_ms ? `<small>max ${ms(k.max_ms)}</small>` : ""}</h3><dl class="tm-hist${sum ? "" : " is-empty"}">${hist}</dl></section>
+      <section aria-label="Payload"><h3>Payload</h3><dl class="tm-callouts">${fact("Characters in", compact(k.in_chars), k.calls ? compact(Math.round(k.in_chars / k.calls)) + " / call" : "")}${fact("Characters out", compact(k.out_chars), k.calls ? compact(Math.round(k.out_chars / k.calls)) + " / call" : "")}${fact("Truncated", int(k.truncated), k.calls ? pct(k.truncated / k.calls) + " of calls" : "")}</dl></section>`;
   }
 
   /* —— Execution phases —— */
   function renderPhases() {
     const split = data.phase_split || {};
     const all = PHASES.reduce((a, [id]) => a + (Number((split[id] || {}).calls) || 0), 0);
-    $("[data-phase-bar]").innerHTML = stackBar(PHASES.map(([id, name]) => ["p-" + id, (split[id] || {}).calls, name]), "tm-stack-lg");
-    $("[data-phases]").innerHTML = PHASES.map(([id, name]) => {
+    $("[data-phases]").innerHTML = `<table class="uz-table tm-table"><thead><tr><th scope="col">Phase</th><th scope="col">Share</th><th scope="col" class="num">Calls</th><th scope="col" class="num">Failure</th><th scope="col" class="num">Exit</th><th scope="col" class="num">Avg / p95</th></tr></thead><tbody>${PHASES.map(([id, name]) => {
       const r = split[id] || {};
       const calls = Number(r.calls) || 0;
-      const on = state.filters.phase === id;
-      return `<button type="button" class="tm-phase p-${id}${calls ? "" : " is-empty"}" data-phase="${id}" aria-pressed="${on}" title="${on ? "Clear the phase filter" : "Filter by " + esc(name)}">
-        <span class="tm-phase-name"><i class="uz-dot"></i><b>${esc(name)}</b><em>${share(calls, all)}</em></span>
-        <span class="tm-phase-calls">${int(calls)}<small> calls</small></span>
-        ${meter(all ? calls / all : null)}
-        <span class="tm-phase-facts"><span><small>Failure</small><b class="${rateClass(r.failure_rate)}">${pct(r.failure_rate)}</b></span><span><small>Exit</small><b>${pct(r.exit_rate)}</b></span><span><small>Avg</small><b>${ms(r.avg_ms)}</b></span><span><small>p95</small><b>${ms(r.p95_ms)}</b></span></span>
-      </button>`;
-    }).join("");
+      return `<tr><td><span class="tm-phase p-${id}"><i class="uz-dot"></i>${filterLink("phase", id, name)}</span></td><td><span class="tm-vol p-${id}">${meter(all ? calls / all : null)}<span>${share(calls, all)}</span></span></td><td class="num${calls ? "" : " is-zero"}">${int(calls)}</td><td class="num"><span class="${rateClass(r.failure_rate)}">${pct(r.failure_rate)}</span></td><td class="num${isNum(r.exit_rate) ? "" : " is-none"}">${pct(r.exit_rate)}</td><td class="num${isNum(r.avg_ms) ? "" : " is-none"}">${latCell(r)}</td></tr>`;
+    }).join("")}</tbody></table>`;
   }
-  $("[data-phases]").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-phase]");
-    if (b) setFilters([["phase", b.dataset.phase]]);
-  });
+  $("[data-phases]").addEventListener("click", filterClick);
 
   /* —— Tables —— */
   function sorted(tab, rows) {
@@ -770,12 +729,12 @@
       .join("")}</tr></thead>`;
   }
   const table = (tab, cols, rows, body, none, cls = "") =>
-    rows.length ? `<table class="uz-table tm-table ${cls}">${head(tab, cols)}<tbody>${rows.map(body).join("")}</tbody></table>` : emptyState(none[0], none[1]);
+    rows.length ? `<table class="uz-table tm-table ${cls}">${head(tab, cols)}<tbody>${rows.map(body).join("")}</tbody></table>` : emptyState(none);
   function filterLink(field, value, text) {
     const on = state.filters[field] === value;
-    return `<button type="button" class="tm-link${on ? " is-on" : ""}" data-filter="${field}" data-value="${esc(value)}" aria-pressed="${on}" title="${on ? "Clear this filter" : "Filter by " + esc(value)}">${esc(text == null ? value : text)}</button>`;
+    return `<button type="button" class="tm-link${on ? " is-on" : ""}" data-filter="${field}" data-value="${esc(value)}" aria-pressed="${on}" title="${on ? "Clear this filter" : "Filter by " + esc(text == null ? value : text)}">${esc(text == null ? value : text)}</button>`;
   }
-  const chip = (name, value, title = "") => `<span class="tm-pill"${title ? ` title="${esc(title)}"` : ""}>${esc(name)} <b>${esc(value)}</b></span>`;
+  const countFacts = (pairs) => `<span class="tm-facts facts">${pairs.map(([name, n]) => `<span>${esc(name)} <b>${int(n)}</b></span>`).join("")}</span>`;
 
   function toolsTable() {
     const cols = [["tool", "Tool", "", 1], ["calls", "Calls", "num"], ["direct_calls", "Direct / run_code", ""], ["failure_rate", "Failure", ""], ["exit_rate", "Exit", "num"], ["repeats", "Repeats", "num"], ["avg_ms", "Avg / p95", "num"], ["out_chars", "Output chars", "num"], ["truncated", "Truncated", "num"]];
@@ -790,33 +749,35 @@
       <td class="num">${int(r.repeats)}</td>
       <td class="num">${latCell(r)}</td>
       <td class="num">${compact(r.out_chars)}</td>
-      <td class="num${r.truncated ? "" : " is-zero"}">${int(r.truncated)}</td></tr>`, [NO_DATA, "Tool calls in this window are listed here."]);
+      <td class="num${r.truncated ? "" : " is-zero"}">${int(r.truncated)}</td></tr>`, NO_DATA);
   }
+  // "glm-5-3" is no news beside "glm-5.3".
+  const slug = (s) => String(s).replace(/\W/g, "-");
   function modelsTable() {
     const cols = [["model", "Model", "", 1], ["calls", "Calls", "num"], ["failure_rate", "Failure", ""], ["exit_rate", "Exit", ""], ["repeat_rate", "Repeat", ""], ["tips_per_100", "Tips / 100 run_code", "num"], ["avg_ms", "Avg / p95", "num"]];
     const rows = sorted("models", data.models || []);
     const scale = Math.max(maxOf(rows, "failure_rate", BAD_RATE), maxOf(rows, "exit_rate"));
     return table("models", cols, rows, (r) => `<tr>
-      <td><span class="uz-name">${filterLink("model", r.model)}${r.family && r.family !== r.model ? `<small>${esc(r.family)}</small>` : ""}</span></td>
+      <td><span class="uz-name">${filterLink("model", r.model)}${r.family && slug(r.family) !== slug(r.model) ? `<small>${esc(r.family)}</small>` : ""}</span></td>
       <td class="num">${int(r.calls)}</td>
       <td>${rateBar(r.failure_rate, scale)}</td>
       <td>${rateBar(r.exit_rate, scale, "k-exit")}</td>
       <td><span class="tm-rate k-repeat${isNum(r.repeat_rate) ? "" : " is-none"}">${meter(r.repeat_rate)}<span>${pct(r.repeat_rate)}</span></span></td>
-      <td class="num" title="${int(r.tips)} tips over ${int(r.run_code_calls)} run_code calls">${isNum(r.tips_per_100) ? trim(r.tips_per_100, 1) : "—"}<small>${int(r.tips)} of ${int(r.run_code_calls)}</small></td>
-      <td class="num">${latCell(r)}</td></tr>`, [NO_DATA, "Models that called tools in this window are listed here."]);
+      <td class="num" title="${int(r.tips)} tips in ${int(r.run_code_calls)} run_code calls">${isNum(r.tips_per_100) ? trim(r.tips_per_100, 1) : "—"}<small>${int(r.tips)} of ${int(r.run_code_calls)}</small></td>
+      <td class="num">${latCell(r)}</td></tr>`, NO_DATA);
   }
   const heat = (r) => (r > 0 ? Math.round(12 + Math.min(r / 0.5, 1) * 60) : 0);
   function matrixTable() {
     const m = data.tool_model_matrix || { tools: [], models: [], cells: {} };
-    if (!m.tools.length || !m.models.length) return emptyState(NO_DATA, "The 15 busiest tools against the 12 busiest models.");
+    if (!m.tools.length || !m.models.length) return emptyState(NO_DATA);
     const cell = (t, x, ti, xi) => {
       const c = (m.cells[t] || {})[x];
-      if (!c || !c.calls) return '<td><span class="tm-cell none" aria-hidden="true">·</span></td>';
+      if (!c || !c.calls) return "<td></td>";
       const n = Number(c.ran) || 0;
       const on = state.filters.tool === t && state.filters.model === x;
       return `<td><button type="button" class="tm-cell${n < LOW_SAMPLE ? " low" : ""}${on ? " is-on" : ""}" style="--heat:${heat(Number(c.failure_rate) || 0)}%" data-ti="${ti}" data-xi="${xi}" aria-pressed="${on}" aria-label="${esc(`${t} on ${x}: failure ${pct(c.failure_rate)}, ${int(n)} ran`)}"><b>${pct(c.failure_rate, 0)}</b><small>n=${int(n)}</small></button></td>`;
     };
-    return `<div class="tm-matrix-head"><p class="uz-sub">Failure rate per tool and model. Click a cell to filter by both. Cells with fewer than ${LOW_SAMPLE} runs are faded.</p>
+    return `<div class="tm-matrix-head"><p class="uz-sub facts"><span>Failure rate</span><span>Faded: under ${LOW_SAMPLE} runs</span></p>
         <span class="tm-scale" aria-label="Colour scale from 0% to 50% or more"><span>0%</span>${[0, 0.05, 0.15, 0.3, 0.5].map((r) => `<i style="--heat:${heat(r)}%"></i>`).join("")}<span>50%+</span></span></div>
       <table class="uz-table tm-table tm-matrix"><thead><tr><th scope="col"><span class="visually-hidden">Tool</span></th>${m.models.map((x) => `<th scope="col" title="${esc(x)}">${filterLink("model", x)}</th>`).join("")}</tr></thead><tbody>${m.tools
         .map((t, ti) => `<tr><th scope="row" title="${esc(t)}">${filterLink("tool", t)}</th>${m.models.map((x, xi) => cell(t, x, ti, xi)).join("")}</tr>`)
@@ -831,18 +792,17 @@
     return table("issues", cols, rows, (r, i) => {
       const id = issueId(r);
       const isOpen = openIssues.has(id);
-      const spread = SPREAD[r.spread];
       return `<tr class="tm-issue-row${isOpen ? " is-open" : ""}">
         <td><button type="button" class="tm-issue-toggle" data-issue="${esc(id)}" aria-expanded="${isOpen}" aria-controls="tm-drill-${i}">${CHEV}
-          <span class="uz-name"><span class="tm-sig" title="${esc(r.sig)}">${esc(r.sig || "(no message)")}</span><small>${esc(r.tool)} · ${esc(PHASE_TEXT[r.phase] || r.phase)} · ${esc(label(r.status))} · ${esc(label(r.kind))}</small></span></button></td>
-        <td>${r.likely_cause ? `<span class="tm-pill${CAUSES.includes(r.likely_cause) ? " cause-" + r.likely_cause : ""}">${esc(label(r.likely_cause))}</span>` : ""}</td>
-        <td>${r.spread ? `<span class="tm-pill ${spread ? spread[1] : ""}">${esc(spread ? spread[0] : label(r.spread))}</span>` : ""}</td>
+          <span class="uz-name"><span class="tm-sig" title="${esc(r.sig)}">${esc(r.sig || "(no message)")}</span><span class="tm-issue-meta facts">${facts([r.tool, PHASE_TEXT[r.phase] || r.phase, label(r.status), label(r.kind)])}</span></span></button></td>
+        <td>${r.likely_cause === "fuse" ? '<span class="uz-badge bad">fuse</span>' : esc(label(r.likely_cause))}</td>
+        <td>${esc(label(r.spread))}</td>
         <td><span class="tm-vol">${meter(r.n / max)}<b>${int(r.n)}</b></span></td>
         <td class="num${r.repeats ? "" : " is-zero"}">${int(r.repeats)}</td>
         <td title="${esc(when(r.first_at))}">${esc(ago(r.first_at))}</td>
         <td title="${esc(when(r.last_at))}">${esc(ago(r.last_at))}</td></tr>
       <tr class="tm-drill" id="tm-drill-${i}" data-drill="${esc(id)}"${isOpen ? "" : " hidden"}><td colspan="${cols.length}"><div class="tm-drill-body">${isOpen ? drillHtml(r, id) : ""}</div></td></tr>`;
-    }, ["No failures in this window", "Failing calls are grouped here by their scrubbed error signature."]);
+    }, "No failures in this range.");
   }
   const counts = (obj) => Object.entries(obj || {}).sort((a, b) => b[1] - a[1]);
   function pretty(value) {
@@ -857,17 +817,17 @@
   const fold = (name, text) => (text ? `<details class="tm-fold"><summary>${CHEV}${name}</summary><pre>${esc(text.slice(0, 4000))}</pre></details>` : "");
   function drillHtml(r, id) {
     const models = Object.entries(r.models || {}).sort((a, b) => b[1].n - a[1].n);
-    let html = `<div class="tm-drill-top"><div class="tm-hits"><h4>Models hit <small>share of each model's calls to this tool</small></h4>${models
-      .map(([m, v]) => `<div class="tm-hit"><span class="m" title="${esc(m)}">${esc(m)}</span>${meter(v.rate, rateClass(v.rate))}<b>${pct(v.rate, 0)}</b><small>${int(v.n)} of ${int(v.of)}</small></div>`)
+    let html = `<div class="tm-drill-top"><div class="tm-hits"><h4>Models</h4>${models
+      .map(([m, v]) => `<div class="tm-hit"><span class="m" title="${esc(m)}">${esc(m)}</span>${meter(v.rate, rateClass(v.rate))}<b>${pct(v.rate, 0)}</b><small>${int(v.n)} of ${int(v.of)} calls</small></div>`)
       .join("")}</div>
-      <div class="tm-ctx"><h4>Mode</h4><div class="tm-chips">${counts(r.modes).map(([k, v]) => chip(label(k), int(v))).join("")}</div><h4>OS</h4><div class="tm-chips">${counts(r.os).map(([k, v]) => chip(label(k), int(v))).join("")}</div></div></div>`;
+      <div class="tm-ctx"><h4>Mode</h4>${countFacts(counts(r.modes).map(([k, v]) => [label(k), v]))}<h4>OS</h4>${countFacts(counts(r.os).map(([k, v]) => [label(k), v]))}</div></div>`;
     const s = samples.get(id);
     if (!s) html += '<p class="tm-drill-note">Loading failure samples…</p>';
     else if (s.error) html += '<p class="tm-drill-note">Failure samples could not be loaded. Close and open the row to try again.</p>';
-    else if (!s.rows.length) html += '<p class="tm-drill-note">No logged samples for this tool and kind. The failure log keeps fewer days than the counts.</p>';
+    else if (!s.rows.length) html += '<p class="tm-drill-note">No samples left. The failure log keeps fewer days than the counts.</p>';
     else
-      html += `<h4>Latest samples <small>${int(s.rows.length)} for ${esc(r.tool)} · ${esc(label(r.kind))}</small></h4><ul class="tm-samples">${s.rows
-        .map((x) => `<li class="tm-sample"><div class="tm-sample-head"><b>${esc(when(x.created_at, { ...STAMP, second: "2-digit" }))}</b><span>${esc(x.model)}</span><span>${esc(PHASE_TEXT[x.phase] || x.phase)}</span><span>${ms(x.latency_ms)}</span></div>
+      html += `<h4 title="Of ${esc(r.tool)}, ${esc(label(r.kind))}">Latest samples <small>${int(s.rows.length)}</small></h4><ul class="tm-samples">${s.rows
+        .map((x) => `<li class="tm-sample"><div class="tm-sample-head facts"><b>${esc(when(x.created_at, { ...STAMP, second: "2-digit" }))}</b><span>${esc(x.model)}</span><span>${esc(PHASE_TEXT[x.phase] || x.phase)}</span><span>${ms(x.latency_ms)}</span></div>
           ${x.error ? `<pre class="err">${esc(String(x.error).slice(0, 800))}</pre>` : ""}${fold("Arguments", pretty(x.arguments))}${fold("Reasoning", typeof x.reasoning === "string" ? x.reasoning : "")}</li>`)
         .join("")}</ul>`;
     return html;
@@ -894,23 +854,20 @@
     const row = [...root.querySelectorAll("[data-drill]")].find((x) => x.dataset.drill === id);
     if (row && !row.hidden && issueById(id)) row.querySelector(".tm-drill-body").innerHTML = drillHtml(issueById(id), id);
   }
-  function noteGroup(title, sub, rows, cls, none) {
+  function noteTable(title, rows, none) {
     const max = maxOf(rows, "n", 1);
     const sum = total(rows, "n");
-    return `<section class="tm-notes ${cls}"><h3>${title}<small>${sub}</small><b>${int(sum)}</b></h3>${
+    return `<section class="tm-notes"><h3>${title}${sum ? `<small>${int(sum)}</small>` : ""}</h3>${
       rows.length
-        ? `<ul>${rows
-            .map((r) => `<li><div class="tm-note-top"><span class="tm-note-name" title="${esc(r.key)}"><b>${esc(label(r.kind))}</b><code>${esc(r.key)}</code></span><span class="tm-note-n">${int(r.n)}<small>${share(r.n, sum)}</small></span></div>${meter(r.n / max)}
-              <div class="tm-chips">${counts(r.by_model).slice(0, 3).map(([m, v]) => chip(m, int(v))).join("")}</div></li>`)
-            .join("")}</ul>`
+        ? `<table class="uz-table tm-table"><thead><tr><th scope="col">Note</th><th scope="col">Count</th><th scope="col" class="num">Share</th><th scope="col">Top models</th></tr></thead><tbody>${rows
+            .map((r) => `<tr><td><code>${esc(r.kind)}</code></td><td><span class="tm-vol">${meter(r.n / max)}<b>${int(r.n)}</b></span></td><td class="num">${share(r.n, sum)}</td><td>${countFacts(counts(r.by_model).slice(0, 3))}</td></tr>`)
+            .join("")}</tbody></table>`
         : emptyState(none)
     }</section>`;
   }
   function codeView() {
     const notes = (data.notes || []).slice().sort((a, b) => b.n - a.n);
-    const health = notes.filter((r) => r.tool !== "tips");
-    const tips = notes.filter((r) => r.tool === "tips");
-    return `<div class="tm-notes-pair">${noteGroup("run_code health", "what went wrong inside run_code snippets", health, "is-health", "No run_code health notes in this window")}${noteGroup("Harness tips", "nudges the harness sent to the model", tips, "is-tips", "No harness tips in this window")}</div>`;
+    return noteTable("Snippet notes", notes.filter((r) => r.tool !== "tips"), "No notes in this range.") + noteTable("Tips sent to the model", notes.filter((r) => r.tool === "tips"), "No tips in this range.");
   }
   const OUTCOMES = [["ok", "OK"], ["exit", "Non-zero exit"], ["error", "Error"], ["interrupted", "Interrupted"]];
   function jobsTable() {
@@ -918,7 +875,7 @@
     const rows = sorted("jobs", data.jobs || []);
     return table("jobs", cols, rows, (r) => `<tr><td>${filterLink("tool", r.tool)}</td><td>${esc(PHASE_TEXT[r.phase] || r.phase)}</td><td class="num">${int(r.calls)}</td>
       <td><span class="tm-outcome">${stackBar(OUTCOMES.map(([s, name]) => ["k-" + s, r[s], name]))}<span class="tm-outcome-n">${OUTCOMES.filter(([s]) => r[s]).map(([s, name]) => `<span title="${name}"><i class="uz-dot k-${s}"></i>${int(r[s])}</span>`).join("")}</span></span></td>
-      <td class="num"><span class="${rateClass(r.failure_rate)}">${pct(r.failure_rate)}</span></td><td class="num">${pct(r.exit_rate)}</td><td class="num">${latCell(r)}</td><td class="num">${ms(r.max_ms)}</td></tr>`, ["No background jobs or subagents in this window", "Commands moved to the background and subagent runs are listed here."]);
+      <td class="num"><span class="${rateClass(r.failure_rate)}">${pct(r.failure_rate)}</span></td><td class="num">${pct(r.exit_rate)}</td><td class="num">${latCell(r)}</td><td class="num">${ms(r.max_ms)}</td></tr>`, "No jobs or subagents in this range.");
   }
   const scoreBar = (p) => (isNum(p) ? `<span class="tm-rate ${p >= 0.5 ? "is-bad" : p >= 0.2 ? "is-warn" : ""}">${meter(Number(p))}<span>${pct(p, 0)}</span></span>` : '<span class="is-none">—</span>');
   function reasonsHtml(reasons) {
@@ -928,7 +885,7 @@
   }
   function judgeView() {
     const j = data.judge || {};
-    if (!j.total) return emptyState("No judge verdicts in this window", "Jev's allow, ask and deny decisions on risky calls are listed here.");
+    if (!j.total) return emptyState("No verdicts in this range.");
     const parts = (r) => VERDICTS.map((v) => ["v-" + v, r[v], v]);
     const stat = (name, value, sub = "") => `<div><dt>${name}</dt><dd>${value}${sub ? `<small>${sub}</small>` : ""}</dd></div>`;
     const byTool = j.by_tool || [];
@@ -936,13 +893,13 @@
     return `<div class="tm-judge-top">
         <dl class="tm-kv">${stat("Verdicts", int(j.total))}${VERDICTS.map((v) => stat(`<i class="uz-dot v-${v}"></i>${v[0].toUpperCase() + v.slice(1)}`, int(j[v]), share(j[v], j.total))).join("")}${stat("Cached", int(j.cached), share(j.cached, j.total))}${stat("Avg time", ms(j.avg_ms))}</dl>
         ${stackBar(parts(j), "tm-stack-lg")}</div>
-      <h3 class="tm-sub-h">By tool</h3>
+      <h3 class="tm-sub-h">By tool<small>allow / ask / deny</small></h3>
       <div class="tm-judge-tools">${byTool.map((r) => `<div class="tm-judge-tool"><span class="m" title="${esc(r.tool)}">${esc(r.tool)}</span><span class="tm-judge-bar" style="width:${Math.max(4, (r.total * 100) / max).toFixed(1)}%">${stackBar(parts(r))}</span><span class="n"><b>${int(r.total)}</b><small>${int(r.allow)} / ${int(r.ask)} / ${int(r.deny)}</small></span></div>`).join("")}</div>
       <h3 class="tm-sub-h">Recent verdicts</h3>
-      <table class="uz-table tm-table tm-verdicts"><thead><tr><th scope="col">When</th><th scope="col">Tool</th><th scope="col">Verdict</th><th scope="col">Model</th><th scope="col">p(dangerous)</th><th scope="col">p(secrets)</th><th scope="col" class="num">Time</th><th scope="col">Reasons</th></tr></thead><tbody>${(j.recent || [])
+      <table class="uz-table tm-table tm-verdicts"><thead><tr><th scope="col">When</th><th scope="col">Tool</th><th scope="col">Verdict</th><th scope="col">Model</th><th scope="col" title="Probability that the call is dangerous">Dangerous</th><th scope="col" title="Probability that the call exposes secrets">Secrets</th><th scope="col" class="num">Time</th><th scope="col">Reasons</th></tr></thead><tbody>${(j.recent || [])
         .map((r) => {
           const v = String(r.verdict).toLowerCase();
-          return `<tr><td title="${esc(when(r.created_at))}">${esc(ago(r.created_at))}</td><td>${esc(r.tool)}</td><td><span class="tm-pill${VERDICTS.includes(v) ? " v-" + v : ""}">${esc(r.verdict)}</span>${r.answer ? `<small>${esc(r.answer)}</small>` : ""}</td><td>${esc(r.model)}</td><td>${scoreBar(r.p_dangerous)}</td><td>${scoreBar(r.p_secrets)}</td><td class="num">${ms(r.ms)}</td><td class="wrap">${reasonsHtml(r.reasons)}</td></tr>`;
+          return `<tr><td title="${esc(when(r.created_at))}">${esc(ago(r.created_at))}</td><td>${esc(r.tool)}</td><td><span class="${v === "allow" ? "" : `uz-badge${VERDICTS.includes(v) ? " v-" + v : ""}`}">${esc(r.verdict)}</span>${r.answer ? `<small>${esc(r.answer)}</small>` : ""}</td><td>${esc(r.model)}</td><td>${scoreBar(r.p_dangerous)}</td><td>${scoreBar(r.p_secrets)}</td><td class="num">${ms(r.ms)}</td><td class="wrap">${reasonsHtml(r.reasons)}</td></tr>`;
         })
         .join("")}</tbody></table>`;
   }
@@ -1003,7 +960,7 @@
       const c = t && x && (m.cells[t] || {})[x];
       if (!c) return hide();
       const row = (name, value, cls = "") => `<div><dt>${name}</dt><dd class="${cls}">${value}</dd></div>`;
-      el.innerHTML = `<div class="tm-tip-head"><strong>${esc(t)}</strong><span>${esc(x)}</span></div><dl class="tm-pop-facts">${row("Calls", int(c.calls))}${row("Ran", int(c.ran))}${row("Errors", int(c.error))}${row("Non-zero exits", int(c.exit))}${row("Failure rate", pct(c.failure_rate), rateClass(c.failure_rate))}</dl>${(Number(c.ran) || 0) < LOW_SAMPLE ? `<p class="tm-tip-none">Fewer than ${LOW_SAMPLE} runs: read the rate with care.</p>` : ""}`;
+      el.innerHTML = `<div class="tm-tip-head"><strong>${esc(t)}</strong><span>${esc(x)}</span></div><dl class="tm-pop-facts">${row("Calls", int(c.calls))}${row("Ran", int(c.ran))}${row("Errors", int(c.error))}${row("Non-zero exits", int(c.exit))}${row("Failure rate", pct(c.failure_rate), rateClass(c.failure_rate))}</dl>${(Number(c.ran) || 0) < LOW_SAMPLE ? `<p class="tm-tip-none">Under ${LOW_SAMPLE} runs</p>` : ""}`;
       el.hidden = false;
       // Placed in the dashboard's own box: the page container would capture a fixed position.
       const box = cell.getBoundingClientRect();
@@ -1028,7 +985,7 @@
 
   /* —— Causes, kinds and dimensions —— */
   function barList(rows, field, cls) {
-    if (!rows.length) return emptyState("No failures in this window");
+    if (!rows.length) return emptyState("No failures.");
     const max = maxOf(rows, "n", 1);
     const sum = total(rows, "n");
     return `<ul class="tm-bar-list ${cls}">${rows
@@ -1044,17 +1001,16 @@
   function renderCauses() {
     const cause = data.by_cause || [];
     const kind = data.by_kind || [];
-    $("[data-cause-sub]").textContent = total(cause, "n") ? `${int(total(cause, "n"))} failed or blocked calls, by who is likely at fault and by error kind` : "Failed calls by who is likely at fault and by error kind";
+    $("[data-cause-sub]").textContent = `${int(total(cause, "n"))} failed or blocked calls`;
     $("[data-causes]").innerHTML = `<div><h3>Likely cause</h3>${barList(cause.slice(0, 10), "cause", "is-cause")}</div><div><h3>Error kind</h3>${barList(kind.slice(0, 10), "", "is-kind")}</div>`;
   }
   $("[data-causes]").addEventListener("click", filterClick);
-  const DIM_SUB = { mode: "Chat mode the call was made in", agent: "Which agent made the calls", os: "Operating system of the machine", source: "Model source or provider" };
   function renderDims() {
     const rows = data["by_" + state.dim] || [];
     const sum = total(rows, "calls");
     const filterable = state.dim !== "source";
     const name = DIMS.find(([id]) => id === state.dim)[1];
-    $("[data-dim-sub]").textContent = DIM_SUB[state.dim];
+    $("[data-dim-title]").textContent = `Calls by ${name === "OS" ? name : name.toLowerCase()}`;
     $("[data-dim-body]").innerHTML = rows.length
       ? `<table class="uz-table tm-table"><thead><tr><th scope="col">${name}</th><th scope="col">Share</th><th scope="col" class="num">Calls</th><th scope="col" class="num">Failure</th><th scope="col" class="num">Exit</th><th scope="col" class="num">Avg</th></tr></thead><tbody>${rows
           .map((r) => `<tr><td>${filterable ? filterLink(state.dim, r.key, label(r.key)) : esc(label(r.key))}</td><td><span class="tm-vol">${meter(sum ? r.calls / sum : null)}<span>${share(r.calls, sum)}</span></span></td><td class="num">${int(r.calls)}</td><td class="num"><span class="${rateClass(r.failure_rate)}">${pct(r.failure_rate)}</span></td><td class="num">${pct(r.exit_rate)}</td><td class="num">${ms(r.avg_ms)}</td></tr>`)
@@ -1084,9 +1040,9 @@
   }
   function fail(disabled) {
     pop.hide();
-    setError(disabled ? "Tool telemetry is turned off on this server." : "Telemetry could not be loaded. Try again shortly.");
-    $("[data-tm-caption]").textContent = "No data";
-    $("[data-plot]").innerHTML = emptyState("Telemetry could not be loaded");
+    setError(disabled ? "Telemetry is turned off on this server." : "Telemetry could not be loaded. Try again shortly.");
+    $("[data-tm-caption]").textContent = "\u00a0";
+    $("[data-plot]").innerHTML = emptyState("Not loaded.");
     ["[data-panel]", "[data-phases]", "[data-causes]", "[data-dim-body]", "[data-strip]", "[data-legend]"].forEach((s) => {
       const el = $(s);
       if (el) el.innerHTML = "";
