@@ -1422,6 +1422,9 @@ async def execute_tool(
                 card = await durable_call(
                     task_proposals.create,
                     user_id,
+                    # Queued/recovered turns have an internal request without
+                    # cookies. Do not inherit the worker's ambient time zone.
+                    default_timezone=http_request.cookies.get("fuse_tz", "") if http_request is not None else None,
                     thread_id=int(thread_id or 0),
                     run_id=str((session or {}).get("run_id") or ""),
                     message_id="",
