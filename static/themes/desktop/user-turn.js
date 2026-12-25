@@ -45,6 +45,19 @@ function fillUserText(bubble, text) {
     bubble.innerHTML = deps.renderMarkdown(text, false, []);
   }
 
+// Older prompts have no sent time. Use the paired run's start date, not
+// today's date, and leave it blank when the run has no timing information.
+function syncUserDate(article, reply, sentAt) {
+    const date = article?.querySelector(":scope > .dk-user-foot > time");
+    if (!date || date.dateTime) return;
+    if (!sentAt && (reply?.role !== "assistant" || !reply.endedAt || reply.elapsedMs == null)) return;
+    const start = sentAt ? new Date(sentAt) : new Date(Date.parse(reply.endedAt) - reply.elapsedMs);
+    if (!Number.isFinite(start.getTime())) return;
+    date.dateTime = start.toISOString();
+    date.title = sentAt ? start.toLocaleString() : `Reply started ${start.toLocaleString()}`;
+    date.textContent = start.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
 function renderUser(msg, index) {
     const article = document.createElement("article");
     article.className = "chat-turn is-user";
@@ -100,6 +113,13 @@ function renderUser(msg, index) {
         article.appendChild(more);
       }
     }
+    if (index >= 0 && !msg.noActions) {
+      const foot = document.createElement("div");
+      foot.className = "chat-console-turn dk-user-foot";
+      foot.innerHTML = "<time></time>" + deps.userActionsHtml(Boolean(msg.content));
+      article.appendChild(foot);
+      syncUserDate(article, deps.messages[index + 1], msg.endedAt);
+    }
     return article;
   }
 
@@ -122,5 +142,5 @@ function imagePreviewButton(att) {
 const STEP_CHEVRON =
     '<svg class="chat-step-chevron" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M5 6.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-  return { renderAutoSteps, renderUser, fillUserText, fileExtLabel, imagePreviewButton, STEP_CHEVRON };
+  return { renderAutoSteps, renderUser, syncUserDate, fillUserText, fileExtLabel, imagePreviewButton, STEP_CHEVRON };
 }

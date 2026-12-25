@@ -1,9 +1,6 @@
-/* Calm phone chrome: a borderless bar with a menu glyph and a plain title,
-   wider reading margins, a pill composer and a roomier drawer. Some of it
-   (the composer's and the bubble's rounder shape) applies at every width.
-   Last in design.css, so it settles every earlier rule. */
+/* Composer edges, then touch spacing and the phone drawer. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
-  --dk-comp-r: 20px;
+  --dk-comp-r: 14px;
   & .chat-dock .dk-box::before { border-radius: var(--dk-comp-r); }
   & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])):not(:has(> .chat-queue:not([hidden]))) > .dk-box::before { border-radius: var(--dk-comp-r); }
   /* What sits on the card (slash menu, asks, queue) takes its corners. */
@@ -11,17 +8,32 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-dock > .chat-perm-queue .chat-ask { border-top-left-radius: var(--dk-comp-r); border-top-right-radius: var(--dk-comp-r); }
   & .chat-dock > .chat-perm-queue .chat-ask-track { left: var(--dk-comp-r); right: var(--dk-comp-r); }
   & .chat-turn.is-user:not(.is-auto-steps),
-  & .chat-turn.is-user:has(> .chat-user-files) > .chat-bubble { border-radius: 18px; }
-  & .chat-turn.is-user:not(.is-auto-steps):has(> .chat-user-files) { border-radius: 0; }
-  /* + is a soft round button, the send button's twin. */
-  & .dk-row2 [data-chat-attach] { border-radius: 50%; background: color-mix(in srgb, var(--dk-text) 7%, transparent); color: var(--dk-text); }
+  & .chat-turn.is-user:has(> .chat-user-files, > .dk-user-foot) > .chat-bubble { border-radius: 12px; }
+  & .chat-turn.is-user:not(.is-auto-steps):has(> .chat-user-files, > .dk-user-foot) { border-radius: 0; }
+  /* The attach glyph shares a centre line with send. */
+  & .dk-row2 [data-chat-attach] { border-radius: 50%; color: var(--dk-text); }
+
+  /* Keep both mode labels intact. Give up the meter bars before the
+     percentages and shorten the model only in the space that remains. */
+  @container (max-width: 440px) {
+    & .chat-pool-meter { grid-template-columns: auto auto; column-gap: 4px; padding-inline: 5px; }
+    & .chat-pool-meter .chat-pool-track { display: none; }
+    & .dk-group-r:has(.chat-pool:not([hidden])) .chat-picker-btn .provider-logo { display: none; }
+  }
+  @container (max-width: 374px) {
+    & .dk-group-r:has(.chat-pool:not([hidden])) .chat-picker-btn > small { display: none; }
+    & .dk-group-l .dk-tb.is-lab { padding-inline: 5px; }
+  }
 
   @media (max-width: 800px) {
     --console-gutter: 1.25rem;
-    --dk-comp-r: 24px;
-    & .chat-dock { padding-inline: 12px; }
+    --dk-comp-r: 18px;
+    & .chat-dock { padding-inline: 16px; }
     & .chat-turn.is-user:not(.is-auto-steps) { max-width: 85%; padding: 0.6rem 1rem; }
-    & .chat-md { line-height: 1.65; }
+    & .chat-log { gap: 1rem; padding-block: 0.875rem 1.375rem; }
+    & .chat-flow { gap: 0.625rem; }
+    & .chat-md :is(ul:not(:has(> .chat-md-task)), ol) { padding-left: 1.4em; }
+    & .chat-md { line-height: 1.52; }
 
     /* The bar: no hairline, the canvas's colour, a two-line menu glyph and a
        plain title without the crumb. */
@@ -40,7 +52,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .dk-title-btn svg { width: 14px; height: 14px; }
 
     /* The drawer: wider margins, larger rows, the actions set off from the list. */
-    & .dk-side { padding-inline: 12px; }
+    & .dk-side { padding-inline: 12px; border-right: 0; }
     & .dk-side-head { margin-inline: -12px; padding-inline: 12px 8px; border-bottom-color: transparent; }
     & .dk-top { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--dk-card-line); }
     & .dk-act { gap: 14px; height: 48px; padding-inline: 10px; font-size: 1rem; }
@@ -53,6 +65,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
        for an unread dot or a running spinner. */
     & .dk-age:is(:empty, :has(> .dk-when)) { display: none; }
     & .dk-foot { padding-top: 8px; }
+    & .dk-foot-row { margin-inline: -12px; padding-inline: 12px; height: 56px; }
     & .dk-foot .user-dock-btn { height: 52px; gap: 12px; font-size: 1rem; }
     & .dk-foot .user-dock-btn .user-dock-avatar { width: 36px; height: 36px; font-size: 0.9375rem; }
     & .dk-foot .user-dock-btn .user-dock-copy strong { font-size: 1rem; }

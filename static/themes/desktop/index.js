@@ -76,6 +76,8 @@ export function createDesktopTheme(runtime) {
     get updateAssistant() { return theme.updateAssistant; },
   }));
   Object.assign(theme, createUserTurn({
+    get messages() { return runtime.messages; },
+    get userActionsHtml() { return theme.userActionsHtml; },
     get autoEventLabel() { return runtime.autoEventLabel; },
     get foldInPlace() { return theme.foldInPlace; },
     get ccDuration() { return theme.ccDuration; },
@@ -454,6 +456,7 @@ export function createDesktopTheme(runtime) {
     get tracesSig() { return runtime.tracesSig; },
   }));
   Object.assign(theme, createTranscript({
+    get syncUserDate() { return theme.syncUserDate; },
     get artifactInline() { return runtime.artifactInline; },
     get STEP_ICONS() { return theme.STEP_ICONS; },
     get parseProviderError() { return theme.parseProviderError; },

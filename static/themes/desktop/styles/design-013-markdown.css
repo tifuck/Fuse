@@ -7,7 +7,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   --md-imp: #b39dff;
   --md-warn: #e5b454;
   --md-stop: #f2766b;
-  --md-code: var(--dk-accent);
+  --md-code: var(--dk-text);
   --md-kw: #c4a7ff;
   --md-fn: #82aaff;
   --md-str: #a3d977;
@@ -35,25 +35,39 @@ html[data-chat-view="desktop"][data-chat-scheme="light"] body.is-chat .chat[data
 }
 
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md {
-  /* Body: slightly softer text, more leading and paragraph room. */
-  color: color-mix(in srgb, var(--dk-text) 90%, transparent);
-  line-height: 1.7;
-  overflow-wrap: break-word;
-  & p { margin: 0 0 0.9em; }
+  /* Comfortable lines, distinct paragraphs. Long paths must not widen the column. */
+  color: var(--dk-text);
+  line-height: 1.47;
+  overflow-wrap: anywhere;
+  & p { margin: 0 0 0.75em; }
+  & :is(p, li) { text-wrap: pretty; }
   /* The column stays wide for code, tables and artifacts; prose keeps a reading measure. */
   & > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, .chat-md-alert) { max-inline-size: 80ch; }
   /* A line that introduces a list stays close to it. */
-  & p:has(+ :is(ul, ol)) { margin-bottom: 0; }
+  & p:has(+ :is(ul, ol)) { margin-bottom: 0.55em; }
   & strong { color: var(--dk-text); font-weight: 600; }
 
   /* Headings: clear steps, more space above a section than below. */
   & h1 { margin: 0 0 0.5em; font-size: 1.6em; font-weight: 650; letter-spacing: -0.025em; line-height: 1.2; }
-  & h2 { margin: 1.8em 0 0.5em; font-size: 1.3em; letter-spacing: -0.015em; }
-  & h3 { margin: 1.5em 0 0.35em; font-size: 1.08em; }
-  & h4 { margin: 1.3em 0 0.3em; font-size: 0.95em; color: var(--dk-mute); }
+  & h2 { margin: 1.3em 0 0.5em; font-size: 1.22em; letter-spacing: -0.015em; }
+  & h3 { margin: 1.25em 0 0.45em; font-size: 1.08em; }
+  & h4 { margin: 1.25em 0 0.45em; font-size: 1em; }
 
-  /* Inline code: bare mono, no chip. */
-  & :not(pre) > code { padding: 0; border: 0; background: none; color: var(--md-code); font-size: 0.9em; font-weight: 500; }
+  /* Clone the inset at line breaks; only clickable paths use the link colour. */
+  & :not(pre) > code {
+    padding: 0.06em 0.28em;
+    border: 0;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--dk-text) 8%, transparent);
+    color: var(--md-code);
+    font-size: 0.9em;
+    font-weight: 450;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  & a { --md-code: var(--dk-link); }
 
   /* Links underlined softly; sources as pills; artifact links as a chip. */
   & a { color: var(--dk-link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--dk-link) 40%, transparent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
@@ -64,12 +78,14 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-md 
   & a.chat-md-artifact { display: inline-flex; align-items: center; gap: 0.35em; max-width: 100%; padding: 0.02em 0.5em 0.02em 0.4em; border: 1px solid color-mix(in srgb, var(--dk-link) 25%, transparent); border-radius: var(--dk-ctl-r); background: color-mix(in srgb, var(--dk-link) 10%, transparent); color: var(--dk-link); line-height: 1.5; text-decoration: none; }
   & a.chat-md-artifact::before { content: ""; flex: none; width: 0.95em; height: 0.95em; background: currentColor; -webkit-mask: var(--md-i-doc) center / contain no-repeat; mask: var(--md-i-doc) center / contain no-repeat; }
 
-  /* Lists: one marker shape at every depth, dimmed. */
-  & :is(ul, ol) { margin: 0 0 0.9em; padding-left: 1.4em; }
-  & li :is(ul, ol) { margin: 0.3em 0 0; }
-  & li { margin: 0.3em 0; padding-left: 0.15em; }
+  /* Nested lists sit with their parent, with a hollow second-level marker. */
+  & :is(ul, ol) { margin: 0 0 1.1em; padding-left: 1.85em; }
+  & li :is(ul, ol) { margin: 0.2em 0 0; }
+  & li { margin: 0.2em 0; padding-left: 0.3em; }
+  & li > p:last-child { margin-bottom: 0; }
   & ul { list-style: disc; }
-  & li::marker { color: color-mix(in srgb, var(--dk-mute) 75%, transparent); }
+  & li > ul { list-style: circle; }
+  & li::marker { color: var(--dk-soft); }
   & ol > li::marker { color: var(--dk-mute); font-variant-numeric: tabular-nums; font-weight: 500; }
 
   /* Task lists: a green tick when done, a faint ring when open. */
