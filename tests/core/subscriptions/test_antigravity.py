@@ -439,6 +439,20 @@ def test_an_idle_pool_reads_the_catalog_again_once_no_heartbeat_kept_it_fresh(po
         assert antigravity_catalog.fuse_id("gemini-helium") in run(antigravity.fetch_catalog())
 
 
+@pytest.mark.parametrize("part", [
+    {"type": "file", "file": {"file_data": "YWJj"}},
+    {"type": "input_file", "file_id": "f1"},
+    {"type": "image_url", "image_url": {"url": "https://example.test/a.png"}},
+    {"type": "input_image", "image_url": "http://example.test/b.jpg"},
+])
+def test_antigravity_refuses_unsupported_attachments_before_posting_the_text(pool, monkeypatch, part):
+    body = {"messages": [{"role": "user", "content": [{"type": "text", "text": "inspect"}, part]}]}
+    with http([], monkeypatch) as calls:
+        result, _ = chat(pool, body)
+    assert result.status == 400 and result.body["error"]["message"]
+    assert not calls.requests
+
+
 def test_payload_honest_ua_tools_images_effort_and_thought_signature_replay(pool, monkeypatch):
     body = {
         "model": "antigravity/gemini-4-neon",

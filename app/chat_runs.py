@@ -728,7 +728,7 @@ def sweep_wakes() -> None:
     # delivered, with wake budget left and not stopped by the user.
     rows = list(db.fetchall(
         """SELECT user_id,thread_id,
-                  MAX(COALESCE(json_extract(request, '$.agent.user_resumed_at'), '')) AS resumed_at
+                  MAX(REPLACE(COALESCE(json_extract(request, '$.agent.user_resumed_at'), ''), 'Z', '')) AS resumed_at
            FROM chat_runs WHERE wake_pending=1
            GROUP BY user_id,thread_id"""
     ))
@@ -922,7 +922,7 @@ async def _wake_parent(user_id: int, thread_id) -> None:
         text = "\n".join(lines)
         # A subagent resumed after the thread's Stop is explicit intent to
         # carry on; its user_resumed_at is what the admission guard checks.
-        resumed_at = max((str(item.get("user_resumed_at") or "") for item in candidates), default="")
+        resumed_at = max((str(item.get("user_resumed_at") or "").removesuffix("Z") for item in candidates), default="")
         try:
             result = await durable_call(
                 chat_store.start_turn,

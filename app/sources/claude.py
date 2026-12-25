@@ -33,7 +33,7 @@ from ..config import settings
 from ..plan_usage.cycles import restarted
 from ..crypto import encrypt
 from ..proxy import UsageStream, transport_phase
-from .base import ChatResult
+from .base import ChatResult, UnsupportedInput
 from .grok import apply_usage_guard, is_held as credential_is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
 from . import claude_thread, http_pool, pool_policy, pool_refresh
@@ -798,7 +798,10 @@ class ClaudeSource:
             requested = str(body.get("model") or CLAUDE_MODELS[0])
             upstream = upstream_id(requested)
             want_stream = bool(body.get("stream"))
-            payload = build_messages_payload(body, upstream)
+            try:
+                payload = build_messages_payload(body, upstream)
+            except UnsupportedInput as exc:
+                return exc.result(upstream)
             prefer_id, hint_id, primary_id = await asyncio.to_thread(
                 pool_refresh.pins, "claude", session_id, affinity_id, user_id)
         failover = Failover()

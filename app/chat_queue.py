@@ -99,14 +99,17 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
         stale = not release and "created" in raw and order[1] <= cutoff.timestamp() * 1000 \
             and thread["created_at"] <= cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
         # Merged against the row as it is when written, not as read above: a
-        # Stop's hold stays until a release, and Send now's priority is never
-        # lowered by a slower earlier write.
+        # Stop's hold stays until a release. Send now's priority names its
+        # settings too. At equal priority only an explicit release (including
+        # Resume queue) can replace them, not a retried mirror.
         conn.execute(
             """INSERT INTO chat_queue(thread_id,id,user_id,body,priority,created,held,updated_at) VALUES(?,?,?,?,?,?,?,?)
-               ON CONFLICT(thread_id,id) DO UPDATE SET body=excluded.body,
+               ON CONFLICT(thread_id,id) DO UPDATE SET
+                 body=CASE WHEN excluded.priority>chat_queue.priority OR (? AND excluded.priority=chat_queue.priority)
+                           THEN excluded.body ELSE chat_queue.body END,
                  priority=MAX(chat_queue.priority,excluded.priority),""" + ("held=0," if release else "") + """
                  updated_at=excluded.updated_at""",
-            (thread_id, item_id, user_id, json.dumps(body), order[0], order[1], int(stale), db.now()),
+            (thread_id, item_id, user_id, json.dumps(body), order[0], order[1], int(stale), db.now(), int(release)),
         )
         held = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=?" + db.for_update(conn),
                             (thread_id, item_id)).fetchone()["held"]

@@ -219,6 +219,40 @@ def test_the_stream_translates_text_reasoning_tool_calls_and_cached_usage(pool, 
     assert result.stream.usage["stream_status"] == "complete"
 
 
+REUSED_ITEMS = [
+    {"type": "response.output_item.added", "output_index": index,
+     "item": {"type": "function_call", "id": "fc", "call_id": cid, "name": "read"}}
+    for index, cid in [(2, "c1"), (3, "c2")]
+]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_reused_item_id_resolves_by_call_id_without_output_index(pool, monkeypatch, stream):
+    account("chatgpt", pool[0], linked())
+    upstream = [*REUSED_ITEMS,
+                {"type": "response.output_item.done", "item": {"type": "function_call", "id": "fc", "call_id": "c2",
+                                                               "name": "read", "arguments": '{"path":"b"}'}},
+                {"type": "response.function_call_arguments.done", "item_id": "fc", "call_id": "c1", "arguments": '{"path":"a"}'},
+                COMPLETED]
+    with http(lambda request: ok_stream(*upstream), monkeypatch):
+        result, frames = chat_frames(pool, {"messages": HISTORY[:2], "stream": stream})
+    calls = tool_calls_of(frames) if stream else result.body["choices"][0]["message"]["tool_calls"]
+    assert [(c["id"], c.get("function", c)["arguments"]) for c in calls] == [("c1", '{"path":"a"}'), ("c2", '{"path":"b"}')]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_reused_item_id_without_disambiguation_fails_the_response(pool, monkeypatch, stream):
+    account("chatgpt", pool[0], linked())
+    delta = {"type": "response.function_call_arguments.delta", "item_id": "fc", "delta": '{"path":"b"}'}
+    with http(lambda request: ok_stream(*REUSED_ITEMS, delta, COMPLETED), monkeypatch):
+        result, frames = chat_frames(pool, {"messages": HISTORY[:2], "stream": stream})
+    if stream:
+        assert frames[-1]["error"] and not finish_of(frames)
+        assert result.stream.usage["stream_status"] == "failed"
+    else:
+        assert result.status == 502 and "choices" not in result.body
+
+
 def test_an_output_limit_cut_ends_with_length_and_a_cut_stream_fails(pool, monkeypatch):
     owner, _source = pool
     account("chatgpt", owner, linked())

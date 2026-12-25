@@ -8,7 +8,7 @@ claude_stream's translator (KeyedSource._anthropic).
 """
 from __future__ import annotations
 
-from ...sources.claude_payload import _mark_newest_eligible, _tool_choice, convert_messages, convert_tools
+from ...sources.claude_payload import _mark_newest_eligible, _tool_choice, convert_messages, convert_tools, stop_sequences
 
 _THINKING = ("thinking", "redacted_thinking")
 _MAX_OUT = "max_" + "completion" + "_tokens"
@@ -57,9 +57,7 @@ def build_payload(body: dict, model: str, *, max_tokens: int = 8192) -> dict:
         payload["temperature"] = body["temperature"]
     elif _number(body.get("top_p")):
         payload["top_p"] = body["top_p"]
-    stop = body.get("stop")
-    stops = [stop] if isinstance(stop, str) else stop if isinstance(stop, list) else []
-    stops = [str(s)[:64] for s in stops if isinstance(s, str) and s][:4]
+    stops = stop_sequences(body.get("stop"))
     if stops:
         payload["stop_sequences"] = stops
     return payload

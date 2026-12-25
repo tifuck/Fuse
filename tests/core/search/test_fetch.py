@@ -483,6 +483,26 @@ def test_an_interrupted_read_raises_without_a_request(web, dns):
 # -- page cache, links and read limits -------------------------------------------------
 
 
+@pytest.mark.parametrize("published", ["", "2026-09-09"])
+def test_page_dates_stay_distinct_on_cached_reads(web, dns, published):
+    public(dns, "docs.example")
+    url = "https://docs.example/guide"
+    meta = "<meta property='article:modified_time' content='2026-10-01T08:00:00Z'>"
+    if published:
+        meta += f"<meta property='article:published_time' content='{published}'>"
+    web.page(url, page().replace("</head>", meta + "</head>"))
+
+    for find in (None, "public document"):
+        doc, wrapped, err = read(url, find=find)
+        assert not err and doc.published == published and doc.modified == "2026-10-01"
+        assert "modified: 2026-10-01" in wrapped
+        if published:
+            assert f"published: {published}" in wrapped
+        else:
+            assert "published:" not in wrapped
+    assert len(web.requests) == 1
+
+
 def test_cached_pages_serve_find_query_and_offset_reads_without_the_network(web, dns, monkeypatch):
     monkeypatch.setattr(engine, "FETCH_PER_MIN", 1)
     public(dns, "docs.example")

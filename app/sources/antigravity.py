@@ -68,7 +68,7 @@ from .antigravity_stream import (
     _translated_stream,
 )
 from .antigravity_version import GO_USER_AGENT, user_agent
-from .base import ChatResult
+from .base import ChatResult, UnsupportedInput
 from .grok import apply_usage_guard, is_held as credential_is_held
 from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
 from .pool_session import bind
@@ -1326,6 +1326,8 @@ class AntigravitySource:
                 last = ChatResult(status=200, body=agg_body, usage=agg_usage, credential_id=cid, model=public_id)
                 last.attempts = attempts
                 return last
+            except UnsupportedInput as exc:
+                return exc.result(public_id)
             except httpx.HTTPError as exc:
                 failed = 504 if isinstance(exc, httpx.TimeoutException) else 502
                 phase = "response_received" if resp is not None and resp.status_code == 200 else transport_phase(exc)

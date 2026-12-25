@@ -2,9 +2,12 @@
 (scripts/sql/2026-11-20-run-sweeps.sql): the sweep finds exactly the
 finished background reports that still owe a wake, and batched row reads
 keep the per-child results of the old one-row-at-a-time loops."""
+from datetime import datetime, timezone
 from unittest.mock import patch
 
-from app import chat_runs, chat_store, db
+import pytest
+
+from app import chat_runs, chat_store, chats, db
 from tests.core.agents._support import agent_of, child, coding_user, parent_and_thread
 
 
@@ -36,6 +39,52 @@ def test_the_sweep_wakes_a_finished_background_report_until_it_is_delivered(fres
     chat_store.mark_wake_sent([bg["id"]])
     assert _swept() == []
     assert chat_store.wake_candidates(uid, pk) == []
+
+
+@pytest.mark.parametrize("stop_first", [True, False])
+@pytest.mark.parametrize("resume", ["continue", "message"])
+def test_same_second_stop_and_child_resume_obey_click_order_at_wake_and_admission(fresh_db, stop_first, resume):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    pk = parent["thread_id"]
+    bg = child(uid, thread, parent, background=True)
+    chat_store.save_turn_progress(bg["id"], [{"role": "user", "content": "inspect"}])
+    chat_store.finish_run(bg["id"], {"content": "partial"}, "interrupted")
+    chat_store.finish_run(parent["id"], {"content": "ok"}, "completed")
+
+    now = datetime.now(timezone.utc)
+    with patch.object(db, "now", return_value=now.strftime("%Y-%m-%dT%H:%M:%SZ")), patch("app.chat_run_state.datetime") as clock:
+        clock.now.return_value = now
+        if stop_first:
+            assert chat_store.request_cancel(uid, parent["id"])
+        if resume == "continue":
+            chat_store.resume_run(uid, bg["id"])
+        else:
+            assert chat_store.message_child(uid, bg["id"], "again") == "continued"
+        if not stop_first:
+            assert chat_store.request_cancel(uid, parent["id"])
+
+    chat_store.finish_run(bg["id"], {"content": "report"}, "completed")
+    assert _swept() == ([(uid, pk)] if stop_first else [])
+    assert chat_store.list_thread_agents(uid, pk)[0]["wake_state"] == ("retrying" if stop_first else "held")
+    [candidate] = chat_store.wake_candidates(uid, pk)
+
+    def admit():
+        return chat_store.start_turn(uid, pk, "report", None, None, auto=True, auto_resumed_at=candidate["user_resumed_at"])
+
+    if stop_first:
+        assert admit()["run"]
+    else:
+        with pytest.raises(chats.ChatValidationError, match="explicit resume required"):
+            admit()
+
+
+def test_an_ambiguous_legacy_resume_does_not_override_stop():
+    stamp = "2026-01-01T00:00:00Z"
+    later = "2026-01-01T00:00:00.123456Z"
+    assert not chat_store.resumed_after_stop({"user_resumed_at": stamp}, stamp)
+    assert not chat_store.resumed_after_stop({"user_resumed_at": stamp}, later)
+    assert chat_store.resumed_after_stop({"user_resumed_at": later}, stamp)
 
 
 def test_the_wake_offers_task_id_only_for_a_child_with_a_saved_transcript(fresh_db):
