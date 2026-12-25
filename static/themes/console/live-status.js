@@ -84,13 +84,21 @@ function streamSpeed(msg, word) {
   }
 
 // Seconds keep two digits and go past an hour, so the clock holds its width.
-function statusClock(seconds) {
-    const total = Math.max(0, Math.floor(seconds || 0));
+function statusClock(total) {
     const two = (n) => String(n).padStart(2, "0");
     if (total < 60) return `${total}s`;
     if (total < 3600) return `${Math.floor(total / 60)}m ${two(total % 60)}s`;
     if (total < 86400) return `${Math.floor(total / 3600)}h ${two(Math.floor(total / 60) % 60)}m`;
     return `${Math.floor(total / 86400)}d ${two(Math.floor(total / 3600) % 24)}h`;
+  }
+
+// The server's own time replaces the page's guess with each checkpoint, often
+// a second lower: the clock waits for it instead of stepping back. Further
+// off, the guess was wrong (the machine's clock is) and the server's stands.
+function steadySeconds(msg, seconds) {
+    const total = Math.max(0, Math.floor(seconds || 0));
+    const back = (msg._consoleSeconds || 0) - total;
+    return back > 0 && back <= 2 ? msg._consoleSeconds : (msg._consoleSeconds = total);
   }
 
 function formatConsoleLiveStatus(msg, groups, opts) {
@@ -99,7 +107,7 @@ function formatConsoleLiveStatus(msg, groups, opts) {
     const word = steadyWord(msg, want);
     // A word held past its step (a call that just started) is not streaming.
     const speed = streamSpeed(msg, want === "Thinking" || want === "Writing" ? word : "");
-    return { verb: word, meta: { clock: statusClock(opts?.seconds ?? deps.liveElapsedSeconds(msg, true)), speed } };
+    return { verb: word, meta: { clock: statusClock(steadySeconds(msg, opts?.seconds ?? deps.liveElapsedSeconds(msg, true))), speed } };
   }
 
 function syncActivityElapsed(article, msg, live) {

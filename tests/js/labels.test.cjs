@@ -312,6 +312,9 @@ test('console status line: the clock keeps its width', async (t) => {
     at.seconds = seconds;
     assert.equal(line({}).meta.clock, text);
   }
+  const msg = {};
+  const shown = [5, 4.2, 5, 6, 300, 6].map((seconds) => { at.seconds = seconds; return line(msg).meta.clock; });
+  assert.deepEqual(shown, ['5s', '5s', '5s', '6s', '5m 00s', '6s'], 'no step back for a checkpoint; a guess far off gives way');
 });
 
 test('console: a call waiting on a permission reads as the user\'s turn until it is answered or runs out', async (t) => {
