@@ -296,15 +296,16 @@ async def install_with_code(code: str, request: Request):
 
 @router.websocket("/agent/v1/connect")
 async def connect(ws: WebSocket):
-    ip = ""
-    if ws.client:
-        ip = ws.client.host or ""
-    if ip and not limiter.allow(f"agent-ws:{ip}", 300, 60):
+    ip = client_ip(ws)
+    # Bound unauthenticated opens, including sockets that never send a hello.
+    # A fleet can reconnect through one NAT; the hub charges verified tokens
+    # per machine, and keeps the tighter IP limit for pairings and failures.
+    if not limiter.allow(f"agent-ws-open:{ip}", 3000, 60) or agent_hub.hello_blocked(ip):
         await ws.close(code=4429)
         return
     await ws.accept()
     try:
-        await agent_hub.handle_socket(ws)
+        await agent_hub.handle_socket(ws, ip=ip)
     except Exception:
         logger.exception("agent socket failed")
         try:

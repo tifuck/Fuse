@@ -7,12 +7,14 @@ import json
 import logging
 import re
 import time
+import weakref
 from uuid import uuid4
 
 from starlette.websockets import WebSocketDisconnect
 
 from . import hosts
 from .hosts import HostError
+from .security import limiter
 
 logger = logging.getLogger(__name__)
 
@@ -25,9 +27,15 @@ _background: set[asyncio.Task] = set()
 _cancel_replay: dict[tuple[int, int], dict[str, float]] = {}
 CANCEL_REPLAY_SECONDS = 7_260.0  # max exec deadline (2 h background) + reconnect slack
 CANCEL_REPLAY_CAP = 4096
-_lock = asyncio.Lock()
+# Only hellos for the same machine serialize. Removing its lock also
+# invalidates any handshake still awaiting the token check or the socket.
+_hello_locks: weakref.WeakValueDictionary[tuple[int, int], asyncio.Lock] = weakref.WeakValueDictionary()
+_auth_slots: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()
 MAX_INFLIGHT = 128
 HELLO_TIMEOUT = 15.0
+HELLO_SEND_TIMEOUT = 5.0
+HELLO_IP_LIMIT = 300
+RECONNECT_LIMIT = 60
 # How long jobs in flight when a socket drops stay parked for the same
 # connector process to come back with their results. It must outlast the
 # connector noticing the dead link (ping 20 s + pong 15 s) plus its reconnect,
@@ -171,10 +179,10 @@ def _names(value) -> tuple[str, ...] | None:
 
 async def disconnect(user_id: int, host_id: int, reason: str = "disabled") -> None:
     key = (int(user_id), int(host_id))
-    async with _lock:
-        rec = _conns.pop(key, None)
-        held = _held.pop(key, None)
-        _dropped_at.pop(key, None)
+    _hello_locks.pop(key, None)
+    rec = _conns.pop(key, None)
+    held = _held.pop(key, None)
+    _dropped_at.pop(key, None)
     if rec is not None:
         await _finish_rec(rec, reason)
     if held is not None:
@@ -203,13 +211,14 @@ async def _mark_offline(key: tuple[int, int], hello: asyncio.Task | None) -> Non
 
 async def close_user(user_id: int) -> None:
     uid = int(user_id)
-    async with _lock:
-        keys = [k for k in _conns if k[0] == uid]
-        recs = [_conns.pop(k) for k in keys]
-        held_keys = [k for k in _held if k[0] == uid]
-        held = [_held.pop(k) for k in held_keys]
-        for k in [k for k in _dropped_at if k[0] == uid]:
-            _dropped_at.pop(k, None)
+    for k in [k for k in _hello_locks if k[0] == uid]:
+        _hello_locks.pop(k, None)
+    keys = [k for k in _conns if k[0] == uid]
+    recs = [_conns.pop(k) for k in keys]
+    held_keys = [k for k in _held if k[0] == uid]
+    held = [_held.pop(k) for k in held_keys]
+    for k in [k for k in _dropped_at if k[0] == uid]:
+        _dropped_at.pop(k, None)
     for rec in recs:
         await _finish_rec(rec, "logout")
     for rec in held:
@@ -222,11 +231,11 @@ async def close_user(user_id: int) -> None:
 
 
 async def drain() -> None:
-    async with _lock:
-        recs = list(_conns.values())
-        _conns.clear()
-        held = list(_held.values())
-        _held.clear()
+    _hello_locks.clear()
+    recs = list(_conns.values())
+    _conns.clear()
+    held = list(_held.values())
+    _held.clear()
     for rec in recs:
         await _finish_rec(rec, "shutdown")
     for rec in held:
@@ -290,25 +299,16 @@ async def _finish_rec(rec: dict, reason: str) -> None:
     await _close_ws(rec.get("ws"), reason)
 
 
-async def _hold_pending(key: tuple[int, int], pending: dict, chunks=None, inst: str = "") -> None:
+def _hold_pending(key: tuple[int, int], pending: dict, chunks=None, inst: str = "") -> None:
     if not pending:
         return
     rec = {"pending": dict(pending), "chunks": {k: v for k, v in (chunks or {}).items() if k in pending}, "task": None,
            "user_id": key[0], "host_id": key[1], "inst": inst, "until": time.monotonic() + HOLD_SECONDS}
     pending.clear()
-    async with _lock:
-        live = _conns.get(key)
-        if live is not None:
-            if _same_process(live, inst):
-                live.setdefault("pending", {}).update(rec["pending"])
-                live.setdefault("chunks", {}).update(rec["chunks"])
-                rec["pending"].clear()
-        else:
-            old = _held.pop(key, None)
-            _held[key] = rec
-    if live is not None:
-        _fail_pending(rec["pending"], _RESTARTED)
-        return
+    # No await between unpublishing the socket and parking its jobs: a
+    # replacement can immediately receive results as soon as hello_ok lands.
+    old = _held.get(key)
+    _held[key] = rec
     if old:
         _fail_pending(old.get("pending") or {})
         task = old.get("task")
@@ -322,7 +322,7 @@ async def _expire_held(key: tuple[int, int], rec: dict) -> None:
         await asyncio.sleep(HOLD_SECONDS)
     except asyncio.CancelledError:
         return
-    async with _lock:
+    async with _hello_locks.setdefault(key, asyncio.Lock()):
         cur = _held.get(key)
         if cur is not rec:
             return
@@ -777,24 +777,45 @@ def _utf8(text: str) -> str:
     return text.encode("utf-8", "replace").decode("utf-8")
 
 
-async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
+def hello_blocked(ip: str) -> bool:
+    return limiter.retry_after(f"agent-ws-bad:{ip}", HELLO_IP_LIMIT, 60) > 0
+
+
+async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT, ip: str = "") -> None:
     """First text frame is hello (code or token). Then job/res until close."""
+    async def reject(code: int, err: dict | None = None) -> None:
+        if ip and not limiter.allow(f"agent-ws-bad:{ip}", HELLO_IP_LIMIT, 60):
+            code = 4429
+        elif err:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(HELLO_SEND_TIMEOUT):
+                    await ws.send_json(err)
+        await ws.close(code=code)
+
     try:
         raw = await asyncio.wait_for(ws.receive_text(), timeout=hello_timeout)
     except Exception:
-        await ws.close(code=4408)
+        await reject(4408)
         return
     try:
         msg = json.loads(raw)
     except (ValueError, RecursionError):  # ValueError: JSONDecodeError and over-long integers
-        await ws.close(code=4400)
+        await reject(4400)
         return
     if not isinstance(msg, dict) or msg.get("t") != "hello":
-        await ws.close(code=4400)
+        await reject(4400)
         return
+    # Limit concurrent DB probes from one IP. Otherwise a burst of bad
+    # tokens could all pass the failure check before one lookup returns.
     try:
-        user_id, host_id, alias, minted, paired = await _hello(msg)
+        async with _auth_slots.setdefault(ip, asyncio.Semaphore(16)):
+            if ip and hello_blocked(ip):
+                raise AgentError("too many handshakes", 429)
+            user_id, host_id, alias, minted, paired = await _hello(msg, ip)
     except HostError as exc:
+        if exc.status_code == 429:
+            await ws.close(code=4429)
+            return
         err = {"v": 1, "t": "hello_err", "error": exc.detail}
         if exc.status_code == 401:
             # Connectors back off slowly on auth failures; the code spares
@@ -803,20 +824,21 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
         if getattr(exc, "revoked", False):
             # No machine has this token any more: the connector may forget it.
             err["revoked"] = True
-        try:
-            await ws.send_json(err)
-        except Exception:
-            pass
-        await ws.close(code=4401 if exc.status_code == 401 else 4400)
+        await reject(4401 if exc.status_code == 401 else 4400, err)
+        return
+    if ip and not minted and not limiter.allow(f"agent-reconnect:{user_id}:{host_id}", RECONNECT_LIMIT, 60):
+        await ws.close(code=4429)
         return
     hello_ok = {"v": 1, "t": "hello_ok", "host_id": host_id, "alias": alias}
     if minted:
         hello_ok["token"] = minted
     if paired.get("dead"):
         hello_ok["dead"] = paired["dead"]
+
     async def send_hello() -> None:
         try:
-            await ws.send_json(hello_ok)
+            async with asyncio.timeout(HELLO_SEND_TIMEOUT):
+                await ws.send_json(hello_ok)
         except Exception:
             code = str(msg.get("code") or "")
             if paired.get("reused"):
@@ -847,9 +869,14 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
     orphaned: dict = {}
     lost: dict = {}
     token = minted or str(msg.get("token") or "").strip()
-    async with _lock:
-        if await asyncio.to_thread(hosts.agent_token_current, user_id, host_id, hosts.token_hash(token)):
+    gate = _hello_locks.setdefault(key, asyncio.Lock())
+    async with gate:
+        current = await asyncio.to_thread(hosts.agent_token_current, user_id, host_id, hosts.token_hash(token))
+        if current and _hello_locks.get(key) is gate:
             await send_hello()
+        # A revoke can finish during either await. Check the same gate again
+        # and publish without yielding, including the transfer of held jobs.
+        if current and _hello_locks.get(key) is gate:
             old = _conns.pop(key, None)
             held = _held.get(key)
             if held:
@@ -995,7 +1022,7 @@ async def handle_socket(ws, *, hello_timeout: float = HELLO_TIMEOUT) -> None:
             rec["pending"] = {}
             if leftover:
                 # Connector workers retain results across transient reconnects.
-                await _hold_pending(key, leftover, rec.get("chunks"), inst)
+                _hold_pending(key, leftover, rec.get("chunks"), inst)
             else:
                 await _mark_offline(key, task)
 
@@ -1027,7 +1054,7 @@ async def _after_hello(user_id: int, host_id: int, msg: dict) -> None:
         logger.exception("enable coding after agent hello failed")
 
 
-async def _hello(msg: dict) -> tuple[int, int, str, str, dict]:
+async def _hello(msg: dict, ip: str) -> tuple[int, int, str, str, dict]:
     code = str(msg.get("code") or "").strip()
     token = str(msg.get("token") or "").strip()
     meta = {
@@ -1038,6 +1065,8 @@ async def _hello(msg: dict) -> tuple[int, int, str, str, dict]:
         "arch": msg.get("arch") or "",
     }
     if code:
+        if ip and not limiter.allow(f"agent-ws:{ip}", HELLO_IP_LIMIT, 60):
+            raise AgentError("too many pairing attempts", 429)
         view, minted = await asyncio.to_thread(hosts.redeem_pairing, code, meta, msg.get("have"))
         return int(view["user_id"]), int(view["id"]), view["alias"], minted, view
     if token:
