@@ -67,7 +67,7 @@ async def cursor_poll(request: Request):
         except Exception:
             logger.warning("Cursor usage refresh failed after sign-in", exc_info=True)
     invalidate_model_cache("cursor")
-    _pool_flash[user["id"]] = ("ok", "Cursor account added to the pool.", "cursor")
+    _pool_flash[user["id"]] = ("ok", "Cursor account added.", "cursor")
     return JSONResponse({"ok": True})
 
 
@@ -97,7 +97,7 @@ async def cursor_add(request: Request, api_key: str = Form(""), label: str = For
         return RedirectResponse("/sources#pool-cursor", status_code=303)
     logins.drop(user["id"], "cursor")
     invalidate_model_cache("cursor")
-    _pool_flash[user["id"]] = ("ok", "Cursor account added to the pool.", "cursor")
+    _pool_flash[user["id"]] = ("ok", "Cursor account added.", "cursor")
     return RedirectResponse("/sources#pool-cursor", status_code=303)
 
 

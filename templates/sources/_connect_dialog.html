@@ -1,13 +1,10 @@
 <dialog class="modal" id="key-{{ p.id }}-dialog" aria-labelledby="key-{{ p.id }}-title"{% if keys_flash_kind == 'err' and keys_flash_provider == p.id %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <div>
-        <p class="metric-label">{{ p.label }} · API key</p>
-        <h2 id="key-{{ p.id }}-title">Add your {{ p.label }} key</h2>
-      </div>
+      <h2 id="key-{{ p.id }}-title">Add your {{ p.label }} key</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close {{ p.label }} key dialog">Close</button>
     </header>
-    <p class="aside">Requests bill this key. Fuse checks it against {{ p.label }}'s model list, stores it encrypted, never shows it again and never shares it.</p>
+    <p class="aside">Requests bill this key. Only you use it. Fuse stores it encrypted and never shows it again.</p>
     {% if keys_flash_kind == 'err' and keys_flash_provider == p.id %}
     <p class="callout fault" role="alert">{{ keys_flash_msg }}</p>
     {% endif %}

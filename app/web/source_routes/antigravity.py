@@ -63,7 +63,7 @@ async def antigravity_complete(request: Request, code: str = Form("")):
         _pool_flash[user["id"]] = ("err", err or "Could not link this Antigravity account.", "antigravity")
         return RedirectResponse("/sources", status_code=303)
     invalidate_model_cache("antigravity")
-    _pool_flash[user["id"]] = ("ok", "Antigravity account added to the pool.", "antigravity")
+    _pool_flash[user["id"]] = ("ok", "Antigravity account added.", "antigravity")
     return RedirectResponse("/sources", status_code=303)
 
 

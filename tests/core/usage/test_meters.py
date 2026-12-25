@@ -8,7 +8,7 @@ from tests.core.usage._support import grok_extra, pool_account, pool_rows, user
 def test_the_pool_meter_is_a_mean_and_an_empty_pool_has_no_reading():
     assert stats.pool_meter([50.0, 50.0])["percent"] == 50.0
     meter = stats.pool_meter([0.0, USAGE_BUSY], plans=["plus", "plus"])
-    assert (meter["percent"], meter["busy"], meter["count_label"]) == (49.0, 1, "2 Plus · 1 at cap")
+    assert (meter["percent"], meter["busy"], meter["count_label"]) == (49.0, 1, "2 Plus, 1 at cap")
     # A plan name missing for one sample falls back to a plain count.
     assert stats.pool_meter([10.0, 20.0], plans=["pro", ""])["count_label"] == "2 plans"
     empty = stats.pool_meter([])
@@ -28,7 +28,7 @@ def test_the_grok_meter_counts_live_subscribed_plans_and_holds_only_for_others(f
     for_others = stats.grok_pool_meter(rows)
     for_owner = stats.grok_pool_meter(rows, owner_id=owner)
 
-    assert (for_others["percent"], for_others["n"], for_others["count_label"]) == (20.0, 1, "1 plan · 1 no reading")
+    assert (for_others["percent"], for_others["n"], for_others["count_label"]) == (20.0, 1, "1 plan, 1 no reading")
     assert (for_owner["percent"], for_owner["n"]) == (50.0, 2)
 
 
@@ -44,4 +44,4 @@ def test_chatgpt_meters_split_free_from_paid_and_read_the_fullest_window(fresh_d
 
     assert (paid["percent"], paid["count_label"]) == (70.0, "1 Plus")
     # Free plans have a monthly window only; a short one is ignored.
-    assert (free["percent"], free["count_label"]) == (10.0, "1 Free · 1 no reading")
+    assert (free["percent"], free["count_label"]) == (10.0, "1 Free, 1 no reading")

@@ -75,7 +75,7 @@ def _err(exc: BaseException) -> str:
         if text and text not in parts:
             parts.append(text)
         cur = cur.__cause__ or getattr(cur, "__context__", None)
-    detail = " — ".join(parts) if parts else type(exc).__name__
+    detail = ": ".join(parts) if parts else type(exc).__name__
     return f"{type(exc).__name__}: {detail}"[:220]
 
 
@@ -97,7 +97,7 @@ async def _http_get(
             r = await client.get(url, headers=headers or {})
         return True, f"{url} → HTTP {r.status_code}", r.status_code
     except Exception as e:
-        return False, f"{url} — {_err(e)}", None
+        return False, f"{url}: {_err(e)}", None
 
 
 def _auth_headers(src) -> dict:
@@ -166,7 +166,7 @@ async def _probe_chatgpt(src) -> list[dict]:
             _check(
                 "Chat",
                 True,
-                "Skipped — Fuse does not send ChatGPT completions as a probe.",
+                "Skipped. A test never sends ChatGPT completions.",
                 skip=True,
             )
         )
@@ -199,7 +199,7 @@ async def _probe_chatgpt(src) -> list[dict]:
         _check(
             "Chat",
             True,
-            "Skipped — Fuse does not send ChatGPT completions as a probe.",
+            "Skipped. A test never sends ChatGPT completions.",
             skip=True,
         )
     )
@@ -218,7 +218,7 @@ async def _probe_grok(src) -> list[dict]:
             _check(
                 "Chat",
                 True,
-                "Skipped — Fuse does not send Grok completions as a probe.",
+                "Skipped. A test never sends Grok completions.",
                 skip=True,
             )
         )
@@ -275,7 +275,7 @@ async def _probe_grok(src) -> list[dict]:
         _check(
             "Chat",
             True,
-            "Skipped — Fuse does not send Grok completions as a probe.",
+            "Skipped. A test never sends Grok completions.",
             skip=True,
         )
     )
@@ -294,7 +294,7 @@ async def _probe_zai(src) -> list[dict]:
             _check(
                 "Chat",
                 True,
-                "Skipped — Fuse does not send Z.AI completions as a probe.",
+                "Skipped. A test never sends Z.AI completions.",
                 skip=True,
             )
         )
@@ -351,7 +351,7 @@ async def _probe_zai(src) -> list[dict]:
         _check(
             "Chat",
             True,
-            "Skipped — Fuse does not send Z.AI completions as a probe.",
+            "Skipped. A test never sends Z.AI completions.",
             skip=True,
         )
     )
@@ -377,7 +377,7 @@ async def _probe_kimi(src) -> list[dict]:
             _check(
                 "Chat",
                 True,
-                "Skipped — Fuse does not send Kimi completions as a probe.",
+                "Skipped. A test never sends Kimi completions.",
                 skip=True,
             )
         )
@@ -434,7 +434,7 @@ async def _probe_kimi(src) -> list[dict]:
         _check(
             "Chat",
             True,
-            "Skipped — Fuse does not send Kimi completions as a probe.",
+            "Skipped. A test never sends Kimi completions.",
             skip=True,
         )
     )
@@ -457,7 +457,7 @@ async def _probe_antigravity(src) -> list[dict]:
     if not creds:
         checks.append(_check("Accounts", False, "No Antigravity accounts linked"))
         checks.append(
-            _check("Chat", True, "Skipped — Fuse does not send Antigravity completions as a probe.", skip=True)
+            _check("Chat", True, "Skipped. A test never sends Antigravity completions.", skip=True)
         )
         return checks
     checks.append(_check("Accounts", True, f"{len(creds)} linked"))
@@ -497,7 +497,7 @@ async def _probe_antigravity(src) -> list[dict]:
     else:
         checks.append(_check("Catalog", bool(names), _summary(names) if names else "No models listed"))
     checks.append(
-        _check("Chat", True, "Skipped — Fuse does not send Antigravity completions as a probe.", skip=True)
+        _check("Chat", True, "Skipped. A test never sends Antigravity completions.", skip=True)
     )
     return checks
 
@@ -518,7 +518,7 @@ async def _probe_claude(src) -> list[dict]:
     if not creds:
         checks.append(_check("Accounts", False, "No Claude accounts linked"))
         checks.append(
-            _check("Chat", True, "Skipped — Fuse does not send Claude completions as a probe.", skip=True)
+            _check("Chat", True, "Skipped. A test never sends Claude completions.", skip=True)
         )
         return checks
     checks.append(_check("Accounts", True, f"{len(creds)} linked"))
@@ -558,7 +558,7 @@ async def _probe_claude(src) -> list[dict]:
     else:
         checks.append(_check("Catalog", bool(names), _summary(names) if names else "No models listed"))
     checks.append(
-        _check("Chat", True, "Skipped — Fuse does not send Claude completions as a probe.", skip=True)
+        _check("Chat", True, "Skipped. A test never sends Claude completions.", skip=True)
     )
     return checks
 
@@ -567,7 +567,7 @@ async def _probe_cursor(src) -> list[dict]:
     """Usage and catalog only. Never send a Cursor completion."""
     from .cursor import credential_is_authed, is_held, refresh_quota
 
-    skip = _check("Chat", True, "Skipped — Fuse does not send Cursor completions as a probe.", skip=True)
+    skip = _check("Chat", True, "Skipped. A test never sends Cursor completions.", skip=True)
     creds = db.fetchall("SELECT * FROM credentials WHERE source_id=? AND disabled=0", (src.source_id,))
     if not creds:
         return [_check("Accounts", False, "No Cursor accounts linked"), skip]
@@ -610,7 +610,7 @@ async def _probe_mimo(src) -> list[dict]:
     if not creds:
         checks.append(_check("Accounts", False, "No Xiaomi keys linked"))
         checks.append(
-            _check("Chat", True, "Skipped — Fuse does not send MiMo completions as a probe.", skip=True)
+            _check("Chat", True, "Skipped. A test never sends MiMo completions.", skip=True)
         )
         return checks
     checks.append(_check("Accounts", True, f"{len(creds)} linked"))
@@ -649,7 +649,7 @@ async def _probe_mimo(src) -> list[dict]:
         checks.append(_check("Catalog", False, f"Could not list models ({type(e).__name__})"))
     else:
         checks.append(_check("Catalog", bool(names), _summary(names) if names else "No models listed"))
-    checks.append(_check("Chat", True, "Skipped — Fuse does not send MiMo completions as a probe.", skip=True))
+    checks.append(_check("Chat", True, "Skipped. A test never sends MiMo completions.", skip=True))
     return checks
 
 
@@ -657,7 +657,7 @@ async def _probe_nanogpt(src) -> list[dict]:
     """Usage and catalog only. Never send a NanoGPT completion."""
     from . import nanogpt
 
-    skipped = _check("Chat", True, "Skipped — Fuse does not send NanoGPT completions as a probe.", skip=True)
+    skipped = _check("Chat", True, "Skipped. A test never sends NanoGPT completions.", skip=True)
     creds = db.fetchall("SELECT * FROM credentials WHERE source_id=? AND disabled=0", (src.source_id,))
     checks: list[dict] = []
     if creds:
@@ -689,7 +689,7 @@ async def _probe_refuseless(src) -> list[dict]:
     """Credits and catalog only. Never send a Refuseless completion: it bills."""
     from . import refuseless
 
-    skipped = _check("Chat", True, "Skipped — Fuse does not send Refuseless completions as a probe.", skip=True)
+    skipped = _check("Chat", True, "Skipped. A test never sends Refuseless completions.", skip=True)
     creds = db.fetchall("SELECT * FROM credentials WHERE source_id=? AND disabled=0", (src.source_id,))
     if not creds:
         checks = [_check("Keys", True, "None linked yet; the catalog needs a key", skip=True), skipped]
@@ -723,7 +723,7 @@ async def _probe_devin(src) -> list[dict]:
     from .devin import get_user_jwt
 
     checks: list[dict] = []
-    skipped = _check("Chat", True, "Skipped — Fuse does not send Devin completions as a probe.", skip=True)
+    skipped = _check("Chat", True, "Skipped. A test never sends Devin completions.", skip=True)
     creds = db.fetchall("SELECT * FROM credentials WHERE source_id=? AND disabled=0", (src.source_id,))
     if not creds:
         checks.append(_check("Accounts", False, "No Devin accounts linked"))
@@ -782,7 +782,7 @@ async def _probe_openrouter(src) -> list[dict]:
         _check(
             "Chat",
             True,
-            "Skipped — Fuse does not send OpenRouter completions as a probe.",
+            "Skipped. A test never sends OpenRouter completions.",
             skip=True,
         )
     )
@@ -829,7 +829,7 @@ async def _probe_chat_source(src) -> list[dict]:
             for s in pool.states.values():
                 s.refresh_state()
             ready = sum(1 for s in pool.states.values() if s.state in ("active", "resting"))
-            extra = f" · {ready} ready"
+            extra = f", {ready} ready"
         checks.append(_check("Keys", True, f"{len(creds)} configured{extra}"))
 
     try:

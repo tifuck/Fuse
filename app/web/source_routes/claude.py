@@ -55,7 +55,7 @@ async def claude_complete(request: Request, code: str = Form("")):
         _pool_flash[user["id"]] = ("err", err or "Could not link this Claude account.", "claude")
         return RedirectResponse("/sources", status_code=303)
     invalidate_model_cache("claude")
-    _pool_flash[user["id"]] = ("ok", "Claude account added to the pool.", "claude")
+    _pool_flash[user["id"]] = ("ok", "Claude account added.", "claude")
     return RedirectResponse("/sources", status_code=303)
 
 

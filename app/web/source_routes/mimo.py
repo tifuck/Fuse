@@ -97,7 +97,7 @@ async def mimo_callback(request: Request):
         _pool_flash[user["id"]] = ("err", err or "Could not link this Xiaomi account.", "mimo")
         return RedirectResponse("/sources", status_code=303)
     logins.drop(user["id"], "mimo")
-    _pool_flash[user["id"]] = ("ok", "Xiaomi Token Plan added to the pool.", "mimo")
+    _pool_flash[user["id"]] = ("ok", "Xiaomi Token Plan added.", "mimo")
     return RedirectResponse("/sources", status_code=303)
 
 
@@ -123,7 +123,7 @@ async def mimo_complete(request: Request, code: str = Form("")):
         _pool_flash[user["id"]] = ("err", err or "Could not link this Xiaomi account.", "mimo")
         return RedirectResponse("/sources", status_code=303)
     logins.drop(user["id"], "mimo")
-    _pool_flash[user["id"]] = ("ok", "Xiaomi Token Plan added to the pool.", "mimo")
+    _pool_flash[user["id"]] = ("ok", "Xiaomi Token Plan added.", "mimo")
     return RedirectResponse("/sources", status_code=303)
 
 
@@ -153,7 +153,7 @@ async def mimo_add(request: Request, api_key: str = Form(""), label: str = Form(
         _pool_flash[user["id"]] = ("err", err or "Could not add that key.", "mimo")
         return RedirectResponse("/sources", status_code=303)
     invalidate_model_cache("mimo")
-    _pool_flash[user["id"]] = ("ok", "Xiaomi Token Plan key added to the pool.", "mimo")
+    _pool_flash[user["id"]] = ("ok", "Xiaomi Token Plan key added.", "mimo")
     return RedirectResponse("/sources", status_code=303)
 
 

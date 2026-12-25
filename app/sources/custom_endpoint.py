@@ -190,7 +190,7 @@ class EndpointSource:
         which = self.version(user_id) or "approved"
         title = str(self.settings(which).get("name") or self.name)
         shared_by = str(self.cfg.get("owner_email") or "") if self.borrowed(user_id) else ""
-        return {"title": f"{title} · shared by {shared_by}" if shared_by else title, "shared_by": shared_by}
+        return {"title": f"{title}, shared by {shared_by}" if shared_by else title, "shared_by": shared_by}
 
     async def fetch_catalog(self, which: str, *, facts: dict[str, _Facts] | None = None) -> tuple[list[str] | None, dict[str, str]]:
         """(public ids, public id -> upstream id) from GET /models, (None, {}) on failure."""
