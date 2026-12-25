@@ -409,6 +409,9 @@
   const plot = (() => {
     const el = $("[data-plot]");
     const tip = $("[data-tip]");
+    tip.style.inset = "0 auto auto 0";
+    let hot = null;
+    let moveFrame = 0;
     let touched = false;
     let drawnW = 0;
     let geo = null;
@@ -416,8 +419,11 @@
     el.addEventListener("touchstart", () => (touched = true), { passive: true });
 
     function hide() {
+      cancelAnimationFrame(moveFrame);
+      if (!hot) return;
       el.classList.remove("is-hovering");
-      el.querySelectorAll(".is-hot").forEach((c) => c.classList.remove("is-hot"));
+      hot.classList.remove("is-hot");
+      hot = null;
       el.querySelectorAll(".xhair, .hot-dot").forEach((c) => c.setAttribute("visibility", "hidden"));
       tip.hidden = true;
     }
@@ -425,20 +431,22 @@
       const wrap = el.parentElement.getBoundingClientRect();
       const box = anchor.getBoundingClientRect();
       const mid = box.left + box.width / 2 - wrap.left;
-      let x = mid + 14;
-      if (x + tip.offsetWidth > wrap.width - 4) x = mid - tip.offsetWidth - 14;
-      tip.style.left = Math.max(4, x) + "px";
-      const y = ev && ev.clientY ? ev.clientY - wrap.top - tip.offsetHeight / 2 : 24;
-      tip.style.top = Math.max(4, Math.min(y, wrap.height - tip.offsetHeight - 4)) + "px";
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      const x = mid + 14 + w > wrap.width - 4 ? mid - w - 14 : mid + 14;
+      const y = ev?.clientY ? ev.clientY - wrap.top - h / 2 : 24;
+      const top = anchor.matches(".dep") ? 22 : Math.max(4, Math.min(y, wrap.height - h - 4));
+      tip.style.translate = `${Math.max(4, x)}px ${top}px`;
     }
     const deployLine = (d) => `<span class="dep-note"><code>${esc(String(d.sha).slice(0, 12))}</code><span>${esc(when(d.at, { ...STAMP, second: "2-digit" }))}</span></span>`;
     const deployList = (list, cap) => list.slice(0, cap).map(deployLine).join("") + (list.length > cap ? `<span class="dep-note more">+${int(list.length - cap)} more</span>` : "");
     function show(col, ev) {
+      if (hot === col) return place(col, ev);
       const i = Number(col.dataset.i);
       const p = data.series[i];
       if (!p || !geo) return;
       el.classList.add("is-hovering");
-      el.querySelectorAll(".is-hot").forEach((c) => c !== col && c.classList.remove("is-hot"));
+      hot?.classList.remove("is-hot");
+      hot = col;
       col.classList.add("is-hot");
       const x = (Math.round(geo.cx(i)) + 0.5).toFixed(1);
       const hair = el.querySelector(".xhair");
@@ -471,14 +479,15 @@
       place(col, ev);
     }
     function showDeploy(g) {
+      if (hot === g) return;
       const m = marks[Number(g.dataset.d)];
       if (!m) return;
       hide();
+      hot = g;
       g.classList.add("is-hot");
       tip.innerHTML = `<div class="tm-tip-head"><strong>${m.items.length === 1 ? "Deploy" : int(m.items.length) + " deploys"}</strong></div><div class="tm-tip-deps solo">${deployList(m.items, 8)}</div>`;
       tip.hidden = false;
       place(g);
-      tip.style.top = "22px";
     }
     function point(target, ev) {
       const dep = target.closest(".dep");
@@ -486,7 +495,14 @@
       const col = target.closest(".col");
       col ? show(col, ev) : hide();
     }
-    el.addEventListener("mousemove", (ev) => !touched && point(ev.target, ev));
+    el.addEventListener("mousemove", (ev) => {
+      if (touched) return;
+      cancelAnimationFrame(moveFrame);
+      moveFrame = requestAnimationFrame(() => {
+        if (touched || !el.contains(ev.target)) return;
+        point(ev.target, ev);
+      });
+    });
     el.addEventListener("mouseleave", () => !touched && hide());
     el.addEventListener("click", (ev) => point(ev.target, ev));
     el.addEventListener("focusin", (ev) => point(ev.target));

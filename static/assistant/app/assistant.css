@@ -505,7 +505,8 @@ a.as-dr-l:hover { background: var(--a-raise); }
 .as-call pre { margin: 8px 0; padding: 10px; white-space: pre-wrap; background: var(--a-surface); color: var(--a-text); border-radius: var(--a-r-xs); font: 12.5px/1.55 var(--a-mono); }
 .as-step-call { margin-top: 6px; padding-inline-start: 10px; border-inline-start: 1px solid var(--a-line); }
 .as-image { margin: 14px 0; }
-.as-image img { display: block; max-width: 100%; max-height: 58dvh; border-radius: var(--a-r-s); }
+/* Image receipts have no intrinsic dimensions. Reserve the same box before and after decode. */
+.as-image img { display: block; max-width: 100%; height: auto; aspect-ratio: 4 / 3; max-height: 58dvh; object-fit: scale-down; object-position: left; border-radius: var(--a-r-s); }
 .as-image figcaption { display: flex; align-items: center; gap: 12px; color: var(--a-muted); font-size: 13px; }
 .as-act.as-origin { margin-inline-start: auto; gap: 3px; padding-inline: 10px; color: var(--a-accent); background: transparent; white-space: nowrap; }
 .as-origin svg { width: 15px; height: 15px; }

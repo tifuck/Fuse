@@ -114,6 +114,16 @@ test('completion triggers: path only for known paths, @ for mentions, / for slas
   assert.equal(complete.trigger('```bash\nx\n```\n@', 15, ctx).kind, 'at', 'a closed fence ends the block');
 });
 
+test('completion reads only the word at the caret after a long paste', () => {
+  const prefix = 'x'.repeat(8000) + '\t';
+  const text = prefix + 'plain @src elsewhere';
+  assert.equal(complete.wordAt(text, prefix.length), '');
+  assert.equal(complete.trigger(text, prefix.length + 5, {}), null);
+  const mention = complete.trigger(text, prefix.length + 10, {});
+  assert.equal(mention.start, prefix.length + 6);
+  assert.equal(mention.query, 'src');
+});
+
 test('@ completes skills by bare slug, even with an empty query', () => {
   const ctx = { projects: [{ project_name: 'fuse', remote_path: '/root/fuse', host_alias: 'local' }],
     skills: [{ slug: 'ponytail', description: 'style' }], traces: [], attachments: [], threads: [] };

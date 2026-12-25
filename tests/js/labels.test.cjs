@@ -60,6 +60,27 @@ test('after a compaction the plan is the list the reply worked from, else none, 
   assert.equal(latestTodoState({ ...msg, segments: [], _todoLast: msg._todoLast }), null, 'a reply without a compaction shows only its own calls');
 });
 
+test('streamed todo updates revisit steered tools but not the settled prefix', () => {
+  const { S } = require('../../static/chat/state.js');
+  const { createTodos } = require('../../static/chat/transcript/todos.js');
+  let oldReads = 0, liveReads = 0;
+  const old = { role: 'assistant', get tools() { oldReads++; return []; } };
+  const steered = { role: 'assistant', tools_live: true, get tools() { liveReads++; return []; } };
+  S.messages = [old, steered, { id: 'a', role: 'assistant' }];
+  S.streaming = true;
+  S.activeRun = { message_id: 'a' };
+  S.todoSections = { main: {}, agent: {} };
+  const todos = createTodos({});
+  todos.syncTodoSections();
+  const initial = [oldReads, liveReads];
+  todos.syncTodoSections();
+  assert.equal(oldReads, initial[0]);
+  assert.ok(liveReads > initial[1]);
+  S.messages = S.messages.slice();
+  todos.syncTodoSections();
+  assert.ok(oldReads > initial[0]);
+});
+
 test('a Desktop todo row says what the call changed since the list before it', async () => {
   const { todoChangeText } = (await import('../../static/themes/desktop/tool-formatting.js')).create({});
   const list = (...statuses) => statuses.map((status, index) => ({ id: String(index + 1), content: `todo ${index + 1}`, status }));

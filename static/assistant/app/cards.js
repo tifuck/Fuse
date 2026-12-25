@@ -224,7 +224,7 @@ export function messageBody(msg, { pending, settled, items, debug, projects, del
     }
     for (const image of results.images) {
       const url = esc(image.url), title = esc(image.title || "Image");
-      html += '<figure class="as-image"><a href="' + url + '" target="_blank" rel="noopener"><img loading="lazy" src="' + url + '" alt="' + title + '"></a>' +
+      html += '<figure class="as-image"><a href="' + url + '" target="_blank" rel="noopener"><img loading="lazy" width="720" height="540" src="' + url + '" alt="' + title + '"></a>' +
         '<figcaption>' + title + sourceChat(image.chat) + '</figcaption></figure>';
     }
     // A workspace batch commits one change. The live card replaces its static receipt.

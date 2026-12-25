@@ -26,8 +26,6 @@
 @import url("dock.css");
 /* Last of all: the one type scale, surface and row shape every part shares. */
 @import url("polish.css");
-/* The Protect secrets window. */
-@import url("secrets.css");
 /* The pool account badge beside the model. */
 @import url("pool-badge.css");
 /* The assistant's pinned row and header avatar. */

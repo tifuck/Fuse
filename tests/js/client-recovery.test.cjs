@@ -19,6 +19,24 @@ global.document = { querySelector: () => null, addEventListener: noop,
   createElement: () => ({ content: { firstElementChild: { remove: noop } } }) };
 global.requestAnimationFrame = (fn) => fn();
 
+test('boot leaves a queued snapshot to the read that names its commands', () => {
+  const script = readFileSync(require.resolve('../../static/chat-boot.js'), 'utf8');
+  function requests(keys) {
+    const seen = [];
+    vm.runInNewContext(script, {
+      location: { pathname: '/chat', search: '?t=target' }, window: {}, URLSearchParams, AbortController,
+      localStorage: { length: keys.length, key: i => keys[i], getItem: k => keys.includes(k) ? '[]' : null },
+      fetch: async path => { seen.push(path); },
+    });
+    return seen;
+  }
+  assert.deepEqual(requests(['fuse.chat.queue.target.item.one']), ['/chat/sync']);
+  assert.deepEqual(requests(['fuse.chat.queue.target']), ['/chat/sync']);
+  const regular = requests(['fuse.chat.queue.target.item.deleted.one', 'fuse.chat.queue.other.item.two']);
+  assert.equal(regular.length, 2);
+  assert.match(regular[1], /^\/chat\/threads\/target\?/);
+});
+
 test('a moved project locks the old file immediately and keeps edits with their original binding and version', async () => {
   let project = { host_id: 1, project_id: 2, remote_path: '/one' };
   const reads = [], puts = [];
