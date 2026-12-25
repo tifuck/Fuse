@@ -37,7 +37,7 @@ def window_label(k: str) -> str:
         return k[2:].replace("_", " ").capitalize()
     head, _, tail = k.rpartition(":")
     if head:
-        return f"{head.replace('_', ' ').title()} · {_BASE_LABELS.get(tail, tail)}"
+        return f"{head.replace('_', ' ').title()} {_BASE_LABELS.get(tail, tail).lower()}"
     return _BASE_LABELS.get(k, k.replace("_", " ").capitalize())
 
 
