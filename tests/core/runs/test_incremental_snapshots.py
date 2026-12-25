@@ -1,11 +1,33 @@
 """Live snapshots are reconstructed from durable data, never from a worker cache."""
 import json
 
-from app import chat_checkpoint, chat_recovery, chat_snapshots, chat_store, chats, db
+from app import chat_checkpoint, chat_recovery, chat_snapshots, chat_store, chat_tx, chats, db
 from tests.core.helpers import quick_user
 
 from ._support import run_row
 from .test_checkpoints import Statements
+
+
+def test_display_writes_bind_only_the_changed_tail_and_preserve_earlier_edits(fresh_db):
+    uid = quick_user()
+    thread = chats.create_thread(uid, model="offline", tools=[])
+    rows = [{"id": "a", "role": "user", "content": "α\n" * 12000}]
+    with chat_tx.transaction() as conn:
+        tid = chats.resolve_thread_pk(uid, thread["id"], conn)
+        conn.execute("UPDATE chat_threads SET messages=? WHERE id=?", (chat_tx.dumps(rows), tid))
+        for step in ("append", "finish", "edit"):
+            locked = chat_tx.lock_thread(conn, tid, uid)
+            if step == "append":
+                rows.append({"id": "b", "role": "assistant", "content": ""})
+            elif step == "finish":
+                rows[-1]["content"] = "done"
+            else:
+                rows[0]["content"] = "edited" + rows[0]["content"]
+            change, args = chat_snapshots.thread_change(conn, locked, rows)
+            if step != "edit":
+                assert len(args[-1]) < 5000
+            conn.execute(f"UPDATE chat_threads SET {change} WHERE id=?", (*args, tid))
+            assert chat_tx.lock_thread(conn, tid, uid)["messages"] == chat_tx.dumps(rows)
 
 
 def _live(uid):

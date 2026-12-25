@@ -16,6 +16,27 @@ _MIN_BASE = 64 * 1024
 _FIELDS = ("content", "reasoning", "tools", "segments")
 
 
+def thread_change(conn, locked, messages):
+    """SET fragment and bindings for a thread locked by this transaction.
+
+    Send only the changed tail of a large display snapshot. Keep the column
+    readable by older servers; InnoDB still materializes the resulting LONGTEXT.
+    Compare serialized bytes, not message IDs: edits and normalization can
+    change an earlier row without changing its ID.
+    """
+    raw = locked["messages"]
+    text = chat_tx.dumps(messages)
+    if (isinstance(raw, str) and len(raw) >= _MIN_BASE and len(text) >= _MIN_BASE
+            and hasattr(conn, "packet_limit") and len(text) < conn.packet_limit()):
+        # Typically an append (replace ']') or replacement of the final
+        # assistant placeholder. A larger edit can use a full write.
+        for trim in (1, 4096):
+            keep = len(raw) - trim
+            if keep < len(text) and text.startswith(raw[:keep]):
+                return "messages=CONCAT(LEFT(messages,?),?)", (keep, text[keep:])
+    return "messages=?", (text,)
+
+
 def _prefix(value):
     return hashlib.sha256(chat_tx.dumps(value).encode("ascii")).digest()
 
