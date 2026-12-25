@@ -111,6 +111,7 @@ def test_plans_compare_on_each_window_length_summed_over_metered_groups():
                            "m:flash": cap(1.0, "high")})
     assert set(got) == {"7d", "5h"} and got["7d"]["usd"] == 15.0 and got["7d"]["confidence"] == "low"
     assert got["7d"]["tokens"]["input"] == 20 and got["7d"]["label"] == "Weekly"
+    assert views.window_label("claude_gpt:7d") == "Claude Gpt weekly"
 
 def test_a_plans_month_counts_the_tokens_of_the_window_that_sets_its_value():
     cap = lambda usd, n: {"usd": usd, "rolling": False, "tokens": {"input": n, "cache_read": 0, "cache_write": 0, "output": n // 10}}
