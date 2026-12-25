@@ -8,28 +8,28 @@
 <form method="post" action="/admin/sources/fetch-domains" class="panel set" id="fetch">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <header class="set-head">
-    <h2>Page fetch domains</h2>
-    <p>Any public HTTPS URL is allowed unless it is blocked. One domain per line. <span class="mono">*.example.com</span> matches <span class="mono">a.example.com</span> but not <span class="mono">example.com</span>.</p>
+    <h2>Fetch domains</h2>
+    <p>Sites chat may open with <span class="mono">fetch_url</span>, one domain per line. <span class="mono">*.example.com</span> matches <span class="mono">a.example.com</span>, not <span class="mono">example.com</span>.</p>
   </header>
   <div class="set-row">
     <div class="set-label">
       <strong>Blocked</strong>
-      <span>Never fetched, even when also allowed.</span>
+      <span>Never fetched, even if also allowed.</span>
     </div>
     <div class="set-control">
       <label><span class="visually-hidden">Blocked domains</span>
-        <textarea name="blacklist" rows="6" placeholder="ads.example.com&#10;*.tracker.test">{{ fetch_blacklist }}</textarea>
+        <textarea name="blacklist" rows="4" placeholder="ads.example.com&#10;*.tracker.test">{{ fetch_blacklist }}</textarea>
       </label>
     </div>
   </div>
   <div class="set-row">
     <div class="set-label">
       <strong>Allowed only</strong>
-      <span>Leave empty to allow every domain that is not blocked. Any entry here turns this into an allowlist.</span>
+      <span>With any entry, only these are fetched. Empty allows every public HTTPS site that is not blocked.</span>
     </div>
     <div class="set-control">
       <label><span class="visually-hidden">Allowed domains</span>
-        <textarea name="whitelist" rows="6" placeholder="Empty allows every domain that is not blocked.&#10;wikipedia.org&#10;*.gov">{{ fetch_whitelist }}</textarea>
+        <textarea name="whitelist" rows="4" placeholder="wikipedia.org&#10;*.gov">{{ fetch_whitelist }}</textarea>
       </label>
     </div>
   </div>

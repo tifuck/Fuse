@@ -36,13 +36,13 @@
 }
 
 /* —— Tasks page ——
-   Counts on top, then the task list with the opened task's detail under
-   it, then the next 7 days (beside the list on a stage wider than 80rem). */
+   The task list with the opened task's detail under it, then the next 7 days
+   (beside the list on a stage wider than 80rem). */
 .sched-page { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
 :where(html:not(.is-chat-root)) .sched-page > .callout { margin: 0; }
 .sched-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; align-items: start; }
 .sched-col { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
-.sched-box { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+body.is-settings .sched-box { padding: 0; }
 .sched-box-head {
   display: flex;
   flex-wrap: wrap;
@@ -53,27 +53,17 @@
   border-bottom: 1px solid var(--line);
 }
 .sched-box-head h2 { margin: 0 auto 0 0; min-width: 0; font: 600 0.9rem/1.4 var(--mono); overflow-wrap: anywhere; }
-.sched-none,
-.sched-empty { margin: 0; padding: 1.5rem 1rem; color: var(--mute); font-size: var(--fs-sm); text-align: center; }
-.sched-empty { padding: 2.5rem 1rem; line-height: 1.6; }
-.sched-empty b { color: var(--mist); font-weight: 600; }
+.sched-none { margin: 0; padding: 0.35rem 0; color: var(--mute); font-size: var(--fs-sm); }
+.sched-empty { margin: 0; padding: 1rem; color: var(--mute); font-size: var(--fs-sm); line-height: 1.5; }
+/* No tasks: one box with the empty line. */
+.sched-page.is-empty :is(.sched-box-head, .sched-upcoming) { display: none; }
+.sched-page.is-empty .sched-layout { grid-template-columns: minmax(0, 1fr); }
 .sched-muted, .sched-when { color: var(--mute); font-size: var(--fs-sm); }
 
-/* Summary: three counts in one strip; Failing turns red when not zero. */
-.sched-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-.sched-summary > div { min-width: 0; padding: 0.7rem 1rem; }
-.sched-summary > div + div { border-left: 1px solid var(--line); }
-.sched-summary dt { color: var(--mute); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
-.sched-summary dd { margin: 0.3rem 0 0; color: var(--mist); font: 500 1.35rem/1 var(--mono); font-variant-numeric: tabular-nums; }
-:where(html:not(.is-chat-root)) .sched-summary .is-bad dd,
-:where(html:not(.is-chat-root)) .sched-summary .is-bad dt { color: var(--fault); }
+/* Counts beside the list's title; failing turns red when not zero. */
+.sched-counts { margin: 0; color: var(--mute); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.sched-counts b { color: var(--mist); font-weight: 600; }
+:where(html:not(.is-chat-root)) .sched-counts :is(.is-bad, .is-bad b) { color: var(--fault); }
 
 /* Task rows: switch, what and when, then the row's buttons. */
 .sched-list { padding: 0 1rem; }
@@ -96,17 +86,7 @@
 :where(html:not(.is-chat-root)) .sched-toggle input:disabled { cursor: default; }
 :where(html:not(.is-chat-root)) .sched-toggle:has(input:disabled) { opacity: 0.45; cursor: default; }
 .sched-row-main { min-width: 0; }
-.sched-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.55rem; min-width: 0; }
-.sched-kind {
-  flex: none;
-  padding: 0.05rem 0.4rem;
-  border: 1px solid var(--line);
-  color: var(--mute);
-  font: 0.62rem/1.5 var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-:where(html:not(.is-chat-root)) .sched-kind.is-watch { border-color: color-mix(in srgb, var(--brass) 45%, var(--line)); color: var(--brass); }
+.sched-row-head { display: flex; align-items: center; gap: 0.3rem 0.55rem; min-width: 0; }
 .sched-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -136,28 +116,18 @@
   line-height: 1.5;
 }
 :where(html:not(.is-chat-root)) .sched-status.is-running { border-color: color-mix(in srgb, var(--brass) 45%, var(--line)); color: var(--brass); }
-:where(html:not(.is-chat-root)) .sched-status.is-completed { border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); color: var(--ok); }
+.sched-status.is-completed { padding-inline: 0; border-color: transparent; }
 :where(html:not(.is-chat-root)) .sched-status:is(.is-failed, .is-vault_locked) { border-color: color-mix(in srgb, var(--fault) 45%, var(--line)); color: var(--fault); }
 .sched-status:is(.is-interrupted, .is-cancelled, .is-skipped_overlap, .is-skipped_capacity, .is-skipped_catchup) { color: var(--mute); }
-.sched-row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.1rem 0;
-  margin: 0.25rem 0 0;
-  color: var(--mute);
-  font-size: var(--fs-sm);
-}
-.sched-row-meta span { min-width: 0; overflow-wrap: anywhere; }
-.sched-row-meta span + span::before { content: "·"; margin: 0 0.4rem; }
+.sched-row-meta,
 .sched-row-state {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
   margin: 0.25rem 0 0;
   color: var(--mist);
   font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
 }
+.sched-row-meta { color: var(--mute); }
+:is(.sched-row-meta, .sched-row-state) > * { min-width: 0; overflow-wrap: anywhere; }
+.sched-row-state .sched-err { flex-basis: 100%; }
 .sched-row-state b { font-weight: 600; }
 .sched-row-err,
 .sched-err {
@@ -176,14 +146,14 @@
 .sched-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; max-width: 22rem; }
 .sched-row-actions .sched-del { margin-inline-start: 0.5rem; }
 body.is-settings .settings-shell .sched-page .sched-row-actions .btn.ghost.sched-del { color: var(--fault); }
-.sched-existing { display: flex; justify-content: space-between; gap: 0.5rem; }
-.sched-existing:has([data-sched-run][hidden]) { display: none; }
+.sched-modal [data-f-preview]:empty { display: none; }
+.sched-modal [data-sched-run] { margin-inline-end: auto; }
 .sched-modal .modal-actions { gap: 0.5rem; padding-block: 0.5rem; border-top: 1px solid var(--line); }
 
 /* Next 7 days: day headings over time + name lines. */
 .sched-days { padding: 0.35rem 1rem 0.75rem; }
 .sched-day + .sched-day { border-top: 1px solid var(--line); }
-.sched-day h3 { margin: 0.6rem 0 0.3rem; color: var(--mute); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
+.sched-day h3 { margin: 0.6rem 0 0.3rem; color: var(--mute); font-size: var(--fs-sm); font-weight: 500; }
 .sched-day ul { margin: 0 0 0.45rem; padding: 0; list-style: none; }
 .sched-day li { display: flex; align-items: baseline; gap: 0.65rem; min-width: 0; padding: 0.15rem 0; }
 .sched-day time { flex: none; color: var(--brass); font: var(--fs-sm)/1.4 var(--mono); font-variant-numeric: tabular-nums; }
@@ -227,8 +197,7 @@ body.is-settings .settings-shell .sched-page .sched-row-actions .btn.ghost.sched
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.sched-next { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
-.sched-next li { padding: 0.15rem 0.5rem; border: 1px solid var(--line); color: var(--mist); font: var(--fs-xs)/1.5 var(--mono); }
+.sched-next { margin: 0; padding: 0; color: var(--mist); font-size: var(--fs-sm); list-style: none; }
 .sched-fires { margin: 0; padding: 0; list-style: none; }
 .sched-fires li {
   display: grid;
@@ -270,26 +239,23 @@ body.is-settings .settings-shell .sched-page .sched-row-actions .btn.ghost.sched
   vertical-align: middle;
 }
 
+@container page (min-width: 60rem) {
+  .sched-row-actions { max-width: none; }
+}
 @container page (min-width: 80rem) {
   .sched-layout { grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem); }
 }
 @container page (max-width: 44rem) {
   .sched-row { grid-template-columns: auto minmax(0, 1fr); }
   .sched-row-actions { grid-column: 1 / -1; justify-content: flex-start; max-width: none; }
-  .sched-summary > div { padding: 0.6rem 0.75rem; }
+  .sched-row-actions .sched-del { margin: 0; }
   .sched-fires li { grid-template-columns: minmax(0, 1fr) auto; }
   .sched-fires .sched-fire-what { grid-column: 1; grid-row: 2; }
   .sched-fires .sched-err { grid-column: 1 / -1; }
 }
-@container page (max-width: 28rem) {
-  .sched-row-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sched-row-actions .sched-del { margin: 0; grid-column: 2; }
-}
-@media (max-width: 800px), (pointer: coarse) {
-  .sched-empty, .sched-none { padding-block: 1rem; }
-}
 @media (max-width: 800px) {
   .sched-modal .modal-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sched-modal [data-sched-run] { margin: 0; }
 }
 @media (pointer: coarse) {
   :where(html:not(.is-chat-root)) .sched-seg button { height: 2.5rem; }

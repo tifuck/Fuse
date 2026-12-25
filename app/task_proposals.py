@@ -155,7 +155,7 @@ def build_card(item: dict, raw: dict, *, proposal_id: str, status: str = "pendin
         proj = db.fetchone(
             "SELECT p.name, h.alias FROM user_projects p JOIN user_hosts h ON h.id=p.host_id WHERE p.id=?",
             (item["project_id"],))
-        target = f"{proj['name']} · {proj['alias']}" if proj else "Project"
+        target = f"{proj['name']} / {proj['alias']}" if proj else "Project"
     else:
         target = "New chat each run" if item["fresh_each_fire"] else "One chat"
     stops = []
@@ -163,7 +163,7 @@ def build_card(item: dict, raw: dict, *, proposal_id: str, status: str = "pendin
         stops.append("until " + item["ends_at"])
     if item.get("max_fires"):
         stops.append(f"at most {item['max_fires']} run{'s' if item['max_fires'] != 1 else ''}")
-    when = schedules._when_label(item) + (" · " + ", ".join(stops) if stops else "")
+    when = ", ".join([schedules._when_label(item), *stops])
     return {
         "id": proposal_id,
         "kind": "task_save",

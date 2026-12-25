@@ -4,28 +4,33 @@
 {% block head_extra %}<link rel="stylesheet" href="{{ asset('usage.css') }}">{% endblock %}
 {% block body %}
 <div class="uz">
-  {% if pricing_synced %}<p class="callout ok">Synced {{ pricing_synced }} model rates from OpenRouter.</p>{% endif %}
-  {% if pricing_sync_error %}<p class="callout fault" role="alert">Pricing sync failed. Existing rates were not changed.</p>{% endif %}
+  {% if pricing_synced %}<p class="callout ok">Synced {{ pricing_synced }} model rates.</p>{% endif %}
+  {% if pricing_sync_error %}<p class="callout fault" role="alert">Sync failed. Rates are unchanged.</p>{% endif %}
 
-  <section class="uz-card" aria-labelledby="pricing-sync-title">
-    <header class="uz-card-head">
-      <div><h2 id="pricing-sync-title">Sync catalog rates</h2><p class="uz-sub">xAI, OpenAI, Z.AI and OpenRouter, including cached-input, cache-write and long-context tiers</p></div>
-      <form method="post" action="/admin/pricing/openrouter">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="btn sm">Sync now</button>
-      </form>
-    </header>
-    <p class="uz-note">Sync reprices matching history. Manual entries are never overwritten. A missing cache-write rate bills writes at the input rate; an unknown model stays unknown.</p>
-  </section>
+  <nav class="settings-jump" aria-label="On this page">
+    <a href="#rates">Rates</a>
+    <a href="#plans">Subscription plans</a>
+    <a href="#offers">Quota offers</a>
+  </nav>
 
-  <section class="uz-card" aria-labelledby="pricing-add-title">
+  <section class="uz-card" id="rates" aria-labelledby="pricing-rates-title">
     <header class="uz-card-head">
-      <div><h2 id="pricing-add-title">Add or replace a rate</h2><p class="uz-sub">A manual rate wins over a synced one for the same provider and model</p></div>
+      <div><h2 id="pricing-rates-title">Rates</h2><p class="uz-sub facts"><span data-rate-count aria-live="polite">{{ pricing|length }} model{{ 's' if pricing|length != 1 else '' }}</span><span>USD per 1M tokens</span></p></div>
+      <div class="uz-panel-tools">
+        {% if pricing %}<input type="search" placeholder="Filter by provider or model" aria-label="Filter rates" autocomplete="off" data-rate-filter>{% endif %}
+        <form method="post" action="/admin/pricing/openrouter">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn sm" title="From xAI, OpenAI, Z.AI and OpenRouter">Sync rates</button>
+        </form>
+      </div>
     </header>
+    <p class="uz-note">Syncing or saving a rate reprices past usage. A sync never overwrites a manual rate. With no cache-write rate, writes cost the input rate. Rates without a tag are built in.</p>
+    <details class="uz-plan">
+    <summary><strong>Add or replace a rate</strong></summary>
     <form method="post" action="/admin/pricing" class="uz-price-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>Provider <select name="provider" required>{% for id, label in provider_types.items() %}<option value="{{ id }}">{{ label }}</option>{% endfor %}</select></label>
-      <label class="uz-wide">Model <input type="text" name="model" required maxlength="200" placeholder="grok-4.5"></label>
+      <label>Model <input type="text" name="model" required maxlength="200" placeholder="grok-4.5"></label>
       <label>Input <input type="number" name="input_rate" min="0" step="0.000001" value="0" required></label>
       <label>Cached <input type="number" name="cached_rate" min="0" step="0.000001" value="" placeholder="optional"></label>
       <label>Cache write <input type="number" name="cache_write_rate" min="0" step="0.000001" value="" placeholder="optional"></label>
@@ -33,91 +38,70 @@
       <label>Reasoning <input type="number" name="reasoning_rate" min="0" step="0.000001" value="" placeholder="optional"></label>
       <button type="submit" class="btn sm">Save rate</button>
     </form>
-  </section>
-
-  <section class="uz-card" aria-labelledby="pricing-rates-title">
-    <header class="uz-card-head">
-      <div><h2 id="pricing-rates-title">Rates</h2><p class="uz-sub">{{ pricing|length }} model{{ 's' if pricing|length != 1 else '' }} · USD per 1M tokens</p></div>
-    </header>
+    </details>
     {% if pricing %}
     <div class="uz-table-wrap uz-pricing-table">
       <table class="uz-table">
-        <thead><tr><th scope="col">Provider</th><th scope="col">Model</th><th scope="col">Origin</th><th scope="col" class="num">Input</th><th scope="col" class="num">Cached</th><th scope="col" class="num">Cache W</th><th scope="col" class="num">Output</th><th scope="col" class="num">Reasoning</th><th scope="col">Long-context</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
-        <tbody>{% for p in pricing %}<tr><td data-label="Provider">{{ p.provider_label }}</td><td data-label="Model" class="mono">{{ p.model }}</td><td data-label="Origin">{% if p.origin == 'openrouter' %}<span class="badge" title="Synced {{ p.synced_label }}">OpenRouter</span>{% elif p.origin == 'auto' %}<span class="badge" title="Copied from {{ p.openrouter_id or 'a matching priced model' }}">Auto</span>{% else %}<span class="badge">{{ p.origin_label }}</span>{% endif %}</td><td data-label="Input" class="mono num">{{ p.input_usd }}</td><td data-label="Cached" class="mono num">{{ p.cached_usd }}</td><td data-label="Cache W" class="mono num">{{ p.write_usd }}</td><td data-label="Output" class="mono num">{{ p.output_usd }}</td><td data-label="Reasoning" class="mono num">{{ p.reasoning_usd }}</td><td data-label="Long-context" class="mono">{{ p.long_label }}</td><td><form method="post" action="/admin/pricing/delete" data-confirm="Delete pricing for {{ p.model }}?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="provider" value="{{ p.provider }}"><input type="hidden" name="model" value="{{ p.model }}"><button class="btn danger sm" type="submit">Delete</button></form></td></tr>{% endfor %}</tbody>
+        <thead><tr><th scope="col">Provider</th><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">Cached</th><th scope="col" class="num">Cache write</th><th scope="col" class="num">Output</th><th scope="col" class="num">Reasoning</th><th scope="col">Long-context</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody data-rate-rows>{% for p in pricing %}<tr><td data-label="Provider">{{ p.provider_label }}</td><td data-label="Model" class="mono">{{ p.model }}{% if p.origin != 'default' %} <span class="badge"{% if p.origin == 'openrouter' %} title="Synced {{ p.synced_label }}"{% elif p.origin == 'auto' %} title="Copied from {{ p.openrouter_id or 'a matching priced model' }}"{% endif %}>{{ p.origin_label }}</span>{% endif %}</td><td data-label="Input" class="mono num">{{ p.input_usd }}</td><td data-label="Cached" class="mono num">{{ p.cached_usd }}</td><td data-label="Cache write" class="mono num">{{ p.write_usd }}</td><td data-label="Output" class="mono num">{{ p.output_usd }}</td><td data-label="Reasoning" class="mono num">{{ p.reasoning_usd }}</td><td data-label="Long-context" class="mono">{{ p.long_label }}</td><td><form method="post" action="/admin/pricing/delete" data-confirm="Delete the rate for {{ p.model }}?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="provider" value="{{ p.provider }}"><input type="hidden" name="model" value="{{ p.model }}"><button class="uz-rate-del danger" type="submit" aria-label="Delete the rate for {{ p.provider_label }} {{ p.model }}">Delete</button></form></td></tr>{% endfor %}</tbody>
       </table>
     </div>
+    <p class="uz-empty" data-rate-none hidden>No rate matches this filter.</p>
     {% else %}
-    <p class="uz-empty">No rates yet. Sync catalog rates or add one above.</p>
+    <p class="uz-empty">No rates yet. Sync them or add one.</p>
     {% endif %}
   </section>
 
   <section class="uz-card" id="plans" aria-labelledby="plans-title">
     <header class="uz-card-head">
-      <div><h2 id="plans-title">Subscription plans</h2><p class="uz-sub">Monthly list prices Plans values accounts against. Seeded prices start checked. Save an edit to keep your price and confirmation status across seed updates.</p></div>
+      <div><h2 id="plans-title">Subscription plans</h2><p class="uz-sub">Plans values accounts at these monthly prices. Owners can set their own there.</p></div>
     </header>
-    <p class="uz-note">Reported as: the plan names providers report that map to this tier (comma-separated). Published limits: the tier's stated allowance per window, as window=number pairs in any one unit per provider (5h=12000, 7d=60000); Plans compares their ratios with the measured ones. Owners can override the price of their own accounts on Plans.</p>
-    {% for p in sub_plans %}
+    {% for p in sub_plans + [none] %}
     <details class="uz-plan">
-    <summary><strong>{{ provider_types.get(p.provider, p.provider) }} · {{ p.label }}</strong> <span class="mono">{{ p.price }} {{ p.currency }}/mo</span>{% if p.aliases %} <span class="uz-sub">reported as {{ p.aliases }}</span>{% endif %} {% if p.confirmed %}<span class="badge">checked</span>{% else %}<span class="badge">unconfirmed</span>{% endif %}</summary>
+    <summary>{% if p %}<strong>{{ provider_types.get(p.provider, p.provider) }} / {{ p.label }}</strong>{% if p.aliases %} <span class="uz-sub">reported as {{ p.aliases }}</span>{% endif %}{% if not p.confirmed %} <span class="badge">Price not checked</span>{% endif %} <span class="mono uz-plan-price">{{ p.price }} {{ p.currency }}/mo</span>{% else %}<strong>Add a plan</strong>{% endif %}</summary>
+    <p class="uz-note">Reported as: the plan names the provider sends, separated by commas. Published limits: the stated allowance per window, all in one unit; Plans compares their ratios with measured usage.{% if p %} A plan you save keeps its price when the built-in prices change.{% endif %}</p>
     <form method="post" action="/admin/plans" class="uz-price-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="plan_id" value="{{ p.id }}">
-      <label>Provider <select name="provider" required>{% for id, label in provider_types.items() %}<option value="{{ id }}"{% if id == p.provider %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-      <label>Tier <input type="text" name="tier" required maxlength="64" value="{{ p.tier }}"></label>
-      <label>Label <input type="text" name="label" maxlength="80" value="{{ p.label }}"></label>
-      <label class="uz-wide">Reported as <input type="text" name="aliases" value="{{ p.aliases }}"></label>
-      <label>Monthly <input type="number" name="price" min="0" step="0.01" value="{{ p.price }}"></label>
-      <label>Currency <input type="text" name="currency" maxlength="8" value="{{ p.currency }}"></label>
-      <label>USD rate <input type="number" name="usd_rate" min="0" step="0.0001" value="{{ p.usd_rate }}"></label>
-      <label class="uz-wide">Published limits <input type="text" name="published" value="{{ p.published }}"></label>
-      <label class="check"><input type="checkbox" name="confirmed" value="1"{% if p.confirmed %} checked{% endif %}> Price checked</label>
-      <button type="submit" class="btn sm">Save</button>
-      <button type="submit" class="btn danger sm" formaction="/admin/plans/delete" formnovalidate data-confirm="Delete the {{ p.label }} plan?">Delete</button>
+      {% if p %}<input type="hidden" name="plan_id" value="{{ p.id }}">{% endif %}
+      <label>Provider <select name="provider" required>{% for id, label in provider_types.items() %}<option value="{{ id }}"{% if p and id == p.provider %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Tier <input type="text" name="tier" required maxlength="64" placeholder="pro" value="{{ p.tier if p else '' }}"></label>
+      <label>Label <input type="text" name="label" maxlength="80" placeholder="Pro" value="{{ p.label if p else '' }}"></label>
+      <label class="uz-wide">Reported as <input type="text" name="aliases" placeholder="pro" value="{{ p.aliases if p else '' }}"></label>
+      <label>Monthly <input type="number" name="price" min="0" step="0.01" value="{{ p.price if p else 0 }}"></label>
+      <label>Currency <input type="text" name="currency" maxlength="8" value="{{ p.currency if p else 'USD' }}"></label>
+      <label>USD rate <input type="number" name="usd_rate" min="0" step="0.0001" value="{{ p.usd_rate if p else 1 }}"></label>
+      <label class="uz-wide">Published limits <input type="text" name="published" placeholder="5h=12000, 7d=60000" value="{{ p.published if p else '' }}"></label>
+      <label class="check"><input type="checkbox" name="confirmed" value="1"{% if not p or p.confirmed %} checked{% endif %}> Price checked</label>
+      <button type="submit" class="btn sm">{{ 'Save plan' if p else 'Add plan' }}</button>
+      {% if p %}<button type="submit" class="btn danger sm" formaction="/admin/plans/delete" formnovalidate data-confirm="Delete the {{ p.label }} plan?">Delete</button>{% endif %}
     </form>
     </details>
     {% endfor %}
-    <details class="uz-plan">
-    <summary><strong>Add a plan</strong></summary>
-    <form method="post" action="/admin/plans" class="uz-price-form">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Provider <select name="provider" required>{% for id, label in provider_types.items() %}<option value="{{ id }}">{{ label }}</option>{% endfor %}</select></label>
-      <label>Tier <input type="text" name="tier" required maxlength="64" placeholder="pro"></label>
-      <label>Label <input type="text" name="label" maxlength="80" placeholder="Pro"></label>
-      <label class="uz-wide">Reported as <input type="text" name="aliases" placeholder="pro"></label>
-      <label>Monthly <input type="number" name="price" min="0" step="0.01" value="0"></label>
-      <label>Currency <input type="text" name="currency" maxlength="8" value="USD"></label>
-      <label>USD rate <input type="number" name="usd_rate" min="0" step="0.0001" value="1"></label>
-      <label class="uz-wide">Published limits <input type="text" name="published" placeholder="5h=12000, 7d=60000"></label>
-      <label class="check"><input type="checkbox" name="confirmed" value="1" checked> Price checked</label>
-      <button type="submit" class="btn sm">Add plan</button>
-    </form>
-    </details>
   </section>
 
   <section class="uz-card" id="offers" aria-labelledby="offers-title">
     <header class="uz-card-head">
-      <div><h2 id="offers-title">Quota offers</h2><p class="uz-sub">For reduced usage charges only. A factor of 2 means each request uses half the normal quota.</p></div>
+      <div><h2 id="offers-title">Quota offers</h2><p class="uz-sub">Times when requests use less quota: 2× means half. Leave out resets and raised limits, which Plans already counts.</p></div>
     </header>
-    <p class="uz-note">Do not add resets or temporary limit increases. Plans reads reported limits separately; counting both would double the benefit. Changes remeasure retained readings on the next refresh. To replace a built-in rate, disable it first.</p>
     {% macro account_name(cid) -%}
-      #{{ cid }}{% if cid in plan_accounts %} · {{ (plan_accounts[cid].label or 'Unlabelled account')|truncate(80, true) }}{% endif %}
+      #{{ cid }}{% if cid in plan_accounts %} {{ (plan_accounts[cid].label or 'Unlabelled account')|truncate(80, true) }}{% endif %}
     {%- endmacro %}
     <datalist id="offer-accounts">
-      {% for cid, a in plan_accounts.items() %}<option value="{{ cid }}" label="{{ provider_types.get(a.provider, a.provider) }} · {{ account_name(cid) }}"></option>{% endfor %}
+      {% for cid, a in plan_accounts.items() %}<option value="{{ cid }}" label="{{ provider_types.get(a.provider, a.provider) }} / {{ account_name(cid) }}"></option>{% endfor %}
     </datalist>
     <datalist id="offer-tiers">
-      {% for p in sub_plans %}<option value="{{ p.tier }}" label="{{ provider_types.get(p.provider, p.provider) }} · {{ p.label }} ({{ p.tier }})"></option>{% endfor %}
+      {% for p in sub_plans %}<option value="{{ p.tier }}" label="{{ provider_types.get(p.provider, p.provider) }} / {{ p.label }} ({{ p.tier }})"></option>{% endfor %}
     </datalist>
     {% set day_names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] %}
     {% for o in plan_offers + [none] %}
     <details class="uz-plan">
       <summary>{% if o %}
-        <strong>{{ provider_types.get(o.provider, o.provider) }} · {{ o.label }}</strong>
-        <span class="badge">{{ '%g'|format(o.factor) }}×{% if o.stack %} stacked{% endif %}</span>
-        {% if o.builtin %}<span class="badge">Built in · {{ 'enabled' if o.enabled else 'disabled' }}</span>{% endif %}
+        <strong>{{ provider_types.get(o.provider, o.provider) }} / {{ o.label }}</strong>
+        <span class="mono">{{ '%g'|format(o.factor) }}×{% if o.stack %} stacked{% endif %}</span>
+        {% if o.builtin %}<span>Built in</span>{% if not o.enabled %} <span class="badge">Disabled</span>{% endif %}{% endif %}
         {% if o.credential_id %}<span>Account {{ account_name(o.credential_id) }}</span>{% endif %}
         {% if o.overrides %}<span>{{ o.overrides|length }} account override{{ 's' if o.overrides|length != 1 }}</span>{% endif %}
-        {% if o.builtin and o.provider == 'claude' %}<span>Eligible accounts · 5h and weekly limits</span>{% endif %}
+        {% if o.builtin and o.provider == 'claude' %}<span>Eligible accounts, 5h and weekly limits</span>{% endif %}
         {% if o.tier %}<span>Tier: {{ o.tier }}</span>{% endif %}
         {% if o.window %}<span>Window: {{ o.window }}</span>{% endif %}
         <span>{{ o.models or 'All plan models' }}</span>
@@ -129,14 +113,13 @@
         </span>
       {% else %}<strong>Add an offer</strong>{% endif %}</summary>
       {% if o and o.builtin %}
-      <p class="uz-note"><a href="{{ o.url }}" target="_blank" rel="noopener noreferrer">Provider terms</a> ·
-        {% if o.provider == 'claude' %}Five-hour and weekly limits only, not paid credits. Auto uses the last Claude reading before 21 Dec 2026, 18:00 UTC and remembers whether it was personal or Team. If eligibility is unknown, Plans leaves affected usage out of capacity and bonus estimates. Confirm eligible only if the account or organization existed before the cutoff and qualifies, including eligible seat-based Enterprise. Choose Exclude to count usage at the regular rate.
-        {% else %}Only {{ o.models }}. Dates assume Singapore time. The regular weekday peak rate (06:00–10:00 UTC) is separate and stays in effect.{% endif %}
-      </p>
+      <p class="uz-note">{% if o.provider == 'claude' %}Covers the 5-hour and weekly limits, not paid credits. The automatic rule reads the account type (personal or Team) from its last reading before 21 Dec 2026, 18:00 UTC. When that is unknown, Plans leaves the affected usage out of capacity and bonus estimates. Confirm an account only if it existed by then and qualifies, seat-based Enterprise included. An excluded account counts at the regular rate.
+        {%- else %}Only {{ o.models }}. Dates assume Singapore time. The regular weekday peak rate (06:00–10:00 UTC) still applies.{% endif %}
+        <a href="{{ o.url }}" target="_blank" rel="noopener noreferrer">Provider terms</a></p>
       <form method="post" action="/admin/plans/offers/builtin">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="builtin" value="{{ o.builtin }}">
-        <button class="btn sm" name="state" value="{{ 'off' if o.enabled else 'on' }}">{{ 'Disable' if o.enabled else 'Enable' }} for all accounts</button>
+        <button class="btn sm ghost" name="state" value="{{ 'off' if o.enabled else 'on' }}">{{ 'Disable' if o.enabled else 'Enable' }} for all accounts</button>
       </form>
       {% if o.overrides %}<p class="uz-note">Account overrides:{% for cid, on in o.overrides %} {{ account_name(cid) }}: {{ 'confirmed' if on else 'excluded' }}{{ ',' if not loop.last }}{% endfor %}</p>{% endif %}
       {% if o.enabled %}
@@ -148,11 +131,11 @@
           {% for cid, a in plan_accounts.items() if a.provider == o.provider %}<option value="{{ cid }}">{{ account_name(cid) }}</option>{% endfor %}
         </select></label>
         <label>Eligibility <select name="state"><option value="auto">Use automatic rule</option>{% if o.provider == 'claude' %}<option value="on">Confirm eligible</option>{% endif %}<option value="off">Exclude</option></select></label>
-        <button class="btn sm">Save for account</button>
+        <button class="btn sm">Save eligibility</button>
       </form>
       {% endif %}
       {% else %}
-      <p class="uz-note">Blank scope fields mean all. Choose an account and tier belonging to the selected provider. Use exact model IDs separated by commas, or family:claude-opus for related versions. Offer names and model IDs are public. Account IDs and labels are private.</p>
+      <p class="uz-note">Leave account, tier, window or models blank for all. The account and tier must belong to the provider. Models are exact IDs separated by commas, or family:claude-opus for every version. Users see the offer's name and models, not its account. Saving remeasures kept readings on the next refresh. To replace a built-in offer, disable it first.</p>
       <form method="post" action="/admin/plans/offers" class="uz-price-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {% if o %}<input type="hidden" name="offer_id" value="{{ o.id }}">{% endif %}
@@ -170,7 +153,7 @@
         <label>Apply <select name="offpeak"><option value="0">Inside schedule</option><option value="1"{% if o and o.offpeak %} selected{% endif %}>Outside schedule</option></select></label>
         <label>Start hour (UTC) <input type="number" name="start_hour" min="0" max="23" required value="{{ o.start_hour if o else 0 }}"></label>
         <label>End hour (exclusive) <input type="number" name="end_hour" min="0" max="24" required value="{{ o.end_hour if o else 24 }}"></label>
-        <button type="submit" class="btn sm">{{ 'Save' if o else 'Add offer' }}</button>
+        <button type="submit" class="btn sm">{{ 'Save offer' if o else 'Add offer' }}</button>
         {% if o %}<button type="submit" class="btn danger sm" formaction="/admin/plans/offers/delete" formnovalidate data-confirm="Delete the {{ o.label }} offer?">Delete</button>{% endif %}
       </form>
       {% endif %}
@@ -179,3 +162,4 @@
   </section>
 </div>
 {% endblock %}
+{% block scripts %}<script src="{{ asset('pricing.js') }}"></script>{% endblock %}
