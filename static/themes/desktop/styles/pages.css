@@ -214,7 +214,8 @@ html[data-chat-view="desktop"] body.is-settings {
 
   /* —— Tables —— */
   & .settings-shell .log { font-size: 0.8125rem; }
-  & .settings-shell :is(.log, .sched-table, .uz-table, .source-table, .param-table, .ml-table, .keys-table) th {
+  & .settings-shell :is(.log, .sched-table, .uz-table, .source-table, .param-table, .ml-table, .keys-table) th,
+  & .settings-shell :is(.proj-head, .art-head) {
     color: var(--mute);
     font: 500 0.75rem/1.3 var(--sans);
     letter-spacing: 0;

@@ -6,7 +6,7 @@
 <section class="ap-section" aria-labelledby="ap-h-layout" data-search="view">
   <div class="ap-intro">
     <h2 id="ap-h-layout">Layout</h2>
-    <p>How chats are drawn. Switching reloads the page.</p>
+    <p>Switching reloads the page.</p>
   </div>
   <div class="ap-body">
     {#- One button per theme, from static/themes/*/theme.json. -#}
@@ -22,7 +22,7 @@
   <div class="ap-body ap-switches">
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-thinking-toggle>
-      <span class="ap-switch-copy"><span>Show thinking</span><small>Off hides thoughts; the status line still says when it is thinking. Also /thinking.</small></span>
+      <span class="ap-switch-copy"><span>Show thinking</span><small>Off hides thoughts. The status line still says when it is thinking. Also /thinking.</small></span>
     </label>
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-effort-cache-warn-toggle>
@@ -33,7 +33,7 @@
 <section class="ap-section" aria-labelledby="ap-h-theme" data-search="color colour palette dark light accent">
   <div class="ap-intro">
     <h2 id="ap-h-theme">Theme</h2>
-    <p>Every surface follows it, this window included. <span data-appearance-scope>Saved for this layout.</span></p>
+    <p><span data-appearance-scope>Saved for this layout.</span></p>
   </div>
   <div class="ap-body">
     <div class="ap-themes" data-chat-theme-swatches></div>
@@ -53,7 +53,7 @@
 <section class="ap-section" aria-labelledby="ap-h-backdrop" data-search="wallpaper background animation intensity">
   <div class="ap-intro">
     <h2 id="ap-h-backdrop">Backdrop</h2>
-    <p>A moving field behind the transcript. <span data-appearance-scope>Saved for this layout.</span></p>
+    <p>Behind the transcript. <span data-appearance-scope>Saved for this layout.</span></p>
   </div>
   <div class="ap-body">
     <div class="ap-backdrops" data-chat-backdrop-swatches></div>
@@ -67,7 +67,6 @@
 <section class="ap-section" aria-labelledby="ap-h-type" data-search="font text size zoom typeface">
   <div class="ap-intro">
     <h2 id="ap-h-type">Type</h2>
-    <p>Choose your reading font and text size.</p>
   </div>
   <div class="ap-body">
     <div class="ap-slider">
@@ -99,7 +98,7 @@
 <section class="ap-section" aria-labelledby="ap-h-sounds" data-search="audio volume mute sound">
   <div class="ap-intro">
     <h2 id="ap-h-sounds">Sounds</h2>
-    <p>Short cues for sends, stops, finished replies, subagents and permission asks. This device only.</p>
+    <p>For sends, stops, finished replies, subagents and permission asks. This device only.</p>
   </div>
   <div class="ap-body">
     <div class="ap-filters" role="group" aria-label="Sounds">
@@ -117,7 +116,7 @@
 <section class="ap-section" aria-labelledby="ap-h-time" data-search="timezone clock date">
   <div class="ap-intro">
     <h2 id="ap-h-time">Time zone</h2>
-    <p>Every time and date is shown in it. Automatic follows this device. Saved in this browser; changing it reloads the page.</p>
+    <p>Automatic follows this device. Changing it reloads the page.</p>
   </div>
   <div class="ap-body">
     {#- static/time.js fills and binds it. -#}
@@ -133,15 +132,15 @@
     {% if appearance_recaps is not defined or appearance_recaps %}
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-recaps-toggle>
-      <span class="ap-switch-copy"><span>Automatic recaps</span><small>Account-wide. Summarize longer work as soon as it and its background work finish.</small></span>
+      <span class="ap-switch-copy"><span>Automatic recaps</span><small>Account-wide. Summarizes long work once it settles. One extra model request each.</small></span>
     </label>
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-suggestions-toggle>
-      <span class="ap-switch-copy"><span>Suggested replies</span><small>Account-wide. After each reply, the clear next step waits in the composer as gray text: Tab fills it.</small></span>
+      <span class="ap-switch-copy"><span>Suggested replies</span><small>Account-wide. The next step waits in the composer as gray text: Tab fills it in, Enter sends it. One extra model request each.</small></span>
     </label>
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-pick-model-toggle>
-      <span class="ap-switch-copy"><span>Choose a model first</span><small>Account-wide. New chats and project sessions start with no model; Send asks you to pick one.</small></span>
+      <span class="ap-switch-copy"><span>Choose a model first</span><small>Account-wide. New chats and project sessions ask for a model on Send.</small></span>
     </label>
     {% endif %}
     <label class="ap-switch">
@@ -150,7 +149,7 @@
     </label>
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-composer-pref="palettes" checked>
-      <span class="ap-switch-copy"><span>Mentions and paths</span><small>Suggest agents after @ and files as you type a path.</small></span>
+      <span class="ap-switch-copy"><span>Mentions and paths</span><small>Suggests agents after @ and files as you type a path.</small></span>
     </label>
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-composer-pref="history" checked>
@@ -158,7 +157,7 @@
     </label>
     <label class="ap-switch">
       <input type="checkbox" role="switch" data-composer-pref="dial" checked>
-      <span class="ap-switch-copy"><span>Quick dial</span><small>Phones only. A movable button that fans out Retry, Undo, Rewind, Agents and New chat.</small></span>
+      <span class="ap-switch-copy"><span>Quick dial</span><small>Phones only. A movable button for Retry, Undo, Rewind, Agents and New chat.</small></span>
     </label>
   </div>
 </section>

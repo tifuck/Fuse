@@ -308,6 +308,7 @@ html[data-chat-view="tail"] body.is-settings .head-actions-label {
 
 /* —— Tables (Tasks, Usage, Sources, Keys, Admin) —— */
 html[data-chat-view="tail"] body.is-settings .settings-shell :is(.sched-table, .uz-table, .source-table, .param-table, .ml-table, .keys-table) thead th,
+html[data-chat-view="tail"] body.is-settings .settings-shell :is(.proj-head, .art-head),
 html[data-chat-view="tail"] body.is-settings .settings-shell .uz-bd-cols :is(span, button) {
   color: var(--mute);
   font: 500 0.62rem/1.3 var(--mono);
