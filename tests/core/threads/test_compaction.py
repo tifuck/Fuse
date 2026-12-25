@@ -398,6 +398,23 @@ def test_summary_input_shrinks_old_tool_bodies_as_before(count, size, limit):
     assert context_compact.fit_summary_messages(rows, limit) == _old_fit_summary_messages(rows, limit)
 
 
+def test_summary_input_fits_a_text_attachment_without_changing_history_or_images(meter_settings):
+    body = "detail " * 20_000
+    parts = chats.request_message({"role": "user", "content": "review this", "attachments": [
+        {"kind": "text", "name": "notes.txt", "data": body},
+        {"kind": "image", "data": "data:image/png;base64,AAAA"},
+    ]})["content"]
+    rows = [{"role": "user", "content": parts}, *_tool_transcript(1, 2)[1:]]
+
+    out = context_compact.fit_summary_messages(rows, 32_000)
+
+    assert context_meter.estimate_messages(out) <= 32_000 - 16_384 - 8_000
+    assert out[0]["content"][0]["text"].startswith("review this")
+    assert "truncated to fit" in out[0]["content"][0]["text"]
+    assert parts[0]["text"].endswith(body)
+    assert out[0]["content"][1] == parts[1] and out[1:] == rows[1:]
+
+
 def test_summary_input_estimates_each_row_a_bounded_number_of_times(monkeypatch):
     # It re-estimated the whole transcript per row and per halving: 6k rows
     # took 22 s. Each row is estimated once, plus once per halving of a body.
