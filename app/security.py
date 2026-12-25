@@ -108,9 +108,12 @@ class MaxBodyMiddleware:
     # bytes the route allows, so a trickling client cannot hold its buffer open.
     READ_TIMEOUT = 30
     MIN_RATE = 65_536
+    # Raw bytes held through the handler, before JSON and attachment expansion.
+    BUFFER_BUDGET = 128 << 20
 
     def __init__(self, app) -> None:
         self.app = app
+        self.buffered = 0
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -151,6 +154,13 @@ class MaxBodyMiddleware:
             await self.app(scope, receive, send)
             return
 
+        # Reserve known lengths before reading. Chunked transfers grow their
+        # reservation as bytes arrive. Never wait while holding a partial body.
+        reserved = n if raw_values else 0
+        if self.buffered + reserved > self.BUFFER_BUDGET:
+            await self._busy(scope, receive, send)
+            return
+        self.buffered += reserved
         body = bytearray()
         try:
             async with asyncio.timeout(self.READ_TIMEOUT + limit / self.MIN_RATE):
@@ -162,24 +172,35 @@ class MaxBodyMiddleware:
                     if len(body) + len(chunk) > limit:
                         await Response("Payload too large", status_code=413)(scope, receive, send)
                         return
+                    grow = len(body) + len(chunk) - reserved
+                    if grow > 0:
+                        if self.buffered + grow > self.BUFFER_BUDGET:
+                            await self._busy(scope, receive, send)
+                            return
+                        self.buffered += grow
+                        reserved += grow
                     body.extend(chunk)
                     if not message.get("more_body", False):
                         break
         except TimeoutError:
             await Response("Request body timed out", status_code=408)(scope, receive, send)
-            return
+        else:
+            replay = {"type": "http.request", "body": bytes(body), "more_body": False}
+            del body, chunk, message
 
-        replay = {"type": "http.request", "body": bytes(body), "more_body": False}
-        del body, chunk, message
+            async def replay_receive():
+                nonlocal replay
+                if replay is not None:
+                    message, replay = replay, None
+                    return message
+                return await receive()
 
-        async def replay_receive():
-            nonlocal replay
-            if replay is not None:
-                message, replay = replay, None
-                return message
-            return await receive()
+            await self.app(scope, replay_receive, send)
+        finally:
+            self.buffered -= reserved
 
-        await self.app(scope, replay_receive, send)
+    async def _busy(self, scope, receive, send):
+        await Response("Request buffers busy", status_code=503, headers={"Retry-After": "1"})(scope, receive, send)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

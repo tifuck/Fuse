@@ -6,6 +6,7 @@ offline operation; runtime schema probes may only verify existing objects.
 from __future__ import annotations
 
 import asyncio
+import logging
 import queue
 import re
 from . import worker_lease
@@ -444,8 +445,12 @@ class Pool:
     def __init__(self, parsed, size):
         self._parsed = parsed
         reserved = LOOP_RESERVED if size > 4 else 0
-        self._idle = queue.Queue(size - reserved)
+        health = int(size >= 12)
+        self._idle = queue.Queue(size - reserved - health)
         self._loop_idle = queue.Queue(reserved)
+        self._health_idle = queue.Queue(1) if health else None
+        self._health_conn = None
+        self._warn_after = 0.0
         self._loop_only = set()
         self._all = []
         self._lock = threading.Lock()
@@ -455,25 +460,42 @@ class Pool:
                 self._all.append(conn)
                 if i < reserved:
                     self._loop_only.add(conn)
+                elif health and i == reserved:
+                    self._health_conn = conn
                 self._put(conn)
         except BaseException:
             self.close()
             raise
 
     def _put(self, conn):
-        (self._loop_idle if conn in self._loop_only else self._idle).put(conn)
+        if conn is self._health_conn:
+            self._health_idle.put(conn)
+        else:
+            (self._loop_idle if conn in self._loop_only else self._idle).put(conn)
 
-    def checkout(self, timeout=30):
+    def saturated(self):
+        # Leave room for in-flight work (including nested transactions).
+        return self._idle.qsize() <= self._idle.maxsize // 10
+
+    def checkout(self, timeout=30, *, health=False):
+        started = time.monotonic()
         try:
-            if self._loop_only and asyncio._get_running_loop() is not None:
+            if health and self._health_idle is not None:
+                conn = self._health_idle.get(timeout=timeout)
+            elif self._loop_only and asyncio._get_running_loop() is not None:
                 try:
                     conn = self._idle.get_nowait()
                 except queue.Empty:
                     conn = self._loop_idle.get(timeout=timeout)
             else:
                 conn = self._idle.get(timeout=timeout)
-        except Exception as exc:
+        except queue.Empty as exc:
             raise PoolExhausted("MariaDB connection pool exhausted") from exc
+        finally:
+            now = time.monotonic()
+            if now - started >= 0.25 and now >= self._warn_after:
+                self._warn_after = now + 10
+                logging.getLogger(__name__).warning("MariaDB checkout waited %.3fs (%d idle)", now - started, self._idle.qsize())
         released, conn.released_at = conn.released_at, None
         if released is None or time.monotonic() - released >= PING_AFTER or not conn._raw.open:
             try:
