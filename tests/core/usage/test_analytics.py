@@ -240,6 +240,48 @@ def test_day_buckets_start_at_a_half_hour_offset_midnight(fresh_db):
         int(datetime(2026, 11, 10, 18, tzinfo=timezone.utc).timestamp())]
 
 
+@pytest.mark.parametrize("window", ["6h", "7d", "30d", "all"])
+def test_local_activity_splits_a_utc_hour_across_midnight(fresh_db, window):
+    uid = user()
+    _event(uid, "2026-11-10T18:15:00Z")
+    _event(uid, "2026-11-10T18:45:00Z", output=300)
+    _event(uid, "2026-11-10T18:50:00Z", model="other")
+    token = stats.display_zone.set(ZoneInfo("Asia/Kolkata"))
+    try:
+        data = stats.usage_analytics(uid, range_id=window)
+    finally:
+        stats.display_zone.reset(token)
+    assert data["local_activity"] == [[1, 23, 1200, 1], [2, 0, 2500, 2]]
+    assert sum(r for _, _, r in data["activity"]) == 3
+
+
+@pytest.mark.parametrize("window", ["30d", "all"])
+def test_day_buckets_use_midnight_offset_on_both_sides_of_dst(fresh_db, window):
+    uid = user()
+    for at in ("2026-11-01T03:59:59Z", "2026-11-01T04:00:00Z", "2026-11-02T04:59:59Z", "2026-11-02T05:00:00Z"):
+        _event(uid, at)
+    token = stats.display_zone.set(ZoneInfo("America/New_York"))
+    try:
+        data = stats.usage_analytics(uid, range_id=window)
+    finally:
+        stats.display_zone.reset(token)
+    assert {p["at"]: p["requests"] for p in data["series"] if p["requests"]} == {
+        "2026-10-31T04:00:00Z": 1, "2026-11-01T04:00:00Z": 2, "2026-11-02T05:00:00Z": 1}
+
+
+def test_week_buckets_and_folded_activity_follow_historical_offsets(fresh_db):
+    uid = user()
+    _event(uid, "2026-03-09T04:00:00Z")
+    _event(uid, "2026-03-02T05:00:00Z")
+    token = stats.display_zone.set(ZoneInfo("America/New_York"))
+    try:
+        data = stats.usage_analytics(uid, range_id="all")
+    finally:
+        stats.display_zone.reset(token)
+    assert [p["at"] for p in data["series"] if p["requests"]] == ["2026-03-02T05:00:00Z", "2026-03-09T04:00:00Z"]
+    assert data["local_activity"] == [[0, 0, 2400, 2]]
+
+
 def test_all_users_split_accounts_by_provider_and_keep_rows_of_deleted_users(fresh_db):
     admin = user("admin@core.test", admin=True)
     other = user("other@core.test")
@@ -333,6 +375,15 @@ def test_an_unpriced_uncounted_attempt_makes_the_model_cost_incomplete(fresh_db)
     assert (model["tokens"], model["requests"], model["cost"]) == (10_000, 1, 2000)
     assert (model["cost_known"], model["per_million"]) == (False, None)
     assert data["providers"][0]["cost_known"] is False
+
+
+def test_cost_per_request_includes_retries_across_bucket_boundaries(fresh_db):
+    uid = user()
+    _event(uid, "2026-11-11T10:59:59Z", status="failed", count=False, cost_micros=2000)
+    _event(uid, "2026-11-11T11:00:00Z", cost_micros=3000)
+    for window in ("6h", "24h", "all"):
+        summary = stats.usage_analytics(uid, range_id=window)["summary"]
+        assert (summary["cost"], summary["requests"], summary["cost_per_request"]) == (5000, 1, 5000)
 
 
 def test_cost_per_request_skips_an_attempt_whose_request_is_unpriced(fresh_db):
