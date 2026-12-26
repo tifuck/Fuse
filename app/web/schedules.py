@@ -48,6 +48,7 @@ async def _tasks_page(request: Request):
         if h.get("auth_type") == "agent" and not h.get("disabled")
     ]
     schedule_bundle = {
+        "user_id": user["id"],
         "schedules": items,
         "projects": projects,
         "hosts": machines,
@@ -104,7 +105,7 @@ async def schedules_create(request: Request):
         if isinstance(exc, CronError):
             return _fail(schedules.ScheduleError(str(exc)))
         return _fail(exc)
-    return _ok(item)
+    return _ok(item, extra={"command_id": body.get("command_id")})
 
 
 @router.get("/schedules/{token}")
@@ -152,14 +153,16 @@ async def schedules_run(request: Request, token: str):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
+    body = await _json_object(request) if await request.body() else {}
+    command_id = body.get("command_id")
     try:
-        item = await schedules.run_now(user["id"], token)
+        item = await schedules.run_now(user["id"], token, command_id=command_id)
+        fires = await asyncio.to_thread(schedules.list_fires, user["id"], item["public_id"])
     except (schedules.ScheduleError, CronError) as exc:
         if isinstance(exc, CronError):
             return _fail(schedules.ScheduleError(str(exc)))
         return _fail(exc)
-    fires = await asyncio.to_thread(schedules.list_fires, user["id"], item["public_id"])
-    return _ok(item, fires=fires)
+    return _ok(item, fires=fires, extra={"fire": item["fire"], "command_id": command_id})
 
 
 @router.get("/schedules/{token}/fires")

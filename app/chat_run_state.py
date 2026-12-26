@@ -187,6 +187,10 @@ def touch_run(run_id: str) -> None:
 _root_admission_lock = chat_admission.threads
 
 
+class ActiveRunError(chat_schema.ChatValidationError):
+    """An existing root, not a different validation conflict, blocked the turn."""
+
+
 def start_turn(user_id, thread_id, *args, reply=None, **kwargs):
     """reply: what result["thread"] holds. None: nothing, for callers that
     only start the run. "thread": the full view, read after the commit.
@@ -219,7 +223,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 attachments=None, reasoning_effort=None, auto_title=False, invoke_skill=None, auto=False,
                 scheduled=False, coding_override=None, command_receipt_ids=None, replace_from=None,
                 schedule_id=None, schedule_manual=False, schedule_slot=None, auto_resumed_at="", wake=None, _pinned=None,
-                _tail=False, schedule_snapshot=None, schedule_fire=None, queued_id=None):
+                _tail=False, schedule_snapshot=None, schedule_fire=None, queued_id=None, new_schedule_thread=None):
     from . import chats
 
     text = chats._text(text if text is not None else "", "text", chats.AUTO_CONTENT_MAX if auto else chats.CONTENT_MAX)
@@ -255,6 +259,11 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if previous is not None:
             run = chat_views.run_view(conn.execute(f"SELECT {chat_views.RUN_COLUMNS} FROM chat_runs WHERE id=? AND user_id=?", (previous["run_id"], user_id)).fetchone())
             return {"thread": None, "run": run, "idempotent": True}
+        if new_schedule_thread is not None:
+            if refusal:
+                raise refusal
+            pk = chats.create_thread(user_id, model=model, tools=tools, schedule_id=schedule_id,
+                                     _turn_conn=conn, **new_schedule_thread)
         if pk is None:
             raise chats.ChatValidationError("chat not found", 404)
         thread_id = pk
@@ -277,7 +286,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if replace_from is not None and any(r["status"] in chat_tx.ACTIVE for r in runs):
             raise chats.ChatValidationError("cannot replace messages during an active run", 409)
         if any(r["status"] in chat_tx.ACTIVE for r in roots):
-            raise chats.ChatValidationError("chat already has an active run", 409)
+            raise ActiveRunError("chat already has an active run", 409)
         if refusal:
             raise refusal
         # The read above may predate a run that finalized while this waited
@@ -537,6 +546,8 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             preamble = any(isinstance(msg, dict) and ctxmod.is_compact_preamble(str(msg.get("content") or "")) for msg in request_messages)
             thread = chat_views.turn_view(conn, user_id, thread_id, messages, {**state["meter"], "history_info": history_info},
                                           preamble, run, row["revision"])
+        if new_schedule_thread is not None and is_project:
+            hosts_mod.projects_changed(conn, user_id)
         chat_tx.thread_event(conn, user_id, thread_id)
         eid = chat_tx.event(conn, user_id, "run.started", thread_id, {"run_id": run_id, "message_id": assistant["id"]})
         from . import chat_recaps, command_jobs as command_jobs_mod
