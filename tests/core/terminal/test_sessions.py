@@ -9,6 +9,7 @@ import json
 import threading
 from unittest.mock import patch
 
+import anyio
 import pytest
 
 from app import agent_hub, chats, ssh_pool, terminal
@@ -89,6 +90,46 @@ def test_a_failed_ssh_read_closes_the_channel(ssh_ptys):
 
     s, pty = run_async(body())
     assert s.reason == "offline" and pty.closed
+
+
+def test_socket_disconnect_during_teardown_still_finishes_the_close(ssh_ptys, monkeypatch):
+    uid = quick_user()
+    hid = make_host(uid)
+
+    class Socket:
+        closed = False
+
+        async def accept(self):
+            pass
+
+        async def receive_text(self):
+            return json.dumps({"t": "attach", "id": self.session.id})
+
+        async def send_json(self, data):
+            pass
+
+        async def receive(self):
+            return {"type": "websocket.disconnect"}
+
+        async def close(self, code):
+            await anyio.lowlevel.checkpoint()
+            self.closed = True
+
+    async def body():
+        socket = Socket()
+        session = socket.session = await terminal.open_session(uid, "login", host_id=hid)
+        detach = session.detach
+        with anyio.CancelScope() as scope:
+            def disconnect(client):
+                detach(client)
+                scope.cancel()
+
+            monkeypatch.setattr(session, "detach", disconnect)
+            await routes._stream(socket, uid)
+        assert socket.closed and session.client is None and session.alive
+        await terminal.drain()
+
+    run_async(body())
 
 
 def test_cancelling_a_pending_ssh_drain_ends_the_session(ssh_ptys):
