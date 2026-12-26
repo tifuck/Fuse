@@ -11,6 +11,13 @@
 #include "agent.h"
 #include "files.h"
 
+static void file_identity(char *out, size_t cap, const struct stat *st) {
+    snprintf(out, cap, "stat:%llx:%llx:%" PRId64 ":%lld.%09ld:%lld.%09ld",
+             (unsigned long long)st->st_dev, (unsigned long long)st->st_ino, (int64_t)st->st_size,
+             (long long)st->st_mtim.tv_sec, st->st_mtim.tv_nsec,
+             (long long)st->st_ctim.tv_sec, st->st_ctim.tv_nsec);
+}
+
 char *read_binary(const char *path, int64_t offset, int limit) {
     if (offset < 0 || offset > BINARY_FILE_MAX || limit < 1 || limit > BINARY_CHUNK_MAX) {
         errno = EINVAL;
@@ -59,10 +66,7 @@ char *read_binary(const char *path, int64_t offset, int limit) {
         return NULL;
     }
     int64_t size = (int64_t)before.st_size;
-    snprintf(identity, sizeof(identity), "stat:%llx:%llx:%" PRId64 ":%lld.%09ld:%lld.%09ld",
-             (unsigned long long)before.st_dev, (unsigned long long)before.st_ino, size,
-             (long long)before.st_mtim.tv_sec, before.st_mtim.tv_nsec,
-             (long long)before.st_ctim.tv_sec, before.st_ctim.tv_nsec);
+    file_identity(identity, sizeof(identity), &before);
     EVP_EncodeBlock((unsigned char *)encoded, data, used);
     free(data);
     cJSON *result = cJSON_CreateObject();
@@ -77,25 +81,27 @@ char *read_binary(const char *path, int64_t offset, int limit) {
     return json;
 }
 
-int read_file_slice(const char *path, int offset, int limit, char *out, size_t cap) {
-    char expanded[PATH_MAX];
-    if (expand_home(path, expanded, sizeof(expanded)) != 0) return -1;
-    path = expanded;
+static FILE *open_text(const char *path, char expanded[PATH_MAX], struct stat *st) {
+    if (expand_home(path, expanded, PATH_MAX) != 0) return NULL;
     /* O_NONBLOCK: opening a FIFO with no writer would otherwise block this
        worker forever, before the regular-file check could reject it. */
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return -1;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    int fd = open(expanded, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    if (fstat(fd, st) != 0 || !S_ISREG(st->st_mode)) {
         close(fd);
         errno = EINVAL;
-        return -1;
+        return NULL;
     }
     FILE *f = fdopen(fd, "rb");
-    if (!f) {
-        close(fd);
-        return -1;
-    }
+    if (!f) close(fd);
+    return f;
+}
+
+int read_file_slice(const char *path, int offset, int limit, char *out, size_t cap) {
+    char expanded[PATH_MAX];
+    struct stat st;
+    FILE *f = open_text(path, expanded, &st);
+    if (!f) return -1;
     if (offset < 1) offset = 1;
     if (limit < 1) limit = 2000;
     if (limit > 2000) limit = 2000;
@@ -110,7 +116,7 @@ int read_file_slice(const char *path, int offset, int limit, char *out, size_t c
     size_t ln;
     while (kept < limit && (ln = fread(line, 1, sizeof(line), f)) > 0) {
         scanned += ln;
-        if (scanned > 64 * 1024 * 1024) {
+        if (scanned > TEXT_SCAN_MAX) {
             fclose(f);
             errno = EOVERFLOW;  /* distinct from the output byte cap (EFBIG) */
             return -1;
@@ -141,6 +147,88 @@ int read_file_slice(const char *path, int offset, int limit, char *out, size_t c
         return -1;
     }
     return failed ? -1 : 0;
+}
+
+int text_prefix(const char *text, size_t len, int limit, int sample) {
+    if (limit < 1 || limit > 2000) limit = 2000;
+    size_t n = 0, complete = 0, encoded = 0;
+    while (n < len && limit) {
+        unsigned char c = text[n];
+        /* Bound the nested JSON below the hub's 262144-character clip even
+         * for control-heavy files. Ordinary bytes cost at most two. */
+        encoded += c < 0x20 && c != '\t' && c != '\r' && c != '\n' ? 6 : 2;
+        if (n == TEXT_PAGE_MAX || encoded > 262144 - 256) {
+            n = sample ? 0 : complete;
+            break;
+        }
+        n++;
+        if (c == '\n') {
+            complete = n;
+            limit--;
+        }
+    }
+    /* Never let wire sanitization silently change the bytes at the cursor. */
+    for (size_t i = 0; i < n;) {
+        unsigned char c = text[i];
+        size_t width = c < 0x80 ? 1 : utf8_seq_len((const unsigned char *)text + i, n - i);
+        if (!c || !width) return -1;
+        i += width;
+    }
+    return (int)n;
+}
+
+char *read_file_page(const char *path, int offset, int limit, int64_t cursor, const char *expected) {
+    char expanded[PATH_MAX], identity[160], current[160];
+    struct stat st;
+    FILE *f = open_text(path, expanded, &st);
+    if (!f) return NULL;
+    file_identity(identity, sizeof(identity), &st);
+    int failure = 0;
+    if (expected) {
+        if (strcmp(identity, expected)) failure = ESTALE;
+        else if (cursor <= 0 || cursor > TEXT_SCAN_MAX || cursor > st.st_size ||
+                 fseeko(f, cursor - 1, SEEK_SET) != 0 || fgetc(f) != '\n') failure = ERANGE;
+    } else {
+        cursor = 0;
+        /* Only the first page scans to a line number. */
+        int c;
+        while (offset > 1 && (c = getc_unlocked(f)) != EOF) {
+            if (++cursor > TEXT_SCAN_MAX) { failure = EOVERFLOW; break; }
+            if (!c) { failure = EILSEQ; break; }
+            if (c == '\n') offset--;
+        }
+    }
+    if (failure) {
+        fclose(f);
+        errno = failure;
+        return NULL;
+    }
+    /* One byte of lookahead distinguishes a full final line from a cut. */
+    char text[TEXT_PAGE_MAX + 1];
+    size_t want = sizeof(text);
+    if (cursor + TEXT_PAGE_MAX > TEXT_SCAN_MAX) want = TEXT_SCAN_MAX - cursor + 1;
+    size_t got = fread(text, 1, want, f);
+    int used = text_prefix(text, got, limit, 0);
+    if (ferror(f)) failure = EIO;
+    else if (used < 0) failure = EILSEQ;
+    else if (!used && got) failure = EFBIG;
+    else if (cursor + used > TEXT_SCAN_MAX) failure = EOVERFLOW;
+    else if (stat(expanded, &st) != 0) failure = ESTALE;
+    else {
+        file_identity(current, sizeof(current), &st);
+        if (strcmp(identity, current)) failure = ESTALE;
+    }
+    fclose(f);
+    if (failure) { errno = failure; return NULL; }
+    text[used] = 0;
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddStringToObject(result, "text", text);
+    cJSON_AddNumberToObject(result, "cursor", cursor + used);
+    cJSON_AddStringToObject(result, "identity", identity);
+    cJSON_AddBoolToObject(result, "eof", (size_t)used == got);
+    char *json = cJSON_PrintUnformatted(result);
+    cJSON_Delete(result);
+    return json;
 }
 
 static const char *home_dir(void) {
