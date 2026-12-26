@@ -10,6 +10,7 @@ tests/core/*/*                   @dir
 
 # database layer: every area leans on it, so it maps to the cheapest broad checks
 app/db.py                        usage
+app/usage_recovery.py            usage
 app/db_schema.py                 schema
 app/mysql_compat.py              infra
 app/database_errors.py           infra

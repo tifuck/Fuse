@@ -24,7 +24,7 @@ import time
 import httpx
 
 from ..providers.spec import CATALOG_TTL
-from .. import accounts
+from .. import accounts, usage_recovery
 from ..providers.reasoning import fill_reasoning
 from ..proxy import UsageStream, openai_chat
 from ..security import limiter
@@ -280,6 +280,9 @@ class EndpointSource:
             return ChatResult(status=403, model=public, body={"error": {
                 "message": f"{self.name} is not shared for {public}.", "code": "model_not_shared"}})
         limits = caps(self.cfg)
+        if usage_recovery.uncertain(self.source_id, None, self.owner, user_id, limits):
+            return ChatResult(status=503, model=public, body={"error": {
+                "message": "Shared endpoint usage is being reconciled. Try again shortly."}})
         if user_id is not None and pool_policy.over_cap(limits, pool_policy.used_today(self.source_id), None, self.owner, int(user_id)):
             midnight = (int(time.time()) // 86400 + 1) * 86400
             return ChatResult(status=429, model=public, body={"error": {

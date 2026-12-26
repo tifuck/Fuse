@@ -365,6 +365,8 @@ def record_usage(
     request_status: str = "success",
     count_request: bool = True,
     source_name: str = "",
+    receipt: str | None = None,
+    replay: bool = False,
 ) -> None:
     def bounded(value) -> int:
         try:
@@ -411,6 +413,11 @@ def record_usage(
     # A caller that names the source's type and name saves a read.
     known = bool(source_id and provider and source_name)
     with tx() as conn:
+        if receipt and not conn.execute("INSERT OR IGNORE INTO schema_meta(key,value) VALUES(?,?)",
+                                        (receipt, ts)).rowcount:
+            return
+        if replay and not conn.execute("SELECT id FROM users WHERE id=?" + for_share(conn), (user_id,)).fetchone():
+            return  # Account deletion also removes this user's usage.
         source = conn.execute("SELECT type, name FROM sources WHERE id=?", (source_id,)).fetchone() if source_id and not known else None
         provider = provider or (source["type"] if source else "unknown")
         source_name = source_name if known else source["name"] if source else provider
@@ -506,11 +513,11 @@ def record_usage(
                      total_tokens = total_tokens + MIN(?, 9223372036854775807 - MAX(total_tokens, 0)),
                      requests = requests + MIN(?, 9223372036854775807 - MAX(requests, 0)),
                      cost_micros = cost_micros + MIN(?, 9223372036854775807 - MAX(cost_micros, 0)),
-                     last_model = ?,
-                     usage_updated_at = ?
+                     last_model = CASE WHEN COALESCE(usage_updated_at,'') <= ? THEN ? ELSE last_model END,
+                     usage_updated_at = MAX(COALESCE(usage_updated_at,''), ?)
                    WHERE id=?""",
                 (pt, ct, output, visible, rt, cached, cache_write, audio, image, total,
-                 request_inc, effective_cost, model, ts, key_id),
+                 request_inc, effective_cost, ts, model, ts, key_id),
             )
         if provider:
             conn.execute(
@@ -532,8 +539,8 @@ def record_usage(
                       total_tokens = total_tokens + MIN(excluded.total_tokens, 9223372036854775807 - MAX(total_tokens, 0)),
                        requests = requests + MIN(excluded.requests, 9223372036854775807 - MAX(requests, 0)),
                       cost_micros = cost_micros + MIN(excluded.cost_micros, 9223372036854775807 - MAX(cost_micros, 0)),
-                     last_model = excluded.last_model,
-                     updated_at = excluded.updated_at""",
+                     last_model = CASE WHEN updated_at <= excluded.updated_at THEN excluded.last_model ELSE last_model END,
+                     updated_at = MAX(updated_at, excluded.updated_at)""",
                 (user_id, provider, pt, ct, output, visible, rt, cached, cache_write, audio,
                  image, total, request_inc, effective_cost, model, ts),
             )
@@ -541,6 +548,8 @@ def record_usage(
             # One conditional UPDATE instead of a read-then-write: two requests
             # finishing on the same credential concurrently would otherwise lose
             # one increment (SQLite's writer lock had masked the race).
+            current = not replay or ts[:10] >= week
+            weekly_tokens, weekly_requests = (total, request_inc) if current else (0, 0)
             # week_start is assigned last: MariaDB evaluates SET left to right,
             # so the CASEs must still see the previous week.
             conn.execute(
@@ -563,7 +572,7 @@ def record_usage(
                      fuse_unpriced_events = fuse_unpriced_events + ?
                    WHERE id=?""",
                 (
-                    week, total, total, week, request_inc, request_inc, week,
+                    week, weekly_tokens, weekly_tokens, week, weekly_requests, weekly_requests, week,
                     pt, ct, output, visible, rt, cached, cache_write, total, request_inc,
                     effective_cost, estimated_cost, 1 if total > 0 and price else 0,
                     1 if total > 0 and not price else 0, credential_id,

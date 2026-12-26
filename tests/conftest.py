@@ -81,6 +81,16 @@ def _data_writes_go_to_the_run_dir(tmp_path_factory):
         yield data
 
 
+@pytest.fixture(autouse=True)
+def _usage_journal(monkeypatch, tmp_path):
+    from app import usage_recovery
+
+    monkeypatch.setattr(usage_recovery, "_DIRECTORY", tmp_path / "pending-usage")
+    monkeypatch.setattr(usage_recovery, "_pending", {})
+    monkeypatch.setattr(usage_recovery, "_settled", set())
+    monkeypatch.setattr(usage_recovery, "_unreadable", False)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_search_time_page_reads():
     """web_search reads its top result pages for excerpts; tests fake the
