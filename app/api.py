@@ -22,7 +22,8 @@ from .database_errors import is_lock_conflict
 from .mysql_compat import PoolExhausted
 from .providers.access import Access
 from .proxy import (
-    STREAM_STALLED, UPSTREAM_STREAM_ERRORS, UsageStream, completion_error, merge_usage, scrub_secrets, usage_from_obj,
+    STREAM_STALLED, UPSTREAM_STREAM_ERRORS, UsageStream, completion_error, merge_usage, scrub_secrets, trailing_usage,
+    usage_from_obj,
 )
 from .security import client_ip, limiter
 from .sources import (
@@ -52,6 +53,8 @@ _LINE_CAP = 1_048_576
 # dropped rather than forwarded raw.
 _ERROR_FRAME_HEAD = re.compile(rb'\s*data:\s*\{\s*"error"')
 _CLOSE_SECONDS = 5
+_REQUEST_SECONDS = 3600.0
+_STREAM_IDLE_SECONDS = 600.0
 _MAX_MESSAGES = 1_000
 _MAX_MESSAGE_CHARS = 1_500_000
 _MAX_RETAINED_MESSAGES = 32_768
@@ -134,10 +137,11 @@ def _upstream_error(status: int, body=None):
     code = 502 if status == 401 else status if 400 <= status <= 599 else 502
     msg = _error_message(body) or "upstream error"
     err_type = provider_errors.kind_of(body) or ("access_denied" if code in (401, 402, 403) else "api_error")
-    return JSONResponse(
-        {"error": {"message": msg, "type": err_type, "code": code}},
-        status_code=code,
-    )
+    error = {"message": msg, "type": err_type, "code": code}
+    detail = body.get("error") if isinstance(body, dict) else None
+    if isinstance(detail, dict) and detail.get("retryable") is False:
+        error["retryable"] = False
+    return JSONResponse({"error": error}, status_code=code)
 
 
 class _CharBudget:
@@ -416,7 +420,11 @@ async def _tap(
     source_name: str = "",
     round_state: dict | None = None,
     frames: dict[bytes, dict] | None = None,
+    deadline: float | None = None,
 ):
+    from .chat_generation.stream import _chunk_output
+
+    idle = time.monotonic() + _STREAM_IDLE_SECONDS
     usage = {}
     buf = b""
     saw_done = False
@@ -427,7 +435,7 @@ async def _tap(
 
     def inspect(line: bytes, cache: dict[bytes, dict] | None) -> bytes:
         """Account for one SSE line and return it as it may reach the client."""
-        nonlocal usage, saw_done, saw_error, request_status
+        nonlocal usage, saw_done, saw_error, request_status, idle
         text = line.decode(errors="replace").strip()
         if not text.startswith("data:"):
             return line
@@ -454,6 +462,8 @@ async def _tap(
             saw_error = True
             # Inline errors get the same scrub as non-stream error bodies.
             return scrub_secrets(line.decode(errors="replace")).encode()
+        if deadline is not None and isinstance(obj.get("choices"), list) and _chunk_output(b"", obj) != "envelope":
+            idle = time.monotonic() + _STREAM_IDLE_SECONDS
         if cache is not None:
             # Only unchanged payloads. Matching the UTF-8 bytes also keeps
             # the pacer's strict decode distinct from replacement decoding.
@@ -461,7 +471,19 @@ async def _tap(
         return line
 
     try:
-        async for chunk in stream:
+        chunks = aiter(stream)
+        while not saw_done:
+            try:
+                if deadline is None:  # Dashboard streams have their own pacer.
+                    chunk = await anext(chunks)
+                else:
+                    left = min(deadline, idle) - time.monotonic()
+                    if left <= 0:  # Buffered reads need not yield to the timer.
+                        raise TimeoutError
+                    async with asyncio.timeout(left):
+                        chunk = await anext(chunks)
+            except StopAsyncIteration:
+                break
             buf += chunk
             # Inspect complete lines first: a capped chunk may still carry the
             # usage and [DONE] frames after a huge one. The remainder holds no
@@ -472,11 +494,16 @@ async def _tap(
                 cache = frames if len(buf) <= _LINE_CAP else None
                 *lines, buf = buf.split(b"\n")
                 open_line = False
-                for line in lines:
+                for i, line in enumerate(lines):
                     if skip_line:
                         skip_line = False
                         continue
                     parts.append(inspect(line, cache) + b"\n")
+                    if saw_done:
+                        parts.append(b"\n")
+                        usage = trailing_usage(lines[i + 1:], usage, reasoning_separate=provider == "grok")
+                        buf = b""
+                        break
             out = b"".join(parts)
             if len(buf) > _LINE_CAP:
                 if skip_line or _ERROR_FRAME_HEAD.match(buf):
@@ -620,7 +647,12 @@ class _TapResponse(StreamingResponse):
 
     async def __call__(self, scope, receive, send):
         try:
-            await super().__call__(scope, receive, send)
+            # Bound a blocked client send too. Let the upstream read time out
+            # first so a writable client still receives the terminal error.
+            deadline = scope.get("fuse_deadline")
+            limit = deadline - time.monotonic() + _CLOSE_SECONDS if deadline is not None else None
+            with anyio.move_on_after(limit):
+                await super().__call__(scope, receive, send)
         finally:
             with anyio.CancelScope(shield=True):
                 try:
@@ -844,21 +876,33 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
             # never client input) so its first request can start where the parent
             # already cached the shared tools and system prompt.
             affinity_id = related_session_id(request.scope.get("fuse_cache_parent"), user_id=user["id"], model=scope_model)
+    deadline = request.scope.get("fuse_deadline")
     while True:
         try:
             # The public id asked for: what lent accounts' terms name.
             with pool_policy.request(requested):
-                result = await _run_chat(src, body, user["id"], session_id=session_id, affinity_id=affinity_id,
-                                         mask=not request.scope.get("fuse_secret_exempt"))
+                limit = deadline - time.monotonic() if deadline is not None else None
+                if limit is not None:
+                    if limit <= 0:
+                        raise TimeoutError
+                    if body.get("stream"):
+                        limit = min(limit, _STREAM_IDLE_SECONDS)
+                async with asyncio.timeout(limit):
+                    result = await _run_chat(src, body, user["id"], session_id=session_id, affinity_id=affinity_id,
+                                             mask=not request.scope.get("fuse_secret_exempt"))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.exception("Source invocation failed provider=%s", src.type_id)
-            result = ChatResult(
-                status=502,
-                body={"error": {"message": f"upstream request failed ({type(exc).__name__})"}},
-                model=upstream,
-            )
+            if deadline is not None and isinstance(exc, TimeoutError):
+                result = ChatResult(status=504, body={"error": {"message": "upstream request timed out"}},
+                                    usage={"failure_phase": "request_sent"}, model=upstream)
+            else:
+                logger.exception("Source invocation failed provider=%s", src.type_id)
+                result = ChatResult(
+                    status=502,
+                    body={"error": {"message": f"upstream request failed ({type(exc).__name__})"}},
+                    model=upstream,
+                )
         if getattr(result, "attempts", None):
             try:
                 await asyncio.to_thread(_record_attempts, result, user, src, upstream, requested)
@@ -919,6 +963,16 @@ async def _invoke_chat(request: Request, user, body: dict, *, cheap_reasoning: b
 
 async def dispatch_chat(request: Request, user, body: dict):
     user, src, upstream, requested, result = await invoke_chat(request, user, body)
+    if result.status == 200 and result.stream is None:
+        # A translating adapter may have built a new body. Render before
+        # recording success, keeping its reported usage on a protocol fault.
+        try:
+            response = JSONResponse(result.body or {})
+        except (TypeError, ValueError, RecursionError):
+            usage = result.usage or usage_from_obj(result.body, reasoning_separate=src.type_id == "grok")
+            result.status = 502
+            result.body = {"error": {"message": "upstream returned invalid JSON values", "retryable": False}}
+            result.usage = {**usage, "failure_phase": "response_received"}
     if result.status != 200:
         await asyncio.to_thread(
             _safe_record_usage,
@@ -952,7 +1006,7 @@ async def dispatch_chat(request: Request, user, body: dict):
         options = {"key_id": key_id, "provider": src.type_id, "requested_model": requested,
                    "source_name": getattr(src, "name", "")}
         return _TapResponse(
-            _tap(result.stream, *record, **options),
+            _tap(result.stream, *record, deadline=request.scope.get("fuse_deadline"), **options),
             partial(_settle_tap, result.stream, {}, "cancelled", *record, **options),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **omitted},
@@ -969,33 +1023,27 @@ async def dispatch_chat(request: Request, user, body: dict):
         requested_model=requested,
         source_name=getattr(src, "name", ""),
     )
-    return JSONResponse(result.body or {}, headers=omitted)
+    response.headers.update(omitted)
+    return response
 
 
-# Open /v1 requests per user: {user_id: {token: started}}. The per-minute
-# limit alone let one user hold long streams until every uvicorn slot
-# (--limit-concurrency) and pool account in-flight cap was theirs. Entries
-# expire after _IN_FLIGHT_TTL, so a stream whose generator never started (a
-# client gone before the first byte) cannot pin a slot forever.
-_in_flight: dict[int, dict[object, float]] = {}
-_IN_FLIGHT_TTL = 3600.0
+# Slots belong to open requests until their cleanup runs, even on timeout.
+_in_flight: dict[int, set[object]] = {}
 
 
 def _admit(user_id: int):
-    now = time.monotonic()
-    live = {t: s for t, s in _in_flight.get(user_id, {}).items() if now - s < _IN_FLIGHT_TTL}
-    _in_flight[user_id] = live
+    live = _in_flight.setdefault(user_id, set())
     if len(live) >= settings.api_max_in_flight:
         return None
     token = object()
-    live[token] = now
+    live.add(token)
     return token
 
 
 def _release(user_id: int, token) -> None:
     live = _in_flight.get(user_id)
     if live is not None:
-        live.pop(token, None)
+        live.discard(token)
         if not live:
             _in_flight.pop(user_id, None)
 
@@ -1011,23 +1059,25 @@ async def chat_completions(request: Request):
     token = _admit(user["id"])
     if token is None:
         raise HTTPException(429, "Too many concurrent requests")
+    response = None
     try:
-        try:
-            # Same strict parser as the dashboard: invalid UTF-8, lone surrogates,
-            # NaN/Infinity and pathological nesting are client errors, not 500s or
-            # upstream encode failures blamed on a pool account.
-            body = await _json_object(request)
-        except HTTPException as exc:
-            logger.warning(
-                "Rejected chat request user=%s status=%s detail=%s", user["id"], exc.status_code, exc.detail
-            )
-            raise
-        response = await dispatch_chat(request, user, body)
-    except BaseException:
-        _release(user["id"], token)
-        raise
-    if not isinstance(response, _TapResponse):
-        _release(user["id"], token)
+        request.scope["fuse_deadline"] = time.monotonic() + _REQUEST_SECONDS
+        async with asyncio.timeout(_REQUEST_SECONDS + _CLOSE_SECONDS):
+            try:
+                # Same strict parser as the dashboard: bad values are client errors,
+                # not upstream encode failures blamed on a pool account.
+                body = await _json_object(request)
+            except HTTPException as exc:
+                logger.warning(
+                    "Rejected chat request user=%s status=%s detail=%s", user["id"], exc.status_code, exc.detail
+                )
+                raise
+            response = await dispatch_chat(request, user, body)
+        if isinstance(response, _TapResponse):
+            response.on_close.append(partial(_release, user["id"], token))
         return response
-    response.on_close.append(partial(_release, user["id"], token))
-    return response
+    except TimeoutError:
+        raise HTTPException(504, "Request timed out") from None
+    finally:
+        if not isinstance(response, _TapResponse):
+            _release(user["id"], token)

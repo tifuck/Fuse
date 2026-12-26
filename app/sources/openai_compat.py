@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import time
 
@@ -22,6 +23,7 @@ _cursors: dict[int, int] = {}
 _cursor_lock = threading.Lock()
 _models_cache: dict[int, tuple[float, list[str]]] = {}
 _MODELS_TTL = CATALOG_TTL
+CATALOG_BYTES = 16 * 1024 * 1024
 
 ROTATION_MODES = ("none", "every_request", "round_robin", "sticky")
 
@@ -41,6 +43,27 @@ def reset_cursors() -> None:
 def _v1(url: str) -> str:
     u = url.rstrip("/")
     return u if u.endswith("/v1") else u + "/v1"
+
+
+async def catalog_json(response: httpx.Response):
+    """Bound decoded bytes even with compression or no Content-Length."""
+    data = bytearray()
+    async for chunk in response.aiter_bytes():
+        if len(data) + len(chunk) > CATALOG_BYTES:
+            raise ValueError("model catalog too large")
+        data.extend(chunk)
+    return json.loads(data)
+
+
+def catalog_rows(data) -> list[dict]:
+    items = data.get("data") if isinstance(data, dict) else data
+    if not isinstance(items, list) or (isinstance(data, dict) and data.get("error")):
+        raise ValueError("invalid model catalog")
+    for row in items:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip():
+            raise ValueError("invalid model id")
+        row["id"].encode("utf-8")
+    return items
 
 
 class OpenAICompatSource:
@@ -103,16 +126,18 @@ class OpenAICompatSource:
         for cred in self._next_creds():
             key = accounts.cred_secret(cred)
             try:
-                r = await http_pool.client(30).get(self._url() + "/models", headers=self._headers(key))
-            except httpx.HTTPError:
+                async with asyncio.timeout(30), http_pool.client(30).stream(
+                    "GET", self._url() + "/models", headers=self._headers(key)
+                ) as r:
+                    if r.status_code != 200:
+                        continue
+                    rows = catalog_rows(await catalog_json(r))
+            except (httpx.HTTPError, OSError, ValueError, RecursionError):
                 continue
-            if r.status_code != 200:
-                continue
-            data = r.json()
-            names = [m.get("id") for m in data.get("data", []) if m.get("id")]
+            names = [m["id"] for m in rows]
             windows: dict[str, int] = {}
-            for row in data.get("data", []):
-                window = catalog_facts(row)[1] if row.get("id") else None
+            for row in rows:
+                window = catalog_facts(row)[1]
                 if window:
                     ctxmod.remember_window(self.type_id, row["id"], window, source_id=self.source_id)
                     # The smallest any server of this type reports for the name.
