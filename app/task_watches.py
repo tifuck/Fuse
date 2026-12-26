@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+from collections import Counter
 from datetime import timedelta
 
 from . import db
@@ -28,6 +29,8 @@ CLAIM_STALE_S = 120
 GLOBAL_CHECKS = 32
 USER_CHECKS = 4
 TICK_S = 2.0
+_DUE_PAGE = 128
+_due_cursor = ("", 0)
 RULES = ("match", "no_match", "changed", "exit_zero", "exit_nonzero")
 # A spec change makes the stored baseline meaningless.
 SPEC_FIELDS = ("host_id", "command", "cwd", "condition", "pattern")
@@ -443,24 +446,36 @@ def _claim_one(uid, sid, *, manual=False, expected=None):
 
 
 def _claim(limit: int) -> list[dict]:
+    global _due_cursor
     now = utcnow()
+    stamp, sid = _due_cursor
     rows = db.fetchall(
-        """SELECT w.schedule_id, w.user_id FROM task_watches w
-           JOIN chat_schedules s ON s.id=w.schedule_id
-           WHERE s.enabled=1 AND s.paused=0 AND s.recur_kind='watch'
-             AND w.next_check_at IS NOT NULL AND w.next_check_at <= ?
-             AND (w.checking_at IS NULL OR w.checking_at < ?)
-           ORDER BY w.next_check_at LIMIT 32""",
-        (iso_utc(now), iso_utc(now - timedelta(seconds=CLAIM_STALE_S))),
+        """SELECT w.schedule_id, w.user_id, w.next_check_at, w.checking_at, s.enabled, s.paused, s.ends_at, s.recur_kind
+           FROM task_watches w JOIN chat_schedules s ON s.id=w.schedule_id
+           WHERE w.next_check_at<=? AND (w.next_check_at>? OR (w.next_check_at=? AND w.schedule_id>?))
+           ORDER BY w.next_check_at, w.schedule_id LIMIT ?""",
+        (iso_utc(now), stamp, stamp, sid, _DUE_PAGE + 1),
     )
-    items = []
-    for row in rows:
-        if len(items) >= limit:
-            break
-        uid = int(row["user_id"])
-        if _running.get(uid, 0) + sum(1 for c in items if c["user_id"] == uid) >= USER_CHECKS:
+    # Page past paused watches and owners at their limit, even if none of
+    # their checks can be claimed. _claim_one rechecks under both locks.
+    _due_cursor = (rows[-2]["next_check_at"], rows[-2]["schedule_id"]) if len(rows) > _DUE_PAGE else ("", 0)
+    stale = iso_utc(now - timedelta(seconds=CLAIM_STALE_S))
+    counts = Counter(_running.copy())
+    ready = []
+    for row in rows[:_DUE_PAGE]:
+        if row["recur_kind"] != "watch" or not row["enabled"] or row["paused"]:
             continue
-        item = _claim_one(uid, row["schedule_id"])
+        if row["ends_at"] and row["ends_at"] < iso_utc(now):
+            continue
+        uid = row["user_id"]
+        if (row["checking_at"] or "") >= stale or counts[uid] >= USER_CHECKS:
+            continue
+        ready.append((counts[uid], row))
+        counts[uid] += 1
+    ready.sort(key=lambda entry: entry[0])
+    items = []
+    for _, row in ready[:limit]:
+        item = _claim_one(row["user_id"], row["schedule_id"])
         if item:
             items.append(item)
     return items

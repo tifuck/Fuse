@@ -8,6 +8,7 @@ import re
 import secrets
 import threading
 import time
+from collections import Counter
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -32,6 +33,13 @@ MIN_CODING_INTERVAL = 900
 MIN_SEARCH_INTERVAL = 300
 MAX_CONCURRENT_USER = 2
 MAX_CONCURRENT_GLOBAL = 16
+_DISPATCH_BATCH = 8
+_DUE_PAGE = 128
+_REVIEW_PAGE = 512
+_due_cursor = ("", 0)
+_expiry_cursor = 0
+_reconcile_cursor = 0
+_fire_cursor = 0
 FRESH_CAP = 20
 CONTINUITY_KEEP = 5
 GRACE_CAP = 6 * 3600
@@ -924,14 +932,17 @@ def reconcile() -> None:
     never started) becomes 'interrupted' so no row stays stuck on Running. A
     queued manual fire with no run past RETRY_COOLDOWN_S is closed the same way.
     """
+    global _fire_cursor, _reconcile_cursor
     now = db.now()
     fires = db.fetchall(
         """SELECT f.id AS fid, f.schedule_id, f.user_id, f.status AS fire_status, f.run_id, f.slot_key, f.started_at,
                   r.status AS run_status, r.updated_at AS run_updated
            FROM schedule_fires f
            LEFT JOIN chat_runs r ON r.id=f.run_id
-           WHERE f.status IN ('queued','running')"""
+           WHERE f.status IN ('queued','running') AND f.id>? ORDER BY f.id LIMIT ?""",
+        (_fire_cursor, _REVIEW_PAGE),
     )
+    _fire_cursor = fires[-1]["fid"] if len(fires) == _REVIEW_PAGE else 0
     closed = []
     for row in fires:
         run_status = row["run_status"]
@@ -960,12 +971,17 @@ def reconcile() -> None:
                    WHERE id=? AND status IN ('queued','running') AND COALESCE(run_id,'')=?""",
                 (status, err, finished, row["fid"], row["run_id"] or ""),
             )
-    for row in db.fetchall(
-        """SELECT s.id AS sid, s.last_run_id, r.status AS run_status, r.updated_at AS run_updated
+    schedules = db.fetchall(
+        """SELECT s.id AS sid, s.last_status, s.last_run_id, r.status AS run_status, r.updated_at AS run_updated
            FROM chat_schedules s
-           LEFT JOIN chat_runs r ON r.id=s.last_run_id
-           WHERE s.last_status IN ('queued','running')"""
-    ):
+           LEFT JOIN chat_runs r ON s.last_status IN ('queued','running') AND r.id=s.last_run_id
+           WHERE s.id>? ORDER BY s.id LIMIT ?""",
+        (_reconcile_cursor, _REVIEW_PAGE),
+    )
+    _reconcile_cursor = schedules[-1]["sid"] if len(schedules) == _REVIEW_PAGE else 0
+    for row in schedules:
+        if row["last_status"] not in ("queued", "running"):
+            continue
         run_id, status = row["last_run_id"], row["run_status"]
         if status in RUN_TERMINAL:
             err = _run_error(run_id)
@@ -1019,6 +1035,19 @@ def _thread_public(thread_id) -> str:
     return str(row["public_id"]) if row and row["public_id"] else ""
 
 
+def _capacity() -> tuple[int, dict[int, int]]:
+    """Free global and per-owner slots. Only indexed live roots have to read request."""
+    from . import chat_children
+
+    rows = db.fetchall(
+        """SELECT user_id, COUNT(*) AS roots, SUM(instr(request, '"scheduled":true') > 0) AS scheduled
+           FROM chat_runs WHERE active_parent_thread IS NOT NULL GROUP BY user_id"""
+    )
+    free = min(MAX_CONCURRENT_GLOBAL - sum(int(r["scheduled"] or 0) for r in rows),
+               chat_children.LIVE_ROOT_RUNS - sum(r["roots"] for r in rows))
+    return free, {r["user_id"]: min(MAX_CONCURRENT_USER - int(r["scheduled"] or 0), 20 - r["roots"]) for r in rows}
+
+
 async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
     from . import chat_runs, chat_store
     from .vault import VaultLocked, get_dek, pin_run
@@ -1032,21 +1061,8 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
     run_id = None
 
     def over_capacity() -> bool:
-        # active_parent_thread (generated, indexed) is set exactly on live
-        # root runs: at most LIVE_ROOT_RUNS rows, so instr() reads only their requests.
-        from . import chat_children
-
-        row = db.fetchone(
-            """SELECT COUNT(*) AS n_global,
-                      SUM(CASE WHEN user_id=? THEN 1 ELSE 0 END) AS n_user,
-                      SUM(CASE WHEN user_id=? AND instr(request, '"scheduled":true') > 0 THEN 1 ELSE 0 END) AS n_sched,
-                      SUM(CASE WHEN instr(request, '"scheduled":true') > 0 THEN 1 ELSE 0 END) AS n_sched_global
-               FROM chat_runs WHERE active_parent_thread IS NOT NULL""",
-            (user_id, user_id),
-        )
-        n_sched, n_user, n_global, n_sched_global = (
-            int(row[k] or 0) for k in ("n_sched", "n_user", "n_global", "n_sched_global"))
-        return n_sched >= MAX_CONCURRENT_USER or n_sched_global >= MAX_CONCURRENT_GLOBAL or n_user >= 20 or n_global >= chat_children.LIVE_ROOT_RUNS
+        free, owners = _capacity()
+        return free <= 0 or owners.get(user_id, MAX_CONCURRENT_USER) <= 0
 
     # The blocking steps run in worker threads. Their first result is
     # (status, error, consume) when the fire ends there, else None; that
@@ -1079,7 +1095,8 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
                 (schedule["thread_id"],),
             ):
                 return ("skipped_overlap", "already running", schedule["recur_kind"] != "once"), None, None
-        if over_capacity():
+        full = fire["_full"] if "_full" in fire else over_capacity()
+        if full:
             return ("skipped_capacity", "capacity", False), None, None
         return None, host, project
 
@@ -1456,23 +1473,20 @@ def _retry_due(fire: dict) -> bool:
 
 def recover() -> None:
     now = utcnow()
-    # Every tick: read only the firing index; a stale claim loads its row.
-    rows = db.fetchall("SELECT id, firing_at FROM chat_schedules WHERE firing_at IS NOT NULL")
+    rows = db.fetchall("SELECT id, firing_at FROM chat_schedules WHERE firing_at < ? ORDER BY firing_at LIMIT ?",
+                       (iso_utc(now - timedelta(seconds=120)), _DISPATCH_BATCH * 2))
     for claim in rows:
-        age = 0.0
-        fired = parse_iso_utc(claim["firing_at"] or "")
-        if fired:
-            age = (now - fired).total_seconds()
         if claim["id"] in _INFLIGHT:
-            db.execute("UPDATE chat_schedules SET firing_at=? WHERE id=?", (iso_utc(now), claim["id"]))
-            continue
-        if age <= 120:
+            db.execute("UPDATE chat_schedules SET firing_at=? WHERE id=? AND firing_at=?",
+                       (iso_utc(now), claim["id"], claim["firing_at"]))
             continue
         raw = db.fetchone("SELECT * FROM chat_schedules WHERE id=?", (claim["id"],))
         if raw is None:
             continue
         item = _row(raw)
-        db.execute("UPDATE chat_schedules SET firing_at=NULL WHERE id=?", (item["id"],))
+        if not db.execute("UPDATE chat_schedules SET firing_at=NULL WHERE id=? AND firing_at=?",
+                          (item["id"], claim["firing_at"])).rowcount:
+            continue
         slot = item.get("next_fire_at") or ""
         if not slot:
             continue
@@ -1490,137 +1504,193 @@ def recover() -> None:
                          fire_d.get("error") or "", fire_d.get("thread_id"), fire_d.get("run_id"), consume=True)
 
 
+def _expire(now):
+    # ends_at has no index. Walk a bounded primary-key page, never a
+    # table-wide UPDATE locking every schedule, including disabled ones.
+    global _expiry_cursor
+    rows = db.fetchall(
+        """SELECT id, user_id, recur_kind, enabled, ends_at, next_fire_at FROM chat_schedules
+           WHERE id>? ORDER BY id LIMIT ?""", (_expiry_cursor, _REVIEW_PAGE))
+    _expiry_cursor = rows[-1]["id"] if len(rows) == _REVIEW_PAGE else 0
+    owners = set()
+    for row in rows:
+        end = row["ends_at"]
+        if not row["enabled"] or not end or end >= now or (row["next_fire_at"] and row["next_fire_at"] <= end):
+            continue
+        changed = db.execute(
+            """UPDATE chat_schedules SET enabled=0, next_fire_at=NULL, updated_at=?
+               WHERE id=? AND enabled=1 AND ends_at < ? AND (next_fire_at IS NULL OR next_fire_at > ends_at)""",
+            (db.now(), row["id"], now))
+        if changed.rowcount and row["recur_kind"] == "watch":
+            owners.add(row["user_id"])
+    if owners:
+        from . import assistant_brain
+
+        for uid in owners:
+            assistant_brain.board_changed(uid)
+
+
+def _due_page(now):
+    """One rotating lookahead. Don't lock or fetch prompts for cooldowns."""
+    global _due_cursor
+    stamp, sid = _due_cursor
+    rows = db.fetchall(
+        """SELECT s.id, s.user_id, s.next_fire_at, s.firing_at, s.recur_kind, s.every_seconds, s.cron_expr,
+                  s.timezone, f.slot_key, f.status, f.started_at, f.run_id
+           FROM chat_schedules s LEFT JOIN schedule_fires f ON f.schedule_id=s.id AND f.slot_key=s.next_fire_at
+           WHERE s.enabled=1 AND s.paused=0 AND s.next_fire_at<=?
+             AND (s.next_fire_at>? OR (s.next_fire_at=? AND s.id>?))
+           ORDER BY s.next_fire_at, s.id LIMIT ?""",
+        (iso_utc(now), stamp, stamp, sid, _DUE_PAGE + 1))
+    more = len(rows) > _DUE_PAGE
+    _due_cursor = (rows[-2]["next_fire_at"], rows[-2]["id"]) if more else ("", 0)
+    cooling = None
+    ready = []
+    for row in rows[:_DUE_PAGE]:
+        if row["firing_at"] or row["id"] in _INFLIGHT:
+            continue
+        started = parse_iso_utc(row["started_at"] or "")
+        if started and (left := RETRY_COOLDOWN_S - (now - started).total_seconds()) > 0:
+            item = dict(row)
+            if fire_row_retryable(item, item):
+                cooling = left if cooling is None else min(cooling, left)
+                continue
+        ready.append(row)
+    return ready, more, cooling
+
+
 def _claim_due():
-    """Recover, reconcile and claim due rows (blocking DB work: run it in a
-    thread). Returns (claimed, backlog, cooling, now, dropped): dropped are
-    schedules whose capacity-skipped fire just ran out of grace."""
+    """Select fairly from a bounded page, then lock and revalidate only the batch."""
     global _last_reconcile
     recover()
-    # reconcile() full-scans schedule_fires; on a long-lived instance that is a
-    # growing table, so it runs once a minute rather than on every 5s tick.
     if time.monotonic() - _last_reconcile >= RECONCILE_SECONDS:
         _last_reconcile = time.monotonic()
         reconcile()
     now = utcnow()
-    claimed = []
-    dropped = []
-    # Due rows still in retry cooldown are paged past (keyset on
-    # next_fire_at, id), so any number of them cannot starve the rest; they
-    # set the next wake-up to their cooldown end instead of pinning 0.5s.
-    cursor = ("", 0)
-    seen = set()
-    backlog = False
-    cooling = None
+    _expire(iso_utc(now))
+    ready, backlog, cooling = _due_page(now)
+    claimed, dropped = [], []
+    if not ready:
+        return claimed, backlog, cooling, now, dropped, None
+    capacity = _capacity()
+    # Stable sort: one per owner before seconds, oldest slot first in
+    # each round. Already occupied slots count against the owner's turn.
+    ranks = Counter({uid: MAX_CONCURRENT_USER - left for uid, left in capacity[1].items()})
+
+    def rank(row):
+        uid = row["user_id"]
+        ranks[uid] += 1
+        return ranks[uid]
+
+    ready.sort(key=rank)
+    backlog |= len(ready) > _DISPATCH_BATCH
     with db.tx() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        changed_at = db.now()
-        expired = conn.execute(
-            """UPDATE chat_schedules SET enabled=0, next_fire_at=NULL, updated_at=?
-               WHERE enabled=1 AND ends_at IS NOT NULL AND ends_at < ?
-                 AND (next_fire_at IS NULL OR next_fire_at > ends_at)""",
-            (changed_at, iso_utc(now)),
-        ).rowcount
-        # A full batch reads on: whatever is still due after it is backlog.
-        while len(claimed) < 8 or not backlog:
-            rows = conn.execute(
-                """SELECT * FROM chat_schedules
-                   WHERE enabled=1 AND paused=0 AND firing_at IS NULL
-                     AND next_fire_at IS NOT NULL AND next_fire_at <= ?
-                     AND (next_fire_at > ? OR (next_fire_at = ? AND id > ?))
-                   ORDER BY next_fire_at, id LIMIT 8""" + db.for_update(conn),
-                (iso_utc(now), cursor[0], cursor[0], cursor[1]),
-            ).fetchall()
-            if not rows:
-                break
-            cursor = (rows[-1]["next_fire_at"], rows[-1]["id"])
-            for raw in rows:
-                if len(claimed) >= 8:
-                    backlog = True
-                    break
-                item = _row(raw)
-                slot = item.get("next_fire_at") or ""
-                if not slot or item["id"] in _INFLIGHT or item["id"] in seen:
-                    backlog = True
-                    continue
-                seen.add(item["id"])
-                existing = conn.execute(
-                    "SELECT * FROM schedule_fires WHERE schedule_id=? AND slot_key=?",
-                    (item["id"], slot),
-                ).fetchone()
-                fire_id = str(uuid4())
-                fire_status = "queued"
-                if existing:
-                    fire_d = dict(existing)
-                    if fire_row_retryable(fire_d, item):
-                        if not _retry_due(fire_d):
-                            started = parse_iso_utc(str(fire_d.get("started_at") or ""))
-                            left = RETRY_COOLDOWN_S - (utcnow() - started).total_seconds()
-                            cooling = left if cooling is None else min(cooling, left)
-                            continue
-                        fire_id = fire_d.get("fire_id") or fire_id
-                        fire_status = fire_d.get("status") or "queued"
-                        # A locked one-shot waits beyond grace, even if the
-                        # server restarts between this claim and admission.
-                        if fire_status == "vault_locked":
-                            conn.execute("UPDATE schedule_fires SET started_at=? WHERE id=?", (db.now(), existing["id"]))
+        for row in ready[:_DISPATCH_BATCH]:
+            slot = row["next_fire_at"]
+            raw = conn.execute(
+                """SELECT * FROM chat_schedules WHERE id=? AND next_fire_at=? AND enabled=1 AND paused=0
+                   AND firing_at IS NULL""" + db.for_update(conn), (row["id"], slot)).fetchone()
+            if not raw or row["id"] in _INFLIGHT:
+                continue
+            item = _row(raw)
+            existing = conn.execute(
+                "SELECT * FROM schedule_fires WHERE schedule_id=? AND slot_key=?" + db.for_update(conn),
+                (item["id"], slot),
+            ).fetchone()
+            fire_id = str(uuid4())
+            fire_status = "queued"
+            if existing:
+                fire_d = dict(existing)
+                if fire_row_retryable(fire_d, item):
+                    if not _retry_due(fire_d):
+                        started = parse_iso_utc(str(fire_d.get("started_at") or ""))
+                        left = RETRY_COOLDOWN_S - (utcnow() - started).total_seconds()
+                        cooling = left if cooling is None else min(cooling, left)
+                        continue
+                    fire_id = fire_d.get("fire_id") or fire_id
+                    fire_status = fire_d.get("status") or "queued"
+                    # A locked one-shot waits beyond grace, even if the
+                    # server restarts between this claim and admission.
+                    if fire_status == "vault_locked":
+                        conn.execute("UPDATE schedule_fires SET started_at=? WHERE id=?", (db.now(), existing["id"]))
+                    else:
+                        conn.execute(
+                            "UPDATE schedule_fires SET status='queued', started_at=?, error='' WHERE id=?",
+                            (db.now(), existing["id"]),
+                        )
+                else:
+                    if fire_d.get("status") == "skipped_capacity":
+                        dropped.append(item)
+                    if item.get("next_fire_at") == slot:
+                        nxt = _next_after(item, parse_iso_utc(slot) or now)
+                        if not nxt or (item["ends_at"] and iso_utc(nxt) > item["ends_at"]):
+                            conn.execute(
+                                "UPDATE chat_schedules SET enabled=0, next_fire_at=NULL, firing_at=NULL WHERE id=?",
+                                (item["id"],),
+                            )
                         else:
                             conn.execute(
-                                "UPDATE schedule_fires SET status='queued', started_at=?, error='' WHERE id=?",
-                                (db.now(), existing["id"]),
+                                "UPDATE chat_schedules SET next_fire_at=?, firing_at=NULL WHERE id=?",
+                                (iso_utc(nxt), item["id"]),
                             )
-                    else:
-                        if fire_d.get("status") == "skipped_capacity":
-                            dropped.append(item)
-                        if item.get("next_fire_at") == slot:
-                            nxt = _next_after(item, parse_iso_utc(slot) or now)
-                            if not nxt or (item["ends_at"] and iso_utc(nxt) > item["ends_at"]):
-                                conn.execute(
-                                    "UPDATE chat_schedules SET enabled=0, next_fire_at=NULL, firing_at=NULL WHERE id=?",
-                                    (item["id"],),
-                                )
-                            else:
-                                conn.execute(
-                                    "UPDATE chat_schedules SET next_fire_at=?, firing_at=NULL WHERE id=?",
-                                    (iso_utc(nxt), item["id"]),
-                                )
-                        continue
-                else:
-                    conn.execute(
-                        """INSERT INTO schedule_fires(schedule_id, user_id, trigger, status, slot_key, fire_id, started_at)
-                           VALUES(?,?, 'scheduled', 'queued', ?, ?, ?)""",
-                        (item["id"], item["user_id"], slot, fire_id, db.now()),
-                    )
-                conn.execute("UPDATE chat_schedules SET firing_at=? WHERE id=?", (iso_utc(now), item["id"]))
-                claimed.append((item, {"slot_key": slot, "fire_id": fire_id, "status": fire_status, "run_id": None}))
-    if expired:
-        from . import assistant_brain
-
-        for owner in db.fetchall("""SELECT DISTINCT user_id FROM chat_schedules WHERE enabled=0 AND recur_kind='watch'
-                                   AND ends_at < ? AND updated_at=?""", (iso_utc(now), changed_at)):
-            assistant_brain.board_changed(owner["user_id"])
-    return claimed, backlog, cooling, now, dropped
+                    continue
+            else:
+                conn.execute(
+                    """INSERT INTO schedule_fires(schedule_id, user_id, trigger, status, slot_key, fire_id, started_at)
+                       VALUES(?,?, 'scheduled', 'queued', ?, ?, ?)""",
+                    (item["id"], item["user_id"], slot, fire_id, db.now()),
+                )
+            conn.execute("UPDATE chat_schedules SET firing_at=? WHERE id=?", (iso_utc(now), item["id"]))
+            claimed.append((item, {"slot_key": slot, "fire_id": fire_id, "status": fire_status, "run_id": None}))
+    return claimed, backlog, cooling, now, dropped, capacity
 
 
 async def tick() -> float:
-    import asyncio
-
     # Off the event loop: a pool checkout can block for up to 30s.
-    claimed, backlog, cooling, now, dropped = await asyncio.to_thread(_claim_due)
+    claimed, backlog, cooling, now, dropped, capacity = await asyncio.to_thread(_claim_due)
     for item in dropped:
         _alert_skipped(item, "skipped_capacity", "the server was at capacity until its time window passed")
-    for item, fire in claimed:
-        _inflight_enter(item["id"])
+
+    async def dispatch(item, fire):
         try:
-            await _fire(item, fire, consume_slot=True)
+            try:
+                await _fire(item, fire, consume_slot=True)
+            finally:
+                await asyncio.to_thread(
+                    db.execute, "UPDATE chat_schedules SET firing_at=NULL WHERE id=? AND firing_at IS NOT NULL", (item["id"],)
+                )
         except Exception:
-            # The rest of the batch is claimed too: fire it now instead of
-            # leaving it to recover() once its claim goes stale.
             logger.exception("Schedule %s fire failed", item["id"])
-        finally:
+
+    # Reserve slots for concurrent model lookups, not for the runs themselves:
+    # locked_start still recounts before admission. Reuse slots after failed
+    # lookups rather than putting the rest of that owner into cooldown.
+    for item, _ in claimed:
+        _inflight_enter(item["id"])
+    pending = claimed
+    try:
+        while pending:
+            free, owners = capacity
+            wave, rest = [], []
+            reserved = Counter()
+            for item, fire in pending:
+                uid = item["user_id"]
+                left = owners.get(uid, MAX_CONCURRENT_USER)
+                full = free <= 0 or left <= 0
+                if not full and (reserved.total() >= free or reserved[uid] >= left):
+                    rest.append((item, fire))
+                    continue
+                if not full:
+                    reserved[uid] += 1
+                wave.append(dispatch(item, dict(fire, _full=full)))
+            await asyncio.gather(*wave)
+            pending = rest
+            if pending:
+                capacity = await asyncio.to_thread(_capacity)
+    finally:
+        for item, _ in claimed:
             _inflight_exit(item["id"])
-            await asyncio.to_thread(
-                db.execute, "UPDATE chat_schedules SET firing_at=NULL WHERE id=? AND firing_at IS NOT NULL", (item["id"],)
-            )
     if backlog:
         return 0.5
     # Rows due at the claim time were all handled or are cooling down; only
