@@ -7,6 +7,7 @@ one what app.main's shutdown runs first (command_jobs.detach).
 """
 import asyncio
 import json
+from unittest.mock import patch
 
 import pytest
 
@@ -227,6 +228,66 @@ def test_a_crash_neither_loses_nor_repeats_a_monitors_events(box):
 
     job_id, last = run_async(body())
     assert last["id"] == f"{job_id}:e4" and "line 4" in last["envelope"]
+
+
+def test_a_monitor_retries_an_uncertain_write_without_duplicating_the_event(box, monkeypatch):
+    _, tid = new_thread(box.uid)
+    save = command_jobs._persist_monitor_event
+    attempts = []
+
+    def interrupted(*args):
+        result = save(*args)
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OSError("lost commit response")
+        return result
+
+    monkeypatch.setattr(command_jobs, "_persist_monitor_event", interrupted)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(kind="monitor", thread_id=tid, max_events=5)
+        box.say(rec["id"], "one\n")
+        await wait_until_async(lambda: rec["pending_events"])
+        await box.restart(clean=False)
+        [event] = command_jobs.pending_envelopes(box.uid, tid)
+        assert event["id"] == f"{rec['id']}:e1" and len(attempts) == 2
+        await box.connect(jobs=[])
+        await settled(rec["id"])
+        await box.drop()
+
+    run_async(body())
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_failed_event_writes_survive_detach_and_finish_without_reviving_receipts(box, ended):
+    _, tid = new_thread(box.uid)
+
+    async def body():
+        await box.connect()
+        rec = await box.start(kind="monitor", thread_id=tid, max_events=9)
+        job_id = rec["id"]
+        for n in range(1, 4):
+            with patch.object(db, "tx", side_effect=OSError("event write unavailable")) as failed:
+                box.say(job_id, f"line {n}\n")
+                await wait_until_async(lambda: any(e["seq"] == n for e in rec["pending_events"]))
+                assert failed.called
+            if n == 2:
+                command_jobs.mark_delivered([f"{job_id}:e2"], user_id=box.uid, thread_id=tid)
+        if ended:
+            box.ws.reply(job_id, ok=True, exit=0, truncated=False)
+            await settled(job_id)
+        await box.restart()
+        events = command_jobs.pending_envelopes(box.uid, tid)
+        if not ended:
+            await box.connect(jobs=[])
+            await settled(job_id)
+            await box.drop()
+        return job_id, events
+
+    job_id, events = run_async(body())
+    assert [item["id"] for item in events] == [f"{job_id}:e1", f"{job_id}:e3"] + ([job_id] if ended else [])
+    assert row(job_id)["event_count"] == 3
 
 
 def test_a_monitor_that_had_reached_its_last_event_ends(box):
@@ -466,6 +527,21 @@ def test_a_damaged_saved_state_does_not_stop_the_start(box, state):
         return rec["id"]
 
     assert row(run_async(body()))["status"] == "completed"
+
+
+def test_a_deeply_nested_ended_job_does_not_block_other_jobs(box, monkeypatch):
+    _, tid = new_thread(box.uid)
+    monkeypatch.setattr(command_jobs, "MAX_RESUME_CHARS", 100_000)
+    good = json.dumps({"events": [{"seq": 1, "envelope": "matched"}]})
+    for name, state in [("deep", "[" * 30_000 + "]" * 30_000), ("huge", good + " " * 100_000), ("good", good)]:
+        db.execute(
+            "INSERT INTO command_jobs (id,user_id,host_id,thread_id,command,timeout_ms,status,kind,created_at,finished_at,resume_state)"
+            " VALUES (?,?,?,?, 'make',60000,'completed','monitor',?,?,?)",
+            (name, box.uid, box.hid, tid, db.now(), db.now(), state),
+        )
+    command_jobs.recover()
+    [event] = command_jobs.pending_envelopes(box.uid, tid)
+    assert event["id"] == "good:e1" and event["envelope"] == "matched"
 
 
 def test_a_running_background_command_keeps_its_row_in_a_resumed_reply(box):

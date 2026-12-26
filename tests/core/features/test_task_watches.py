@@ -1,11 +1,12 @@
 """Watch tasks: the unattended check-command rules, condition evaluation, the
 spec a watch task stores, and one check's outcomes (fire, cooldown, retry
 after a skipped fire, failure backoff and alert, the 24-hour fire cap)."""
+import threading
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app import db, hosts, permissions, schedules, task_watches
+from app import db, hosts, monitor, permissions, schedules, task_watches
 from app.schedules import ScheduleError
 from tests.core.helpers import quick_user, run_async
 
@@ -138,6 +139,31 @@ def checked(item, result, *, fired=True):
 
 def watch_state(item):
     return dict(db.fetchone("SELECT * FROM task_watches WHERE schedule_id=?", (item["id"],)))
+
+
+@pytest.mark.parametrize("timeout", ["line", "total"])
+def test_an_unchecked_pattern_backs_off_instead_of_firing_no_match(fresh_db, timeout):
+    uid = quick_user()
+    item = make_watch(uid, make_host(uid), condition="no_match")
+    scans = []
+
+    class Pattern:
+        def search(self, line, *, timeout):
+            scans.append(threading.get_ident())
+            if line == "slow":
+                raise TimeoutError
+
+    output = "slow" if timeout == "line" else "first\nsecond"
+    with patch.object(monitor, "compile_pattern", return_value=Pattern()), patch.object(monitor, "time") as clock:
+        clock.monotonic.side_effect = lambda: float(bool(scans))
+        out, fire = checked(item, {"exit": 0, "out": output, "error": ""})
+    fire.assert_not_awaited()
+    assert len(scans) == 1 and threading.get_ident() not in scans
+    assert not out["hit"] and "timed out" in out["error"]
+    state = watch_state(item)
+    assert state["fail_streak"] == 1 and not state["last_hash"] and not state["checking_at"]
+    last = task_watches.parse_iso_utc(state["last_check_at"])
+    assert (task_watches.parse_iso_utc(state["next_check_at"]) - last).total_seconds() == 120
 
 
 def test_a_hit_fires_once_and_the_cooldown_holds_the_next(fresh_db):

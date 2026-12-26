@@ -73,9 +73,24 @@ def test_unchecked_lines_do_not_keep_triggering_empty_alerts():
     assert rec["event_seq"] == 2 and rec["event_count"] == 1
 
 
+def test_a_regex_timeout_warns_without_consuming_the_watch(monkeypatch):
+    class Pattern:
+        def search(self, line, *, timeout):
+            if line == "slow":
+                raise TimeoutError
+            return monitor.regex.search("hit", line, timeout=timeout)
+
+    monkeypatch.setattr(monitor, "compile_pattern", lambda raw: Pattern())
+    [batch] = batches_of(["slow\nhit\nhit again\n"], pattern="hit")
+    assert batch[:2] == ["hit", "hit again"] and batch[2].startswith("… 1 lines not checked:")
+    rec = {"id": "watch", "max_events": 1}
+    command_jobs._on_monitor_batch(rec, batch)
+    assert rec["event_count"] == 1 and rec["_last_event_lines"] == ["hit", batch[2]]
+
+
 def test_a_catastrophic_pattern_cannot_stall_the_loop():
     lines = batches_of(["a" * 40 + "!\n"], pattern=r"(a+)+$")
-    # The match timed out: no event, and feed() returned instead of hanging.
+    # A completed negative match needs neither an event nor a warning.
     assert lines == []
 
 

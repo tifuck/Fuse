@@ -135,22 +135,28 @@ def compile_pattern(raw: str):
         raise ValueError("invalid monitor pattern") from None
 
 
-def match_line(line: str, pattern) -> bool:
-    return _match_start(line, pattern) is not None
+def matching_lines(text: str, pattern) -> list[str]:
+    """A probe needs a complete scan: unchecked output isn't a negative match."""
+    deadline = time.monotonic() + FEED_MATCH_BUDGET_S
+    lines = [line for line in text.splitlines() if _match_start(line, pattern, deadline) is not None]
+    if time.monotonic() > deadline:
+        raise TimeoutError
+    return lines
 
 
-def _match_start(line: str, pattern) -> int | None:
+def _match_start(line: str, pattern, deadline: float | None = None) -> int | None:
     text = str(line or "")
     if not text.strip():
         return None
     if pattern is None:
         return 0
-    # Bound backtracking even on a single line.
-    try:
-        match = pattern.search(text, timeout=MATCH_TIMEOUT_S)
-        return match.start() if match else None
-    except TimeoutError:
-        return None
+    timeout = MATCH_TIMEOUT_S
+    if deadline is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0:
+            raise TimeoutError
+    match = pattern.search(text, timeout=timeout)
+    return match.start() if match else None
 
 
 def _resolves_public(host: str, port: int | None) -> bool:
@@ -324,13 +330,16 @@ class LineBatcher:
             self.nonempty |= bool(part.strip())
             if i < len(parts) - 1:
                 if self.nonempty:
-                    if self.pattern is not None and (self.overlong or time.monotonic() > budget_end):
+                    try:
+                        if self.pattern is not None and (self.overlong or time.monotonic() > budget_end):
+                            skipped += 1
+                        elif (line := self._match(self.buf.rstrip("\r"))) is not None:
+                            if len(lines) < MAX_BATCH_LINES:
+                                lines.append(line)
+                            else:
+                                overflow += 1
+                    except TimeoutError:
                         skipped += 1
-                    elif (line := self._match(self.buf.rstrip("\r"))) is not None:
-                        if len(lines) < MAX_BATCH_LINES:
-                            lines.append(line)
-                        else:
-                            overflow += 1
                 self.buf = ""
                 self.overlong = self.nonempty = False
         return lines, overflow, skipped
@@ -338,7 +347,7 @@ class LineBatcher:
     def _match(self, line: str) -> str | None:
         if self.overlong:
             line += "…"
-        # Match the whole line (match_line has its own timeout); only the
+        # Match the whole line (_match_start has its own timeout); only the
         # kept copy is cut, or a match past the cut is never seen.
         start = _match_start(line, self.pattern)
         if start is None:
