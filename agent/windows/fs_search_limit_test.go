@@ -3,8 +3,10 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -71,6 +73,102 @@ func TestGlobPastItsDeadlineStopsWithPartialResults(t *testing.T) {
 	out, partial, err = globDirSearch(dir, "**/*.js", "path", searchLimit{deadline: time.Now().Add(-time.Second)})
 	if err != nil || !partial || out != "" {
 		t.Fatalf("past the deadline: out=%q partial=%v err=%v", out, partial, err)
+	}
+}
+
+func TestGlobStopsDuringPrefixResolution(t *testing.T) {
+	dir := searchTree(t)
+	cancel := make(chan struct{})
+	close(cancel)
+	limit := searchLimit{cancel: cancel}
+	if limit.walkEnters(dir, map[string][]string{"sub": {"*.js"}}) {
+		t.Fatal("cancelled prefix lookup descended into sub")
+	}
+	out, partial, err := globDirSearch(dir, "sub/*.{js,ts}", "path", limit)
+	if err != nil || !partial || out != "" {
+		t.Fatalf("cancelled prefix: %q partial=%v err=%v", out, partial, err)
+	}
+}
+
+func TestGrepStopsWhileWaitingForLargeFileBudget(t *testing.T) {
+	for _, reason := range []string{"cap", "cancel", "deadline"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cancel := make(chan struct{})
+				scan := grepScan{big: make(chan struct{}, 1), stop: make(chan struct{})}
+				scan.opt.limit = searchBudget(1, cancel)
+				scan.big <- struct{}{}
+				file := &grepFile{}
+				done := make(chan bool, 1)
+				go func() { done <- scan.acquireBig(file) }()
+				synctest.Wait()
+				switch reason {
+				case "cap":
+					close(scan.stop)
+				case "cancel":
+					close(cancel)
+				case "deadline":
+					time.Sleep(time.Second)
+				}
+				synctest.Wait()
+				select {
+				case got := <-done:
+					if got || (file.err == errSearchStopped) != (reason != "cap") {
+						t.Fatalf("acquired=%v err=%v", got, file.err)
+					}
+				default:
+					<-scan.big
+					t.Fatal("worker stayed blocked")
+				}
+			})
+		})
+	}
+}
+
+func TestGrepStopsBetweenReadsAndInsideLongMatches(t *testing.T) {
+	text := strings.Repeat("x", 2*grepBlock)
+	src := strings.NewReader(text)
+	scan := grepScan{stop: make(chan struct{}), re: regexp.MustCompile(`^x+$`), maxMatches: 1}
+	stopped := func() bool {
+		select {
+		case <-scan.stop:
+			return true
+		default:
+			return false
+		}
+	}
+	r := grepReader{src, stopped}
+	buf := make([]byte, len(text))
+	if n, err := r.Read(buf); err != nil || n != grepBlock {
+		t.Fatalf("read %d bytes: %v", n, err)
+	}
+	checks := 0
+	hits := scan.matchLines("later", []byte(text), func() bool {
+		checks++
+		if checks == 5 {
+			close(scan.stop)
+		}
+		return stopped()
+	})
+	if !stopped() || len(hits) != 0 {
+		t.Fatalf("long match didn't stop: checks=%d hits=%v", checks, hits)
+	}
+	if n, err := r.Read(buf); n != 0 || err != errSearchStopped || src.Len() != grepBlock {
+		t.Fatalf("read after stop: n=%d err=%v left=%d", n, err, src.Len())
+	}
+}
+
+func TestGrepPreservesMatchesAcrossBlocks(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"utf8":  strings.Repeat("x", grepBlock-2) + "aéneedle\r\n",
+		"utf16": "\xff\xfe" + strings.Repeat("x\x00", grepBlock/2-1) + "\x3d\xd8\x00\xde\r\x00\n\x00",
+	})
+	for name, pattern := range map[string]string{"utf8": "^x+aéneedle$", "utf16": "^x+\U0001f600$"} {
+		p := filepath.Join(dir, name)
+		out, err := grepDirMode(p, pattern, "", 1, grepOpts{mode: "count"})
+		if err != nil || out != p+":1\n" {
+			t.Fatalf("%s: %q %v", name, out, err)
+		}
 	}
 }
 
