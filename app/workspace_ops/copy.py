@@ -267,7 +267,9 @@ class _SshSource:
             raise WorkspaceError(f"{self.leg.path} is a directory; {ARCHIVE_HINT}")
         if not stat.S_ISREG(mode):
             raise WorkspaceError(f"{self.leg.path} is not a regular file")
-        self.size = int(getattr(self.before, "size", 0) or 0)
+        self.size = getattr(self.before, "size", None)
+        if type(self.size) is not int or self.size < 0:
+            raise WorkspaceError(f"could not determine the size of {self.leg.path}; nothing was copied")
         return self.size
 
     async def chunks(self):
@@ -496,10 +498,20 @@ def _receipt(dest, error: str, unconfirmed: bool) -> str:
     if error:
         state = "unconfirmed" if unconfirmed else "failed"
         return f"{dest.leg.alias}: {state}: {error}"
+    basis = "Based on destination at open, not at commit: " if dest.leg.agent else ""
     if not dest.existed:
-        return f"{dest.leg.alias}: created {dest.leg.path}"
+        return f"{basis}{dest.leg.alias}: created {dest.leg.path}"
     was = f" (was {_human(dest.old_size)})" if isinstance(dest.old_size, int) else ""
-    return f"{dest.leg.alias}: overwrote {dest.leg.path}{was}"
+    return f"{basis}{dest.leg.alias}: overwrote {dest.leg.path}{was}"
+
+
+def _destination_state(dest) -> dict:
+    # Connectors replace the target without rechecking its state at commit.
+    existed, size = ("existed_at_open", "size_at_open") if dest.leg.agent else ("existed", "old_size")
+    state = {existed: dest.existed}
+    if isinstance(dest.old_size, int):
+        state[size] = dest.old_size
+    return state
 
 
 async def _is_dir(leg: _Leg, user_id, path: str) -> bool:
@@ -804,8 +816,7 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
         "name": "copy_file", "status": "done" if not errors else "error", "host": src.alias, "host_id": src.host_id,
         "cwd": src.root, "path": src.path, "to_host": aliases, "bytes": size, "sha256": sha,
         "dests": [{"host": w.leg.alias, "path": w.leg.path, "status": "error" if id(w) in errors else "done",
-                   **({"error": errors[id(w)][:400]} if id(w) in errors else
-                      {"existed": w.existed, **({"old_size": w.old_size} if isinstance(w.old_size, int) else {})})}
+                   **({"error": errors[id(w)][:400]} if id(w) in errors else _destination_state(w))}
                   for w in writers],
         "output": text, "preview": text[:800], "promote_path": "",
     }
