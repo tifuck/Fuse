@@ -30,10 +30,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     flex: none; width: 1.75rem !important; height: 1.75rem !important; min-width: 0 !important; min-height: 0 !important; padding: 0 !important;
     border: 0 !important; border-radius: var(--tl-r) !important; background: none; color: var(--mute); box-shadow: none !important;
   }
-  & .chat-bar :is(.chat-history-toggle, .chat-bar-btn):hover { background: var(--tl-soft) !important; color: var(--mist); }
-  & .chat-bar :is(.chat-history-toggle, .chat-bar-btn):active,
-  & .chat-bar .chat-bar-btn:is([aria-expanded="true"], [aria-pressed="true"]) { background: var(--tl-on) !important; color: var(--mist); }
-  & .chat-bar .chat-bar-btn[aria-pressed="true"] { color: var(--tl-ac); }
+  & .chat-bar .chat-history-toggle:hover { background: var(--tl-soft) !important; color: var(--mist); }
+  & .chat-bar .chat-history-toggle:active { background: var(--tl-on) !important; color: var(--mist); }
+  & .chat-bar .chat-bar-btn:is(:hover, [aria-expanded="true"], [aria-pressed="true"]) { background: none; color: var(--tl-ac); }
   & .chat-bar :is(.chat-history-toggle, .chat-bar-btn):focus-visible { outline: 2px solid var(--tl-ac) !important; outline-offset: -2px; }
   & .chat-bar .chat-bar-actions { gap: 2px !important; }
   & .chat-bar .chat-bar-title { margin-left: 0.35rem; font-size: var(--tl-fs) !important; font-weight: 500; color: var(--mist); }
@@ -564,10 +563,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   &.is-empty .tail-welcome > .chat-welcome-kicker { display: none; }
   &.is-empty .tail-welcome ~ .chat-library { flex: none !important; min-height: 0 !important; margin-top: 0 !important; padding-top: 0.6rem !important; }
   &.is-empty .tail-welcome ~ .chat-library .chat-library-body { margin-top: 0 !important; }
-  /* ⋯: the bar's last control, boxed like the assistant's avatar beside it
-     so it reads as the menu rather than one more tool (static/chat/headmenu.js). */
+  /* ⋯ (static/chat/headmenu.js) */
   & .chat-head-more { position: relative; display: flex; flex: none; align-items: center; margin-left: 0.375rem; }
-  & .chat-bar .chat-head-more-btn { border: 1px solid var(--line) !important; color: var(--mist); }
+  & .chat-bar .chat-head-more-btn { border-radius: 0 !important; }
   & .chat-bar > .tail-pane-toggle { margin-left: 0.375rem; }
   & .chat-head-menu { position: absolute; top: calc(100% + 0.35rem); right: 0; z-index: 40; display: flex; flex-direction: column; min-width: 12.5rem; max-height: calc(100dvh - 4rem); overflow-y: auto; box-shadow: var(--tl-shadow); }
   & .chat-head-menu[hidden] { display: none; }

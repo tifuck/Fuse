@@ -1,7 +1,4 @@
-{#- Console theme: the header bar. Every data-* hook here is a runtime contract; the other
-    themes' partials carry the same set, in the same order: on the right only
-    what the transcript on screen has (todos, images, artifacts), then ⋯ and
-    the assistant's avatar. -#}
+{#- Console: transcript actions (todos, images, artifacts), then ⋯. -#}
   <header class="chat-bar" data-chat-bar>
     <button type="button" class="btn ghost sm chat-history-toggle" data-history-toggle aria-label="Toggle sidebar" aria-controls="chat-history" aria-expanded="true" title="Toggle sidebar">
       <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.65"/><path d="M7.5 4v12" fill="none" stroke="currentColor" stroke-width="1.65"/></svg>
@@ -28,8 +25,7 @@
         <b class="chat-todo-badge" data-artifact-count aria-hidden="true"></b>
       </button>
     </div>
-    {#- ⋯ (static/chat/headmenu.js), then the assistant's avatar: the runtime puts it right after ⋯, last. -#}
-    <div class="chat-head-more" data-head-more-wrap>
+    <div class="chat-head-more">
       <button type="button" class="chat-bar-btn chat-head-more-btn" data-head-more aria-haspopup="menu" aria-expanded="false" aria-controls="chat-head-menu" aria-label="More" title="More">
         <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/></svg>
       </button>
@@ -43,5 +39,4 @@
         <button type="button" class="chat-head-mi" role="menuitemcheckbox" aria-checked="false" data-notif-toggle><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2.4a3.6 3.6 0 0 0-3.6 3.6c0 2.8-1.1 3.9-1.6 4.4h10.4c-.5-.5-1.6-1.6-1.6-4.4A3.6 3.6 0 0 0 8 2.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.6 12.6a1.5 1.5 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>Alerts</span></button>
       </div>
     </div>
-    <span class="chat-assistant-head" data-assistant-entry="head" aria-hidden="true"><span class="chat-assistant-av"></span></span>
   </header>

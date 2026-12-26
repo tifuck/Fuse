@@ -38,7 +38,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     height: 28px;
     min-width: 28px;
     padding: 0 5px;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: var(--dk-ctl-r);
     background: none;
     color: var(--dk-mute);
@@ -46,20 +46,19 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     cursor: pointer;
-    transition: background var(--dur-hover), color var(--dur-hover), border-color var(--dur-hover);
+    transition: color var(--dur-hover);
   }
-  @media (hover: hover) { & .dk-runbtn:hover { background: var(--dk-hover); color: var(--dk-text); } }
   & .dk-runbtn:focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
   & .dk-runbtn[hidden] { display: none; }
   & .dk-runbtn:not(.is-live) .dk-ldot, & .dk-runbtn-label:empty { display: none; }
-  & .dk-runbtn.has-label { padding: 0 6px 0 10px; border-color: var(--dk-card-line); background: var(--dk-card); color: var(--dk-text); }
+  & .dk-runbtn.has-label { padding: 0 6px 0 10px; color: var(--dk-text); }
   @media (max-width: 480px) {
     & .dk-head .dk-runbtn.has-label { gap: 4px; padding-left: 8px; }
     & .dk-head .dk-runbtn-label[data-short]:not([data-short=""]) { font-size: 0 !important; }
     & .dk-head .dk-runbtn-label[data-short]:not([data-short=""])::before { content: attr(data-short); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
   }
   & .dk-runbtn svg { flex: none; }
-  & .dk-runbtn[aria-pressed="true"] { background: var(--dk-sel); color: var(--dk-text); }
+  & .dk-runbtn:is(:hover, [aria-pressed="true"]) { color: var(--dk-link); }
   & .dk-runbtn.has-notes:not([aria-pressed="true"])::after { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--dk-link); }
   & .dk-runbtn.has-label.has-notes::after { display: none; }
 

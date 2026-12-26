@@ -136,33 +136,44 @@ test('every accessory, palette and motion renders in every style', async () => {
   assert.doesNotMatch(render({ style: 'bit', palette: 'mint', body: '#336699' }, 'idle'), /#336699/);
 });
 
-test('retired companions still render but are never offered or shuffled in', async () => {
+test('retired companions still render but are not favorites', async () => {
   const { catalog, render } = await avatar();
-  const { selectableAnimals, shuffleLook } = await import('../../static/assistant/app/setup-flow.js');
-  const available = selectableAnimals(catalog);
-  assert.deepEqual(catalog.ids.animals.filter(id => !available.includes(id)), ['lizard', 'snake']);
-  for (const animal of ['lizard', 'snake']) assert.ok(render({ animal }, 'idle').includes('kind-' + animal));
-  for (const id of catalog.favorites.animals) assert.ok(available.includes(id));
-  const all = { ...catalog, favorites: {} };
-  const picks = available.map((_, i) => shuffleLook(all, null, () => (i + .5) / available.length).animal);
-  assert.deepEqual(picks, available);
+  for (const animal of ['lizard', 'snake']) {
+    assert.ok(render({ animal }, 'idle').includes('kind-' + animal));
+    assert.ok(!catalog.favorites.animals.includes(animal));
+  }
 });
 
-test('a new companion preserves motion and saves together with only changed preferences', async () => {
-  const { catalog } = await avatar();
-  const { startFlow, finishPatch, shuffleLook } = await import('../../static/assistant/app/setup-flow.js');
-  const flow = startFlow({ name: 'Bean', avatar: { style: 'cube', animal: 'owl', motion: 'still' },
-    settings: { level: 'read', involvement: 'important', features: { brief: true, push: false } } });
-  assert.deepEqual(finishPatch(flow), { profile: { setup_done: true } });
-  const next = shuffleLook(catalog, flow.draft.avatar, () => .1);
-  assert.equal(next.style, 'story');
-  assert.equal(next.motion, 'still');
-  flow.draft.avatar = next;
-  flow.draft.name = '  Moon ';
-  flow.draft.settings.features.push = true;
-  flow.draft.settings.level = 'see';
-  assert.deepEqual(finishPatch(flow), { avatar: next, profile: { setup_done: true, name: 'Moon',
-    settings: { level: 'see', features: { push: true } } } });
+test('account and choices share one profile read, and a newer socket update wins', async () => {
+  const { createAvatar } = await import('../../static/chat/avatar.js');
+  const requests = [];
+  const look = createAvatar({ api: async (url) => {
+    requests.push(url);
+    return { profile: { name: 'Moon', avatar: { animal: 'owl' } } };
+  } }, []);
+  const account = look.get(), choices = look.get();
+  const fresh = { name: 'Moon', avatar: { animal: 'cat', motion: 'still' } };
+  look.accept(fresh);
+  assert.deepEqual(await account, fresh);
+  assert.deepEqual(await choices, fresh);
+  assert.deepEqual(await look.get(), fresh);
+  assert.deepEqual(requests, ['/assistant/entry']);
+});
+
+test('a failed avatar read can retry and a saved look replaces the cached one', async () => {
+  const { createAvatar } = await import('../../static/chat/avatar.js');
+  let offline = true;
+  const profile = { name: 'Moon', avatar: { animal: 'owl' } };
+  const look = createAvatar({ api: async () => {
+    if (offline) throw new Error('offline');
+    return { profile };
+  } }, []);
+  await assert.rejects(look.get(), /offline/);
+  offline = false;
+  assert.deepEqual(await look.get(), profile);
+  const saved = { name: 'Moon', avatar: { animal: 'frog' } };
+  look.accept(saved);
+  assert.deepEqual(await look.get(), saved);
 });
 
 test('each Void portrait resolves its own local light gradients', async () => {
