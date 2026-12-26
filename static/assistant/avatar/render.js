@@ -1,4 +1,4 @@
-// The same inert illustration runs in the assistant, chat chrome and sandboxed choices.
+// The same inert illustration runs in the account area and sandboxed choices.
 import { path, stroke, dot, group, at } from './drawing.js';
 import { ANIMALS, VANGUARD, STYLES, PALETTES, ACCESSORIES, MOTIONS, FAVORITES, NAMES } from './models.js';
 

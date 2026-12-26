@@ -173,10 +173,9 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-his
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-project-chip { font-size: 0.75rem; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-todo-badge { top: calc(50% - 0.7rem); }
 
-/* ⋯: the bar's last control, boxed like the assistant's avatar beside it so
-   it reads as the menu rather than one more tool (static/chat/headmenu.js). */
+/* ⋯ (static/chat/headmenu.js) */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-more { position: relative; display: flex; flex: none; align-items: center; margin-left: 0.375rem; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-more-btn { border: 1px solid var(--line); border-radius: 0; color: var(--mist); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-more-btn { border-radius: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-menu { position: absolute; top: calc(100% + 0.35rem); right: 0; z-index: 40; display: flex; flex-direction: column; min-width: 12.5rem; max-height: calc(100dvh - 4rem); overflow-y: auto; border-radius: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-menu[hidden] { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi { display: flex; align-items: center; gap: 0.6rem; border-radius: 0; }

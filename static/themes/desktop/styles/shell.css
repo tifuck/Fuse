@@ -352,6 +352,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     color: #fff;
     font: 600 0.71875rem var(--sans);
   }
+  & .dk-foot .user-dock-btn .user-dock-avatar:has(> .av) { background: none; }
   & .dk-foot .user-dock .user-dock-btn .user-dock-copy { display: flex; flex: 1 1 auto; align-items: baseline; gap: 4px; width: auto; min-width: 0; overflow: hidden; white-space: nowrap; }
   & .dk-foot .user-dock-btn .user-dock-copy strong { display: inline; max-width: 100%; overflow: hidden; color: var(--dk-text); font: 500 0.8125rem var(--sans); text-overflow: ellipsis; }
   & .dk-foot .user-dock .user-dock-btn .user-dock-copy span { display: none; }
@@ -430,7 +431,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* Todos, images and artifacts: the glyph and its count. */
   & .dk-actions > .dk-ib:has(> .dk-badge:not(:empty)):not([hidden]) { display: inline-flex; align-items: center; justify-content: center; gap: 2px; width: auto; min-width: 28px; padding: 0 6px; }
   & .dk-menu-wrap { position: relative; flex: none; margin-left: 6px; }
-  & .dk-head .dk-more-btn { color: var(--dk-text); }
+  & .dk-head .dk-more-btn { border-radius: 0; }
+  & .dk-head :is(.dk-actions, .dk-menu-wrap) .dk-ib:is(:hover, [aria-expanded="true"], [aria-pressed="true"]) { background: none; color: var(--dk-link); }
   & .dk-menu {
     position: absolute;
     top: calc(100% + 6px);

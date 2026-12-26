@@ -184,9 +184,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
 
 /* ---- The window around the transcript: the same fill and the same tints. ---- */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
-  /* The inspector's button says what is running; it does not shout it. */
-  & .dk-head .dk-runbtn:is(.is-live, .has-label) { border-color: transparent; background: var(--dk-fill); }
-  & .dk-head .dk-runbtn[aria-pressed="true"] { background: var(--dk-sel); }
   & .dk-insp .dk-grp { border: 0; border-radius: var(--dk-fill-r); background: var(--dk-fill); box-shadow: none; }
   & .dk-insp .dk-thead { border-color: var(--dk-card-line, var(--line)); background: none; }
   & .dk-insp .chat-agents-row.is-failed .chat-agents-sum { color: var(--call-fail); }

@@ -168,6 +168,8 @@
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-btn:hover,
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock.is-open .user-dock-btn { background: var(--tl-soft); }
+:where(html.is-chat-root[data-chat-view="tail"]) [data-account-avatar] > .av { width: 100%; height: 100%; }
+:where(html.is-chat-root[data-chat-view="tail"]) .user-dock-avatar:has(> .av) { background: none; }
 :where(html.is-chat-root[data-chat-view="tail"]) .user-dock-avatar {
   display: grid;
   place-items: center;

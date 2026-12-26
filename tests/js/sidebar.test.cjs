@@ -44,13 +44,17 @@ test('a search holds every word in any order, best matches first, and keeps the 
   assert.deepEqual(searchMatches('search sidebar', { active: 'search sidebar', hits: [hit, rows[0]], rows }).map((i) => i.id), ['a', 'd']);
 });
 
-test('a live event for the hidden assistant thread never adds it to the list', async () => {
+test('live events for non-sidebar thread kinds never add them to the list', async () => {
   const { createThreads } = await import('../../static/chat/sidebar/threads.js');
   const { S } = await import('../../static/chat/state.js');
   S.threads = [];
   S.archivedThreads = [];
   const threads = createThreads({ render: { renderHistory() {} }, spinners: { currentThreadBusy: () => false } });
-  threads.upsertLocal({ id: 'Quill123', kind: 'assistant', title: 'Quill', revision: 2, updated_at: '2026-11-29T10:00:00Z' });
+  for (const kind of ['assistant', 'internal']) {
+    threads.upsertLocal({ id: 'hidden', kind, title: 'Hidden', revision: 2, updated_at: '2026-11-29T10:00:00Z' });
+    threads.upsertLocal({ id: 'hidden', kind, archived: true });
+  }
+  assert.deepEqual(S.archivedThreads, []);
   assert.deepEqual(S.threads, []);
 });
 

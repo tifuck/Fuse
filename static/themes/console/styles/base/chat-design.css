@@ -30,8 +30,7 @@ html:where(.is-chat-root[data-chat-view="console"])[data-chat-font] .chat-code .
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-title { font-size: 0.95rem; letter-spacing: -0.015em; }
 /* —— Top bar actions: one icon-button system at every width and view.
    Names live in aria-label/title; the inline <span> labels are kept for
-   screen readers only. Pressed = neutral plate; accent is reserved for
-   state badges (context notes, live work). —— */
+   screen readers only. Active controls use the accent, not a fill. —— */
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 0.125rem; min-width: 0; margin-left: auto; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-manage { display: contents; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-view { position: relative; flex: 0 0 auto; }
@@ -67,11 +66,10 @@ html:where(.is-chat-root[data-chat-view="console"])[data-chat-font] .chat-code .
   clip-path: inset(50%);
   white-space: nowrap;
 }
-:where(html.is-chat-root[data-chat-view="console"]) .chat :is(.chat-bar-btn, .chat-bar .chat-history-toggle):hover { background: var(--con-hover); color: var(--mist); }
-:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-btn:is([aria-expanded="true"], [aria-pressed="true"], .is-on) { background: color-mix(in srgb, var(--mist) 11%, transparent); color: var(--mist); }
+:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar .chat-history-toggle:hover { background: var(--con-hover); color: var(--mist); }
+:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-btn:is(:hover, [aria-expanded="true"], [aria-pressed="true"], .is-on) { color: var(--brass); }
 /* Alerts is a standing setting, not an open panel: on is a lit bell, not a held-down pill. */
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-btn[data-notif-toggle]:is([aria-pressed="true"], .is-on) { background: transparent; color: var(--brass); }
-:where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-btn[data-notif-toggle]:is([aria-pressed="true"], .is-on):hover { background: var(--con-hover); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-btn[data-notif-toggle]:is([aria-pressed="true"], .is-on) svg path:first-child { fill: currentColor; fill-opacity: 0.3; }
 /* Artifact appears once the thread has one. */
 :where(html.is-chat-root[data-chat-view="console"]) .chat .chat-bar-btn:is(:disabled, [aria-disabled="true"]) { display: none; }

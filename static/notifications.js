@@ -22,7 +22,6 @@
     try {
       sessionStorage.removeItem("fuse.chat.pendingTurn");
       sessionStorage.removeItem("fuse.chat.resume.v1");
-      sessionStorage.removeItem("fuse.assistant.from");
       for (let i = sessionStorage.length - 1; i >= 0; i--) {
         const key = sessionStorage.key(i);
         if (key?.startsWith("fuse.chat.undo.")) sessionStorage.removeItem(key);

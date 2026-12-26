@@ -15,7 +15,7 @@ import { createArtifacts } from './chat/artifacts.js';
 import { createTranscript } from './chat/transcript.js';
 import { createSidebar } from './chat/sidebar.js';
 import { createSync } from './chat/sync.js';
-import { createAssistantEntry } from './chat/assistant.js';
+import { createAvatar } from './chat/avatar.js';
 import { ensureArchive } from './chat/sync/stream.js';
 import { createAgents } from './chat/agents.js';
 import { createComposer } from './chat/composer.js';
@@ -44,8 +44,6 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     FILE_CHIP_ICON,
     agentMainRowHtml,
     agentRowHtml,
-    assistantHeadHtml,
-    assistantRowHtml,
     compactionMarkHtml,
     consoleSpinGlyph,
     currentActivity,
@@ -226,8 +224,6 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     FILE_CHIP_ICON,
     agentMainRowHtml,
     agentRowHtml,
-    assistantHeadHtml,
-    assistantRowHtml,
     compactionMarkHtml,
     consoleSpinGlyph,
     currentActivity,
@@ -362,7 +358,9 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
 
   const images = createImages({ ui });
 
+  const avatar = createAvatar(net, document.querySelectorAll("[data-account-avatar]"));
   const artifacts = createArtifacts({
+    avatar,
     agents: { setAgentsOpen: (...args) => agents.setAgentsOpen(...args) },
     composer: { scheduleFitChatBar: (...args) => composer.scheduleFitChatBar(...args) },
     net,
@@ -404,12 +402,10 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     ui,
   });
 
-  const assistantEntry = createAssistantEntry({ net, ui, state: S });
-
   const sync = createSync({
     agents: { compactionMarkerText: (...args) => agents.compactionMarkerText(...args), pollAgentView: (...args) => agents.pollAgentView(...args), refreshAgents: (...args) => agents.refreshAgents(...args), renderAgentsList: (...args) => agents.renderAgentsList(...args), scheduleAgentView: (...args) => agents.scheduleAgentView(...args) },
     artifacts,
-    assistant: assistantEntry,
+    avatar,
     composer: { acceptDrafts: (...args) => composer.acceptDrafts(...args), applyRemoteDraft: (...args) => composer.applyRemoteDraft(...args), syncComposer: (...args) => composer.syncComposer(...args) },
     context,
     net,
@@ -543,7 +539,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     });
   }
 
-  assistantEntry.start();
+  avatar.get().catch(() => {});
 
     if (S.viewMenu && S.viewMenu.parentElement !== document.body) document.body.append(S.viewMenu);
 
