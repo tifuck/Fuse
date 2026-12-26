@@ -647,7 +647,7 @@ function codeRunParts(trace) {
       .replace(/^<console>$/m, "[console]").replace(/\n<\/console>$/m, "");
     let code = typeof trace?.code === "string" ? trace.code : "";
     if (!code && at >= 0) code = lines.slice(end).join("\n").replace(/^\n+/, "");
-    else if (!code && trace?.status === "error" && text.includes("\n\n")) {
+    else if (!code && !trace?.backgroundResult && trace?.status === "error" && text.includes("\n\n")) {
       // shortcut: an error whose console logs hold a blank line splits there.
       code = text.slice(text.indexOf("\n\n") + 2);
       result = text.slice(0, text.indexOf("\n\n"));

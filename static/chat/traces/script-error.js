@@ -22,6 +22,29 @@ function scriptErrorParts(out, code) {
   return { line: frames[0] || 0, message: first[2].trim(), frames, rest };
 }
 
+// Only hand the error to a child that actually explains it. A caught error
+// or a non-throwing command can precede a different failure in the script.
+function scriptFailure(trace, parts, failedCalls) {
+  const out = parts.result.trim();
+  const text = /^Error: /m.test(out) ? out : trace.error || out || "run_code failed";
+  const error = scriptErrorParts(text, parts.code);
+  const message = String(trace.error || error.message).split("\n")[0].replace(/^Error: /, "").replace(/\s+/g, " ");
+  const child = failedCalls.some((call) => {
+    const reason = String(call.error || call.summary || "").trim().split("\n")[0].replace(/^Error: /, "");
+    if (reason && message === reason) return true;
+    if (call.name === "run_terminal_command" && /^sh /.test(message)) {
+      const exit = message.match(/: exited (-?\d+)\b/);
+      return exit ? Number(exit[1]) === call.exit_code : trace.kind === "command_failed" && !/moved to the background/.test(message);
+    }
+    if (!message.startsWith(`${call.name} `) && !message.startsWith(`${call.name}:`)) return false;
+    const subject = call.path || call.url || call.command;
+    return (subject && message.startsWith(`${call.name} ${subject}:`)) || (reason && message.includes(`: ${reason}`));
+  });
+  // A thrown command includes its output again. Keep separate console logs.
+  if (child) error.rest = error.rest.match(/(?:^|\n)(\[console\][\s\S]*)/)?.[1] || "";
+  return { ...error, child };
+}
+
 // A failed script's source, numbered, with what was thrown under the line
 // that threw it and a note under each line its trace passed through. An error
 // that names no line of the script closes the listing instead.
@@ -44,4 +67,4 @@ function scriptErrorCodeHtml(code, error, { escapeHtml, highlightCode }) {
   return `<div class="chat-console-out is-code"><div class="chat-console-lines is-diff is-errsrc">${rows.join("")}${error.line ? "" : note(error.message)}</div></div>`;
 }
 
-export { scriptErrorCodeHtml, scriptErrorParts };
+export { scriptErrorCodeHtml, scriptErrorParts, scriptFailure };

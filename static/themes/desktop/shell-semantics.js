@@ -1,6 +1,6 @@
 // shell-semantics presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
-function ccShellSegments(command) {
+function ccShellSegments(command, singlePipeline = false) {
     const src = String(command || "");
     const out = [];
     let cur = "";
@@ -23,9 +23,11 @@ function ccShellSegments(command) {
           while (i + 1 < src.length && src[i + 1] !== "\n") i += 1;
           continue;
         }
+        if (singlePipeline && (ch === ";" || ch === "\n" || (ch === "|" && src[i + 1] === "|"))) return null;
         if (ch === "\n" || ch === ";") { out.push(cur); cur = ""; continue; }
         if (ch === "|") { out.push(cur); cur = ""; if (src[i + 1] === "|" || src[i + 1] === "&") i += 1; continue; }
         if (ch === "&" && src[i - 1] !== ">" && src[i - 1] !== "<" && src[i + 1] !== ">") {
+          if (singlePipeline) return null;
           out.push(cur); cur = "";
           if (src[i + 1] === "&") i += 1;
           continue;
@@ -131,6 +133,7 @@ function ccToolClass(trace) {
     if (name === "read_file") return ccImageRead(trace) ? { kind: "read", image: true } : { kind: "read" };
     if (name === "grep" || name === "glob") return { kind: "search" };
     if (name === "list_dir") return { kind: "list" };
+    if ((name === "search_tools" || name === "todo_write") && ["error", "failed"].includes(trace.status)) return null;
     if (name === "search_tools") return { kind: "silent" };
     if (name === "todo_write") return { kind: "todo" };
     if (name === "search_replace") return { kind: "edit" };
@@ -148,7 +151,12 @@ function ccToolClass(trace) {
 
 function ccExitMeaning(command, code) {
     if (code === null || code === 0) return { isError: false, message: "" };
-    const segments = ccShellSegments(command);
+    // A compound command may have failed before reaching the search.
+    const segments = ccShellSegments(String(command || "").trim().replace(/^cd\s+\S+\s*&&\s*/, ""), true);
+    if (!segments) return { isError: true, message: "" };
+    if (segments.length === 1 && /^robocopy(?:\.exe)?(?:\s|$)/i.test(segments[0]) && code >= 1 && code <= 7) {
+      return { isError: false, message: "Files copied or checked" };
+    }
     const words = String(segments[segments.length - 1] || command || "").trim().split(/\s+/);
     let note = CC_EXIT_NOTES[words[0]];
     if (words[0] === "git") {

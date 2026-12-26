@@ -46,6 +46,10 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 /* A tree row says how its call ended in the words its own row would; a
    failure reads red there too. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open { width: min(100%, 80ch); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open .chat-console-agent-reason { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text.is-open-only { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* A folded expandable error is one line, cut short; the open prints it whole. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:has(> .chat-step-main > .chat-step-head [data-step-toggle]) .chat-console-hang.is-error:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

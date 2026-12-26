@@ -215,6 +215,9 @@ export function createMerge(ctx) {
       status: status === "progress" ? "interrupted" : status,
     };
     if (trace.id) rec.id = String(trace.id).slice(0, 64);
+    if (trace.parent) rec.parent = String(trace.parent).slice(0, 64);
+    if (trace.kind) rec.kind = String(trace.kind).slice(0, 64);
+    if (trace.code) rec.code = String(trace.code).slice(0, 24000);
     if (trace.query) rec.query = String(trace.query).slice(0, 300);
     if (Array.isArray(trace.queries) && trace.queries.length) {
       rec.queries = trace.queries.filter((q) => typeof q === "string").slice(0, 8).map((q) => q.slice(0, 400));

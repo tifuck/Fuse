@@ -306,7 +306,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     }
     if (name === "todo_write") {
       // The row says what the call changed: "Added 3 todos, marked 1 finished".
-      const said = running ? "Updating todos" : todoChange(trace);
+      const said = running ? "Updating todos" : presentation?.failed ? "Could not update todos" : todoChange(trace);
       const cut = said.indexOf(" ");
       return `<span class="chat-console-call is-described"><span class="chat-tool-action">${deps.escapeHtml(said.slice(0, cut))}</span>` +
         `<span class="chat-console-val">${deps.escapeHtml(said.slice(cut + 1))}</span></span>${hostHtml}${clock}`;
@@ -412,7 +412,7 @@ function shellDescription(trace, presentation, full) {
   }
 
 // A row reads as a sentence: settled calls in the past ("Read config.py"),
-// failed ones too, and running ones as they happen ("Searching the web for …").
+// failed ones as attempts, and running ones as they happen ("Searching the web for …").
 const VERB_FORMS = {
   Read: ["Read", "Reading"], View: ["Viewed", "Viewing"], List: ["Listed", "Listing"], Write: ["Wrote", "Writing"], Copy: ["Copied", "Copying"],
   Edit: ["Edited", "Editing"], Run: ["Ran", "Running"], Monitor: ["Watched", "Watching"], Wait: ["Waited for", "Waiting for"],
@@ -441,6 +441,7 @@ function sentenceVerb(verb, name, presentation, trace) {
       if (name === "write_file" && !presentation?.failed && /^created /.test(cleanToolOutput(trace, String(trace.output || "")).trim())) return "Created";
       if (name === "load_skill" && trace.path) return "Read";
     }
+    if ((presentation?.failed || shellExitError(trace, presentation)) && ["Run", "Write", "Edit", "Copy", "Fetch", "List", "Search"].includes(verb)) return `Failed to ${verb.toLowerCase()}`;
     if (name === "load_skill" && trace?.path) return "Reading";
     const forms = artifact ? ARTIFACT_FORMS[artifact] : VERB_FORMS[verb];
     const word = !forms ? (artifact || verb) : forms[running ? 1 : 0];
@@ -762,7 +763,7 @@ function codeRunParts(trace) {
       .replace(/^<console>$/m, "[console]").replace(/\n<\/console>$/m, "");
     let code = typeof trace?.code === "string" ? trace.code : "";
     if (!code && at >= 0) code = lines.slice(end).join("\n").replace(/^\n+/, "");
-    else if (!code && trace?.status === "error" && text.includes("\n\n")) {
+    else if (!code && !trace?.backgroundResult && trace?.status === "error" && text.includes("\n\n")) {
       // shortcut: an error whose console logs hold a blank line splits there.
       code = text.slice(text.indexOf("\n\n") + 2);
       result = text.slice(0, text.indexOf("\n\n"));
