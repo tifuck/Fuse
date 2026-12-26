@@ -353,7 +353,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const ended = (cls, text) => `${total ? `<span class="chat-console-codesum">${callsHtml}</span>` : ""}<span class="chat-console-codeerr${cls}">${text}</span>`;
     const failures = calls.filter(({ trace: call }) => {
       const p = deps.toolPresentation(call, live);
-      return call.kind !== "not_run" && (p.failed || (p.warning && call.name === "run_terminal_command" && deps.ccExitMeaning(deps.displayCommand(call), deps.shellExitCode(call)).isError));
+      return call.kind !== "not_run" && (p.failed || (p.warning && ["run_terminal_command", "get_command_output"].includes(call.name) && deps.ccExitMeaning(deps.displayCommand(call), deps.shellExitCode(call)).isError));
     });
     const statusHtml = notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
       : failed ? ended("", deps.escapeHtml(codeErrorShort(errorLine)))

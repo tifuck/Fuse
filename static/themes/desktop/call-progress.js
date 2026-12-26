@@ -226,7 +226,8 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const failure = ccFailure(trace);
       if (name === "get_command_output") {
         const reason = failed ? failure.error : "Exit code " + deps.shellExitCode(trace);
-        return deps.ccErrorFold([reason, ...(failure.output ? failure.output.split("\n") : [])], true);
+        const output = failed ? failure.output : deps.cleanToolOutput(trace, trace.output || trace.preview || "").trimEnd();
+        return deps.ccErrorFold([reason, ...(output ? output.split("\n") : [])], true);
       }
       return deps.ccErrorFold(failure.error.split("\n"));
     }

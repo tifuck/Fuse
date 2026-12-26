@@ -447,7 +447,7 @@ function consoleTreeRowHtml({ key, branch = "", head, body, state, tool = "", ti
 function consoleCallState(trace, presentation) {
     if (deps.ccStartedOnly(trace, presentation)) return "done";
     if (trace.name === "monitor" && deps.executionState(trace) === "timed_out") return "interrupted";
-    if (presentation.state === "warning" && trace.name === "run_terminal_command" &&
+    if (presentation.state === "warning" && ["run_terminal_command", "get_command_output"].includes(trace.name) &&
         deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError) return "error";
     return presentation.state;
   }

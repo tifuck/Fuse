@@ -168,15 +168,15 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-refused .chat-console-agent-clock::after { content: " ▸"; color: var(--mute); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-refused[aria-expanded="true"] .chat-console-agent-clock::after { content: " ▾"; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-refused:focus-visible { outline: var(--con-ring); outline-offset: -1px; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-why {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-refusal {
   display: none;
   grid-column: 2 / -1;
   contain: inline-size;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open > .chat-console-agent-why { display: block; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-why b { font-weight: 400; color: var(--mist); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open > .chat-console-refusal { display: block; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-why { font-weight: 400; color: var(--mist); }
 
 @media (max-width: 600px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason) { display: none; }

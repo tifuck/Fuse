@@ -289,7 +289,8 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const failure = ccFailure(trace);
       if (name === "get_command_output") {
         const reason = failed ? failure.error : "Exit code " + deps.shellExitCode(trace);
-        return deps.ccErrorFold([reason, ...(failure.output ? failure.output.split("\n") : [])], true);
+        const output = failed ? failure.output : deps.cleanToolOutput(trace, trace.output || trace.preview || "").trimEnd();
+        return deps.ccErrorFold([reason, ...(output ? output.split("\n") : [])], true);
       }
       const lines = failure.error.split("\n");
       const target = String(trace.path || trace.url || "").trim();
@@ -534,8 +535,13 @@ function ccAgentsGroupHtml(agents, live, stepOpen) {
     }).join("") + (unstarted ? (() => {
       // Each reason once, with how many calls gave it.
       const reasons = new Map();
-      fails.forEach(({ trace }) => reasons.set(whyOf(trace), (reasons.get(whyOf(trace)) || 0) + 1));
-      const summary = [...reasons].map(([why, k]) => k > 1 ? `${why} ×${k}` : why).join(", ");
+      fails.forEach(({ trace }, index) => {
+        const why = whyOf(trace);
+        if (!reasons.has(why)) reasons.set(why, []);
+        const name = nameOf(trace);
+        reasons.get(why).push(name === "subagent" ? `Call ${index + 1}` : name);
+      });
+      const summary = [...reasons].map(([why, names]) => names.length > 1 ? `${why} ×${names.length}` : why).join(", ");
       const openKey = `agents-${agents[0].key}:fails`;
       const open = Boolean(stepOpen && deps.stepOpenAt(stepOpen, openKey));
       const label = unstarted === 1 ? nameOf(fails[0].trace) : `${unstarted} calls`;
@@ -545,7 +551,10 @@ function ccAgentsGroupHtml(agents, live, stepOpen) {
         `<span class="chat-console-agent-name"><b class="chat-console-agent-label">${deps.escapeHtml(label)}</b></span>` +
         `<span class="chat-console-agent-stats is-reason"><span class="chat-console-agent-reason">${deps.escapeHtml(deps.ccClip(summary, 90))}</span></span>` +
         `<span class="chat-console-agent-clock"><span class="chat-console-agent-outcome is-error">failed</span></span></li>` +
-        fails.map(({ trace }) => `<li class="chat-console-agent-why"><b>${deps.escapeHtml(nameOf(trace))}</b> ${deps.escapeHtml(whyOf(trace))}</li>`).join("")
+        [...reasons].map(([why, names]) => {
+          const calls = names.map((name) => `<b class="chat-console-agent-why">${deps.escapeHtml(name)}</b>`).join(", ");
+          return `<li class="chat-console-refusal">${calls}: ${deps.escapeHtml(why)}</li>`;
+        }).join("")
       );
     })() : "");
     const openFails = unstarted && stepOpen && deps.stepOpenAt(stepOpen, `agents-${agents[0].key}:fails`);
