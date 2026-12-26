@@ -176,23 +176,15 @@
   }
   :where(html:not(.is-chat-root)) .settings-stage { grid-column: 1; }
   :where(html:not(.is-chat-root)) .settings-bar.chat-bar {
-    height: 2.75rem;
     min-height: 2.75rem;
     padding: 0 0.65rem;
-    gap: 0.4rem;
-    flex-wrap: nowrap;
+    gap: 0 0.4rem;
   }
+  :where(html:not(.is-chat-root)) .settings-bar :is(.chat-bar-title, .settings-tools) { padding-block: 0.2rem; }
   :where(html:not(.is-chat-root)) .settings-bar .chat-history-toggle { display: none; }
   /* The chat bar's mobile line-break pseudo would push the title off-screen here. */
   :where(html:not(.is-chat-root)) .settings-bar.chat-bar::after { content: none; }
-  :where(html:not(.is-chat-root)) .settings-bar .chat-bar-title {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: var(--fs-base);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  :where(html:not(.is-chat-root)) .settings-bar .chat-bar-title { font-size: var(--fs-base); }
 
   :where(html:not(.is-chat-root)) .settings-scroll { padding: 0.7rem 0.9rem 2.25rem; }
   :where(html:not(.is-chat-root)) .settings-shell .chat-history-backdrop {

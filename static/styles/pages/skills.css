@@ -134,7 +134,7 @@
 /* —— Library ——
    One body in two hosts: the Skills page dialog (full screen on phones) and
    the chat Skills sheet's second screen (.is-inline, styled by its theme).
-   Only the list scrolls; descriptions clamp to two lines. */
+   Normally only the list scrolls; descriptions clamp to two lines. */
 .skills-lib { --lib-pad: 1.2rem; flex-direction: column; min-height: 0; }
 .skills-lib.is-inline { display: flex; flex: 1 1 auto; }
 .skills-lib[hidden],
@@ -146,9 +146,13 @@ dialog.skills-lib {
   max-height: none;
   /* The chat sheet's phone rule zeroes its children's top margin. */
   margin: auto;
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 dialog.skills-lib[open] { display: flex; }
+/* Keep one row (title, two lines, padding) plus the fade in reach.
+   On short screens a swipe at the list's edge scrolls the dialog. */
+dialog.skills-lib .skills-lib-list { min-height: 5lh; overscroll-behavior: auto; }
 .skills-lib-head {
   display: flex;
   align-items: flex-start;

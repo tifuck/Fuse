@@ -330,6 +330,27 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box:has(.chat-pool:not([hidden])) .chat-picker-btn .provider-logo { display: none; }
 }
 
+/* A narrow tablet column can have eight 2.5rem controls, a 7rem meter
+   and a 5rem picker. Phones have smaller controls and no stash. */
+@container composer (max-width: 32rem) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box-bar {
+    grid-area: 3 / 1 / 4 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 0;
+    gap: 0;
+    & :is(.chat-attach-btn, .chat-model, .chat-pool) { order: -1; }
+    & .chat-model { flex: 1 1 0; justify-content: center; }
+    & :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { order: 1; }
+    /* Break between the picker group and the tools before the picker vanishes. */
+    &::after { content: ""; flex-basis: 100%; }
+    @media (max-width: 800px) {
+      @container composer (width > 22.5rem) { &::after { content: none; } }
+    }
+  }
+}
+
 @media (max-width: 800px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md {
     font-size: calc(0.78rem * var(--chat-text-scale, 1));

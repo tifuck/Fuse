@@ -38,6 +38,10 @@ function bind(root) {
   if (!input) return;
   const empty = root.querySelector("[data-set-empty]");
   const jump = root.querySelector(".set-jump");
+  const finder = root.querySelector(".set-find");
+  new ResizeObserver(([entry]) => {
+    root.style.setProperty("--set-find-height", entry.borderBoxSize[0].blockSize + "px");
+  }).observe(finder, { box: "border-box" });
   const sections = Array.from(root.querySelectorAll(".set"));
   const keywords = (el) => [el.dataset.search || "", ...Array.from(el.querySelectorAll("[data-search]"), (e) => e.dataset.search)].join(" ");
   let index = null;
