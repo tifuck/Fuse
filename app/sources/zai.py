@@ -15,7 +15,7 @@ from ..crypto import encrypt
 from ..proxy import UsageStream, openai_chat, transport_phase
 from .base import ChatResult, UnsupportedInput
 from .grok import apply_usage_guard, is_held
-from .pool_pick import Failover, auth_failure_confirmed, explain_empty, lift_cooldown, note_failure, pick_account, release, reserve
+from .pool_pick import Failover, auth_failure_confirmed, explain_empty, lift_cooldown, note_failure, pick_account, release
 from . import http_pool, pool_policy, pool_refresh
 from .pool_session import bind, drop_cache_routing_fields
 
@@ -680,20 +680,15 @@ class ZaiSource:
         self.cfg = cfg
         self.creds = list(creds)
 
-    def _pick(self, exclude: set[int] | None = None, prefer_id: int | None = None, owner_id: int | None = None, hint_id: int | None = None, primary_id: int | None = None, why: list | None = None):
+    def _pick(self, *, creds=None, **options):
         now = datetime.now(timezone.utc)
         return pick_account(
-            self.creds,
+            self.creds if creds is None else creds,
             kind="zai",
-            exclude=exclude,
             is_held=lambda c: is_held(c, now),
             is_authed=credential_is_authed,
             no_plan=known_unsubscribed,
-            prefer_id=prefer_id,
-            owner_id=owner_id,
-            hint_id=hint_id,
-            primary_id=primary_id,
-            why=why,
+            **options,
         )
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
@@ -723,25 +718,17 @@ class ZaiSource:
     async def _pool_chat(self, body: dict, *, session_id: str | None, user_id: int | None, affinity_id: str | None) -> ChatResult:
         pool_refresh.start("zai", refresh_pool_quota)
         with db.read_memo():
-            self.creds = await asyncio.to_thread(lambda: pool_policy.filter_credentials(
-                db.fetchall(
-                    "SELECT * FROM credentials WHERE source_id=? AND disabled=0",
-                    (self.source_id,),
-                ),
-                "zai",
-                user_id,
-            ))
             tried: set[int] = set()
             attempts: list[dict] = []
             last = ChatResult(status=503, body={"error": "No Z.AI accounts in the pool"})
             model = body.get("model") or ZAI_MODELS[0]
             prepared = _chat_payload(body)
-            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+            routing_ids = await asyncio.to_thread(
                 pool_refresh.pins, "zai", session_id, affinity_id, user_id)
         failover = Failover()
         why: list = []
         while True:
-            picked = self._pick(exclude=tried, prefer_id=prefer_id, owner_id=user_id, hint_id=hint_id, primary_id=primary_id, why=why)
+            picked = await pool_refresh.admit(self, user_id, routing_ids, tried, why)
             if not picked:
                 if not tried:
                     last = explain_empty("zai", why, user_id=user_id)
@@ -752,18 +739,17 @@ class ZaiSource:
                 last.attempts = attempts
                 return last
             cred, extra = picked
-            tried.add(int(cred["id"]))
-            await asyncio.to_thread(note_pool_invoke, cred["id"])
-            payload = pool_policy.lent_payload(prepared, cred, user_id)
-            key = extra.get("api_key") or accounts.cred_secret(cred)
-            region = extra.get("region") or "global"
-            if region not in _REGIONS:
-                region = "global"
-            base, _ = _endpoints(region)
-            client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
             stream_reserved = False
             try:
-                reserve(cred["id"])
+                tried.add(int(cred["id"]))
+                await asyncio.to_thread(note_pool_invoke, cred["id"])
+                payload = pool_policy.lent_payload(prepared, cred, user_id)
+                key = extra.get("api_key") or accounts.cred_secret(cred)
+                region = extra.get("region") or "global"
+                if region not in _REGIONS:
+                    region = "global"
+                base, _ = _endpoints(region)
+                client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
                 status, obj, stream, usage, response_headers = await openai_chat(
                     client,
                     base + "/chat/completions",
@@ -771,9 +757,10 @@ class ZaiSource:
                     payload,
                 )
                 if stream is not None:
-                    stream_reserved = True
                     failover.served()
-                    return self._stream_result(stream, usage, cred, session_id, model, attempts)
+                    wrapped = self._stream_result(stream, usage, cred, session_id, model, attempts)
+                    stream_reserved = True
+                    return wrapped
                 last = ChatResult(status=status, body=obj, usage=usage, credential_id=cred["id"], model=model)
                 if usage.get("failure_phase") in ("request_sent", "response_received"):
                     last.response_headers = response_headers

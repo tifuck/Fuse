@@ -66,6 +66,38 @@ VALUE_CHARS = 150_000
 # Calls that change something keep their order per host, like direct calls
 # in one step: one at a time on a host, side by side across hosts.
 MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file")
+def _memory_bytes() -> tuple[int, int]:
+    """Smallest visible RAM limit and headroom. LXC can virtualize meminfo
+    but not sysconf; Docker can expose the host in both."""
+    total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    available = total
+    try:
+        info = {line.split(':')[0]: int(line.split()[1]) * 1024
+                for line in Path('/proc/meminfo').read_text().splitlines()
+                if line.startswith(('MemTotal:', 'MemAvailable:'))}
+        total = min(total, info.get('MemTotal', total))
+        available = min(available, info.get('MemAvailable', available))
+    except (OSError, ValueError, IndexError):
+        pass
+    root = Path('/sys/fs/cgroup')
+    for folder, limit, used in ((root, 'memory.max', 'memory.current'),
+                                (root / 'memory', 'memory.limit_in_bytes', 'memory.usage_in_bytes')):
+        try:
+            ceiling = int((folder / limit).read_text())
+            total = min(total, ceiling)
+            current = int((folder / used).read_text())
+        except (OSError, ValueError):  # 'max' denotes an unlimited cgroup.
+            continue
+        # Reclaimable file cache is charged to the group too.
+        try:
+            cache = next((int(line.split()[1]) for line in (folder / 'memory.stat').read_text().splitlines()
+                          if line.startswith(('inactive_file ', 'total_inactive_file '))), 0)
+        except (OSError, ValueError, IndexError):
+            cache = 0
+        available = min(available, ceiling - current + cache)
+    return total, min(total, available)
+
+
 # Each kernel is a process with its own V8 heap (about 40 MB): at most KERNELS
 # live on the server, KERNELS_PER_USER of them kept for one account. A kernel
 # idle for less than EVICT_IDLE_S is between its agent's steps (parallel
@@ -73,8 +105,8 @@ MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file")
 # run gets a kernel of its own that ends with it; past the server's, a new chat
 # evicts the longest idle one or waits up to SLOT_WAIT_S. One idle for IDLE_S
 # ends; a subagent's ends with its run (release_agent).
-# Sized from RAM: one per 128 MB (64 on 8 GB), 32 to 128.
-KERNELS = max(32, min(128, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (128 << 20)))
+_KERNEL_BYTES = 128 << 20
+KERNELS = max(1, min(128, _memory_bytes()[0] // _KERNEL_BYTES))
 KERNELS_PER_USER = 16
 # The top-level names a chat's REPL holds (_Kernel.held), at most HELD_MAX: its
 # restart note and a compaction's handoff (held_line) list the newest HELD_SHOWN.
@@ -1375,6 +1407,12 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
             return None, None, {"kind": "busy", "error": (
                 f"run_code is busy: {KERNELS} REPLs are in use on this server. Try again shortly, or {_instead(only)}.")}
         await asyncio.sleep(0.2)
+    # A burst of starts can precede the first worker's RSS being charged.
+    total, available = _memory_bytes()
+    starting = sum(not k.ready.done() for k in _pool.values())
+    if available < min(total // 8, 512 << 20) + (starting + 1) * _KERNEL_BYTES:
+        return None, None, {"kind": "busy", "error": (
+            f"run_code is busy: low server memory. Try again shortly, or {_instead(only)}.")}
     kernel = _Kernel(kept, key)
     # Taken before it starts, so a second run of the chat waits for this one.
     _pool[kernel.key] = kernel

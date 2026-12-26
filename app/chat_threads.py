@@ -597,29 +597,8 @@ def _snippet(raw: str, needle: str) -> str:
         if found is not None:
             return found
     return ""
-# Search reads this many characters of each hit's transcript; the words it
-# looks for are almost always in an early message, so the multi-MB rest is
-# fetched only for the hits whose head does not settle them.
+# Work on individual windows of giant transcripts during index construction.
 _SNIPPET_HEAD = 65536
-def _head_messages(head: str):
-    """The complete messages at the start of a transcript's first
-    _SNIPPET_HEAD characters, in order."""
-    decoder = json.JSONDecoder()
-    skip = json.decoder.WHITESPACE.match
-    pos = skip(head, 0).end()
-    if not head.startswith("[", pos):
-        return
-    pos = skip(head, pos + 1).end()
-    while True:
-        try:
-            msg, pos = decoder.raw_decode(head, pos)
-        except ValueError:
-            return
-        yield msg
-        pos = skip(head, pos).end()
-        if not head.startswith(",", pos):
-            return
-        pos = skip(head, pos + 1).end()
 def _scan_messages(msgs, words: list[str], needed: set[str]) -> tuple[set[str], str]:
     """(the needed words some message shows, a preview around the first
     message that shows one of the words: a needed one when there are any)."""
@@ -641,15 +620,7 @@ def _scan_messages(msgs, words: list[str], needed: set[str]) -> tuple[set[str], 
             if snippet and found == needed:
                 return found, snippet
     return found, snippet
-# Transcript search cannot use an index, so it only scans the newest window
-# of threads. Title, project and host matches stay unbounded (small columns).
-# ponytail: real transcript search needs a FTS column (schema change); widen
-# the window if users miss older hits before then.
-_SEARCH_MESSAGE_WINDOW = 500
-# shortcut: the window also stops at 32 MB of transcripts per list (the newest
-# thread is always in), so a few huge chats cannot make every keystroke
-# lowercase hundreds of MB; older hits past it need a real search index.
-_SEARCH_MESSAGE_BYTES = 32 * 1024 * 1024
+
 # Words past this many are ignored: each one adds a pass over the transcripts.
 _SEARCH_WORDS = 8
 _SEARCH_LIMIT = 50
@@ -662,115 +633,36 @@ def _like(text: str) -> str:
 def search_threads(user_id: int, q: str, *, archived: bool = False) -> list[dict]:
     return search_thread_lists(user_id, q)[1 if archived else 0]
 def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
-    """(active, archived) search hits, up to 50 each, from one pass over the
-    transcripts: the ones with more words in their title, project or host
-    first, then newest first."""
+    """Active and archived search hits, ranked by metadata matches then recency."""
+    from . import chat_thread_search
+
     words = search_words(q)
     if not words:
         return [], []
-    meta = ("(LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(IFNULL(p.name,'')) LIKE ? ESCAPE '\\'"
-            " OR LOWER(IFNULL(h.alias,'')) LIKE ? ESCAPE '\\')")
-    meta_args = [arg for word in words for arg in (_like(word),) * 3]
-    score = " + ".join(f"CASE WHEN {meta} THEN 1 ELSE 0 END" for _ in words)
-    # Only what a message says counts, never its tool calls, results or
-    # bookkeeping: a raw LIKE over the stored JSON matched "search" in every
-    # chat that ever called web_search. Transcripts are stored with
-    # ensure_ascii, so LOWER() folds only ASCII and non-ASCII letters come
-    # back from JSON_SEARCH as stored.
-    # shortcut: non-ASCII matches only lowercased or capitalized; full case
-    # folding needs an unescaped search column (schema change).
-    variants = [list(dict.fromkeys((word, word.capitalize()))) for word in words]
-    content = [
-        "(win.id IS NOT NULL AND ("
-        + " OR ".join("JSON_SEARCH(LOWER(t.messages), 'one', ?, NULL, '$[*].content') IS NOT NULL" for _ in forms)
-        + "))"
-        for forms in variants
-    ]
-    where = " AND ".join(f"({meta} OR {body})" for body in content)
-    where_args = [arg for word, forms in zip(words, variants) for arg in ((_like(word),) * 3 + tuple(_like(f) for f in forms))]
-    # Rank once, then page the transcript reads. Only the message window
-    # can contribute hidden hits; all-metadata hits already rank first.
-    candidates = db.fetchall(
-        f"""SELECT id, archived FROM (
-                SELECT m.id, m.archived, ROW_NUMBER() OVER (
-                    PARTITION BY m.archived ORDER BY m.score DESC, m.updated_at DESC, m.id DESC) AS n
-                FROM (SELECT t.id, t.archived, t.updated_at, {score} AS score
-                    FROM chat_threads t
-                    LEFT JOIN user_hosts h ON h.id=t.host_id
-                    LEFT JOIN user_projects p ON p.id=t.project_id
-                    LEFT JOIN (SELECT id FROM (
-                            SELECT c.id, SUM(LENGTH(c.messages)) OVER (
-                                PARTITION BY c.archived ORDER BY c.updated_at DESC, c.id DESC ROWS UNBOUNDED PRECEDING
-                            ) - LENGTH(c.messages) AS before_bytes
-                            FROM ((SELECT id FROM chat_threads WHERE user_id=? AND archived=0
-                                   ORDER BY updated_at DESC, id DESC LIMIT ?)
-                                  UNION ALL
-                                  (SELECT id FROM chat_threads WHERE user_id=? AND archived=1
-                                   ORDER BY updated_at DESC, id DESC LIMIT ?)) newest
-                            JOIN chat_threads c ON c.id=newest.id) recent
-                         WHERE before_bytes < ?) win ON win.id=t.id
-                    WHERE t.user_id=? AND t.archived IN (0,1) AND {LISTED_SQL} AND {where}) m
-                ) ranked
-             WHERE n <= ? ORDER BY n""",
-        (*meta_args, user_id, _SEARCH_MESSAGE_WINDOW, user_id, _SEARCH_MESSAGE_WINDOW, _SEARCH_MESSAGE_BYTES,
-         user_id, *where_args, _SEARCH_MESSAGE_WINDOW + _SEARCH_LIMIT),
+    hits = chat_thread_search.search(user_id, words, _SEARCH_LIMIT)
+    if not hits:
+        return [], []
+    rows = db.fetchall(
+        f"""SELECT {_THREAD_LIST_COLS} FROM chat_threads t
+            LEFT JOIN user_hosts h ON h.id=t.host_id AND h.user_id=t.user_id
+            LEFT JOIN user_projects p ON p.id=t.project_id AND p.user_id=t.user_id
+            LEFT JOIN chat_schedules s ON s.id=t.schedule_id AND s.user_id=t.user_id
+            WHERE t.user_id=? AND {LISTED_SQL} AND t.id IN ({','.join('?' * len(hits))})""",
+        (user_id, *(ident for ident, revision in hits)),
     )
-    ranked = ([], [])
-    for row in candidates:
-        ranked[row["archived"]].append(row["id"])
+    by_key = {(row["id"], row["revision"]): row for row in rows}
+    waiting = waiting_thread_ids(user_id)
     out = ([], [])
-    waiting = waiting_thread_ids(user_id) if candidates else set()
-    for offset in range(0, max(map(len, ranked)), _SEARCH_LIMIT):
-        ids = [ident for hits, result in zip(ranked, out) if len(result) < _SEARCH_LIMIT
-               for ident in hits[offset:offset + _SEARCH_LIMIT]]
-        if not ids:
-            break
-        rows = db.fetchall(
-            f"""SELECT {_THREAD_LIST_COLS}, SUBSTRING(t.messages, 1, {_SNIPPET_HEAD + 1}) AS messages_head
-               FROM chat_threads t
-               LEFT JOIN user_hosts h ON h.id=t.host_id
-               LEFT JOIN user_projects p ON p.id=t.project_id
-               LEFT JOIN chat_schedules s ON s.id=t.schedule_id
-               WHERE t.user_id=? AND {LISTED_SQL} AND t.id IN ({','.join('?' for _ in ids)})""",
-            (user_id, *ids),
-        )
-        by_id = {row["id"]: row for row in rows}
-        snippets = _search_snippets(user_id, rows, words)
-        for ident in ids:
-            if ident not in snippets:
-                continue
-            row = by_id[ident]
-            result = out[1 if row["archived"] else 0]
-            if len(result) < _SEARCH_LIMIT:
-                view = _view(row)
-                view["waiting"] = ident in waiting
-                view["snippet"] = snippets[ident]
-                result.append(view)
+    for key, snippet in hits.items():
+        if key in by_key:
+            row = by_key[key]
+            view = _view(row)
+            view["waiting"] = row["id"] in waiting
+            view["snippet"] = snippet
+            out[1 if row["archived"] else 0].append(view)
     return out
-def _search_snippets(user_id, rows, words):
-    needed, snippets, rest = {}, {}, []
-    for row in rows:
-        shown = " ".join(str(row[key] or "") for key in ("title", "project_name", "host_alias")).lower()
-        needed[row["id"]] = {w for w in words if w not in shown}
-        head = row["messages_head"] or ""
-        # A head no longer than _SNIPPET_HEAD is the whole transcript.
-        whole = len(head) <= _SNIPPET_HEAD
-        found, snippets[row["id"]] = _scan_messages(_messages(head) if whole else _head_messages(head), words, needed[row["id"]])
-        if found != needed[row["id"]]:
-            if whole:
-                needed[row["id"]] = None
-            else:
-                rest.append(row["id"])
-    if rest:
-        for row in db.fetchall(f"SELECT id, messages FROM chat_threads WHERE user_id=? AND id IN ({','.join('?' for _ in rest)})",
-                               (user_id, *rest)):
-            found, snippets[row["id"]] = _scan_messages(_messages(row["messages"]), words, needed[row["id"]])
-            if found != needed[row["id"]]:
-                needed[row["id"]] = None
-    # The words matched only an automated turn: nothing the row could show.
-    return {ident: snippet for ident, snippet in snippets.items() if needed[ident] is not None}
 def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, observed_thread_cursor: int | None = None,
-               queued=(), mark_read=False, tail_size=0, on_tail=None):
+               queued=(), mark_read=False, tail_size=0, on_tail=None, window=0):
     """mark_read: the page is showing the thread, which clears its finished-run
     badge. That write comes first, so a full view built after it already covers
     its thread.updated and the page has nothing to fetch again for it."""
@@ -802,13 +694,13 @@ def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, o
                 unchanged = {"unchanged": True, "event_cursor": cursor}
         if unchanged is None and not unread:
             return chat_store.thread_view(conn, user_id, pk, queued=queued, stamps=stamps,
-                                          tail_size=tail_size, on_tail=on_tail)
+                                          tail_size=tail_size, on_tail=on_tail, window=window)
     # The page that saw a turn finish here reconciles, and that read is
     # answered unchanged: it still reads the badge. The read leaves the
     # thread's watermark alone, so other tabs' reads stay unchanged too.
     if unread:
         mark_thread_read(user_id, pk)
-    return unchanged or get_thread(user_id, thread_id, queued=queued, tail_size=tail_size, on_tail=on_tail)
+    return unchanged or get_thread(user_id, thread_id, queued=queued, tail_size=tail_size, on_tail=on_tail, window=window)
 def create_thread(
     user_id: int,
     *,
@@ -940,6 +832,8 @@ def update_thread(
     reasoning_effort: str | None = None,
     memory_off: bool | None = None,
     brief: bool = False,
+    history=None,
+    window=0,
 ) -> dict | None:
     """brief: the caller reads only the list row and the revision, so a save
     that sends a transcript answers like one that does not, without it."""
@@ -951,6 +845,8 @@ def update_thread(
         if not jev.user_can_auto(user_id):
             raise ChatValidationError("auto-approve needs the local permission judge or an OpenRouter key on /sources", 409)
 
+    if history is not None and (not isinstance(history, dict) or not command_id or expected_revision is None or messages is not None):
+        raise ChatValidationError("Invalid history command")
     # Before the transaction: the bytes come from another connection.
     messages = chat_images.restore_messages(user_id, messages)
     with store.transaction() as conn:
@@ -959,8 +855,16 @@ def update_thread(
             request.append(reasoning_effort)
         if memory_off is not None:
             request.append(["memory_off", memory_off])
+        if history is not None:
+            request.append(["history", history])
         fingerprint, previous = store.command(conn, user_id, command_id, request)
         if previous is not None:
+            if history is not None:
+                pk = resolve_thread_pk(user_id, thread_id, conn)
+                if pk is None:
+                    return None
+                view = store.thread_view(conn, user_id, pk, window=window)
+                return {**view, "inverse": previous["inverse"] if view["revision"] == previous["revision"] else None}
             if messages is not None and not brief:
                 return previous
             pk = resolve_thread_pk(user_id, thread_id, conn)
@@ -982,11 +886,17 @@ def update_thread(
         # Only a root run writes the transcript; a background subagent that
         # outlived its turn may keep running. Runs whose rows this removes go
         # when the next turn starts (Undo, then Redo, keeps them).
-        if messages is not None and conn.execute("SELECT 1 FROM chat_runs WHERE thread_id=? AND parent_run_id IS NULL "
-                                                 "AND status IN ('queued','running')", (pk,)).fetchone():
+        if (messages is not None or history is not None) and conn.execute(
+            "SELECT 1 FROM chat_runs WHERE thread_id=? AND parent_run_id IS NULL AND status IN ('queued','running')", (pk,)
+        ).fetchone():
             raise ChatValidationError("cannot replace messages during an active run", 409)
+        stored = None
+        if history is not None:
+            from . import chat_scrollback
+
+            stored, messages, inverse = chat_scrollback.change(conn, row, history)
         _update_thread(conn, row, title=title, model=model, archived=archived, pinned=pinned, messages=messages, context=context,
-                       tools=tools, reasoning_effort=reasoning_effort)
+                       tools=tools, reasoning_effort=reasoning_effort, stored=stored)
         if memory_off is not None:
             conn.execute("UPDATE chat_threads SET memory_off=? WHERE id=?", (1 if memory_off else 0, pk))
         if bypass_permissions is not None and bool(bypass_permissions) != bool(row["bypass_permissions"] if "bypass_permissions" in row.keys() else 0):
@@ -997,7 +907,11 @@ def update_thread(
             from . import permissions as permissions_mod
 
             permissions_mod.set_auto(user_id, pk, bool(auto_permissions), conn=conn)
-        if messages is not None and not brief:
+        if history is not None:
+            result = store.publish_thread_view(conn, user_id, pk, transcript_changed=True, window=window)
+            result["inverse"] = inverse
+            store.remember(conn, user_id, command_id, fingerprint, {"revision": result["revision"], "inverse": inverse})
+        elif messages is not None and not brief:
             result = store.publish_thread_view(conn, user_id, pk)
             store.remember(conn, user_id, command_id, fingerprint, result)
         else:
@@ -1265,7 +1179,7 @@ def _rebase_saved_rows(conn, row, stored: list[dict], messages) -> list[dict]:
     return msgs
 
 
-def _update_thread(conn, row, *, title, model, archived, pinned, messages, context, tools, reasoning_effort=None):
+def _update_thread(conn, row, *, title, model, archived, pinned, messages, context, tools, reasoning_effort=None, stored=None):
     if not row:
         return None
     if archived is not None and not isinstance(archived, bool):
@@ -1291,13 +1205,15 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
             pin_bits = ", pinned=0"
     edited = False
     if messages is not None:
-        stored_msgs = stored_messages(row["messages"])
+        stored_msgs = stored if stored is not None else stored_messages(row["messages"])
         if stored_msgs is None:
             raise ChatValidationError(UNREADABLE_TRANSCRIPT, 409)
-        msgs = _rebase_saved_rows(conn, row, stored_msgs, messages)
+        # A history command already spliced canonical rows, not client previews.
+        msgs = messages if stored is not None else _rebase_saved_rows(conn, row, stored_msgs, messages)
         payload = json.dumps(msgs, ensure_ascii=False, separators=(",", ":"))
         from . import chat_recaps
-        if dump_messages(msgs) != dump_messages(stored_msgs):
+        changed = msgs != stored_msgs if stored is not None else dump_messages(msgs) != dump_messages(stored_msgs)
+        if changed:
             from . import chat_questions
 
             chat_recaps.activity(conn, row["user_id"], row["id"])
@@ -1418,6 +1334,9 @@ def forget_thread_rows(conn, user_id: int, ids) -> None:
     ids = [int(i) for i in ids]
     if not ids:
         return
+    from . import chat_scrollback
+
+    chat_scrollback.forget(user_id, set(ids))
     marks = ",".join("?" * len(ids))
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='command_jobs'").fetchone():
         conn.execute(f"DELETE FROM command_jobs WHERE user_id=? AND thread_id IN ({marks})", (user_id, *ids))

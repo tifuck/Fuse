@@ -203,12 +203,17 @@ def _after_tx(conn) -> None:
         _forget_memo()
 
 
+def saturated() -> bool:
+    pool = _conn
+    return hasattr(pool, "saturated") and pool.saturated()
+
+
 @contextmanager
-def tx():
+def tx(*, health=False):
     conn = connect()
     pooled = hasattr(conn, "checkout")
     if pooled:
-        borrowed = conn.checkout()
+        borrowed = conn.checkout(health=True, timeout=3) if health else conn.checkout()
         _reset_wrote(borrowed)
         try:
             yield borrowed

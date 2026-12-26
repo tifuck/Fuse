@@ -16,7 +16,7 @@ from datetime import timedelta
 
 from .. import accounts, db
 from ..providers import creds
-from . import pool_policy
+from . import pool_pick, pool_policy
 from .pool_session import chosen, lookup
 from .token_store import log_refresh_failures
 
@@ -64,6 +64,9 @@ async def wait(task: asyncio.Task) -> None:
 CONCURRENCY = 4
 # Token refreshes come due spread out; this caps a backlog (after downtime).
 TOKEN_CONCURRENCY = 8
+# Only a selected account can hold up its caller; a slow rotation still
+# finishes in the background after the caller leaves.
+REFRESH_WAIT = 2.0
 # After a usage read answers 429, that provider's sweeps and the usage walk
 # leave it alone this long; the accounts not read stay stale for later.
 RATE_LIMIT_PAUSE = 300.0
@@ -186,6 +189,10 @@ async def refresh_tokens(name: str, due, urgent, refresh_one, what: str) -> bool
         if task is None or task.done() or task.get_loop() is not loop:
             if now < _retry_at.get(key, 0.0):
                 continue
+            if len(_refreshing) >= TOKEN_CONCURRENCY:
+                if key[1] in urgent_ids:
+                    raise TimeoutError("Token refresh at capacity")
+                continue
             task = _refreshing[key] = loop.create_task(refresh_one(cred), name=f"token-refresh-{name}-{key[1]}")
             task.add_done_callback(lambda done, key=key: _refreshed(key, what, done))
         if key[1] in urgent_ids:
@@ -195,16 +202,61 @@ async def refresh_tokens(name: str, due, urgent, refresh_one, what: str) -> bool
     return bool(waits)
 
 
-async def pool_rows(source_id: int, refresh_due) -> list:
-    """A request's pool (the source's enabled accounts) once any due token in
-    it is refreshed; read again when a refresh ran."""
-    def read():
-        return db.fetchall("SELECT * FROM credentials WHERE source_id=? AND disabled=0", (source_id,))
+async def pool_rows(source, user_id, only_id=None) -> list:
+    """Request-local credentials. Never store a caller's eligibility on a source."""
+    with db.read_memo():
+        return await asyncio.to_thread(pool_policy.load_credentials, source.source_id, source.type_id,
+                                       user_id, only_id=only_id)
 
-    rows = await asyncio.to_thread(read)
-    if await refresh_due(rows):
-        rows = await asyncio.to_thread(read)
-    return rows
+
+async def admit(source, user_id, routing, tried, why, *, refresh_due=None, picker=None, **options):
+    """Return a reserved account. No worker can acquire a slot after the
+    caller is cancelled. A healthy pin needs neither a pool scan nor another
+    account's token refresh; failover still checks the full lending policy."""
+    if len(tried) >= pool_pick.MAX_ACCOUNTS:
+        return None
+    prefer, hint, primary = routing
+    pick = picker or source._pick
+    target = prefer or hint
+    excluded = set(tried)
+    while len(excluded) < pool_pick.MAX_ACCOUNTS:
+        if target in excluded:
+            target = None
+        rows = await pool_rows(source, user_id, target)
+        why.clear()
+        picked = pick(creds=rows, exclude=excluded, prefer_id=prefer, hint_id=hint,
+                      primary_id=primary, owner_id=user_id, why=why, admit=True, **options)
+        if not picked:
+            if target is None or (target == prefer and any(reason == "busy" for _, reason in why)):
+                return None
+            target = None
+            continue
+        if refresh_due is None:
+            return picked
+        cred = picked[0]
+        cid = int(cred["id"])
+        try:
+            async with asyncio.timeout(REFRESH_WAIT):
+                if not await refresh_due([cred]):
+                    return picked
+        except TimeoutError:
+            pool_pick.release(cid)
+            why.append((cred, "busy"))
+            return None
+        except BaseException:
+            pool_pick.release(cid)
+            raise
+        # Rotation can disable the account, and ownership, lending terms or
+        # plan eligibility may have changed while we waited. Recheck all of it.
+        pool_pick.release(cid)
+        rows = await pool_rows(source, user_id, cid)
+        picked = pick(creds=rows, exclude=excluded, prefer_id=prefer, hint_id=hint,
+                      primary_id=primary, owner_id=user_id, why=why, admit=True, **options)
+        if picked or (cid == prefer and any(reason == "busy" for _, reason in why)):
+            return picked
+        excluded.add(cid)
+        target = None
+    return None
 
 
 def pins(kind: str, session_id, affinity_id, user_id, pinned=None) -> tuple:

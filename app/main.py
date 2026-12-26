@@ -5,6 +5,7 @@ import logging
 import re
 import signal
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -356,7 +357,6 @@ async def lifespan(app: FastAPI):
     # host): every off-loop DB call, checkpoint, and socket replay shares it.
     # Size it to the database pool instead so a saturated pool queues in
     # worker threads instead of serializing the whole process.
-    from concurrent.futures import ThreadPoolExecutor
 
     # kill -USR1 <pid> prints every thread's stack to the log, frozen loop or not.
     dumps = _stderr_is_a_file()
@@ -606,6 +606,34 @@ async def lifespan(app: FastAPI):
                     worker_lease.owner = None
 
 
+class DatabaseAdmission:
+    """Shed new database work before submitting to the shared I/O executor.
+    Never gate health, static assets, cancellation or permission answers."""
+
+    def __init__(self, app):
+        self.app = app
+        self.readers = 0
+        self.limit = max(2, settings.database_pool_size // 2)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        read = scope["method"] in ("GET", "HEAD") and path != "/v1/health" and not path.startswith("/static/")
+        heavy = read and (path.startswith("/chat/threads") or path in ("/chat/sync", "/usage.json", "/admin/telemetry.json"))
+        new_turn = path.endswith("/turns") or path in ("/v1/chat/completions", "/chat/completions")
+        if (heavy and self.readers >= self.limit) or ((read or new_turn) and db.saturated()):
+            return await JSONResponse({"error": {"message": "Server busy; retry shortly"}}, status_code=503,
+                                      headers={"Retry-After": "1"})(scope, receive, send)
+        if not heavy:
+            return await self.app(scope, receive, send)
+        self.readers += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.readers -= 1
+
+
 class ReadMemoMiddleware:
     """GET and HEAD requests reuse identical config reads (db.read_memo):
     a model-listing page otherwise re-reads the same pool rows dozens of
@@ -654,6 +682,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 # the worker thread held a streamed thread snapshot's first line ~20 ms.
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=3, thread_minimum_size=512 * 1024)
 app.add_middleware(MaxBodyMiddleware)
+app.add_middleware(DatabaseAdmission)
 hosts = [h.strip() for h in settings.trusted_hosts.split(",") if h.strip()]
 if hosts:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
@@ -747,8 +776,11 @@ def _stopped_loops(state, now):
     return stopped
 
 
+_health_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fuse-health")
+
+
 def _database_health():
-    with db.tx() as conn:
+    with db.tx(health=True) as conn:
         if worker_lease.owner is None:
             return bool(conn.execute("SELECT 1 AS ok").fetchone()[0]), False
         try:
@@ -765,7 +797,8 @@ _database_check: asyncio.Task | None = None
 
 async def _check_database():
     try:
-        database_ok, owned = await asyncio.wait_for(asyncio.to_thread(_database_health), 5)
+        check = asyncio.get_running_loop().run_in_executor(_health_pool, _database_health)
+        database_ok, owned = await asyncio.wait_for(check, 5)
     except Exception:
         database_ok, owned = False, False
     return database_ok, owned, asyncio.get_running_loop().time()

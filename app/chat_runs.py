@@ -666,6 +666,25 @@ def _wake_stalled_child(row) -> None:
 _wake_locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 _wake_tasks: dict[tuple[int, object], asyncio.Task] = {}
 _wake_again: set[tuple[int, object]] = set()
+# An advisory FIFO, not a second source of work. The normal wake path checks
+# Stop, holds and receipts again. Overflow and restarts use the durable sweep.
+_capacity_waiters: dict[tuple[int, object], bool] = {}
+
+
+def _defer_capacity(uid, tid, exc):
+    personal = exc.status_code == 409 and exc.detail == "maximum of 20 active runs reached"
+    if (personal or exc.status_code == 429) and len(_capacity_waiters) < 1024:
+        _capacity_waiters[(uid, tid)] = personal
+
+
+def _retry_capacity(uid):
+    if _stopping:
+        return
+    for key, personal in _capacity_waiters.items():
+        if not personal or key[0] == uid:
+            del _capacity_waiters[key]
+            schedule_wake(*key)
+            return
 
 
 def _thread_wake_lock(user_id: int, thread_id) -> asyncio.Lock:
@@ -932,6 +951,7 @@ async def _wake_parent(user_id: int, thread_id) -> None:
                 wake=(ids, dict(zip(ids, envelopes))),
             )
         except chats.ChatValidationError as exc:
+            _defer_capacity(user_id, thread_id, exc)
             logger.exception("Wake turn failed for thread %s", thread_id)
             # Capacity races (429, the 409s in _RETRY_CONFLICTS) clear on
             # their own; leave attempts so sweep_wakes can retry. Anything
@@ -982,6 +1002,7 @@ async def start_queued(user_id: int, thread_id):
     the item for an explicit Send now and raises. Callers hold the wake lock."""
     from . import accounts, chat_titles
 
+    _capacity_waiters.pop((user_id, thread_id), None)
     while not _stopping:
         root = await asyncio.to_thread(chat_store.thread_root_run, user_id, thread_id, include_request=False)
         if root is not None and root["status"] in chat_store.ACTIVE:
@@ -999,6 +1020,7 @@ async def start_queued(user_id: int, thread_id):
         except chats.ChatValidationError as exc:
             status = int(getattr(exc, "status_code", 0) or 0)
             if status == 429 or (status == 409 and exc.detail in _RETRY_CONFLICTS):
+                _defer_capacity(user_id, thread_id, exc)
                 return None
             if not await durable_call(chat_queue.hold, user_id, thread_id, item["id"]):
                 # Cancel won the command after we selected this item.
@@ -1713,6 +1735,7 @@ async def _run(request, user, run):
             finally:
                 if _tasks.get(ident) is task:
                     _tasks.pop(ident, None)
+                    _retry_capacity(user["id"])
 
 
 async def resume_queued(user_id=None):

@@ -46,7 +46,27 @@ HISTORY_DAYS = 30
 # users: a backlog (CHAT_MAX_IDLE_DAYS first set, or after downtime) drains
 # over several sweeps instead of one that runs for minutes.
 _SWEEP_MAX = 100
+_USER_PAGE = 128
+_SCAN_PAGE = 4096
+_HISTORY_MAX = 1000
 _last_sweep = 0.0
+# One maintenance loop. These are scan positions, never proof of cleanup:
+# after restart it is safe to revisit every candidate from the beginning.
+_after: dict[str, int | str] = {}
+
+
+def _page(name, query, args=(), *, limit=None, start=0):
+    """One primary-key page. Stopping at a work cap resumes at the next id."""
+    size = limit or _SCAN_PAGE
+    rows = db.fetchall(query, (*args, _after.get(name, start), size + 1))
+    if not rows:
+        _after.pop(name, None)
+    for index, row in enumerate(rows[:size], 1):
+        if index == len(rows):
+            _after.pop(name, None)
+        else:
+            _after[name] = row["id"]
+        yield row
 
 
 def init_schema(conn):
@@ -365,35 +385,26 @@ def prune_history(*, now: datetime | None = None) -> dict:
     counts = {"fires": 0, "jobs": 0, "orphan_jobs": 0, "terminals": 0, "orphan_runs": 0, "judge_verdicts": 0,
               "tool_stats_rolled": 0, "tool_stats_pruned": 0}
     fires = "status NOT IN ('queued','running') AND finished_at IS NOT NULL AND finished_at < ?"
-    counts["fires"] = _delete_ids("schedule_fires", db.fetchall(f"SELECT id FROM schedule_fires WHERE {fires}", (cutoff,)),
-                                  fires, (cutoff,))
+    counts["fires"] = _prune_old("schedule_fires", fires, cutoff)
     if db.fetchone("SELECT 1 FROM sqlite_master WHERE type='table' AND name='command_jobs'"):
         jobs = "status NOT IN ('running','cancelling') AND finished_at IS NOT NULL AND finished_at < ?"
-        counts["jobs"] = _delete_ids("command_jobs", db.fetchall(f"SELECT id FROM command_jobs WHERE {jobs}", (cutoff,)),
-                                     jobs, (cutoff,))
+        counts["jobs"] = _prune_old("command_jobs", jobs, cutoff)
         # command_jobs has no foreign keys (adding one copies the table): jobs
         # whose account or chat an older path deleted without them.
         orphan = """(NOT EXISTS (SELECT 1 FROM users u WHERE u.id=command_jobs.user_id)
                      OR (thread_id IS NOT NULL
                          AND NOT EXISTS (SELECT 1 FROM chat_threads t WHERE t.id=command_jobs.thread_id)))"""
         gone = f"status NOT IN ('running','cancelling') AND {orphan}"
-        # status is not indexed: the read scans command_jobs_user_thread alone
-        # and the delete re-checks status (_delete_ids repeats gone).
-        counts["orphan_jobs"] = _delete_ids("command_jobs", db.fetchall(f"SELECT id FROM command_jobs WHERE {orphan}"),
-                                            gone, ())
+        counts["orphan_jobs"] = _prune_orphans("command_jobs", gone, ())
     with db.tx() as conn:
-        if conn.native("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()"
-                       " AND table_name='terminal_sessions'").fetchone():
-            cur = conn.execute(
-                "DELETE FROM terminal_sessions WHERE closed_at IS NOT NULL AND closed_at < ?", (cutoff,)
-            )
-            counts["terminals"] = int(cur.rowcount or 0)
+        terminals = conn.native("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()"
+                                " AND table_name='terminal_sessions'").fetchone()
         verdicts = conn.native("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()"
                                " AND table_name='judge_verdicts'").fetchone()
+    if terminals:
+        counts["terminals"] = _prune_old("terminal_sessions", "closed_at < ?", cutoff)
     if verdicts:
-        counts["judge_verdicts"] = _delete_ids(
-            "judge_verdicts", db.fetchall("SELECT id FROM judge_verdicts WHERE created_at < ?", (cutoff,)),
-            "created_at < ?", (cutoff,))
+        counts["judge_verdicts"] = _prune_old("judge_verdicts", "created_at < ?", cutoff)
     try:
         rolled = tool_stats.rollup_and_prune(now=now)
         counts["tool_stats_rolled"] = rolled["rolled_rows"]
@@ -404,23 +415,31 @@ def prune_history(*, now: datetime | None = None) -> dict:
         counts["tool_failures"] = tool_failures.prune(now=now)
     except Exception:
         logger.exception("tool failure log prune failed")
-    # chat_runs has no foreign key to its thread: runs some old path left
-    # behind when it deleted the thread. Their threads come from a loose
-    # scan of the thread index; a plain read, so nothing is locked.
-    orphans = db.fetchall(
-        """SELECT r.id FROM (SELECT DISTINCT thread_id FROM chat_runs WHERE thread_id IS NOT NULL
-                                AND NOT EXISTS (SELECT 1 FROM chat_threads t WHERE t.id=chat_runs.thread_id)) o
-           JOIN chat_runs r ON r.thread_id=o.thread_id
-           WHERE r.status NOT IN ('queued','running') AND r.updated_at < ?""",
-        (cutoff,),
-    )
-    counts["orphan_runs"] = _delete_ids(
-        "chat_runs", orphans,
+    counts["orphan_runs"] = _prune_orphans(
+        "chat_runs",
         """status NOT IN ('queued','running') AND updated_at < ? AND thread_id IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM chat_threads t WHERE t.id=chat_runs.thread_id)""",
         (cutoff,),
     )
     return counts
+
+
+def _prune_old(table, where, cutoff):
+    # Indexed expiry times. Each guarded delete removes its own candidates.
+    rows = db.fetchall(f"SELECT id FROM {table} WHERE {where} LIMIT ?", (cutoff, _HISTORY_MAX))
+    return _delete_ids(table, rows, where, (cutoff,))
+
+
+def _prune_orphans(table, where, args):
+    # No index on 'orphan': cap rows examined, not only matches returned.
+    page = _page(table, f"SELECT id, ({where}) AS gone FROM {table} WHERE id>? ORDER BY id LIMIT ?", args, start="")
+    rows = []
+    for row in page:
+        if row["gone"]:
+            rows.append(row)
+            if len(rows) >= _HISTORY_MAX:
+                break
+    return _delete_ids(table, rows, where, args)
 
 
 _DELETE_BATCH = 500
@@ -452,29 +471,18 @@ _CLEAR_BATCH = 50
 # several sweeps instead of one that runs for minutes.
 _CLEAR_MAX = 1000
 _PURGE_MAX = 50
+_MEDIA_RUN_PAGE = 100
+_partial_media = None
 
 
-def _clear_transcripts(where: str, args: tuple) -> int:
-    split = db.provider_split()
-    held = "(r.provider_base IS NOT NULL OR r.provider_tail IS NOT NULL)" if split else "r.provider_messages IS NOT NULL"
+def _clear_transcripts(ids, cutoff, split) -> int:
     clear = "provider_base=NULL, provider_tail=NULL" if split else "provider_messages=NULL"
     total = 0
-    after = ""
-    while total < _CLEAR_MAX:
-        # Keyset on the primary key: a batch resumes where the last ended
-        # instead of rescanning the runs it already passed.
-        ids = [row["id"] for row in db.fetchall(
-            f"SELECT r.id FROM chat_runs r WHERE r.status IN {_TERMINAL} AND {held} AND {where} AND r.id > ?"
-            f" ORDER BY r.id LIMIT {_CLEAR_BATCH}", (*args, after))]
-        if not ids:
-            return total
-        after = ids[-1]
-        with db.tx() as conn:
-            cur = conn.execute(
-                f"UPDATE chat_runs SET {clear} WHERE status IN {_TERMINAL} AND id IN ({','.join('?' * len(ids))})", ids)
-        if not cur.rowcount:
-            return total
-        total += int(cur.rowcount)
+    for start in range(0, len(ids), _CLEAR_BATCH):
+        batch = ids[start:start + _CLEAR_BATCH]
+        cur = db.execute(f"UPDATE chat_runs SET {clear} WHERE status IN {_TERMINAL} AND updated_at < ?"
+                         f" AND id IN ({','.join('?' * len(batch))})", (cutoff, *batch))
+        total += int(cur.rowcount or 0)
     return total
 
 
@@ -492,23 +500,31 @@ def prune_transcripts(*, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     counts = {"agent_runs": 0, "replaced_runs": 0}
     agent_days, run_days = _days("chat_agent_transcript_days"), _days("chat_run_transcript_days")
-    if agent_days:
-        # While anything in the chat is live or recent, the main agent may
-        # still steer or continue its subagents.
-        cutoff = _iso(now - timedelta(days=agent_days))
-        counts["agent_runs"] = _clear_transcripts(
-            f"""r.parent_run_id IS NOT NULL AND r.updated_at < ?
-                AND NOT EXISTS (SELECT 1 FROM chat_runs t WHERE t.thread_id=r.thread_id
-                                AND (t.status NOT IN {_TERMINAL} OR t.updated_at >= ?))""",
-            (cutoff, cutoff),
-        )
-    if run_days:
-        counts["replaced_runs"] = _clear_transcripts(
-            """r.parent_run_id IS NULL AND r.updated_at < ?
-               AND EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=r.thread_id AND n.parent_run_id IS NULL
-                           AND n.created_at > r.created_at)""",
-            (_iso(now - timedelta(days=run_days)),),
-        )
+    if not agent_days and not run_days:
+        return counts
+    agent = _iso(now - timedelta(days=agent_days)) if agent_days else ""
+    root = _iso(now - timedelta(days=run_days)) if run_days else ""
+    split = db.provider_split()
+    held = "(r.provider_base IS NOT NULL OR r.provider_tail IS NOT NULL)" if split else "r.provider_messages IS NOT NULL"
+    # While anything in the chat is live or recent, the main agent may
+    # still steer or continue its subagents. Check both policies in one pass.
+    page = _page("transcripts", f"""SELECT r.id, CASE
+        WHEN r.status NOT IN {_TERMINAL} OR NOT {held} THEN NULL
+        WHEN r.parent_run_id IS NOT NULL AND r.updated_at < ?
+          AND NOT EXISTS (SELECT 1 FROM chat_runs t WHERE t.thread_id=r.thread_id
+                          AND (t.status NOT IN {_TERMINAL} OR t.updated_at >= ?)) THEN 'agent_runs'
+        WHEN r.parent_run_id IS NULL AND r.updated_at < ?
+          AND EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=r.thread_id AND n.parent_run_id IS NULL
+                      AND n.created_at > r.created_at) THEN 'replaced_runs'
+        END AS policy FROM chat_runs r WHERE r.id>? ORDER BY r.id LIMIT ?""", (agent, agent, root), start="")
+    ids = {key: [] for key in counts}
+    for row in page:
+        if row["policy"]:
+            ids[row["policy"]].append(row["id"])
+            if len(ids[row["policy"]]) >= _CLEAR_MAX:
+                break
+    counts["agent_runs"] = _clear_transcripts(ids["agent_runs"], agent, split)
+    counts["replaced_runs"] = _clear_transcripts(ids["replaced_runs"], root, split)
     return counts
 
 
@@ -544,6 +560,7 @@ def _strip_history(raw: str, old_messages: list, new_messages: list) -> str | No
 def _purge_thread_media(user_id: int, thread: dict) -> int | None:
     """One archived or idle thread's media, gone. The number of stored images deleted, or
     None when the thread moved since the sweep read it or its transcript is unreadable."""
+    global _partial_media
     from . import chat_images, chat_threads, chat_tx
 
     tid = thread["id"]
@@ -585,7 +602,19 @@ def _purge_thread_media(user_id: int, thread: dict) -> int | None:
         if stripped is not messages:
             chat_tx.thread_event(conn, user_id, tid, transcript_changed=True)
     chat_images.forget(user_id, shas)
-    _strip_runs(user_id, tid)
+    # Resume only the exact thread snapshot we stripped. A changed thread or
+    # a restart starts over, and no partial pass writes a purge marker.
+    snapshot = (user_id, tid, thread["revision"], thread["recap_epoch"])
+    if _partial_media and _partial_media[0] == snapshot:
+        _, after, purged_at = _partial_media
+        more = _strip_runs(user_id, tid, after)
+    else:
+        more = _strip_runs(user_id, tid)
+    _partial_media = None
+    if more:
+        revision = thread["revision"] + int(stripped is not messages)
+        _partial_media = ((user_id, tid, revision, thread["recap_epoch"]), more, purged_at)
+        return len(shas)
     # Marked purged only once its runs are stripped too: a purge cut off
     # before that runs again on the next sweep instead of leaving runs that
     # point at deleted images.
@@ -597,13 +626,16 @@ def _purge_thread_media(user_id: int, thread: dict) -> int | None:
     return len(shas)
 
 
-def _strip_runs(user_id: int, thread_id: int) -> None:
+def _strip_runs(user_id: int, thread_id: int, after: str = "") -> str | None:
     """Media out of the finished runs a purged thread still keeps transcripts
     or requests for (its latest turn, recent subagents)."""
     from . import chat_images, chat_tx
 
-    for ident in [r["id"] for r in db.fetchall(
-            f"SELECT id FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN {_TERMINAL}", (thread_id, user_id))]:
+    rows = db.fetchall(
+        f"SELECT id FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN {_TERMINAL} AND id>? ORDER BY id LIMIT ?",
+        (thread_id, user_id, after, _MEDIA_RUN_PAGE + 1))
+    for row in rows[:_MEDIA_RUN_PAGE]:
+        ident = row["id"]
         with chat_tx.transaction() as conn:
             run = conn.execute(
                 f"SELECT request, provider_messages FROM chat_runs WHERE id=? AND status IN {_TERMINAL}" + db.for_update(conn),
@@ -638,6 +670,7 @@ def _strip_runs(user_id: int, thread_id: int) -> None:
                     args.append(chat_tx.dumps(request))
             if sets:
                 conn.execute(f"UPDATE chat_runs SET {','.join(sets)} WHERE id=?", (*args, ident))
+    return rows[-2]["id"] if len(rows) > _MEDIA_RUN_PAGE else None
 
 
 def purge_idle_media(*, now: datetime | None = None) -> dict:
@@ -649,44 +682,37 @@ def purge_idle_media(*, now: datetime | None = None) -> dict:
     days = _days("chat_media_idle_days")
     counts = {"threads": 0, "images": 0}
     cutoff = _iso((now or datetime.now(timezone.utc)) - timedelta(days=days)) if days else ""
-    # Only users with a thread that may be due. The thread's own timestamps
-    # bound last_active from below (it also takes its runs' updated_at), so
-    # this finds every due thread and some that the check below skips.
-    # active_at alone is not enough: run activity does not move it.
-    for user in db.fetchall(
-        """SELECT DISTINCT t.user_id FROM chat_threads t
-           LEFT JOIN chat_media_purges m ON m.thread_id=t.id
-           WHERE (t.archived<>0 OR (COALESCE(NULLIF(t.active_at,''), t.updated_at) < ? AND t.created_at < ?))
-             AND (m.purged_at IS NULL OR m.purged_at <= COALESCE(NULLIF(t.active_at,''), t.updated_at)
-                  OR m.purged_at <= t.created_at
-                  OR EXISTS (SELECT 1 FROM chat_runs r WHERE r.thread_id=t.id AND r.updated_at >= m.purged_at))""",
-        (cutoff, cutoff),
-    ):
-        if counts["threads"] >= _PURGE_MAX:
-            break
-        uid = int(user["user_id"])
-        with db.tx() as conn:
-            conn.execute("BEGIN")
-            threads, busy = _thread_activity(conn, uid)
-            purged = {int(r["thread_id"]): r["purged_at"] for r in conn.execute(
-                "SELECT m.thread_id, m.purged_at FROM chat_media_purges m JOIN chat_threads t ON t.id=m.thread_id"
-                " WHERE t.user_id=?", (uid,)).fetchall()}
-        for t in threads:
-            if counts["threads"] >= _PURGE_MAX:
-                break
-            if t["id"] in busy or not (t["archived"] or "" < t["last_active"] < cutoff):
-                continue
-            # Strictly after: activity in the purge's own second may follow it.
-            if purged.get(t["id"], "") > t["last_active"]:
-                continue
-            try:
-                deleted = _purge_thread_media(uid, t)
-            except Exception:
-                logger.exception("media purge failed for thread %s", t["id"])
-                continue
+    # Scan threads directly, not a DISTINCT list of owners followed by every
+    # thread and run they own. Run activity does not move active_at. Busy
+    # runs and commands are checked again in the purge transaction.
+    page = _page("media", """SELECT t.id, t.user_id, t.kind, t.archived, t.created_at, t.revision, t.recap_epoch,
+              COALESCE(NULLIF(t.active_at,''), t.updated_at) AS active, m.purged_at,
+              CASE WHEN t.archived<>0 OR (COALESCE(NULLIF(t.active_at,''), t.updated_at) < ? AND t.created_at < ?)
+                   THEN (SELECT MAX(r.updated_at) FROM chat_runs r WHERE r.thread_id=t.id) END AS last_run
+           FROM chat_threads t LEFT JOIN chat_media_purges m ON m.thread_id=t.id
+           WHERE t.id>? ORDER BY t.id LIMIT ?""", (cutoff, cutoff))
+    attempts = 0
+    for t in page:
+        last = _latest(t["active"], t["created_at"], t["last_run"])
+        if t["kind"] == "assistant" or not (t["archived"] or "" < last < cutoff):
+            continue
+        # Strictly after: activity in the purge's own second may follow it.
+        if (t["purged_at"] or "") > last:
+            continue
+        attempts += 1
+        try:
+            deleted = _purge_thread_media(t["user_id"], t)
+        except Exception:
+            logger.exception("media purge failed for thread %s", t["id"])
+        else:
             if deleted is not None:
-                counts["threads"] += 1
                 counts["images"] += deleted
+                if _partial_media:
+                    _after["media"] = t["id"] - 1
+                    break
+                counts["threads"] += 1
+        if attempts >= _PURGE_MAX:
+            break
     return counts
 
 
@@ -709,15 +735,14 @@ def sweep(*, now: datetime | None = None) -> dict:
     else:
         if any(expired.values()):
             logger.info("retention artifacts %s", expired)
-    if limits["archive_days"] or limits["delete_days"] or limits["idle_days"]:
-        rows = db.fetchall("SELECT id FROM users")
-    else:
-        rows = db.fetchall("SELECT id FROM users WHERE retention_archive_hours>0 OR retention_delete_days>0")
+    forced = limits["archive_days"] or limits["delete_days"] or limits["idle_days"]
+    rows = _page("users", """SELECT id, retention_archive_hours, retention_delete_days FROM users
+                              WHERE id>? ORDER BY id LIMIT ?""", limit=_USER_PAGE)
     total = {"archived_chats": 0, "archived_projects": 0, "deleted_chats": 0, "deleted_projects": 0}
     for row in rows:
+        if not forced and not (row["retention_archive_hours"] or row["retention_delete_days"]):
+            continue
         budget = {key: _SWEEP_MAX - value for key, value in total.items()}
-        if all(left <= 0 for left in budget.values()):
-            break
         try:
             stats = sweep_user(int(row["id"]), now=now, budget=budget)
         except Exception:
@@ -725,6 +750,10 @@ def sweep(*, now: datetime | None = None) -> dict:
             continue
         for key, value in stats.items():
             total[key] += value
+        # Resume with the next owner when a pass fills. Otherwise the first
+        # busy account could take its entire budget every sweep.
+        if any(value >= _SWEEP_MAX for value in total.values()):
+            break
     return total
 
 

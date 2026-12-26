@@ -35,7 +35,7 @@ from ..crypto import encrypt
 from ..proxy import UsageStream, transport_phase
 from .base import ChatResult, UnsupportedInput
 from .grok import apply_usage_guard, is_held as credential_is_held
-from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release, reserve
+from .pool_pick import Failover, auth_failure_confirmed, explain_empty, note_failure, pick_account, release
 from . import claude_thread, http_pool, pool_policy, pool_refresh
 from .pool_session import bind
 from .token_store import (
@@ -755,19 +755,14 @@ class ClaudeSource:
         self.cfg = cfg
         self.creds = list(creds)
 
-    def _pick(self, exclude: set[int] | None = None, prefer_id: int | None = None, owner_id: int | None = None, hint_id: int | None = None, primary_id: int | None = None, why: list | None = None):
+    def _pick(self, *, creds=None, **options):
         now = datetime.now(timezone.utc)
         return pick_account(
-            self.creds,
+            self.creds if creds is None else creds,
             kind="claude",
-            exclude=exclude,
             is_held=lambda c: is_held(c, now),
             is_authed=credential_is_authed,
-            prefer_id=prefer_id,
-            owner_id=owner_id,
-            hint_id=hint_id,
-            primary_id=primary_id,
-            why=why,
+            **options,
         )
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
@@ -788,10 +783,8 @@ class ClaudeSource:
         return await client.send(req, stream=True)
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None, affinity_id: str | None = None) -> ChatResult:
-        rows = await pool_refresh.pool_rows(self.source_id, refresh_due)
         pool_refresh.start("claude", refresh_pool_quota)
         with db.read_memo():
-            self.creds = await asyncio.to_thread(pool_policy.filter_credentials, rows, "claude", user_id)
             tried: set[int] = set()
             attempts: list[dict] = []
             last = ChatResult(status=503, body={"error": {"message": "No Claude accounts in the pool"}})
@@ -802,12 +795,12 @@ class ClaudeSource:
                 payload = build_messages_payload(body, upstream)
             except UnsupportedInput as exc:
                 return exc.result(upstream)
-            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+            routing_ids = await asyncio.to_thread(
                 pool_refresh.pins, "claude", session_id, affinity_id, user_id)
         failover = Failover()
         why: list = []
         while True:
-            picked = self._pick(exclude=tried, prefer_id=prefer_id, owner_id=user_id, hint_id=hint_id, primary_id=primary_id, why=why)
+            picked = await pool_refresh.admit(self, user_id, routing_ids, tried, why, refresh_due=refresh_due)
             if not picked:
                 if not tried:
                     last = explain_empty("claude", why, user_id=user_id)
@@ -816,14 +809,13 @@ class ClaudeSource:
                 last.attempts = attempts
                 return last
             cred, extra = picked
-            tried.add(int(cred["id"]))
-            pool_refresh.note_invoke(note_pool_invoke, cred["id"])
-            token = _bearer(cred, extra)
-            client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
             resp = None
             stream_reserved = False
             try:
-                reserve(cred["id"])
+                tried.add(int(cred["id"]))
+                pool_refresh.note_invoke(note_pool_invoke, cred["id"])
+                token = _bearer(cred, extra)
+                client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
                 send, mode = claude_thread.plan(session_id, int(cred["id"]), payload)
                 resp = await self._post(client, token, send)
                 status = resp.status_code
@@ -923,9 +915,10 @@ class ClaudeSource:
                     collected: dict = {}
                     stream = UsageStream(_translated_stream(resp, upstream, collected, reply), collected,
                                          cleanup=(resp.aclose,))
-                    stream_reserved = True
                     failover.served()
-                    return self._stream_result(stream, collected, cred, session_id, fuse_id(upstream), attempts, remember)
+                    wrapped = self._stream_result(stream, collected, cred, session_id, fuse_id(upstream), attempts, remember)
+                    stream_reserved = True
+                    return wrapped
                 obj = await _aggregate(resp, upstream, reply)
                 if isinstance(obj.get("error"), dict):
                     # A 200 stream can have generated (and billed) before it broke.

@@ -15,9 +15,10 @@ from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 
-# Completion streams stay open for minutes: a connection cap would queue new
-# requests behind them (the per-request clients this replaces had none).
-_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=20)
+# Bound each shared transport, including non-pool callers. A stream can stay
+# open for minutes: don't use the generation timeout to wait for a socket.
+_LIMITS = httpx.Limits(max_connections=128, max_keepalive_connections=20)
+_POOL_WAIT = 0.25
 _clients: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
@@ -30,6 +31,7 @@ def no_cookies() -> CookieJar:
 def client(timeout, *, verify=True) -> httpx.AsyncClient:
     """The shared client for this loop and these settings. Never close it."""
     t = httpx.Timeout(timeout)
+    t.pool = _POOL_WAIT if t.pool is None else min(t.pool, _POOL_WAIT)
     key = (t.connect, t.read, t.write, t.pool, verify)
     per_loop = _clients.setdefault(asyncio.get_running_loop(), {})
     found = per_loop.get(key)

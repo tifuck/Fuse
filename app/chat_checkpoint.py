@@ -332,7 +332,8 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
                             logger.error("Thread %s transcript is unreadable; not materializing run %s", row["thread_id"], run_id)
                         elif thread:
                             materialized = chat_views._project_thread_messages(stored, projected, request)
-                            conn.execute("UPDATE chat_threads SET messages=?,revision=revision+1 WHERE id=?", (chat_tx.dumps(materialized), row["thread_id"]))
+                            change, values = chat_snapshots.thread_change(conn, thread, materialized)
+                            conn.execute(f"UPDATE chat_threads SET {change},revision=revision+1 WHERE id=?", (*values, row["thread_id"]))
                             chat_tx.thread_event(conn, row["user_id"], row["thread_id"], transcript_changed=True)
                     wrote = bool(getattr(cur, "rowcount", 1))
                 break

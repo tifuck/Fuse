@@ -39,7 +39,6 @@ from .pool_pick import (
     note_free_models,
     pick_account,
     release,
-    reserve,
 )
 from . import http_pool, pool_policy, pool_refresh
 from .pool_session import bind
@@ -823,18 +822,13 @@ class ChatGPTSource:
         self.cfg = cfg
         self.creds = list(creds)
 
-    def _pick(self, model: str = "", exclude: set[int] | None = None, prefer_id: int | None = None, owner_id: int | None = None, hint_id: int | None = None, primary_id: int | None = None, why: list | None = None):
+    def _pick(self, model: str = "", *, creds=None, **options):
         return pick_account(
-            self.creds,
+            self.creds if creds is None else creds,
             kind="chatgpt",
             model=model,
-            exclude=exclude,
             is_authed=credential_is_authed,
-            prefer_id=prefer_id,
-            owner_id=owner_id,
-            hint_id=hint_id,
-            primary_id=primary_id,
-            why=why,
+            **options,
         )
 
     async def models(self, *, user_id: int | None = None) -> list[str]:
@@ -894,10 +888,8 @@ class ChatGPTSource:
             note_failure(cred_id, cooldown_seconds=5, affinity_safe=True)
 
     async def chat(self, body: dict, *, session_id: str | None = None, user_id: int | None = None, affinity_id: str | None = None) -> ChatResult:
-        rows = await pool_refresh.pool_rows(self.source_id, refresh_due)
         pool_refresh.start("chatgpt", refresh_pool_usage)
         with db.read_memo():
-            self.creds = await asyncio.to_thread(pool_policy.filter_credentials, rows, "chatgpt", user_id)
             model = body.get("model") or CHATGPT_MODELS[0]
             payload = build_responses_payload(body, model, session_id=session_id)
             turn_key = _turn_key(session_id, payload)
@@ -905,12 +897,12 @@ class ChatGPTSource:
             tried: set[int] = set()
             attempts: list[dict] = []
             last = ChatResult(status=503, body={"error": "No ChatGPT accounts in the pool"})
-            prefer_id, hint_id, primary_id = await asyncio.to_thread(
+            routing_ids = await asyncio.to_thread(
                 pool_refresh.pins, "chatgpt", session_id, affinity_id, user_id)
         failover = Failover()
         why: list = []
         while True:
-            picked = self._pick(model, exclude=tried, prefer_id=prefer_id, owner_id=user_id, hint_id=hint_id, primary_id=primary_id, why=why)
+            picked = await pool_refresh.admit(self, user_id, routing_ids, tried, why, refresh_due=refresh_due, model=model)
             if not picked:
                 if not tried:
                     last = explain_empty("chatgpt", why, model=model, user_id=user_id)
@@ -919,15 +911,14 @@ class ChatGPTSource:
                 last.attempts = attempts
                 return last
             cred, extra = picked
-            tried.add(int(cred["id"]))
-            pool_refresh.note_invoke(_note_invoke, cred["id"])
-            token = extra.get("access_token") or accounts.cred_secret(cred)
-            account_id = extra.get("account_id") or None
-            client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
             resp = None
             stream_reserved = False
             try:
-                reserve(cred["id"])
+                tried.add(int(cred["id"]))
+                pool_refresh.note_invoke(_note_invoke, cred["id"])
+                token = extra.get("access_token") or accounts.cred_secret(cred)
+                account_id = extra.get("account_id") or None
+                client = http_pool.client(httpx.Timeout(300.0, connect=15.0))
                 resp = await self._post(token, account_id, for_account(payload, cred, user_id), client,
                                         _turn_state(cred["id"], turn_key))
                 if resp.status_code == 401:
@@ -1007,7 +998,6 @@ class ChatGPTSource:
                                 await close()
                             await self._bind_completed_stream(session_id, cred["id"], collected)
 
-                    stream_reserved = True
                     failover.served()
                     stream = UsageStream(
                         _bind_on_finish(),
@@ -1017,6 +1007,7 @@ class ChatGPTSource:
                     )
                     result = ChatResult(status=200, stream=stream, credential_id=cred["id"], model=model)
                     result.attempts = attempts
+                    stream_reserved = True
                     return result
                 obj = await _aggregate(resp, model, account=cred["id"])
                 if isinstance(obj.get("error"), dict):

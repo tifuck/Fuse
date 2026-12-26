@@ -370,7 +370,7 @@ export function createMerge(ctx) {
   }
 
     function serialMessages() {
-    if (S.partialTranscript) throw new Error("This chat is still loading. Try again in a moment.");
+    if (S.partialTranscript || S.historyStart) throw new Error("This chat is still loading. Try again in a moment.");
     return S.messages
       .filter((msg) => msg && (msg.role === "user" || msg.role === "assistant"))
       .map((msg) => {

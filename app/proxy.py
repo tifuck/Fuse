@@ -27,9 +27,8 @@ UPSTREAM_STREAM_ERRORS = (httpx.HTTPError, OSError, EOFError, UpstreamProtocolEr
 _SECRET_PATTERNS = (
     (re.compile(r"sk-[A-Za-z0-9_-]{8,}"), "sk-***"),
     (re.compile(r"(?i:bearer)\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer ***"),
-    # Bounded: without a limit, upstream text full of "://a:" cost its square (a 1 MB line: minutes).
-    (re.compile(r"://[^/\s:@]{1,128}:[^@\s]{1,256}@"), "://***@"),
 )
+_URL_CREDENTIALS = re.compile(r"://[^/\s:@]{1,128}:[^@\s]{1,256}@")
 
 
 def scrub_secrets(text: str) -> str:
@@ -37,7 +36,8 @@ def scrub_secrets(text: str) -> str:
     out = text
     for pattern, repl in _SECRET_PATTERNS:
         out = pattern.sub(repl, out)
-    return out
+    # A bounded URL match can still backtrack 256 characters per scheme.
+    return _URL_CREDENTIALS.sub("://***@", out) if "@" in out else out
 
 
 def _int(v, default: int = 0) -> int:

@@ -10,11 +10,14 @@ fi
 # pydantic-settings prefers process env over .env, so a fallback would hide a
 # strong file secret.
 mapfile -d '' -t launch < <(python -m scripts.launch_settings)
-if [ "${#launch[@]}" -ne 6 ]; then
+if [ "${#launch[@]}" -ne 7 ]; then
   echo "Could not load Fuse launch settings" >&2
   exit 1
 fi
 export "${launch[@]}"
+if [ "$FUSE_NOFILE" -gt 0 ]; then
+  ulimit -Sn "$FUSE_NOFILE"
+fi
 SSL_CERT="${SSL_CERTFILE:-certs/server.crt}"
 SSL_KEY="${SSL_KEYFILE:-certs/server.key}"
 if [ ! -f "$SSL_CERT" ] || [ ! -f "$SSL_KEY" ]; then
@@ -42,7 +45,7 @@ exec python -m uvicorn app.main:app \
   --host "${HOST:-0.0.0.0}" \
   --port "${PORT:-8088}" \
   --workers 1 \
-  --limit-concurrency "${LIMIT_CONCURRENCY:-4096}" \
+  --limit-concurrency "$LIMIT_CONCURRENCY" \
   --timeout-graceful-shutdown 8 \
   --ws-max-size 1048576 \
   --ws-max-queue 32 \
