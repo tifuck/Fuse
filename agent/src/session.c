@@ -27,7 +27,7 @@ static int work_waiting(void) {
     if (!agent_idle()) return 1;
     struct tls *t = s_live_tls;
     if (!t) return 0;
-    if (t->pb_off < t->pb_len || (t->ssl && SSL_pending(t->ssl) > 0)) return 1;
+    if (t->pb_off < t->pb_len || ws_live_partial(t)) return 1;
     struct pollfd p = {t->fd, POLLIN, 0};
     return poll(&p, 1, 0) > 0 && (p.revents & POLLIN);
 }
@@ -97,6 +97,158 @@ static void drop_revoked_profile(void) {
     const char *drop[] = {g_token};
     if (g_config[0] && config_update(g_config, NULL, NULL, drop, 1, -1) != 0)
         fprintf(stderr, "fuse-agent: could not remove it from %s: %s\n", g_config, strerror(errno));
+}
+
+struct live_session {
+    struct tls *t;
+    struct conn_watch watch;
+    const char *drop;
+    int got_frame, ping, pong;
+    int echo;
+    unsigned char echo_data[125];
+    size_t echo_n;
+};
+
+/* Receive never writes to the socket: another frame may be half sent. Keep
+ * one pending pong of each kind (latest ping per RFC 6455 section 5.5.3). */
+static void receive(struct live_session *s, char *msg, int opcode, size_t n_in) {
+    conn_watch_got_rx(&s->watch, now_mono_ms());
+    s->got_frame = 1;
+    s->ping = 0;
+    if (opcode == 9) {
+        memcpy(s->echo_data, msg, n_in);
+        s->echo_n = n_in;
+        s->echo = 1;
+    } else if (opcode == 2) {
+        pty_input((const unsigned char *)msg, n_in);
+    }
+    if (opcode != 1) return;
+    cJSON *o = cJSON_Parse(msg);
+    if (!o) return;
+    const char *tt = json_cstr(o, "t", "");
+    if (strcmp(tt, "job") == 0) {
+        char jid[16] = {0};
+        json_str(o, "id", jid, sizeof(jid));
+        /* job_reserve rejects oversized ids; a truncated jid here
+         * would reserve under a different key than the wire id. */
+        if (jid[0] && strlen(json_cstr(o, "id", "")) < sizeof(jid) && !job_admit(jid)) {
+            /* Duplicate live id (or no free slot): never share a
+             * slot with the job already running under it. */
+            send_res(s->t, jid, 0, 1, "", "", "agent is busy");
+        } else {
+            enqueue_job(s->t, o); /* ownership moves to the worker */
+            return;
+        }
+    } else if (strcmp(tt, "cancel") == 0) {
+        jobs_cancel(json_cstr(o, "id", ""));
+    } else if (strcmp(tt, "pty_resize") == 0) {
+        pty_resize(json_cstr(o, "id", ""), json_int(o, "cols", 0), json_int(o, "rows", 0));
+    } else if (strcmp(tt, "pty_ack") == 0) {
+        cJSON *n = cJSON_GetObjectItemCaseSensitive(o, "n");
+        if (cJSON_IsNumber(n)) pty_ack(json_cstr(o, "id", ""), n->valuedouble);
+    } else if (strcmp(tt, "bye") == 0) {
+        s->drop = strcmp(json_cstr(o, "reason", ""), "replaced") == 0 ? "replaced" : "server bye";
+    } else if (strcmp(tt, "ping") == 0) {
+        s->pong = 1;
+    } else if (strcmp(tt, "stats") == 0) {
+        stats_set(json_bool(o, "on"), json_int(o, "ms", 2000), now_mono_ms());
+    }
+    cJSON_Delete(o);
+}
+
+/* A queued batch stays borrowed until fully written. Pump the same poll,
+ * timers and dispatch during a send as when waiting for the next message.
+ * With no batch, yield after a single step so a partial read never holds up
+ * newly queued output. */
+static int live_io(void *ctx, const unsigned char *buf, size_t n) {
+    struct live_session *s = ctx;
+    if (s->drop) return -1;
+    if (buf) ws_live_write(s->t, buf, n);
+    while (!g_stop_main && !s->drop) {
+        consume_wake();
+        int64_t now = now_mono_ms();
+        s->drop = conn_watch_tick(&s->watch, now, now_boot_ms(), wake_take(), &s->ping);
+        if (s->drop) break;
+        stats_tick(now);
+        xfer_reap(now);
+        int wait = stats_wait_ms(now, conn_watch_wait_ms(&s->watch, now));
+        if (!buf) {
+            pthread_mutex_lock(&g_out_mu);
+            int pending = g_out_n;
+            pthread_mutex_unlock(&g_out_mu);
+            if (pending || s->ping || s->pong || s->echo || pty_pending()) wait = 0;
+        }
+        char *msg;
+        int opcode;
+        size_t len;
+        int writing = ws_live_step(s->t, wait, &msg, &opcode, &len);
+        if (msg) {
+            receive(s, msg, opcode, len);
+            free(msg);
+        }
+        if (writing < 0) {
+            s->drop = g_wake_reason ? wake_reason_str(g_wake_reason) : "io error";
+            break;
+        }
+        if (!writing) return 0;
+    }
+    return -1;
+}
+
+static int live_frame(void *ctx, int opcode, const unsigned char *data, size_t n) {
+    static unsigned char buf[PTY_HDR + PTY_FRAME_MAX + WS_HDR_MAX];
+    if (n > sizeof(buf) - WS_HDR_MAX) return -1;
+    size_t len = ws_frame(opcode, data, n, buf);
+    return len ? live_io(ctx, buf, len) : -1;
+}
+
+static int live_flush(struct live_session *s) {
+    static const unsigned char ping[] = "{\"v\":1,\"t\":\"ping\"}";
+    static const unsigned char pong[] = "{\"v\":1,\"t\":\"pong\"}";
+    if (s->echo) {
+        s->echo = 0;
+        if (live_frame(s, 10, s->echo_data, s->echo_n) != 0) return -1;
+    }
+    if (s->pong) {
+        s->pong = 0;
+        if (live_frame(s, 1, pong, sizeof(pong) - 1) != 0) return -1;
+    }
+    if (s->ping) {
+        if (live_frame(s, 1, ping, sizeof(ping) - 1) != 0) return -1;
+        if (s->ping) conn_watch_sent_ping(&s->watch, now_mono_ms());
+    }
+    /* Terminal output after the job frames: a flood never delays a
+     * result, chunk or pong. */
+    if (out_flush_with(live_io, s) != 0) return -1;
+    return pty_flush_with(live_frame, s);
+}
+
+/* Run the authenticated session independently of dialing and pairing. */
+const char *session_connected(struct tls *t, int64_t *next_update_ms, int64_t *next_exec_ms, int *got_frame) {
+    struct live_session live = {.t = t};
+    *got_frame = 0;
+    if (ws_live_open(t) != 0) return "io error";
+    conn_watch_init(&live.watch, now_mono_ms(), now_boot_ms());
+    set_live_fd(t->fd);
+    s_live_tls = t;
+    while (!g_stop_main && live_io(&live, NULL, 0) == 0 && !live.drop) {
+        if (live_flush(&live) != 0 || live.drop) break;
+        /* Fetch and stage on a background thread, so jobs never wait on
+         * a download; this thread only execs into a staged build, idle. */
+        if (g_auto_update && now_mono_ms() >= *next_update_ms) {
+            update_start_background();
+            *next_update_ms = now_mono_ms() + UPDATE_EVERY_MS;
+        }
+        if (update_exec_pending() && now_mono_ms() >= *next_exec_ms) {
+            *next_exec_ms = now_mono_ms() + 5000;
+            if (agent_idle()) maybe_update(UPDATE_EXEC); /* execv; returns if work waits */
+        }
+    }
+    set_live_fd(-1);
+    s_live_tls = NULL;
+    stats_reset(); /* the server asks again on the next session if someone still watches */
+    *got_frame = live.got_frame;
+    return live.drop ? live.drop : "io error";
 }
 
 int session_loop(void) {
@@ -271,173 +423,14 @@ int session_loop(void) {
         attempts = 0;
         ever_connected = 1;
         next_update_ms = update_check_after_connect(next_update_ms, now_mono_ms());
-        int replaced = 0;
-        const char *drop_reason = NULL;
-        int got_frame = 0;
         int64_t session_start = now_mono_ms();
-        struct conn_watch watch;
-        conn_watch_init(&watch, session_start, now_boot_ms());
-        set_live_fd(t.fd);
-        s_live_tls = &t;
-        while (!g_stop_main) {
-            int send_ping = 0;
-            consume_wake();
-            int wake_now = wake_take();
-            drop_reason = conn_watch_tick(&watch, now_mono_ms(), now_boot_ms(), wake_now, &send_ping);
-            if (drop_reason) break;
-            if (send_ping) {
-                static const char ping_json[] = "{\"v\":1,\"t\":\"ping\"}";
-                if (ws_send(&t, 1, (const unsigned char *)ping_json, sizeof(ping_json) - 1) != 0) {
-                    int werr = g_wake_reason;
-                    drop_reason = (werr && wake_reason_str(werr)[0]) ? wake_reason_str(werr)
-                                                                     : "io error";
-                    break;
-                }
-                conn_watch_sent_ping(&watch, now_mono_ms());
-            }
-            stats_tick(now_mono_ms());
-            xfer_reap(now_mono_ms()); /* the loop wakes at least once a second */
-            /* Terminal output after the job frames: a flood never delays a
-             * result, chunk or pong. */
-            if (out_flush(&t) != 0 || pty_flush(&t) != 0) {
-                drop_reason = "io error";
-                break;
-            }
-            /* Fetch and stage on a background thread, so jobs never wait on
-             * a download; this thread only execs into a staged build, idle. */
-            if (g_auto_update && now_mono_ms() >= next_update_ms) {
-                update_start_background();
-                next_update_ms = now_mono_ms() + UPDATE_EVERY_MS;
-            }
-            if (update_exec_pending() && now_mono_ms() >= next_exec_ms) {
-                next_exec_ms = now_mono_ms() + 5000;
-                if (agent_idle()) maybe_update(UPDATE_EXEC); /* execv; returns if work waits */
-            }
-            if (SSL_pending(t.ssl) == 0 && t.pb_off >= t.pb_len) {
-                /* Frames left by the bounded flush: only peek at the socket,
-                 * so inbound jobs and cancels interleave with heavy output. */
-                pthread_mutex_lock(&g_out_mu);
-                int pending_out = g_out_n;
-                pthread_mutex_unlock(&g_out_mu);
-                if (!pending_out) pending_out = pty_pending();
-                struct pollfd p[3];
-                int n = 1;
-                int wake_i = -1, stop_i = -1;
-                p[0].fd = t.fd;
-                p[0].events = POLLIN;
-                p[0].revents = 0;
-                if (g_wake_rd >= 0) {
-                    wake_i = n;
-                    p[n].fd = g_wake_rd;
-                    p[n].events = POLLIN;
-                    p[n].revents = 0;
-                    n++;
-                }
-                if (g_main_stop_rd >= 0) {
-                    stop_i = n;
-                    p[n].fd = g_main_stop_rd;
-                    p[n].events = POLLIN;
-                    p[n].revents = 0;
-                    n++;
-                }
-                int64_t now = now_mono_ms();
-                int pr = poll(p, n, pending_out ? 0 : stats_wait_ms(now, conn_watch_wait_ms(&watch, now)));
-                if (wake_i >= 0 && (p[wake_i].revents & POLLIN)) consume_wake();
-                if (stop_i >= 0 && (p[stop_i].revents & POLLIN)) record_main_stop();
-                if (pr < 0) {
-                    if (errno == EINTR) continue;
-                    drop_reason = "io error";
-                    break;
-                }
-                if (g_stop_main) break; /* loop condition exits, then cleanup */
-                if (g_wake_reason) continue;
-                if (p[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-                    drop_reason = "socket closed";
-                    break;
-                }
-                if (pr == 0 || !(p[0].revents & POLLIN)) continue;
-            }
-            int opcode = 0;
-            size_t n_in = 0;
-            char *msg = ws_read_text(&t, &opcode, &n_in);
-            if (!msg) {
-                int wdrop = g_wake_reason;
-                drop_reason = wdrop ? wake_reason_str(wdrop) : "socket closed";
-                if (!drop_reason[0]) drop_reason = "socket closed";
-                break;
-            }
-            conn_watch_got_rx(&watch, now_mono_ms());
-            got_frame = 1;
-            if (opcode == 9) {
-                int prc = ws_send(&t, 10, (const unsigned char *)msg, n_in);
-                free(msg);
-                if (prc != 0) {
-                    drop_reason = "io error";
-                    break;
-                }
-                continue;
-            }
-            if (opcode == 10) {
-                free(msg);
-                continue;
-            }
-            if (opcode == 2) {
-                pty_input((const unsigned char *)msg, n_in);
-                free(msg);
-                continue;
-            }
-            cJSON *o = cJSON_Parse(msg);
-            free(msg);
-            if (!o) continue;
-            const char *tt = json_cstr(o, "t", "");
-            if (strcmp(tt, "job") == 0) {
-                char jid[16] = {0};
-                json_str(o, "id", jid, sizeof(jid));
-                /* job_reserve rejects oversized ids; a truncated jid here
-                 * would reserve under a different key than the wire id. */
-                if (jid[0] && strlen(json_cstr(o, "id", "")) < sizeof(jid) && !job_admit(jid)) {
-                    /* Duplicate live id (or no free slot): never share a
-                     * slot with the job already running under it. */
-                    send_res(&t, jid, 0, 1, "", "", "agent is busy");
-                    cJSON_Delete(o);
-                    continue;
-                }
-                enqueue_job(&t, o); /* ownership moves to the worker */
-                o = NULL;
-            } else if (strcmp(tt, "cancel") == 0) {
-                jobs_cancel(json_cstr(o, "id", ""));
-            } else if (strcmp(tt, "pty_resize") == 0) {
-                pty_resize(json_cstr(o, "id", ""), json_int(o, "cols", 0), json_int(o, "rows", 0));
-            } else if (strcmp(tt, "pty_ack") == 0) {
-                cJSON *n = cJSON_GetObjectItemCaseSensitive(o, "n");
-                if (cJSON_IsNumber(n)) pty_ack(json_cstr(o, "id", ""), n->valuedouble);
-             } else if (strcmp(tt, "bye") == 0) {
-                if (strcmp(json_cstr(o, "reason", ""), "replaced") == 0) replaced = 1;
-                drop_reason = replaced ? "replaced" : "server bye";
-                cJSON_Delete(o);
-                break;
-            } else if (strcmp(tt, "ping") == 0) {
-                static const char pong_json[] = "{\"v\":1,\"t\":\"pong\"}";
-                if (ws_send(&t, 1, (const unsigned char *)pong_json, sizeof(pong_json) - 1) != 0) {
-                    drop_reason = "io error";
-                    cJSON_Delete(o);
-                    break;
-                }
-            } else if (strcmp(tt, "pong") == 0) {
-                /* liveness already recorded via conn_watch_got_rx */
-            } else if (strcmp(tt, "stats") == 0) {
-                stats_set(json_bool(o, "on"), json_int(o, "ms", 2000), now_mono_ms());
-            }
-            cJSON_Delete(o);
-        }
-        set_live_fd(-1);
-        s_live_tls = NULL;
-        stats_reset(); /* the server asks again on the next session if someone still watches */
+        int got_frame;
+        const char *drop_reason = session_connected(&t, &next_update_ms, &next_exec_ms, &got_frame);
         tls_close(&t);
         /* The server forgets its transfers with the session: drop their part files. */
         if (!g_stop_main) {
             xfer_abort_all();
-            if (replaced) {
+            if (strcmp(drop_reason, "replaced") == 0) {
                 /* Another instance paired with the same token took over.
                    Retry slowly so two duplicates cannot kick each other. */
                 int wait = 120 + rand() % 61;

@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <openssl/ssl.h>
@@ -181,16 +182,78 @@ static int wait_ssl(struct tls *t, int ssl_err, int timeout_ms) {
     return wait_io(t->fd, events, timeout_ms, t->bg);
 }
 
-static int connect_timeout(int fd, const struct sockaddr *sa, socklen_t len, int timeout_ms, int bg) {
-    int rc = connect(fd, sa, len);
-    if (rc == 0) return 0;
-    if (errno != EINPROGRESS) return -1;
-    int w = wait_io(fd, POLLOUT, timeout_ms, bg);
-    if (w <= 0) return -1;
-    int err = 0;
-    socklen_t elen = sizeof(err);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) != 0 || err != 0) return -1;
-    return 0;
+/* Keep resolver preference within a family, but try the other family next
+ * even if the first several addresses are all on a blackholed route. */
+static const struct addrinfo *next_family(const struct addrinfo *a, int family) {
+    while (a && a->ai_family != family) a = a->ai_next;
+    return a;
+}
+
+/* Only a stagger timeout can increase the number in flight: a failure
+ * frees its slot and advances the next launch immediately. */
+int tcp_race(const struct addrinfo *res, int bg, int64_t deadline) {
+    enum { MAX_DIALS = 1 + CONNECT_TIMEOUT_MS / CONNECT_STAGGER_MS };
+    struct pollfd p[MAX_DIALS + 2];
+    const struct addrinfo *next[2] = {next_family(res, AF_INET), next_family(res, AF_INET6)};
+    int family = res && res->ai_family == AF_INET6;
+    int n = 0, winner = -1;
+    int64_t launch = 0;
+    while (!stop_seen() && (bg || !g_wake_reason)) {
+        int64_t now = now_mono_ms();
+        if (now >= deadline) break;
+        if (!next[family]) family ^= 1;
+        const struct addrinfo *a = next[family];
+        if (a && n < MAX_DIALS && now >= launch) {
+            next[family] = next_family(a->ai_next, a->ai_family);
+            family ^= 1;
+            int fd = socket(a->ai_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, a->ai_protocol);
+            if (fd < 0) continue;
+            tune_sock(fd);
+            if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) {
+                winner = fd;
+                break;
+            }
+            if (errno != EINPROGRESS) {
+                close(fd);
+                continue;
+            }
+            p[n++] = (struct pollfd){fd, POLLOUT, 0};
+            launch = now + CONNECT_STAGGER_MS;
+            continue;
+        }
+        if (!n) break;
+        int64_t until = a && n < MAX_DIALS && launch < deadline ? launch : deadline;
+        int wait = (int)(until - now);
+        if (bg && wait > 250) wait = 250;
+        p[n] = (struct pollfd){bg ? -1 : g_wake_rd, POLLIN, 0};
+        p[n + 1] = (struct pollfd){bg ? -1 : g_main_stop_rd, POLLIN, 0};
+        if (poll(p, n + 2, wait) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (p[n].revents & POLLIN) consume_wake();
+        if (p[n + 1].revents & POLLIN) record_main_stop();
+        if (stop_seen() || (!bg && g_wake_reason) || now_mono_ms() >= deadline) break;
+        for (int i = 0; i < n;) {
+            if (!p[i].revents) {
+                i++;
+                continue;
+            }
+            int err = 0;
+            socklen_t len = sizeof(err);
+            if ((p[i].revents & POLLOUT) && getsockopt(p[i].fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && !err) {
+                winner = p[i].fd;
+                break;
+            }
+            close(p[i].fd);
+            p[i] = p[--n];
+            launch = 0;
+        }
+        if (winner >= 0) break;
+    }
+    for (int i = 0; i < n; i++)
+        if (p[i].fd != winner) close(p[i].fd);
+    return winner;
 }
 
 /* One client context per process: building it parsed the CA bundle
@@ -263,29 +326,14 @@ static int tls_open(struct tls *t, const struct url *u, int bg) {
     pthread_once(&s_ctx_once, ctx_init);
     if (!s_ctx) return -1;
     snprintf(t->sess_key, sizeof(t->sess_key), "%s:%d", u->host, u->port);
-    struct addrinfo hints, *res = NULL, *rp;
+    struct addrinfo hints, *res = NULL;
     char port[8];
     snprintf(port, sizeof(port), "%d", u->port);
     memset(&hints, 0, sizeof(hints));
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_family = AF_UNSPEC;
     if (getaddrinfo(u->host, port, &hints, &res) != 0) return -1;
-    int fd = -1;
-    /* With several addresses, a quick pass first: a blackholed IPv6 route
-     * otherwise cost the full timeout on every reconnect. Then the full
-     * timeout for a slow link. */
-    for (int pass = res && res->ai_next ? 0 : 1; fd < 0 && pass < 2; pass++) {
-        int timeout_ms = pass ? CONNECT_TIMEOUT_MS : CONNECT_FAST_MS;
-        for (rp = res; rp; rp = rp->ai_next) {
-            fd = socket(rp->ai_family, rp->ai_socktype | SOCK_CLOEXEC, rp->ai_protocol);
-            if (fd < 0) continue;
-            set_nonblock(fd, 1);
-            tune_sock(fd);
-            if (connect_timeout(fd, rp->ai_addr, rp->ai_addrlen, timeout_ms, bg) == 0) break;
-            close(fd);
-            fd = -1;
-        }
-    }
+    int fd = tcp_race(res, bg, now_mono_ms() + CONNECT_TIMEOUT_MS);
     freeaddrinfo(res);
     if (fd < 0) return -1;
     SSL *ssl = SSL_new(s_ctx);
@@ -533,7 +581,10 @@ int tls_read_job(struct tls *t, void *buf, size_t n, int64_t deadline, struct jo
     }
 }
 
+static void ws_live_free(struct ws_live *s);
+
 void tls_close(struct tls *t) {
+    ws_live_free(t->live);
     if (t->fd >= 0) {
         pthread_mutex_lock(&g_conn_mu);
         if (t->fd == g_live_fd) g_live_fd = -1;
@@ -740,165 +791,245 @@ int ws_send_text(struct tls *t, const char *s) {
     return ws_send(t, 1, (const unsigned char *)s, strlen(s));
 }
 
-static int ssl_read_n(struct tls *t, unsigned char *buf, size_t n) {
-    size_t got = 0;
-    while (got < n) {
-        if (t->pb_off < t->pb_len) {
-            size_t take = t->pb_len - t->pb_off;
-            if (take > n - got) take = n - got;
-            memcpy(buf + got, t->pb + t->pb_off, take);
-            t->pb_off += take;
-            got += take;
-            continue;
+/* The same parser serves the blocking hello and the live session. Never
+ * read past a frame: coalesced messages stay in the stash or SSL_pending. */
+struct ws_reader {
+    unsigned char hdr[WS_HDR_MAX], *payload, *acc;
+    size_t hgot, len, got, acc_len;
+    int acc_op, want;
+};
+
+static void reader_clear(struct ws_reader *r) {
+    free(r->payload);
+    free(r->acc);
+}
+
+/* One SSL_read at most. A control frame can be returned without disturbing
+ * the accumulated fragments; even draining oversized frames is incremental. */
+static int read_step(struct tls *t, struct ws_reader *r, char **msg, int *opcode, size_t *len) {
+    unsigned char sink[4096];
+    size_t hlen = 2;
+    if (r->hgot >= 2) {
+        int size = r->hdr[1] & 127;
+        hlen += (size == 126 ? 2 : size == 127 ? 8 : 0) + ((r->hdr[1] & 128) ? 4 : 0);
+    }
+    int header = r->hgot < hlen;
+    size_t n = header ? hlen - r->hgot : r->len - r->got;
+    unsigned char *dst = header ? r->hdr + r->hgot : r->payload ? r->payload + r->got : sink;
+    if (dst == sink && n > sizeof(sink)) n = sizeof(sink);
+    r->want = 0;
+    if (t->pb_off < t->pb_len) {
+        if (n > t->pb_len - t->pb_off) n = t->pb_len - t->pb_off;
+        memcpy(dst, t->pb + t->pb_off, n);
+        t->pb_off += n;
+    } else {
+        ERR_clear_error();
+        int k = SSL_read(t->ssl, dst, (int)n);
+        if (k <= 0) {
+            r->want = SSL_get_error(t->ssl, k);
+            return r->want == SSL_ERROR_WANT_READ || r->want == SSL_ERROR_WANT_WRITE ? 0 : -1;
         }
-        if (g_wake_reason || g_stop_main) return -1;
-        int k = SSL_read(t->ssl, buf + got, (int)(n - got));
-        if (k > 0) {
-            got += (size_t)k;
-            continue;
+        n = (size_t)k;
+    }
+    int op = r->hdr[0] & 15, masked = r->hdr[1] & 128, fin = r->hdr[0] & 128;
+    if (header) {
+        r->hgot += n;
+        if (r->hgot < hlen) return 0;
+        uint64_t size = r->hdr[1] & 127;
+        if (op == 8 || ((op == 9 || op == 10) && (!fin || size > 125))) return -1;
+        if (hlen == 2 && (masked || size >= 126)) return 0;
+        if (size >= 126) {
+            size = 0;
+            for (size_t i = 2; i < hlen - (masked ? 4 : 0); i++) size = size << 8 | r->hdr[i];
         }
-        int err = SSL_get_error(t->ssl, k);
-        if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE) {
-            /* Fresh budget per attempt. One deadline for the whole frame let
-             * a slow but progressing read of a large frame expire. */
-            if (wait_ssl(t, err, IO_TIMEOUT_MS) <= 0) return -1;
-            continue;
-        }
+        if (size > WS_DRAIN_MAX) return -1;
+        r->len = (size_t)size;
+        r->got = 0;
+        if (size <= WS_MAX && !(r->payload = malloc(r->len + 1))) return -1;
+    } else {
+        r->got += n;
+    }
+    if (r->got < r->len) return 0;
+    r->hgot = 0;
+    unsigned char *p = r->payload;
+    r->payload = NULL;
+    if (!p) {
+        free(r->acc);
+        r->acc = NULL;
+        r->acc_len = 0;
+        fprintf(stderr, "fuse-agent: skipped oversized frame\n");
+        return 0;
+    }
+    if (masked)
+        for (size_t i = 0; i < r->len; i++) p[i] ^= r->hdr[hlen - 4 + (i & 3)];
+    p[r->len] = 0;
+    if (op == 9 || op == 10) {
+        *opcode = op;
+        *msg = (char *)p;
+        *len = r->len;
+        return 1;
+    }
+    if (op > 2) {
+        free(p);
+        return 0;
+    }
+    if ((op == 0) != (r->acc != NULL) || r->acc_len + r->len > WS_MAX) {
+        free(p);
         return -1;
+    }
+    if (op) {
+        r->acc_op = op;
+        r->acc = p;
+    } else {
+        unsigned char *grown = realloc(r->acc, r->acc_len + r->len + 1);
+        if (!grown) {
+            free(p);
+            return -1;
+        }
+        r->acc = grown;
+        memcpy(grown + r->acc_len, p, r->len + 1);
+        free(p);
+    }
+    r->acc_len += r->len;
+    if (!fin) return 0;
+    *opcode = r->acc_op;
+    *msg = (char *)r->acc;
+    *len = r->acc_len;
+    r->acc = NULL;
+    r->acc_len = 0;
+    return 1;
+}
+
+char *ws_read_text(struct tls *t, int *opcode_out, size_t *n_out) {
+    struct ws_reader r = {0};
+    while (!g_wake_reason && !g_stop_main) {
+        char *msg;
+        int op;
+        size_t n;
+        int rc = read_step(t, &r, &msg, &op, &n);
+        if (rc < 0) break;
+        if (r.want && wait_ssl(t, r.want, IO_TIMEOUT_MS) <= 0) break;
+        if (!rc) continue;
+        if ((op == 9 || op == 10) && (!opcode_out || r.acc)) {
+            int failed = op == 9 && ws_send(t, 10, (const unsigned char *)msg, n) != 0;
+            free(msg);
+            if (failed) break;
+            continue;
+        }
+        if (opcode_out) *opcode_out = op;
+        if (n_out) *n_out = n;
+        return msg;
+    }
+    reader_clear(&r);
+    return NULL;
+}
+
+struct ws_live {
+    struct ws_reader rx;
+    BIO *wire;
+    const unsigned char *tx;
+    size_t left;
+    int64_t read_by, write_by, hard_limit;
+    short retry;
+};
+
+/* Decouple TLS writes from socket pressure. OpenSSL forbids unrelated I/O
+ * during a pending SSL_write retry. Encrypt one record into a bounded BIO
+ * instead: while send() is blocked SSL_read can still receive cancels. */
+int ws_live_open(struct tls *t) {
+    struct ws_live *s = calloc(1, sizeof(*s));
+    BIO *out = NULL;
+    if (!s || BIO_new_bio_pair(&out, 32768, &s->wire, 1) != 1) {
+        free(s);
+        return -1;
+    }
+    SSL_set0_wbio(t->ssl, out);
+    t->live = s;
+    return 0;
+}
+
+static void ws_live_free(struct ws_live *s) {
+    if (!s) return;
+    reader_clear(&s->rx);
+    BIO_free(s->wire);
+    free(s);
+}
+
+int ws_live_partial(const struct tls *t) {
+    const struct ws_reader *r = &t->live->rx;
+    return r->hgot || r->acc || SSL_has_pending(t->ssl);
+}
+
+void ws_live_write(struct tls *t, const unsigned char *buf, size_t n) {
+    struct ws_live *s = t->live;
+    s->tx = buf;
+    s->left = n;
+    int64_t now = now_mono_ms();
+    s->hard_limit = now + WRITE_MAX_MS;
+    s->write_by = now + IO_TIMEOUT_MS;
+}
+
+/* No second record until the first has reached the socket. In particular a
+ * coalesced queue batch is not committed just because SSL_write accepted it. */
+static int write_step(struct tls *t, short ready) {
+    struct ws_live *s = t->live;
+    if (!BIO_ctrl_pending(s->wire) && s->left && (ready & (s->retry ? s->retry : POLLOUT))) {
+        ERR_clear_error();
+        int k = SSL_write(t->ssl, s->tx, (int)(s->left < 16384 ? s->left : 16384));
+        if (k <= 0) {
+            int err = SSL_get_error(t->ssl, k);
+            if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) return -1;
+            s->retry = err == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT;
+        } else {
+            s->tx += k;
+            s->left -= (size_t)k;
+            s->retry = 0;
+        }
+    }
+    char *cipher;
+    int n = BIO_nread0(s->wire, &cipher);
+    if (n > 0 && (ready & POLLOUT)) {
+        ssize_t sent = send(t->fd, cipher, (size_t)n, MSG_NOSIGNAL);
+        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
+        if (sent <= 0 || BIO_nread(s->wire, &cipher, (int)sent) != sent) return -1;
+        s->write_by = now_mono_ms() + IO_TIMEOUT_MS;
+    }
+    if (!BIO_ctrl_pending(s->wire) && !s->left) {
+        s->tx = NULL;
+        s->hard_limit = s->write_by = 0;
     }
     return 0;
 }
 
-char *ws_read_text(struct tls *t, int *opcode_out, size_t *n_out) {
-    unsigned char *acc = NULL;
-    size_t acc_len = 0;
-    int acc_op = -1;
-    for (;;) {
-        unsigned char h[2];
-        if (ssl_read_n(t, h, 2) != 0) {
-            free(acc);
-            return NULL;
-        }
-        int fin = (h[0] & 0x80) != 0;
-        int opcode = h[0] & 0x0f;
-        int masked = (h[1] & 0x80) != 0;
-        uint64_t n = h[1] & 0x7f;
-        if (n == 126) {
-            unsigned char ext[2];
-            if (ssl_read_n(t, ext, 2) != 0) {
-                free(acc);
-                return NULL;
-            }
-            n = ((uint64_t)ext[0] << 8) | ext[1];
-        } else if (n == 127) {
-            unsigned char ext[8];
-            if (ssl_read_n(t, ext, 8) != 0) {
-                free(acc);
-                return NULL;
-            }
-            n = 0;
-            for (int i = 0; i < 8; i++) n = (n << 8) | ext[i];
-        }
-        if (opcode == 8) {
-            free(acc);
-            return NULL;
-        }
-        if (n > WS_MAX) {
-            /* Oversized frame: drop any partial message, then skip this one
-             * frame (not the whole session) when it is small enough to drain. */
-            free(acc);
-            acc = NULL;
-            acc_len = 0;
-            acc_op = -1;
-            if (n > WS_DRAIN_MAX) return NULL;
-            unsigned char dmask[4] = {0};
-            if (masked && ssl_read_n(t, dmask, 4) != 0) return NULL;
-            unsigned char sink[4096];
-            while (n) {
-                size_t chunk = n < sizeof(sink) ? (size_t)n : sizeof(sink);
-                if (ssl_read_n(t, sink, chunk) != 0) return NULL;
-                n -= chunk;
-            }
-            fprintf(stderr, "fuse-agent: skipped oversized frame\n");
-            continue;
-        }
-        unsigned char mask[4] = {0};
-        if (masked && ssl_read_n(t, mask, 4) != 0) {
-            free(acc);
-            return NULL;
-        }
-        unsigned char *payload = malloc(n + 1);
-        if (!payload) {
-            free(acc);
-            return NULL;
-        }
-        if (n && ssl_read_n(t, payload, (size_t)n) != 0) {
-            free(payload);
-            free(acc);
-            return NULL;
-        }
-        if (masked) {
-            for (uint64_t i = 0; i < n; i++) payload[i] ^= mask[i & 3];
-        }
-        payload[n] = 0;
-        if (opcode == 9 || opcode == 10) {
-            if (!acc && opcode_out) {
-                /* Nothing in progress: hand the control frame back so the
-                 * session loop polls again. Reading on here would wait for a
-                 * next frame that may never come and then drop the session. */
-                if (n_out) *n_out = (size_t)n;
-                *opcode_out = opcode;
-                return (char *)payload;
-            }
-            /* Mid-fragment (or the hello read): answer inline so a partial
-             * message survives an interleaved control frame (RFC 6455 5.5.1). */
-            int prc = (opcode == 9) ? ws_send(t, 10, payload, (size_t)n) : 0;
-            free(payload);
-            if (prc != 0) {
-                free(acc);
-                return NULL;
-            }
-            continue;
-        }
-        if (opcode == 1 || opcode == 2) {
-            if (acc) {
-                free(payload);
-                free(acc);
-                return NULL;
-            }
-            acc_op = opcode;
-        } else if (opcode == 0) {
-            if (acc_op < 0) {
-                free(payload);
-                free(acc);
-                return NULL;
-            }
-        } else {
-            free(payload);
-            continue;
-        }
-        if (acc_len + (size_t)n > WS_MAX) {
-            /* Legal-size continuation frames would otherwise grow this
-             * buffer without bound; cap the accumulated message too. */
-            free(payload);
-            free(acc);
-            return NULL;
-        }
-        unsigned char *grown = realloc(acc, acc_len + (size_t)n + 1);
-        if (!grown) {
-            free(payload);
-            free(acc);
-            return NULL;
-        }
-        acc = grown;
-        memcpy(acc + acc_len, payload, (size_t)n);
-        free(payload);
-        acc_len += (size_t)n;
-        acc[acc_len] = 0;
-        if (fin) {
-            if (n_out) *n_out = acc_len;
-            if (opcode_out) *opcode_out = acc_op;
-            return (char *)acc;
-        }
+int ws_live_step(struct tls *t, int wait_ms, char **msg, int *opcode, size_t *len) {
+    struct ws_live *s = t->live;
+    *msg = NULL;
+    int64_t now = now_mono_ms();
+    int64_t limits[] = {s->read_by, s->write_by, s->hard_limit};
+    for (int i = 0; i < 3; i++) {
+        if (!limits[i]) continue;
+        if (limits[i] <= now) return -1;
+        if (limits[i] - now < wait_ms) wait_ms = (int)(limits[i] - now);
     }
+    /* Only a TLS handshake can require a write retry with an empty BIO.
+     * Repeat it with the identical buffer before doing any other SSL I/O. */
+    short rx_event = s->rx.want == SSL_ERROR_WANT_WRITE ? POLLOUT : POLLIN;
+    short events = s->retry ? s->retry : rx_event;
+    if (BIO_ctrl_pending(s->wire) || (s->left && !s->retry)) events |= POLLOUT;
+    int buffered = !s->retry && (t->pb_off < t->pb_len || SSL_pending(t->ssl));
+    struct pollfd p[] = {{t->fd, events, 0}, {g_wake_rd, POLLIN, 0}, {g_main_stop_rd, POLLIN, 0}};
+    int rc = poll(p, 3, buffered ? 0 : wait_ms);
+    if (rc < 0) return errno == EINTR ? s->tx != NULL : -1;
+    if (p[1].revents & POLLIN) consume_wake();
+    if (p[2].revents & POLLIN) record_main_stop();
+    short ready = p[0].revents;
+    if (g_stop_main || g_wake_reason || (ready & (POLLERR | POLLHUP | POLLNVAL))) return -1;
+    if (!s->retry && (buffered || (ready & rx_event))) {
+        if (read_step(t, &s->rx, msg, opcode, len) < 0) return -1;
+        if (!s->rx.want) s->read_by = s->rx.hgot || s->rx.acc ? now_mono_ms() + IO_TIMEOUT_MS : 0;
+        /* SSL_read may itself have produced handshake traffic. */
+        if (!s->write_by && BIO_ctrl_pending(s->wire)) s->write_by = now_mono_ms() + IO_TIMEOUT_MS;
+    }
+    if (write_step(t, ready) < 0) return -1;
+    return s->tx != NULL;
 }
