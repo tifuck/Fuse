@@ -6,6 +6,10 @@ as the http op's chunk frames, the way a connector relays what a site sent.
 import asyncio
 import base64
 import gzip
+import threading
+import zlib
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -13,7 +17,8 @@ import pytest
 from app import agent_hub, db, skill_install
 from app.agent_hub import AgentError
 from app.config import settings
-from app.search import client, egress, engine, health
+from app.search import client, egress, engine, health, policy, ssrf
+from app.search.providers import mojeek
 from app.search.engine import fetch_url, search_bulk
 from app.search.providers.base import ProviderResponse
 
@@ -205,6 +210,92 @@ def test_connector_failures_surface_as_the_matching_http_error(monkeypatch, dns,
         run(get())
 
 
+def test_headers_then_bounded_body_before_eof_and_early_close_cancels(monkeypatch):
+    release = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def send(*args, on_chunk, **kwargs):
+        try:
+            on_chunk("b64", base64.b64encode(b"HTTP/1.1 200 OK\r\nContent-Length: 90000\r\n\r\n").decode())
+            await release.wait()
+            on_chunk("b64", base64.b64encode(b"x" * 70000).decode())
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    async def read():
+        transport = egress.ConnectorTransport(1, 5, 100_000)
+        async with httpx.AsyncClient(transport=transport) as http:
+            async with http.stream("GET", "https://93.184.216.10/") as response:
+                assert response.status_code == 200 and not cancelled.is_set()
+                release.set()
+                chunk = await anext(response.aiter_bytes())
+                assert chunk == b"x" * egress.READ_CHUNK and not cancelled.is_set()
+            assert cancelled.is_set()
+            assert transport._slots._value == egress.MACHINE_CONCURRENCY
+
+    monkeypatch.setattr(agent_hub, "call", send)
+    run(asyncio.wait_for(read(), 5))
+
+
+def test_streamed_raw_deflate_split_after_one_byte_is_capped(monkeypatch):
+    raw = zlib.compress(b"a" * 10_000, wbits=-zlib.MAX_WBITS)
+
+    async def send(*args, on_chunk, **kwargs):
+        for packet in (b"HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nTransfer-Encoding: chunked\r\n\r\n",
+                       b"1\r\n" + raw[:1] + b"\r\n", b"%x\r\n" % (len(raw) - 1) + raw[1:] + b"\r\n0\r\n\r\n"):
+            on_chunk("b64", base64.b64encode(packet).decode())
+        return {"ok": True, "out": "eof"}
+
+    async def get():
+        transport = client.CappedTransport(100, inner=egress.ConnectorTransport(1, 5, 100))
+        async with httpx.AsyncClient(transport=transport) as http:
+            return (await http.get("https://93.184.216.10/")).content
+
+    monkeypatch.setattr(agent_hub, "call", send)
+    assert run(get()) == b"a" * 100
+
+
+@pytest.mark.parametrize("version, method, headers, content, keep", [
+    ("1.19.0", "GET", {}, b"", True),
+    ("1.18.9", "GET", {}, b"", False),
+    ("", "GET", {}, b"", False),
+    ("1.19.1", "POST", {}, b"", False),
+    ("1.19.1", "GET", {}, b"body", False),
+    ("1.19.1", "GET", {"Authorization": "example"}, b"", False),
+    ("1.19.1", "GET", {"Upgrade": "websocket"}, b"", False),
+    ("1.19.1", "GET", {"Connection": "Upgrade"}, b"", False),
+])
+def test_only_new_connectors_get_keep_for_safe_gets(monkeypatch, version, method, headers, content, keep):
+    pick(monkeypatch, [(5, "")], version=version)
+    fake = connector(monkeypatch, reply(b"ok"))
+
+    async def get():
+        async with httpx.AsyncClient(transport=egress.ConnectorTransport(1, 5, 100)) as http:
+            return await http.request(method, "https://93.184.216.10/", headers=headers, content=content)
+
+    assert run(get()).content == b"ok"
+    assert fake.jobs[0][3].get("keep", False) is keep
+    assert (b"connection: keep-alive\r\n" if keep else b"connection: close\r\n") in fake.request().lower()
+
+
+def test_dns_fanout_shares_only_a_pending_lookup_even_if_one_reader_cancels(dns):
+    dns.add("docs.example", "93.184.216.10")
+
+    async def read():
+        first, second = [asyncio.create_task(ssrf.resolve_public("docs.example", 443)) for _ in range(2)]
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert await second == ["93.184.216.10"]
+        dns.add("docs.example", "10.0.0.1")
+        assert await ssrf.resolve_public("docs.example", 443) == []
+
+    run(read())
+    assert dns.lookups == ["docs.example", "docs.example"]
+
+
 # -- a proxy on the connector ----------------------------------------------------
 
 @pytest.mark.parametrize("url, want", [
@@ -347,6 +438,80 @@ def test_one_flagged_exit_rests_an_engine_for_that_exit_only(monkeypatch):
     with egress.through(1):
         assert egress.current() == (1, 6)
         assert not health.resting("ddg")
+
+
+def test_exit_state_follows_ip_and_proxy_credentials_but_counts_stay_with_the_machine(monkeypatch):
+    picked = [(5, "93.184.216.10")]
+    pick(monkeypatch, picked, version="1.19.0")
+    url = "socks5://login:made-up@127.0.0.1:1234"
+    monkeypatch.setattr(egress, "proxy", lambda uid, host: url)
+
+    def use_exit():
+        with egress.through(1):
+            key = egress.key()
+            assert "login" not in key and "made-up" not in key
+            assert key not in mojeek._tokens and not health.resting("ddg")
+            assert not client.get_client().cookies.get("state")
+            client.get_client().cookies.set("state", "one")
+            mojeek._tokens[key] = ("one", 0)
+            health.record("ddg", "blocked", 1)
+
+    use_exit()
+    url = url.replace("made-up", "different")
+    use_exit()
+    picked[0] = (5, "93.184.216.11")
+    use_exit()
+    [counts] = health._pending.values()
+    assert counts[health.OUTCOMES.index("blocked")] == 3
+
+
+def test_cold_search_fetch_and_cache_checks_do_not_run_sql_on_the_loop(monkeypatch, dns, web):
+    main = threading.get_ident()
+    reads = []
+
+    def rows(sql, args):
+        assert threading.get_ident() != main
+        reads.append(sql)
+        return [{"id": 7, "web_ip": "", "web_proxy": ""}] if "user_hosts" in sql else []
+
+    monkeypatch.setattr(egress, "_selected", REAL_SELECTED)
+    monkeypatch.setattr(policy, "_cached", None)
+    monkeypatch.setattr(db, "fetchall", rows)
+    Engines(monkeypatch, ddg=[hit("https://example.com/")])
+    dns.add("example.com", "93.184.216.10")
+    web.page("https://example.com/", PAGE.format("Public"))
+
+    async def read():
+        assert not engine.is_fetch_cached("https://example.com/", user_id=1)
+        assert not engine.is_host_blocked("https://example.com/", user_id=1)
+        await search_bulk(["useful search"], user_id=1)
+        egress._selected_cache.clear()
+        assert (await fetch_url("https://example.com/", user_id=1, allowed=set()))[0] is not None
+
+    run(read())
+    assert sum("user_hosts" in sql for sql in reads) == 2
+
+
+def test_detect_reads_and_writes_off_loop_in_one_batch(monkeypatch):
+    main = threading.get_ident()
+    batches = []
+
+    def machines(uid):
+        assert threading.get_ident() != main
+        return [{"id": host} for host in (5, 6, 7)]
+
+    async def detect(uid, host):
+        return f"93.184.216.{host}" if host != 6 else ""
+
+    def store(sql, rows):
+        assert threading.get_ident() != main
+        batches.append(rows)
+
+    monkeypatch.setattr(egress, "machines", machines)
+    monkeypatch.setattr(egress, "detect_ip", detect)
+    monkeypatch.setattr(db, "tx", lambda: nullcontext(SimpleNamespace(executemany=store)))
+    run(egress.detect(1))
+    assert batches == [[("93.184.216.5", 5, 1), ("93.184.216.7", 7, 1)]]
 
 
 def test_a_stalled_connector_holds_only_a_few_of_the_shared_search_slots(monkeypatch):

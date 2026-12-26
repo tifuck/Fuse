@@ -14,6 +14,11 @@ _cached: tuple[float, tuple[list[str], list[str]]] | None = None
 _gen = 0
 
 
+def lists_cached() -> bool:
+    with _lock:
+        return _cached is not None and _cached[0] > time.monotonic()
+
+
 def domain_lists() -> tuple[list[str], list[str]]:
     global _cached
     now = time.monotonic()

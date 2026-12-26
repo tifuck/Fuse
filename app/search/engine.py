@@ -26,7 +26,7 @@ from .client import (
     get_client,
     get_fetch_client,
 )
-from . import adapters, egress, health
+from . import adapters, egress, health, policy
 from .extract import (
     FETCH_CHARS,
     FETCH_MAX_BYTES,
@@ -56,7 +56,7 @@ from .ssrf import (
     normalize_url,
     pin_https_url,
     public_http_url,
-    public_ips,
+    resolve_public,
 )
 
 logger = logging.getLogger(__name__)
@@ -378,20 +378,24 @@ def _cached_page(clean: str, scope: str = ""):
     return None if isinstance(cached, str) else cached
 
 
-def _scope(user_id: int | None) -> str:
+def _scope(user_id: int | None) -> str | None:
     # What came back through a user's connector is that user's alone: another
     # user must never be served a page or results their machine answered.
     return egress.scope(user_id) if user_id is not None else ""
 
 
 def is_fetch_cached(url: str, allowed: set[str] | None = None, user_id: int | None = None) -> bool:
+    scope = _scope(user_id)
+    if scope is None or not policy.lists_cached():
+        return False
     clean = allowed_fetch_url(url)
-    return bool(clean and _cached_page(clean, _scope(user_id)) is not None)
+    return bool(clean and _cached_page(clean, scope) is not None)
 
 
 def is_host_blocked(url: str, user_id: int | None = None) -> bool:
     """True while the host recently answered with a bot-wall status."""
-    return _blocked_hosts.get(_scope(user_id) + host_of(url)) is not None
+    scope = _scope(user_id)
+    return scope is not None and _blocked_hosts.get(scope + host_of(url)) is not None
 
 
 _URL_WORDS = re.compile(r"[/._\-?=&+]+")
@@ -690,16 +694,13 @@ async def _one_query(
     cancel: asyncio.Event | None,
 ) -> QueryResult:
     try:
-        via = egress.enter(user_id)
+        async with egress.through_async(user_id):
+            return await _query(query, user_id=user_id, recency_days=recency_days, cancel=cancel)
     except egress.NoEgress as exc:
         return QueryResult(
             query=query, hits=[], error=str(exc), kind="provider_error",
             provider="", latency_ms=0, cached=False, status=0,
         )
-    try:
-        return await _query(query, user_id=user_id, recency_days=recency_days, cancel=cancel)
-    finally:
-        egress.leave(via)
 
 
 async def _query(
@@ -1120,10 +1121,12 @@ async def _download(
             raise asyncio.CancelledError
         parsed = urlparse(current)
         hostname = parsed.hostname or ""
+        if not policy.lists_cached():
+            await asyncio.to_thread(policy.domain_lists)
         if parsed.scheme != "https" or is_blocked_host(hostname) or not domain_allowed(hostname):
             raise FetchError("Refused a non-HTTPS or blocked redirect.")
         port = parsed.port or 443
-        addrs = await asyncio.to_thread(public_ips, hostname, port)
+        addrs = await resolve_public(hostname, port)
         if not addrs:
             raise FetchError("Refused to fetch a non-public address.")
         target = pin_https_url(current, addrs[0])
@@ -1253,16 +1256,15 @@ async def fetch_url(
 ) -> tuple[PageExtract | None, str, str]:
     """Return (extract, wrapped_text, error). extract is None on hard failure."""
     try:
-        via = egress.enter(user_id)
+        async with egress.through_async(user_id):
+            if not policy.lists_cached():
+                await asyncio.to_thread(policy.domain_lists)
+            return await _fetch(
+                url, user_id=user_id, allowed=allowed, find=find, query=query, cancel=cancel, offset=offset,
+                rate_kind=rate_kind,
+            )
     except egress.NoEgress as exc:
         return None, str(exc), str(exc)
-    try:
-        return await _fetch(
-            url, user_id=user_id, allowed=allowed, find=find, query=query, cancel=cancel, offset=offset,
-            rate_kind=rate_kind,
-        )
-    finally:
-        egress.leave(via)
 
 
 async def _fetch(
