@@ -20,6 +20,8 @@ extern int64_t g_xfer_idle_ms;
 extern int64_t g_xfer_wait_ms;
 /* Tests only: runs in open just before the transfer is added. */
 extern void (*g_xfer_open_hook)(void);
+/* Tests only: pause deferred cleanup before closing the part. */
+extern void (*g_xfer_drop_hook)(void);
 
 struct tls;
 
@@ -27,7 +29,10 @@ uint64_t xfer_generation(void);
 void write_binary_op(struct tls *t, const char *id, cJSON *msg, uint64_t gen);
 /* Aborts idle transfers; never waits on one that is busy. */
 void xfer_reap(int64_t now_ms);
-/* The server session ended: abort every transfer. */
+/* Invalidate immediately; close and remove off the socket loop. */
+void xfer_disconnect(void);
+/* Drain deferred drops. Permanent shutdown also joins the job workers. */
+void xfer_wait_cleanup(void);
 void xfer_abort_all(void);
 /* Open or still cleaning up a part file. */
 int xfer_busy(void);

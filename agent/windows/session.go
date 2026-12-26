@@ -923,13 +923,12 @@ func runSession(cfg *agentConfig, stop chan struct{}) (revoked bool) {
 		go s.writer(conn)
 		sessionStart := nowMonoMS()
 		replaced, drop, gotFrame := s.pump(conn, stop, cfg)
+		xferDisconnect(s)
 		s.closeConn()
 		s.setStatus("offline")
 		if isStopped(stop) {
 			return
 		}
-		// The server forgets its transfers with the session: drop their part files.
-		xferAbortAll(s)
 		if replaced {
 			wait := 120 + rand.Intn(61)
 			log.Printf("fuse-agent: replaced by another instance; retrying in %ds", wait)

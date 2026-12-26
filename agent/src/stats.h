@@ -2,8 +2,8 @@
 #define FUSE_STATS_H
 
 /* Live machine usage for the chat's stats card. Samples only while the
- * server has asked for it ("stats" on), on the session thread: a few
- * preads of /proc per tick, no thread, nothing at all while off. */
+ * server has asked for it ("stats" on). One worker owns the probes;
+ * the socket loop only schedules and cancels requests. */
 
 #include <stdint.h>
 
@@ -20,6 +20,9 @@ struct stats_sample {
     int n_disks;                       /* 0: no physical disk seen, no disk field */
     int64_t at_ms;
 };
+
+/* Tests only: device discovery on the sampler thread. */
+extern int (*g_stats_devices_hook)(const char *, char [][32]);
 
 /* Session thread only. */
 void stats_set(int on, int interval_ms, int64_t now_ms);

@@ -44,8 +44,10 @@ var xferOpenHook func()
 type xfer struct {
 	mu            sync.Mutex // held for one operation on this transfer
 	id            string
-	owner         *session // only its session may use or end it
-	gone          bool     // dropped: a caller that waited on mu finds nothing
+	owner         *session      // only its session may use or end it
+	gen           uint64        // immutable: a reconnect reuses owner
+	cleanup       chan struct{} // under xferMu, one deferred drop per slot
+	gone          bool          // dropped: a caller that waited on mu finds nothing
 	pin           *pinnedDir
 	f             *os.File
 	tmp, base     string
@@ -124,12 +126,12 @@ func writeBinary(owner *session, gen uint64, msg map[string]any) (map[string]any
 	case "open":
 		return xferOpen(owner, tid, msg, gen)
 	case "chunk":
-		return xferChunk(owner, tid, msg)
+		return xferChunk(owner, tid, gen, msg)
 	case "commit":
 		return xferCommit(owner, tid, gen, msg)
 	case "abort":
 		// Idempotent: an unknown transfer is already gone.
-		if x := xferLock(owner, tid); x != nil {
+		if x := xferLock(owner, tid, gen); x != nil {
 			x.drop(true)
 			x.mu.Unlock()
 		}
@@ -139,15 +141,15 @@ func writeBinary(owner *session, gen uint64, msg map[string]any) (map[string]any
 }
 
 // xferLock is owner's open transfer named id with its mu held, or nil.
-func xferLock(owner *session, id string) *xfer {
+func xferLock(owner *session, id string, gen uint64) *xfer {
 	xferMu.Lock()
 	x := xfers[id]
 	xferMu.Unlock()
-	if x == nil || x.owner != owner {
+	if x == nil || x.owner != owner || x.gen != gen {
 		return nil
 	}
 	x.mu.Lock()
-	if x.gone {
+	if x.gone || gen != xferEpoch(owner) {
 		x.mu.Unlock()
 		return nil
 	}
@@ -158,6 +160,13 @@ func xferLock(owner *session, id string) *xfer {
 // holds x.mu. Closed first: Windows cannot delete an open file.
 func (x *xfer) drop(remove bool) {
 	if x.f != nil {
+		// A delayed cleanup must not unlink a replacement at the part name.
+		// Windows holds that name without FILE_SHARE_DELETE until Close.
+		if remove && runtime.GOOS != "windows" {
+			part, err := x.f.Stat()
+			current, statErr := x.pin.lstat(x.tmp)
+			remove = err == nil && statErr == nil && os.SameFile(part, current)
+		}
 		x.f.Close()
 		x.f = nil
 	}
@@ -235,7 +244,7 @@ func xferOpen(owner *session, tid string, msg map[string]any, gen uint64) (map[s
 		pin.release()
 		return nil, bareErr(err)
 	}
-	x := &xfer{id: tid, owner: owner, pin: pin, f: f, tmp: tmp, base: base, size: size, sum: sha256.New(), last: time.Now(), old: old, moved: make(chan struct{})}
+	x := &xfer{id: tid, owner: owner, gen: gen, pin: pin, f: f, tmp: tmp, base: base, size: size, sum: sha256.New(), last: time.Now(), old: old, moved: make(chan struct{})}
 	if old != nil {
 		// Before any content lands: the temp file starts with the folder's
 		// inherited ACL, not the original file's.
@@ -272,7 +281,7 @@ func xferOpen(owner *session, tid string, msg map[string]any, gen uint64) (map[s
 	return res, nil
 }
 
-func xferChunk(owner *session, tid string, msg map[string]any) (map[string]any, error) {
+func xferChunk(owner *session, tid string, gen uint64, msg map[string]any) (map[string]any, error) {
 	offset, ok := binaryInt(msg, "offset", -1, 0, binaryFileMax)
 	if !ok || offset < 0 {
 		return nil, errors.New("invalid chunk offset")
@@ -286,7 +295,7 @@ func xferChunk(owner *session, tid string, msg map[string]any) (map[string]any, 
 	if err != nil || len(buf) < 1 || len(buf) > xferChunkMax {
 		return nil, errors.New("invalid chunk data")
 	}
-	x := xferLock(owner, tid)
+	x := xferLock(owner, tid, gen)
 	if x == nil {
 		return nil, errors.New("transfer not found")
 	}
@@ -305,7 +314,7 @@ func xferChunk(owner *session, tid string, msg map[string]any) (map[string]any, 
 				waiting = false
 			}
 			x.mu.Lock()
-			if x.gone { // aborted, reaped or the session ended
+			if x.gone || gen != xferEpoch(owner) { // aborted, reaped or the session ended
 				return nil, errors.New("transfer not found")
 			}
 		}
@@ -320,6 +329,9 @@ func xferChunk(owner *session, tid string, msg map[string]any) (map[string]any, 
 	// bytes. The transfer stays open for an abort.
 	if _, err := x.f.WriteAt(buf, offset); err != nil {
 		return nil, bareErr(err)
+	}
+	if gen != xferEpoch(owner) {
+		return nil, errors.New("session ended")
 	}
 	x.sum.Write(buf)
 	x.written += int64(len(buf))
@@ -371,7 +383,7 @@ func (x *xfer) verifyPart(gen uint64, sum string) error {
 
 func xferCommit(owner *session, tid string, gen uint64, msg map[string]any) (map[string]any, error) {
 	want, hasWant := msg["sha256"].(string)
-	x := xferLock(owner, tid)
+	x := xferLock(owner, tid, gen)
 	if x == nil {
 		return nil, errors.New("transfer not found")
 	}
@@ -428,6 +440,9 @@ func xferCommit(owner *session, tid string, gen uint64, msg map[string]any) (map
 		}
 		x.f.Close()
 		x.f = nil
+		if gen != xferEpoch(owner) {
+			return fail(errors.New("session ended"))
+		}
 		if err := os.Rename(filepath.Join(x.pin.dir, x.tmp), filepath.Join(x.pin.dir, x.base)); err != nil {
 			return fail(err)
 		}
@@ -436,46 +451,58 @@ func xferCommit(owner *session, tid string, gen uint64, msg map[string]any) (map
 	return map[string]any{"ok": true, "size": x.size, "sha256": sum}, nil
 }
 
-// xferSweep drops idle transfers, or with all every transfer of owner.
-func xferSweep(now time.Time, all bool, owner *session) {
+// Invalidate before returning, but never wait for an in-flight write, Sync
+// or cleanup on the pump. Keep the ID and slot reserved until drop finishes:
+// at most xferMax cleanup goroutines, even across repeated reconnects.
+func xferSweep(now time.Time, all bool, owner *session) []chan struct{} {
 	xferMu.Lock()
+	defer xferMu.Unlock()
 	if all {
 		xferGen[owner]++
 	}
-	list := make([]*xfer, 0, len(xfers))
+	var pending []chan struct{}
 	for _, x := range xfers {
-		if !all || x.owner == owner {
-			list = append(list, x)
+		if all && x.owner != owner {
+			continue
 		}
-	}
-	xferMu.Unlock()
-	for _, x := range list {
-		if all {
-			x.mu.Lock()
-		} else if !x.mu.TryLock() {
-			continue // a chunk is being written: not idle
-		}
-		if !x.gone && (all || now.Sub(x.last) > xferIdle) {
+		if x.cleanup == nil {
 			if !all {
-				// The reaper runs on the session pump: closing and removing
-				// the part file (slow under a virus scan) happen off it, with
-				// x.mu still held so a chunk or commit then finds it gone.
-				go func() {
-					x.drop(true)
+				if !x.mu.TryLock() {
+					continue
+				}
+				if now.Sub(x.last) <= xferIdle {
 					x.mu.Unlock()
-				}()
-				continue
+					continue
+				}
 			}
-			x.drop(true)
+			x.cleanup = make(chan struct{})
+			go func() {
+				if all {
+					x.mu.Lock() // the idle sweep already took it
+				}
+				if !x.gone {
+					x.drop(true)
+				}
+				x.mu.Unlock()
+				close(x.cleanup)
+			}()
 		}
-		x.mu.Unlock()
+		if all {
+			pending = append(pending, x.cleanup)
+		}
 	}
+	return pending
 }
 
 // xferReap aborts idle transfers; it never waits on a busy one, nor on
 // closing and removing part files.
 func xferReap(now time.Time) { xferSweep(now, false, nil) }
 
-// xferAbortAll aborts every transfer of owner: its server session ended.
-// Another account's session keeps its own.
-func xferAbortAll(owner *session) { xferSweep(time.Time{}, true, owner) }
+func xferDisconnect(owner *session) { xferSweep(time.Time{}, true, owner) }
+
+// Permanent shutdown also waits for cleanup from earlier connections.
+func xferAbortAll(owner *session) {
+	for _, done := range xferSweep(time.Time{}, true, owner) {
+		<-done
+	}
+}
