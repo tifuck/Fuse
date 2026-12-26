@@ -7,21 +7,52 @@
 
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
 
+  function confirmed(path, data, body) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+    if (path === "/chat/context") {
+      return Number.isSafeInteger(data.revision) && data.revision === body.expected_revision + 1 &&
+        typeof data.instructions === "string" && data.instructions === (body.instructions.trim() || data.default_instructions) &&
+        data.profile === body.profile.trim() && Object.keys(body).every((key) =>
+          ["instructions", "profile", "expected_revision", "command_id"].includes(key) || data[key] === body[key]);
+    }
+    if (path === "/hosts/settings" || path === "/settings/cleanup") {
+      return Object.keys(body).every((key) => data[key] === body[key]);
+    }
+    if (path.startsWith("/settings/web")) return Array.isArray(data.groups);
+    if (path.endsWith("/reveal")) return typeof data.value === "string";
+    if (path.startsWith("/settings/secrets")) return Array.isArray(data.items);
+    return data.ok === true;
+  }
+
   async function api(path, method, body) {
     const res = await fetch(path, {
       method,
+      signal: AbortSignal.timeout(30000),
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": csrf() },
       body: JSON.stringify(body),
     });
-    let data = {};
-    try { data = await res.json(); } catch (_) {}
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const err = new Error((typeof data.detail === "string" && data.detail) || "Could not save. Try again.");
+      const err = new Error((typeof data?.detail === "string" && data.detail) || "Could not save. Try again.");
       err.status = res.status;
       throw err;
     }
+    if (!confirmed(path, data, body)) throw new Error("Incomplete response. Check the saved settings before retrying.");
     return data;
+  }
+
+  async function saveContext(body) {
+    try {
+      return await api("/chat/context", "PUT", body);
+    } catch (err) {
+      if (err.status && err.status < 500) throw err;
+      // A lost response may follow a commit. Never adopt another tab's revision.
+      const current = await fetch("/chat/context", { cache: "no-store", signal: AbortSignal.timeout(10000) })
+        .then((res) => res.ok ? res.json() : null).catch(() => null);
+      if (confirmed("/chat/context", current, body)) return current;
+      throw new Error("Could not confirm the save. Copy your changes before reloading.");
+    }
   }
 
   function status(el, text, kind) {
@@ -99,7 +130,7 @@
     const sentInstructions = ctx.elements.instructions.value;
     const sentProfile = ctx.elements.profile.value;
     try {
-      const data = await api("/chat/context", "PUT", {
+      const data = await saveContext({
         instructions: sentInstructions,
         profile: sentProfile,
         recaps: ctx.elements.recaps.checked,
