@@ -6,7 +6,7 @@
 // Spec: {project: {id, host_id, name}, chat, backdrop: [{name, scheme, html}],
 //   project_logo: [{name, svg}], folder_color: [{name, color}],
 //   project_name: [text], chat_title: [text], avatar: [{name, spec}]}
-// Avatar options draw with the assistant's own renderer, which the shell
+// Avatar options draw with the account avatar renderer, which the shell
 // inlines as window.FUSE_AVATAR only on pages that offer looks.
 // A button only says which option was clicked ({type: "choose", field,
 // index}); the chat (static/chat/choices.js) loads the options from the
@@ -26,7 +26,7 @@
     ["folder_color", "Folder color"],
     ["project_name", "Project name"],
     ["chat_title", "Chat title"],
-    ["avatar", "Assistant look"],
+    ["avatar", "Account avatar"],
   ].filter(function (f) { return Array.isArray(spec[f[0]]) && spec[f[0]].length; });
   var FOLDER_BACK = "M1.75 4.25C1.75 3.56 2.31 3 3 3h3.1c.33 0 .64.13.88.37L8.1 4.5H13c.69 0 1.25.56 1.25 1.25v6.5c0 .69-.56 1.25-1.25 1.25H3c-.69 0-1.25-.56-1.25-1.25z";
   var FOLDER_FRONT = "M1.75 6.75c0-.55.45-1 1-1h10.5c.55 0 1 .45 1 1v5.5c0 .69-.56 1.25-1.25 1.25H3c-.69 0-1.25-.56-1.25-1.25z";
@@ -277,8 +277,8 @@
 
   function looks(section) {
     var mine = state && state.assistant;
-    var who = (mine && mine.name) || "your assistant";
-    section.appendChild(head("Look for " + who, "Shown wherever your assistant appears, on every device.", mine ? avatar(mine.avatar, "now") : null));
+    var who = (mine && mine.name) || "your avatar";
+    section.appendChild(head("Look for " + who, "Shown in the chat sidebar on every device.", mine ? avatar(mine.avatar, "now") : null));
     var grid = el("div", "cx-grid");
     spec.avatar.forEach(function (option, i) {
       var stage = el("div", "cx-stage");

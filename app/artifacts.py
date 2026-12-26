@@ -195,7 +195,7 @@ _AVATAR_EXPORT = re.compile(r"^export (const|function) ([A-Za-z_$][\w$]*)", re.M
 
 @functools.cache
 def _avatar_kit() -> str:
-    """The assistant avatar renderer for choices pages that offer looks.
+    """The account avatar renderer for choices pages that offer looks.
     Their CSP loads nothing from Fuse, so inline the modules in dependency
     order. The kit gets render.js's exports as window.FUSE_AVATAR.
     """
@@ -519,7 +519,7 @@ _AVATAR_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 def _avatar_spec(raw, where: str) -> dict:
-    """An assistant look (docs/assistant.md › Avatar spec): catalog ids and
+    """An account avatar (docs/assistant.md › Avatar spec): catalog ids and
     #rrggbb colors only. A value outside the catalog is refused, not defaulted
     as the profile's own normalize does, so offered looks stay what they say."""
     from . import assistant_avatar

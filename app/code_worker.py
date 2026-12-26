@@ -35,12 +35,13 @@ import sys
 import time
 from pathlib import Path
 
+HISTORY_HELPERS = ("find_chat", "search_chats", "read_chat")
 HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command", "copy_file",
-           "web_search", "fetch_url", "spawn_subagent", "get_subagent_output")
+           "web_search", "fetch_url", "spawn_subagent", "get_subagent_output", *HISTORY_HELPERS)
 # The argument a bare string stands for: read_file("a.py"), grep("TODO").
 _STRING_ARG = {"read_file": "path", "list_dir": "path", "grep": "pattern", "glob": "pattern",
                "run_terminal_command": "command", "web_search": "query", "fetch_url": "url",
-               "get_subagent_output": "id"}
+               "get_subagent_output": "id", "find_chat": "query", "search_chats": "query", "read_chat": "chat"}
 # Every name a run's code gets from its helpers. A top-level declaration of
 # one of these stays local to its run instead of replacing the helper for good.
 LOCAL = (*HELPERS, "sh", "read_result", "$", "edit", "replaceLines", "write", "file", "preview", "sleep", "log", "self",
@@ -622,7 +623,6 @@ const helpers = (run, shells) => {
   // The raw bridge, as __h.__call(name, argsJson): the parent checks every call it gets, so this reaches nothing
   // the helpers do not (the tests send malformed calls through it).
   h.__call = async (name, raw) => issue(activeState(), String(name), String(raw), "");
-  h.workspace = async (name, args = {}) => JSON.parse(await send('workspace', {name, args}));
   // What an earlier failed run kept (lastCalls): this run clears it when it succeeds without failing itself.
   h.__prev = globalThis.lastCalls;
   for (const [name, key] of HELPERS) {
@@ -1243,7 +1243,7 @@ async def _main() -> None:
             transform, launch, held, end = (prelude[f"__fuse_{name}"] for name in ("transform", "run", "held", "end"))
             _write({"ready": True})
 
-            async def start(run: int, code: str, budget: int, part: int, shells: dict, assistant: bool) -> None:
+            async def start(run: int, code: str, budget: int, part: int, shells: dict) -> None:
                 # Each run gets its own CPU allowance on top of what the kernel used.
                 used = int(time.process_time()) + 1
                 resource.setrlimit(resource.RLIMIT_CPU, (min(KERNEL_CPU_SECONDS, used + CPU_SECONDS), KERNEL_CPU_SECONDS))
@@ -1257,7 +1257,7 @@ async def _main() -> None:
                         # Code acorn cannot parse goes to V8 as written: its syntax error reads as
                         # V8's own (the hints know those), and code V8 does take still runs, only
                         # without this run's REPL forms.
-                        head = HEAD.replace(", ".join(LOCAL), "workspace, log, console") if assistant else HEAD
+                        head = HEAD
                         if made.get("ok"):
                             head = head.removesuffix("\n") + " " + made["head"] + "\n"
                         script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%RUN%", str(run))
@@ -1336,7 +1336,7 @@ async def _main() -> None:
                     task = asyncio.ensure_future(start(int(msg["run"]), str(msg.get("code") or ""),
                                                        int(msg.get("budget") or RESULT_CHARS),
                                                        int(msg.get("part") or msg.get("budget") or RESULT_CHARS),
-                                                       dict(msg.get("shells") or {}), bool(msg.get("assistant"))))
+                                                       dict(msg.get("shells") or {})))
                     runs.add(task)
                     task.add_done_callback(runs.discard)
 

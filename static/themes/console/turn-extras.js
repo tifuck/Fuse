@@ -21,20 +21,7 @@ export function create(deps) {
     return `<p class="chat-recap" aria-label="Work recap" data-recap><svg class="chat-recap-icon" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2 7.5c0-2.5 1-4 2.8-4.5M2 7.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0M6.6 7.5c0-2.5 1-4 2.8-4.5M6.6 7.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="chat-recap-copy"><span class="chat-recap-text">${esc(text)}</span></span></p>`;
   }
 
-  // Suggested replies show only as the composer's gray text in this view; the
-  // agent's own question (app/chat_questions.py) is a hard-edged CLI dialog on
-  // the text column whose options fill the composer.
-  function nextHtml(items, question) {
-    if (!question) return "";
-    return `<div class="chat-next is-question" role="group" aria-label="${esc(question.question)}" data-recap-next>` +
-      '<p class="chat-next-bar" aria-hidden="true">question</p>' +
-      `<p class="chat-next-head">${esc(question.question)}</p><div class="chat-next-list">` +
-      items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-cur" aria-hidden="true">›</span><span class="chat-next-n" aria-hidden="true">${i + 1}.</span><span class="chat-next-text">${esc(text)}</span></button>`).join("") +
-      '</div><p class="chat-next-keys" aria-hidden="true"><kbd>Tab</kbd> fills the first, or type your own answer</p>' +
-      '<button type="button" class="chat-next-dismiss" data-attn-dismiss="question" hidden>Dismiss question</button></div>';
-  }
-
-  // An earlier reply's question, once the chat moved on.
+  // Questions saved in older chats.
   function askedHtml(question) {
     return `<p class="chat-asked" data-recap-next><span class="chat-asked-mark" aria-hidden="true">?</span><span class="chat-asked-body"><span class="chat-asked-label">Asked</span> ${esc(question)}</span></p>`;
   }
@@ -81,5 +68,5 @@ export function create(deps) {
       "</span></span></span></li>";
   }
 
-  return { askedHtml, deferredShellHtml, markerTurnHtml, nextHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml, waitLineHtml };
+  return { askedHtml, deferredShellHtml, markerTurnHtml, pendingSendHtml, queueItemHtml, recapHtml, rewindListHtml, waitLineHtml };
 }

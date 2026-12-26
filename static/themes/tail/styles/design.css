@@ -27,5 +27,4 @@
 @import url("tail-chrome.css");
 /* The pool account badge beside the model. */
 @import url("pool-badge.css");
-/* The assistant's pinned row and header avatar. */
-@import url("assistant-entry.css");
+@import url("../../../assistant/avatar/avatar.css");

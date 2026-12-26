@@ -14,7 +14,7 @@ const FAILED = {
   folder_color: "Could not change the folder color",
   project_name: "Could not rename the project",
   chat_title: "Could not rename the chat",
-  avatar: "Could not change your assistant's look",
+  avatar: "Could not change your avatar",
 };
 const ARROW = '<svg class="confirm-media-to" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -32,7 +32,7 @@ function swap(fromHtml, toHtml) {
 }
 
 export function createChoices(ctx) {
-  const { net, hint, showFailure, saveBackdrop, shows, upsertLocal, acceptProjects } = ctx;
+  const { net, avatar, hint, showFailure, saveBackdrop, shows, upsertLocal, acceptProjects } = ctx;
   const specs = new Map();
   // "id:version:field" -> the option applied from that version in this page
   // (another version may list other options).
@@ -41,11 +41,6 @@ export function createChoices(ctx) {
   // Frames that said hello, so a change refreshes every card showing it.
   const frames = new Map();
   let busy = false;
-  // The assistant's profile, for the look cards and the confirm's before:
-  // loaded once per page, then replaced by what a PUT returns and by every
-  // assistant.updated (static/chat/assistant.js sends it on as
-  // fuse:assistant-profile).
-  let assistant = null;
 
   function load(id, version) {
     const key = `${id}:${version || ""}`;
@@ -100,14 +95,6 @@ export function createChoices(ctx) {
     return logos.get(url);
   }
 
-  function assistantProfile() {
-    if (!assistant) {
-      assistant = net.api("/assistant/entry").then((data) => data.profile);
-      assistant.catch(() => { assistant = null; });
-    }
-    return assistant;
-  }
-
   async function stateFor(id, version, spec) {
     const state = { applied: {} };
     FIELDS.forEach((field) => {
@@ -125,7 +112,7 @@ export function createChoices(ctx) {
       state.chat = thread ? { title: thread.title || "", current: thread.id === S.currentId } : { missing: true };
     }
     if (spec.avatar) {
-      const profile = await assistantProfile().catch(() => null);
+      const profile = await avatar.get().catch(() => null);
       if (profile) state.assistant = { name: profile.name || "", avatar: profile.avatar };
     }
     return state;
@@ -222,14 +209,14 @@ export function createChoices(ctx) {
       return true;
     },
     async avatar(spec, option) {
-      const [{ render }, profile] = await Promise.all([import("../assistant/avatar/render.js"), assistantProfile()]);
+      const [{ render }, profile] = await Promise.all([import("../assistant/avatar/render.js"), avatar.get()]);
       const look = (avatar, uid) => render(avatar, "idle", { uid }).replace("<svg ", '<svg width="48" height="48" ');
       const media = swap(look(profile.avatar, "choice-before"), look(option.spec, "choice-after"));
       if (!(await window.fuseConfirm(`Use “${option.name}” as the look for ${profile.name}?`, { confirmLabel: "Use look", media, focusYes: false }))) return false;
       // The server's copy of the option (load), never the page's; the PUT
       // checks it again and announces it as assistant.updated.
       const saved = await net.api("/assistant/avatar", { method: "PUT", body: JSON.stringify(option.spec) });
-      assistant = Promise.resolve(saved.profile);
+      avatar.accept(saved.profile);
       hint(`${saved.profile.name} now has the “${option.name}” look.`);
       return true;
     },
@@ -268,11 +255,6 @@ export function createChoices(ctx) {
       post(source, id, version);
     }
   }
-
-  globalThis.document?.addEventListener("fuse:assistant-profile", (event) => {
-    assistant = Promise.resolve(event.detail);
-    refresh();
-  });
 
   return { onMessage, refresh };
 }

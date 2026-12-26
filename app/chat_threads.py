@@ -76,10 +76,6 @@ _THREAD_RUNNING_IDS_SQL = (
     "UNION SELECT DISTINCT thread_id FROM command_jobs "
     "WHERE user_id=? AND background=1 AND status IN ('running','cancelling')"
 )
-# The assistant's thread (app/assistant.py) is reached by its id only: it is
-# never listed, searched or counted with the chats.
-ASSISTANT_KIND = "assistant"
-LISTED_SQL = "t.kind<>'assistant'"
 def _alloc_public_id(conn) -> str:
     for _ in range(12):
         token = new_public_id()
@@ -336,9 +332,7 @@ def _store_meter(key, meter: dict, preamble: bool) -> None:
 
 def _view(row, *, include_messages: bool = False, coding: bool = False, conn=None, defer_meter=None, tail_size=0, lazy_meter=False) -> dict:
     keys = row.keys() if hasattr(row, "keys") else []
-    kind = row["kind"] if "kind" in keys and row["kind"] else "chat"
-    if kind not in ("chat", "project", ASSISTANT_KIND):
-        kind = "chat"
+    kind = "project" if "kind" in keys and row["kind"] == "project" else "chat"
     public = ""
     if "public_id" in keys and row["public_id"]:
         public = str(row["public_id"])
@@ -477,7 +471,7 @@ def archived_counts(user_id: int, conn=None) -> dict:
     """How many archived chats and project sessions there are: the history's
     Archived button shows them without the archive list (GET
     /chat/threads?archived=1, loaded when the archive is opened)."""
-    sql = f"SELECT COUNT(*) AS n, COALESCE(SUM(kind='project'),0) AS project FROM chat_threads t WHERE user_id=? AND archived=1 AND {LISTED_SQL}"
+    sql = "SELECT COUNT(*) AS n, COALESCE(SUM(kind='project'),0) AS project FROM chat_threads t WHERE user_id=? AND archived=1"
     row = conn.execute(sql, (user_id,)).fetchone() if conn is not None else db.fetchone(sql, (user_id,))
     return {"chat": int(row["n"]) - int(row["project"]), "project": int(row["project"])}
 def waiting_thread_ids(user_id: int, conn=None) -> set[int]:
@@ -505,7 +499,7 @@ def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
                LEFT JOIN user_hosts h ON h.id=t.host_id
                LEFT JOIN user_projects p ON p.id=t.project_id
                LEFT JOIN chat_schedules s ON s.id=t.schedule_id
-               WHERE t.user_id=? AND {LISTED_SQL} ORDER BY t.updated_at DESC, t.id DESC""",
+               WHERE t.user_id=? ORDER BY t.updated_at DESC, t.id DESC""",
             (user_id,),
         )
     else:
@@ -515,7 +509,7 @@ def list_threads(user_id: int, *, archived: bool | None = False) -> list[dict]:
                LEFT JOIN user_hosts h ON h.id=t.host_id
                LEFT JOIN user_projects p ON p.id=t.project_id
                LEFT JOIN chat_schedules s ON s.id=t.schedule_id
-               WHERE t.user_id=? AND t.archived=? AND {LISTED_SQL} ORDER BY t.updated_at DESC, t.id DESC""",
+               WHERE t.user_id=? AND t.archived=? ORDER BY t.updated_at DESC, t.id DESC""",
             (user_id, 1 if archived else 0),
         )
     running = running_thread_ids(user_id) if rows else set()
@@ -659,7 +653,7 @@ def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
             LEFT JOIN user_hosts h ON h.id=t.host_id AND h.user_id=t.user_id
             LEFT JOIN user_projects p ON p.id=t.project_id AND p.user_id=t.user_id
             LEFT JOIN chat_schedules s ON s.id=t.schedule_id AND s.user_id=t.user_id
-            WHERE t.user_id=? AND {LISTED_SQL} AND t.id IN ({','.join('?' * len(hits))})""",
+            WHERE t.user_id=? AND t.id IN ({','.join('?' * len(hits))})""",
         (user_id, *(ident for ident, revision in hits)),
     )
     by_key = {(row["id"], row["revision"]): row for row in rows}
@@ -731,10 +725,7 @@ def create_thread(
     bypass_permissions: bool | None = None,
     auto_permissions: bool | None = None,
     memory_off: bool | None = None,
-    internal: bool = False,
 ) -> dict:
-    """internal: a server-side caller, the only one that may make kind
-    'assistant' (app/assistant.py, one per user). Never unarchives projects."""
     from . import chat_store as store
     from . import hosts
 
@@ -757,9 +748,7 @@ def create_thread(
         hid = None
         pid = None
         proj = None
-        if kind == ASSISTANT_KIND and internal:
-            thread_kind = ASSISTANT_KIND
-        elif kind not in (None, "", "chat"):
+        if kind not in (None, "", "chat"):
             if kind != "project":
                 raise ChatValidationError("kind must be chat or project")
             thread_kind = "project"
@@ -778,8 +767,6 @@ def create_thread(
             # A new session brings an archived project back, with the
             # sessions archived along with it, as Unarchive does.
             if int(proj["archived"] or 0):
-                if internal:
-                    raise ChatValidationError("project was archived; review the destination", 409)
                 hosts.set_project_archived(conn, user_id, pid, False)
             if not model:
                 try:
@@ -818,9 +805,6 @@ def create_thread(
         )
         if memory_off:
             conn.execute("UPDATE chat_threads SET memory_off=1 WHERE id=?", (tid,))
-        if thread_kind == ASSISTANT_KIND:
-            # Its title is the assistant's name: no generated title replaces it.
-            conn.execute("UPDATE chat_threads SET title_state='user' WHERE id=?", (tid,))
         # Its project's session count and latest session changed.
         if proj is not None:
             hosts.projects_changed(conn, user_id)
@@ -1035,9 +1019,6 @@ def mark_thread_read(user_id: int, thread_id) -> bool:
                     return False
                 conn.execute("UPDATE chat_threads SET unread=0 WHERE id=? AND user_id=?", (pk, user_id))
                 store.thread_event(conn, user_id, pk, watermark=False)
-            from . import assistant_brain
-
-            assistant_brain.board_changed(user_id)
             return True
         except Exception as exc:
             if attempt == _MARK_READ_ATTEMPTS or not is_lock_conflict(exc):
@@ -1199,8 +1180,6 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
         raise ChatValidationError("archived must be true or false")
     if pinned is not None and not isinstance(pinned, bool):
         raise ChatValidationError("pinned must be true or false")
-    if archived and row["kind"] == ASSISTANT_KIND:
-        raise ChatValidationError("the assistant's thread cannot be archived", 409)
     new_title = _clean_title(_text(title, "title", TITLE_MAX), strict=True) if title is not None else row["title"]
     new_state = "user" if title is not None else (row["title_state"] if "title_state" in row.keys() else "")
     new_model = _text(model, "model", 200) if model is not None else row["model"]
@@ -1232,10 +1211,6 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
             chat_recaps.activity(conn, row["user_id"], row["id"])
             # An edited transcript no longer ends on the question it had.
             chat_questions.clear(conn, row["user_id"], row["id"])
-            if row["kind"] == ASSISTANT_KIND:
-                from . import assistant_memory
-
-                assistant_memory.invalidate_edited(conn, row["user_id"], row["id"], stored_msgs, msgs)
             edited = True
     else:
         payload = row["messages"]
@@ -1272,7 +1247,7 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
         state["undone_auto"] = _undone_auto(state.get("undone_auto") or [], stored_msgs, msgs)
         previous = state.get("meter") or {}
         from . import chat_history
-        replay, _history_info = chat_history.build(conn, row["user_id"], row["id"], msgs, state, kind=row["kind"])
+        replay, _history_info = chat_history.build(conn, row["user_id"], row["id"], msgs, state)
         state["meter"] = context_meter.standing_meter(
             chat_history.for_model(replay, new_model), model=new_model, user_id=row["user_id"],
             override=state.get("window_override") or (
@@ -1292,10 +1267,6 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
     )
     old_archived = int(row["archived"] or 0)
     if new_archived != old_archived:
-        from . import chat_tx
-
-        # The board lists open chats only (app/assistant.py board).
-        chat_tx._board_changed(row["user_id"])
         if new_archived:
             conn.execute("UPDATE chat_threads SET archived_at=?, archived_by_project=0 WHERE id=?", (now, row["id"]))
         else:
@@ -1405,7 +1376,7 @@ def delete_thread(user_id: int, thread_id, *, expected_revision=None, command_id
             if expected_revision != int(row["revision"]):
                 return False
         if not cancel_active:
-            if active or row["kind"] == ASSISTANT_KIND or row["schedule_id"] is not None or live_jobs(conn, user_id, [pk]):
+            if active or row["kind"] == "assistant" or row["schedule_id"] is not None or live_jobs(conn, user_id, [pk]):
                 return False
             if idle_before:
                 last = max(row["active_at"] or row["updated_at"], row["created_at"], *(r["updated_at"] for r in runs))
@@ -1681,7 +1652,7 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
             (
                 tid, user_id, _fork_title(src["title"]), "user", src["model"] or "", 0,
                 new_messages_json, col("context", ""), col("tools", json.dumps(DEFAULT_TOOLS)),
-                ts, ts, ts, "chat" if col("kind") == ASSISTANT_KIND else col("kind", "chat") or "chat", col("host_id"), col("project_id"), public,
+                ts, ts, ts, "project" if col("kind") == "project" else "chat", col("host_id"), col("project_id"), public,
                 rewrite(col("compaction", "{}")), col("loaded_tools", "[]"), retained,
                 int(col("bypass_permissions", 0) or 0), int(col("auto_permissions", 0) or 0),
                 int(col("recap_epoch", 0) or 0), rewrite(col("recap_start_id", "")),
@@ -1750,15 +1721,6 @@ def fork_thread(user_id: int, thread_id, *, expected_revision=None, command_id=N
                 (user_id, tid, recap["epoch"], rewrite(recap["episode_id"]), rewrite(recap["anchor_id"]), recap["fingerprint"],
                  recap["text"], recap["suggestions"], "ready", recap["manual"], recap["attempts"], "", "", "", recap["model"], ts),
             )
-        # The fork ends on the same question, so the board lists it too (app/chat_questions.py).
-        for question in conn.execute(
-            "SELECT message_id, question, options, created_at FROM chat_questions WHERE user_id=? AND thread_id=?", (user_id, pk)
-        ).fetchall():
-            conn.execute(
-                "INSERT INTO chat_questions(thread_id,user_id,message_id,question,options,created_at) VALUES (?,?,?,?,?,?)",
-                (tid, user_id, rewrite(question["message_id"]), question["question"], question["options"], question["created_at"]),
-            )
-            chat_tx._board_changed(user_id)
         for grant in conn.execute(
             "SELECT host_id, kind, value FROM chat_permission_grants WHERE user_id=? AND thread_id=?", (user_id, pk)
         ).fetchall():
@@ -1905,7 +1867,7 @@ def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str =
             return None
         keys = row.keys()
         kind = row["kind"] if "kind" in keys and row["kind"] else "chat"
-        if kind == "project" and row["project_id"] is not None or kind == ASSISTANT_KIND:
+        if kind == "project" and row["project_id"] is not None:
             return None
         if hid is None and "host_id" in keys and row["host_id"] is not None:
             try:
@@ -1983,11 +1945,9 @@ def move_thread_to_project(user_id: int, thread_id, host_id, project_id, *, expe
         pk = resolve_thread_pk(user_id, thread_id, conn)
         if pk is None:
             return None
-        row = conn.execute("SELECT revision, kind FROM chat_threads WHERE id=? AND user_id=?", (pk, user_id)).fetchone()
+        row = conn.execute("SELECT revision FROM chat_threads WHERE id=? AND user_id=?", (pk, user_id)).fetchone()
         if row is None:
             return None
-        if row["kind"] == ASSISTANT_KIND:
-            raise ChatValidationError("the assistant's thread cannot join a project", 409)
         store.check_revision(row["revision"], expected_revision)
         # A running turn keeps the folder it started with; moving it mid-run
         # would change its permission scope under it.

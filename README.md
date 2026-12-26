@@ -205,6 +205,12 @@ a new chat in it with one click.
 Replies can publish live HTML or Markdown pages: dashboards, docs, small
 tools. Every edit is a new version, and any one can be shared by link.
 
+### Find past work
+
+Ask any chat to look up a previous conversation, even in another project.
+Fuse can search your chat titles and messages and read the relevant replies.
+This is read-only and separate from saved memory. [How it works](docs/assistant.md).
+
 ### Memory you control
 
 Opt-in notes that chats save and recall later, per project or global. Fuse

@@ -112,7 +112,7 @@ export function createArtifacts(ctx) {
     if (picker && picker.setHint) picker.setHint(text);
   }
 
-  const choices = createChoices({ net, hint, showFailure, saveBackdrop, shows: frameShows, upsertLocal: (thread) => sidebar.upsertLocal(thread), acceptProjects: (list) => sidebar.acceptProjects(list) });
+  const choices = createChoices({ net, avatar: ctx.avatar, hint, showFailure, saveBackdrop, shows: frameShows, upsertLocal: (thread) => sidebar.upsertLocal(thread), acceptProjects: (list) => sidebar.acceptProjects(list) });
 
   function artifactCalls(messages = S.messages) {
     const out = [];

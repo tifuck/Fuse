@@ -1,7 +1,0 @@
-/* Desktop uses the shared rounded shapes and the chat's reading face. */
-html.is-assistant-root[data-chat-view="desktop"] {
-  & .as-msg, & .as-composer textarea { font-size: 16px; }
-  & .as-rail .as-stack { padding-block: 2px; }
-  & .as-rail .as-stack button { font-size: 13.5px; }
-  & .as-composer { box-shadow: 0 4px 20px rgb(0 0 0 / .06); }
-}

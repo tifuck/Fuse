@@ -15,7 +15,7 @@ function whenIdle(fn) {
 const DISCLOSURE_STORE = "fuse.chat.disclosures.v1";
 
 function assistantSegments(msg) {
-  // Closing, running, or superseded ask_user calls render as the question card (paintRecaps), not a tool row.
+  // Historical question text is shown by paintRecaps, not as a tool row.
   const asked = new Set((msg.tools || []).filter((t) => t && t.name === "ask_user" && t.status !== "error").map((t) => t.id));
   const parts = segmentsOf(msg);
   return asked.size ? parts.filter((part) => !(part && part.type === "tool" && asked.has(part.id))) : parts;
@@ -408,19 +408,11 @@ export function createPaint(ctx) {
     syncSuggestion();
   }
 
-    // The agent's closing question (app/chat_questions.py): {question, options}
-  // when this reply's turn ended on ask_user, else null.
-  function questionOf(msg) {
+  function legacyQuestion(msg) {
     if (msg?.error || msg?.stopped || !Array.isArray(msg?.tools)) return null;
     const last = msg.tools.findLast((t) => t && !t.parent);
     if (!last || last.name !== "ask_user" || last.status !== "done" || !last.ends_turn) return null;
-    const options = Array.isArray(last.options) ? last.options.map(String).filter(Boolean) : [];
-    return last.question && options.length ? { question: String(last.question), options } : null;
-  }
-
-    function currentQuestion() {
-    const last = S.messages[S.messages.length - 1];
-    return last?.role === "assistant" ? questionOf(last) : null;
+    return last.question ? String(last.question) : null;
   }
 
     // Snapshots and recap events replace the list, not individual rows.
@@ -433,13 +425,9 @@ export function createPaint(ctx) {
     return byAnchor.get(String(id));
   }
 
-    // The latest reply's next steps: the agent's own answers when it asked,
-  // else the suggested replies (app/chat_recaps.py) while the account wants them.
+  // Suggested replies come only from chat_recaps.
   function currentSuggestions() {
     const last = S.messages[S.messages.length - 1];
-    if (S.dismissedQuestion && last?.id === S.dismissedQuestion) return [];
-    const question = currentQuestion();
-    if (question) return question.options;
     if (!S.suggestionsEnabled || last?.role !== "assistant") return [];
     const row = recapAt(last.id);
     return Array.isArray(row?.next) ? row.next : [];
@@ -493,9 +481,9 @@ export function createPaint(ctx) {
   }
 
     function paintRecaps(target = null) {
-    const next = currentSuggestions();
+    const next = ui.nextHtml ? currentSuggestions() : [];
     const nextAnchor = next.length ? String(S.messages[S.messages.length - 1].id) : "";
-    const nextHtml = next.length && ui.nextHtml ? ui.nextHtml(next, currentQuestion()) : "";
+    const nextHtml = next.length ? ui.nextHtml(next) : "";
     for (const article of target ? [target] : S.log.children) {
       const text = String(recapAt(article.dataset.messageId)?.text || "");
       // A theme may give the recap a home in the reply ([data-recap-home], a
@@ -509,11 +497,8 @@ export function createPaint(ctx) {
       let node = childWith(home, "data-recap");
       const card = childWith(home, "data-recap-next");
       const deferred = article.hasAttribute("data-deferred-message");
-      // An earlier reply keeps its question as one quiet line. Only drawn
-      // replies need it; a streamed frame or hydration draws a single one.
-      const current = article.dataset.messageId === nextAnchor;
-      const asked = !deferred && !current && ui.askedHtml && questionOf(article._message);
-      const cardHtml = deferred ? "" : current ? nextHtml : asked ? ui.askedHtml(asked.question) : "";
+      const asked = !deferred && ui.askedHtml && legacyQuestion(article._message);
+      const cardHtml = deferred ? "" : article.dataset.messageId === nextAnchor ? nextHtml : asked ? ui.askedHtml(asked) : "";
       if (!cardHtml) card?.remove();
       else if (card?.dataset.html !== cardHtml) {
         const fresh = fromHtml(cardHtml);

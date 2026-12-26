@@ -17,6 +17,7 @@ from .providers import registry
 from .providers.spec import CATALOG_TTL
 from dataclasses import dataclass
 
+from .chat_tools import HISTORY_TOOL_IDS
 from .config import settings
 
 CHARS_PER_TOKEN = 4
@@ -120,8 +121,7 @@ def config() -> CompactionConfig:
     strategy = (settings.context_strategy or "summarize").strip().lower()
     from .context_compact import STRATEGIES  # lazy: registered in context_compact
 
-    # rolling is the assistant thread's own (docs/assistant.md › Memory), never a global choice.
-    if strategy not in STRATEGIES or strategy == "rolling":
+    if strategy not in STRATEGIES:
         strategy = "summarize"
     return CompactionConfig(
         default_window=_clamp_window(settings.context_default_window, MIN_WINDOW),
@@ -575,8 +575,7 @@ _TOOL_FAMILY = {
     "recall": "memory",
     "forget": "memory",
     "read_result": "run code",
-    **dict.fromkeys(("list_work", "find_chat", "read_chat", "send_to_chat", "start_chat", "stop_run", "resume_run",
-                     "answer_ask", "ask_user", "recall_conversation"), "assistant"),
+    **dict.fromkeys(HISTORY_TOOL_IDS, "chat history"),
 }
 
 

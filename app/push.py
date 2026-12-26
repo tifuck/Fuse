@@ -21,7 +21,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit, urlunsplit
 
-from . import db
+from . import cron, db
 from .config import ROOT, settings
 
 logger = logging.getLogger(__name__)
@@ -329,15 +329,35 @@ async def _send_bounded(row: dict, payload: str) -> bool:
         return False
 
 
+def _push_allowed(user_id: int) -> bool:
+    """Honor saved push opt-outs and quiet hours without creating a profile."""
+    row = db.fetchone("SELECT settings FROM assistant_profiles WHERE user_id=?", (user_id,))
+    if row is None:
+        return True
+    try:
+        prefs = json.loads(row["settings"] or "{}")
+    except (TypeError, ValueError):
+        return True
+    if not isinstance(prefs, dict):
+        return True
+    features = prefs.get("features")
+    if isinstance(features, dict) and not features.get("push", True):
+        return False
+    quiet = prefs.get("quiet")
+    if not quiet or quiet["from"] == quiet["to"]:
+        return True
+    start, end = quiet["from"], quiet["to"]
+    now = cron.utcnow().astimezone(cron.parse_tz(quiet.get("timezone", "UTC"))).strftime("%H:%M")
+    return not (start <= now < end) if start < end else end <= now < start
+
+
 async def notify_user(user_id: int, payload: dict) -> int:
     """Fan one payload to every device concurrently; never raises."""
     if not ready():
         return 0
-    from . import assistant
-
     body = json.dumps(payload)
     try:
-        if not await asyncio.to_thread(assistant.push_allowed, user_id):
+        if not await asyncio.to_thread(_push_allowed, user_id):
             return 0
         rows = [dict(row) for row in await asyncio.to_thread(subscriptions_for, user_id)]
     except Exception:

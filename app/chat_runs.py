@@ -280,6 +280,12 @@ async def start(request: Request, user, run, *, previous_task=None):
         current = await asyncio.to_thread(chat_store.get_run, user["id"], run["id"], transcript=False)
         if current is None or current["status"] != "queued":
             return None
+        agent = current["request"].get("agent") or {}
+        receipts = agent.get("wake_receipts") if isinstance(agent, dict) else None
+        if isinstance(receipts, dict) and receipts.get("assistant_summary"):
+            # Never run a retired, text-only automatic update as a tool-enabled turn.
+            await durable_call(chat_store.abort_active, current["id"], "cancelled", "Automatic handoff updates were retired.")
+            return None
         if _stopping:
             await durable_call(chat_store.finish_run, current["id"], {**current["message"], "stopped": True}, "interrupted")
             return None
@@ -699,20 +705,13 @@ def _thread_wake_lock(user_id: int, thread_id) -> asyncio.Lock:
 
 def schedule_wake(user_id: int, thread_id) -> None:
     """Maybe start a continuation turn delivering finished background subagents and commands."""
-    if thread_id is not None:
-        _schedule_wake(user_id, thread_id)
-
-
-def _schedule_wake(user_id, thread_id=None):
-    # A per-user wake (no target thread) checks the assistant's outstanding
-    # handoffs. Only the worker and maintenance sweep schedule those.
-    if _stopping:
+    if thread_id is None or _stopping:
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         if _worker_loop is not None and not _worker_loop.is_closed():
-            _worker_loop.call_soon_threadsafe(_schedule_wake, user_id, thread_id)
+            _worker_loop.call_soon_threadsafe(schedule_wake, user_id, thread_id)
         return
     key = (user_id, thread_id)
     if key in _wake_tasks:
@@ -722,10 +721,7 @@ def _schedule_wake(user_id, thread_id=None):
         try:
             while True:
                 _wake_again.discard(key)
-                if thread_id is None:
-                    await _wake_summary(user_id)
-                else:
-                    await _wake_parent(user_id, thread_id)
+                await _wake_parent(user_id, thread_id)
                 if key not in _wake_again or _stopping:
                     break
         except Exception:
@@ -776,40 +772,6 @@ def sweep_wakes() -> None:
         ):
             continue
         schedule_wake(user_id, thread_id)
-    from . import assistant_delivery
-
-    for user_id in assistant_delivery.pending_users():
-        _schedule_wake(user_id)
-
-
-async def _wake_summary(uid):
-    from . import accounts, assistant_delivery
-
-    pending = await asyncio.to_thread(assistant_delivery.next_summary, uid)
-    if not pending:
-        return
-    ident, tid, revision, model = pending
-    async with _thread_wake_lock(uid, tid):
-        if _stopping or await asyncio.to_thread(chat_queue.next_item, uid, tid):
-            return  # User turns always go first.
-        owner = await asyncio.to_thread(accounts.get_user, uid)
-        if not owner or _stopping:
-            return
-        try:
-            # The wake receipt identifies this leg across restarts. Only an
-            # inert marker, never the untrusted report, enters replay history.
-            result = await durable_call(
-                chat_store.start_turn, uid, tid, assistant_delivery.SUMMARY_MARKER, revision,
-                assistant_delivery.SUMMARY_COMMAND + ident, auto=True, model=model,
-                wake=([], {"assistant_summary": ident}),
-            )
-        except chats.ChatValidationError as exc:
-            if exc.status_code == 429 or (exc.status_code == 409 and exc.detail in _RETRY_CONFLICTS):
-                return
-            await durable_call(assistant_delivery.fail_summary, uid, ident)
-            return
-        if result.get("run") and not result.get("idempotent"):
-            await start(internal_request(uid), dict(owner), result["run"])
 
 
 async def wait_for_boundary(run_id: str, result: asyncio.Future) -> None:
@@ -1300,15 +1262,6 @@ async def _run(request, user, run):
             seconds = max(0.001, seconds)
         async with asyncio.timeout(seconds):
             raw = run["request"]
-            if agent.get("wake") and agent.get("followup_continuation"):
-                from . import assistant_delivery
-
-                # A steer raced the one-shot reply. Replay only the visible
-                # answer before the new instruction, never the worker input.
-                messages = raw.get("messages") or []
-                if (assistant_delivery.summary_id(raw) and messages
-                        and messages[-1].get("content") == assistant_delivery.SUMMARY_MARKER and run["message"].get("content")):
-                    raw = {**raw, "messages": [*messages, {"role": "assistant", "content": run["message"]["content"]}]}
             response = await chat_runtime.stream_dashboard_chat(request, user, raw, frozen_context=raw)
             iterator = response.body_iterator
             _iterators[ident] = iterator
@@ -1695,7 +1648,6 @@ async def _run(request, user, run):
                             # retry budget only on genuinely undelivered ones.
                             await durable_call(chat_store.settle_wake_children, ident, child_agent.get("wake_ids") or [])
                     schedule_wake(user["id"], run["thread_id"])
-                    _schedule_wake(user["id"])
         except (Exception, asyncio.CancelledError) as exc:
             # A cancel landing mid-finalize (Stop, shutdown) used to leave the
             # row ACTIVE, so the next boot resumed and re-ran a finished turn.
@@ -1778,13 +1730,14 @@ async def resume_queued(user_id=None):
                 # thread and a run slot forever: end it (a gone row is a no-op).
                 await durable_call(chat_store.abort_active, row["id"], "failed", UNREADABLE_RUN_NOTICE)
                 continue
-            if user_id is not None:
-                # The per-user reaper runs on GET /chat/sync. Leave paid
-                # assistant wakes to startup and the server maintenance loop.
-                from . import assistant_delivery
-
-                if assistant_delivery.summary_id(run["request"]):
-                    continue
+            # A retired handoff may have committed a turn just before shutdown,
+            # so it is no longer in chat_queue. Don't restart it automatically.
+            if not run.get("parent_run_id") and await asyncio.to_thread(
+                db.fetchone, "SELECT 1 FROM chat_commands WHERE user_id=? AND command_id LIKE ? "
+                "AND JSON_VALUE(result,'$.run_id')=? LIMIT 1", (row["user_id"], "as-%:turn", row["id"]),
+            ):
+                await durable_call(chat_store.abort_active, row["id"], "cancelled", "Automatic handoffs were retired.")
+                continue
             await start(internal_request(run["user_id"]), dict(owner), run)
         except Exception:
             logger.exception("Failed to resume queued chat run %s", row["id"])

@@ -26,17 +26,15 @@ export function create(deps) {
     return `<p class="chat-recap" aria-label="Work recap" data-recap><svg class="chat-recap-icon" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2 7.5c0-2.5 1-4 2.8-4.5M2 7.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0M6.6 7.5c0-2.5 1-4 2.8-4.5M6.6 7.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="chat-recap-copy"><span class="chat-recap-text">${esc(text)}</span></span></p>`;
   }
 
-  // Suggested replies, or the agent's own question and its answers
-  // (app/chat_questions.py): soft padded card with rounded rows; a row fills
-  // the composer, the first is also its gray text (Tab).
-  function nextHtml(items, question) {
-    const head = question ? esc(question.question) : `Next step${items.length > 1 ? "s" : ""}`;
-    return `<div class="chat-next${question ? " is-question" : ""}" role="group" aria-label="${question ? head : "Suggested next steps"}" data-recap-next><p class="chat-next-head">${head}</p><div class="chat-next-list">` +
+  // The first suggested reply also fills the composer with Tab.
+  function nextHtml(items) {
+    const head = `Next step${items.length > 1 ? "s" : ""}`;
+    return `<div class="chat-next" role="group" aria-label="Suggested next steps" data-recap-next><p class="chat-next-head">${head}</p><div class="chat-next-list">` +
       items.map((text, i) => `<button type="button" class="chat-next-item${i ? "" : " is-top"}" data-suggest-fill="${i}"><span class="chat-next-n" aria-hidden="true">${i + 1}</span><span class="chat-next-text">${esc(text)}</span>${i ? "" : '<kbd class="chat-next-key">Tab</kbd>'}</button>`).join("") +
-      "</div>" + (question ? '<button type="button" class="chat-next-dismiss" data-attn-dismiss="question" hidden>Dismiss question</button>' : "") + "</div>";
+      "</div></div>";
   }
 
-  // An earlier reply's question, once the chat moved on.
+  // Questions saved in older chats.
   function askedHtml(question) {
     return `<p class="chat-asked" data-recap-next><span class="chat-asked-label">Asked</span> ${esc(question)}</p>`;
   }

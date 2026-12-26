@@ -52,9 +52,8 @@ ASK_MAX_S = 600
 # shown on the card above the command, as in Claude Code's "Bash command"
 # dialog. Asks live a minute, so it is kept here instead of in the table.
 _ASK_DESCRIPTIONS: dict[str, str] = {}
-# Pending asks only the user may answer, never their assistant: a denylist hit
-# or a command carrying a protected value. Kept while the ask waits; a
-# restart cancels every pending ask (recover), so nothing outlives the set.
+# Pending asks that require individual approval. A restart cancels every
+# pending ask (recover), so nothing outlives the set.
 _USER_ONLY_ASKS: set[str] = set()
 _ASK_DESCRIPTIONS_MAX = 512
 # One run_terminal_command host list asks once per host (workspace.HOST_LIST_MAX).
@@ -1755,8 +1754,7 @@ def _public_payload(row) -> dict:
 
 
 def user_only(row) -> bool:
-    """May only the user answer this ask (never their assistant)? A secret-named
-    target, an environment secret, a protected value or a denylist hit."""
+    """Is this ask excluded from bulk approval and sibling grants?"""
     stored = "user_only" in row.keys() and bool(row["user_only"])
     return bool(row["secret"]) or row["kind"] == "env" or stored or row["id"] in _USER_ONLY_ASKS
 
@@ -2113,23 +2111,18 @@ async def _ask_and_wait(gate: Gate, payload: dict, auto_judge=None, *, user_only
 async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bool = False) -> str:
     """Raise the card and wait. auto_judge (async () -> bool) runs once if Auto
     is switched on while the card waits; None when Jev already ruled or the
-    call can never be auto-approved. user_only: the user's assistant may never
-    answer it (user_only())."""
+    call can never be auto-approved. user_only excludes bulk approval."""
     ask_id = "pa_" + uuid4().hex[:16]
     from datetime import datetime, timedelta, timezone
 
     expires_iso = (datetime.now(timezone.utc) + timedelta(seconds=ASK_TIMEOUT_S)).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {**payload, "group": gate.run_id, "user_only": bool(user_only or payload.get("secret") or payload.get("perm_kind") == "env")}
     if user_only:
-        # Before the row exists, so no assistant ever sees it answerable.
         _USER_ONLY_ASKS.add(ask_id)
     # Admitted write: drain the INSERT even when the caller is cancelled.
     if not await durable_call(_insert_ask, gate, ask_id, expires_iso, payload):
         _USER_ONLY_ASKS.discard(ask_id)
         return "deny_busy"
-    from . import assistant_brain
-
-    assistant_brain.board_changed(gate.user_id)
     await asyncio.to_thread(_publish_waiting, gate.user_id, gate.thread_id)
     if payload.get("description"):
         while len(_ASK_DESCRIPTIONS) >= _ASK_DESCRIPTIONS_MAX:
@@ -2207,7 +2200,6 @@ async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bo
         raise
     finally:
         _USER_ONLY_ASKS.discard(ask_id)
-        assistant_brain.board_changed(gate.user_id)
         # Not awaited: this runs while the task may be cancelled.
         asyncio.get_running_loop().run_in_executor(None, _publish_waiting, gate.user_id, gate.thread_id)
         with _ask_waiters_lock:

@@ -774,16 +774,16 @@ def save_auto_compact(user_id, thread_id, *, auto, at):
 def auto_compact_choice(user_id, thread_id, *, child=False):
     """(enabled, share of the window) for a run of this chat, as saved now. A
     subagent takes the account's threshold but always compacts, so it can
-    finish inside its window; the assistant's thread keeps the settings."""
+    finish inside its window."""
     from . import context_compact as ctxmod
 
     # Child meters need the account setting even on short runs, never the thread's history.
-    fields = "t.kind,u.chat_compact_at" if child else "t.kind,t.compaction,u.chat_compact_at"
+    fields = "u.chat_compact_at" if child else "t.compaction,u.chat_compact_at"
     row = db.fetchone(f"""SELECT {fields} FROM chat_threads t JOIN users u ON u.id=t.user_id
                           WHERE t.id=? AND t.user_id=?""", (thread_id, user_id))
     if row is None:
         return None, None
-    account = None if row["kind"] == "assistant" else ctxmod.account_compact_at(row["chat_compact_at"])
+    account = ctxmod.account_compact_at(row["chat_compact_at"])
     if child:
         return None, ctxmod.auto_compact(None, account)[1]
     return ctxmod.auto_compact(ctxmod.parse_state(row["compaction"]), account)
@@ -1261,17 +1261,6 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
                 agent["fetch_attempts"] = max(0, int(extra["fetch_attempts"]))
             except (TypeError, ValueError):
                 pass
-        if extra.get("workspace_results"):
-            agent["workspace_results"] = extra["workspace_results"][-8:]
-        if extra.get("assistant_returns") and not agent.get("assistant_returns"):
-            # Like command receipts, acknowledge only alongside durable replay.
-            delivered = [key for key in extra["assistant_returns"] if chat_tx._json_needle(key) in scan]
-            if delivered:
-                agent["assistant_tainted"] = True
-                agent["assistant_returns"] = delivered
-                for key in delivered:
-                    conn.execute("INSERT OR IGNORE INTO attention_acks(user_id,ack,created_at) VALUES(?,?,?)",
-                                 (row["user_id"], key, db.now()))
         if extra.get("trace_round") is not None:
             try:
                 # Monotonic: a resume must never hand out a trace id again.

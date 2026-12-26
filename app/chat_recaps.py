@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import chat_questions, chat_store, chats, db
+from . import chat_store, chats, db
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
@@ -99,7 +99,7 @@ def _ids(conn, where: str, args) -> list[int]:
 def activity(conn, user_id: int, thread_id: int, manual: bool = False):
     """Called in the same transaction as start/resume/edit, before publication."""
     conn.execute("UPDATE chat_threads SET recap_epoch=recap_epoch+1 WHERE id=? AND user_id=?", (thread_id, user_id))
-    row = conn.execute("SELECT recap_epoch,recap_start_id,kind FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
+    row = conn.execute("SELECT recap_epoch,recap_start_id FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
     if row is None:
         return
     live = "state IN ('pending','generating','ready')"
@@ -107,8 +107,6 @@ def activity(conn, user_id: int, thread_id: int, manual: bool = False):
         conn.execute(f"UPDATE chat_recaps SET state='stale',lease_token='' WHERE id=? AND {live}", (recap_id,))
     if not row["recap_start_id"]:
         return  # Legacy histories are never automatically backfilled.
-    if row["kind"] == "assistant":
-        return  # The assistant's own thread: the brief covers it, no recap call per episode.
     owner = conn.execute("SELECT chat_recaps,chat_suggestions FROM users WHERE id=?", (user_id,)).fetchone()
     if not manual and not (owner and (owner["chat_recaps"] or owner["chat_suggestions"])):
         return  # Nothing wants this episode: no row per turn for an account with both off.
@@ -296,11 +294,9 @@ def attach(conn, user_id: int, thread_id: int, view: dict) -> dict:
 
 def request_manual(user_id: int, thread_id: int):
     with chat_store.transaction() as conn:
-        row = conn.execute("SELECT messages,kind FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
+        row = conn.execute("SELECT messages FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
         if row is None:
             raise chats.ChatValidationError("Chat not found", 404)
-        if row["kind"] == "assistant":
-            raise chats.ChatValidationError("The assistant's thread has no recaps; its brief covers it", 400)
         if not _recap_ready(conn, user_id, thread_id):
             raise chats.ChatValidationError("Wait for background work and its results to finish before requesting a recap", 409)
         messages = chats.parse_messages(row["messages"])
@@ -351,10 +347,7 @@ def claim(job_id: int):
         # Only suggestions need to inspect the reply before the idle window.
         messages = _claim_messages(conn, job) if wants_next else None
         last = messages[-1] if messages and messages[-1].get("role") == "assistant" else None
-        # A turn that ended on the agent's own question already has its next step
-        # (app/chat_questions.py); one that failed with no reply has none to guess.
-        if wants_next and last is not None and (chat_questions.question_of(last) or (
-                last.get("error") and not str(last.get("content") or "").strip())):
+        if last is not None and last.get("error") and not str(last.get("content") or "").strip():
             wants_next = False
         # An explicit /recap is already refused while busy, and a suggestion
         # that lands after the user starts typing is useless: neither waits.

@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from fastapi import Request
 
 from .. import chats, code_mode, injection_probe, tool_stats
-from ..chat_tools import ARTIFACT_TOOL_IDS, ASSISTANT_TOOL_IDS
+from ..chat_tools import ARTIFACT_TOOL_IDS, HISTORY_TOOL_IDS
 
 from .parsing import _ARG_LIMIT_FILE, _ARG_OVERFLOW
 from .stream import _SENTINEL, HEARTBEAT_S
@@ -323,13 +323,12 @@ async def run_tools(
 
     async def stats_os(job: ToolJob) -> str:
         """The OS of the host a host tool's call ran on; "" for other tools."""
-        if session.get("assistant") or job.name == "run_code" or job.name not in _HOST_READ_TOOLS | _HOST_MUTATING_TOOLS:
+        if job.name == "run_code" or job.name not in _HOST_READ_TOOLS | _HOST_MUTATING_TOOLS:
             return ""
         oses, _, _ = await load_host_meta()
         return oses.get(_host_key(job.arguments), "")
     jobs = jobs_from_calls(calls, completion_i)
-    if not session.get("assistant"):
-        jobs = await asyncio.to_thread(_split_host_lists, jobs, user_id)
+    jobs = await asyncio.to_thread(_split_host_lists, jobs, user_id)
     queue: asyncio.Queue = asyncio.Queue()
     cancel = asyncio.Event()
     persist_lock = asyncio.Lock()
@@ -408,10 +407,6 @@ async def run_tools(
             emit({"event": "tool", **job.trace})
             return
         running = _running_event(job)
-        if session.get("assistant") and job.name == "run_code":
-            from .. import assistant_workspace
-
-            running = await asyncio.to_thread(assistant_workspace.safe_trace, user_id, running)
         emit(running)
         if job.name == "run_code":
             # Kept on the row whether the run finishes, stops or fails.
@@ -496,16 +491,7 @@ async def run_tools(
                 emit({"event": "tool", "id": job.event_id, "status": "progress", **fields})
 
             run_coding = bool(session.get("coding")) if session else coding
-            if session.get("assistant") and (len(calls) != 1 or job.name not in ("run_code", "ask_user")):
-                text = json.dumps({"kind": "not_in_mode", "operation": job.name, "message": "Nothing ran.",
-                                   "hint": "Use one run_code with await workspace(name, args), or ask_user alone."})
-                trace = {"name": job.name, "status": "error", "kind": "not_in_mode", "error": text}
-            elif session.get("assistant") and job.name == "run_code":
-                text, trace = await assistant_workspace.run(arguments, user_id=user_id, thread_id=thread_id,
-                                                           session=session, stats=stats)
-                job.workspace_images = trace.pop("workspace_images", [])
-                trace = await asyncio.to_thread(assistant_workspace.safe_trace, user_id, trace)
-            elif job.name == "run_code" and not job.parent and session and session.get("code_mode") is False:
+            if job.name == "run_code" and not job.parent and session and session.get("code_mode") is False:
                 # The chat switched code mode off: the schema is gone, but a model may still call it.
                 text = "run_code is off in this chat: call the tools directly."
                 trace = {"name": "run_code", "status": "error", "kind": "unavailable", "error": text}
@@ -637,7 +623,7 @@ async def run_tools(
                 text = injection_probe.annotate(text or "")
             job.text, job.trace = text, {**job.trace, **trace, "id": job.event_id,
                                       "duration_ms": trace.get("duration_ms", latency_ms), "call_duration_ms": latency_ms}
-            if job.name == "run_code" and not job.parent and not session.get("assistant"):
+            if job.name == "run_code" and not job.parent:
                 if len(text or "") > CODE_RESULT_CHARS:
                     # The model gets the head; the whole text stays readable for a while.
                     tool_truncated = True
@@ -845,7 +831,7 @@ async def run_tools(
         if name in ARTIFACT_TOOL_IDS:
             return "artifact"
         if name in ("search_tools", "load_skill", "todo_write", "propose_skill", "propose_task", "search_models",
-                    "read_transcript", "remember", "recall", "forget", *ASSISTANT_TOOL_IDS):
+                    "read_transcript", "remember", "recall", "forget", *HISTORY_TOOL_IDS):
             return "meta"
         if name == "spawn_subagent":
             return "spawn"

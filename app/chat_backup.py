@@ -41,12 +41,14 @@ def export_chats(user_id: int, file) -> int:
                       t.archived_by_project, t.pinned, t.pin_order, t.memory_off, t.context, t.tools, t.kind,
                       t.project_id, t.host_id, p.name AS project_name
                FROM chat_threads t LEFT JOIN user_projects p ON p.id=t.project_id AND p.user_id=t.user_id
-               WHERE t.user_id=? AND t.kind IN ('chat','project') ORDER BY t.id""", (user_id,),
+               WHERE t.user_id=? ORDER BY t.id""", (user_id,),
         ).fetchall()
         saved = 0
         for index, row in enumerate(rows):
             # One transcript at a time: a single chat can hold tens of MB of inline attachments.
             chat = dict(row)
+            if chat["kind"] != "project":
+                chat["kind"] = "chat"
             raw = conn.execute("SELECT messages FROM chat_threads WHERE user_id=? AND id=?",
                                (user_id, chat.pop("id"))).fetchone()["messages"]
             chat["tools"] = parse_thread_tools(chat["tools"])
