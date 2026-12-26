@@ -266,20 +266,18 @@ def _projected(rows, state):
     return projected, (0 if projected == rows else None)
 
 
-def build(conn, user_id, thread_id, messages, state, *, retained=None, model="", cutoffs_out=None, kind=None):
+def build(conn, user_id, thread_id, messages, state, *, retained=None, model="", cutoffs_out=None):
     """Return canonical replay rows and provenance for exactly these display rows.
 
     cutoffs_out, when given, receives the exact display/provider boundaries
     (a display row index and the provider rows sent before it) that this
     replay vouches for: inherited ones within the reused prefix plus one per
     user row appended after it. finalize retains them so a Retry, Edit or
-    Undo that trims the tail reuses the exact bytes already sent. kind: the
-    thread's kind, when the caller has it.
+    Undo that trims the tail reuses the exact bytes already sent.
     """
-    from . import assistant_memory, chats, context_compact as context
+    from . import chats
 
     rows = _retained_display(messages)
-    state = assistant_memory.overlay(conn, user_id, thread_id, state, rows, kind=kind)
     inherited = []
     offset = None
     info = {"mode": "full", "recovered_turns": 0, "trace_fallbacks": 0}
@@ -287,6 +285,12 @@ def build(conn, user_id, thread_id, messages, state, *, retained=None, model="",
         stored = conn.execute("SELECT retained_history FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
         retained = stored[0] if stored else None
     memory = _load(retained, {})
+    # Old dedicated prompts also put a live board in user rows. Rebuild
+    # from the displayed conversation rather than replaying those snapshots.
+    snapshot = memory.get("prompt_snapshot")
+    context = snapshot.get("context") if isinstance(snapshot, dict) else None
+    if isinstance(context, dict) and "assistant" in context:
+        memory = {}
     fingerprint = anchors(rows)
     anchor = memory.get("anchor") or []
     # Repair only an exact legacy match whose extra anchors are empty trailing
@@ -382,9 +386,6 @@ def build(conn, user_id, thread_id, messages, state, *, retained=None, model="",
             if key not in seen:
                 seen.add(key)
                 cutoffs_out.append({"display": cut["display"], "provider": cut["provider"]})
-    info.pop("memory", None)
-    if assistant_memory.overlaid(state):
-        info["memory"] = assistant_memory.overlaid(state)
     return prefix, info
 
 
@@ -396,7 +397,7 @@ def envelope(messages, provider, state, *, info=None, cutoffs=None, prompt_snaps
 
 def finalize(conn, run, request, display, message):
     """Seal and retain a root run; also preserve partial output on cancellation."""
-    from . import assistant_memory, chat_store, context_compact as context
+    from . import chat_store, context_compact as context
 
     if not request.get("history_replay"):
         return  # old in-flight runs are recovered per turn, not trusted as full history
@@ -473,7 +474,7 @@ def finalize(conn, run, request, display, message):
             cutoffs.extend([{"display": position, "provider": boundary}, {"display": position + 1, "provider": boundary + 1}])
     row = conn.execute("SELECT compaction FROM chat_threads WHERE id=? AND user_id=?", (run["thread_id"], run["user_id"])).fetchone()
     if row:
-        state = assistant_memory.as_built(context.parse_state(row[0]), request.get("history_info"))
+        state = context.parse_state(row[0])
         source = chat_images.store(conn, run["thread_id"], run["user_id"], source)
         conn.execute("UPDATE chat_threads SET retained_history=? WHERE id=? AND user_id=?",
             (envelope(display, source, state, info=request.get("history_info"), cutoffs=cutoffs,

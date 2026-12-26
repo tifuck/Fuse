@@ -19,7 +19,7 @@ from .chat_schema import (CONTENT_MAX, ChatValidationError, _text, clip_context,
 
 ID_MAX = 100
 PER_THREAD = 50
-PER_THREAD_BYTES = 32 * 1024 * 1024  # Stored JSON, including attachments and held handoffs.
+PER_THREAD_BYTES = 32 * 1024 * 1024  # Stored JSON, including attachments and held messages.
 
 
 def command_id(item_id: str) -> str:
@@ -38,8 +38,8 @@ def _changed(conn, user_id: int, thread_id: int) -> None:
 
 def items(user_id: int, thread_id: int, have=()) -> list[dict]:
     """The user's queued messages in send order. Ids in ``have`` come without
-    their text and attachments: that reader holds them already. The
-    assistant's own messages are not the user's to edit here."""
+    their text and attachments: that reader holds them already."""
+    # The retired server-only as- queue is never shown, sent or released.
     # One snapshot: sort only metadata and fetch bodies by the missing ids
     # in this queue, never by an unbounded list supplied by the reader.
     with db.tx() as conn:
@@ -63,8 +63,8 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
     id was already settled (sent or cancelled)."""
     item_id = raw.get("id")
     _check_id(item_id)
-    if item_id.startswith("as-") and not raw.get("_assistant"):
-        raise ChatValidationError("queue item ids starting with as- are reserved for the assistant")
+    if item_id.startswith("as-"):
+        raise ChatValidationError("queue item ids starting with as- are reserved")
     text = _text(raw.get("text") if raw.get("text") is not None else "", "text", CONTENT_MAX)
     attachments = parse_attachments(raw.get("attachments"), strict=True)
     if not text.strip() and not attachments:
@@ -83,7 +83,7 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
     with chat_tx.transaction() as conn:
         # Serialize with delete and turn admission before reading the ledger:
         # no snapshot predating their commit may resurrect an item.
-        thread = conn.execute("SELECT created_at, public_id, project_id, host_id, kind, archived FROM chat_threads "
+        thread = conn.execute("SELECT created_at FROM chat_threads "
                               "WHERE id=? AND user_id=?" + db.for_update(conn), (thread_id, user_id)).fetchone()
         if not thread:
             raise ChatValidationError("chat not found", 404)
@@ -91,10 +91,6 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
                         (user_id, command_id(item_id))).fetchone():
             conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
             return None
-        if raw.get("_assistant"):
-            from . import assistant_actions
-
-            assistant_actions.admit_queued(conn, user_id, thread, item_id, body)
         # The thread lock serializes body and priority changes. Only Send now
         # (higher priority) or an explicit release at equal priority can
         # replace the settings; a late mirror never needs to write its body.
@@ -103,7 +99,7 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
         payload = None
         if not current or order[0] > current["priority"] or (release and order[0] == current["priority"]):
             payload = json.dumps(body, ensure_ascii=True)
-            # Count all rows, including held and assistant messages. A queue
+            # Count all rows, including held messages. A queue
             # from before the byte limit may still shrink or drain.
             if not current or len(payload) > current["size"]:
                 others = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(OCTET_LENGTH(body)),0) AS used "
@@ -132,8 +128,6 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
             )
         held = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=?" + db.for_update(conn),
                             (thread_id, item_id)).fetchone()["held"]
-        if release or held or item_id.startswith("as-"):
-            chat_tx._board_changed(user_id)
         _changed(conn, user_id, thread_id)
     return bool(held)
 
@@ -150,7 +144,6 @@ def delete(user_id: int, thread_id: int, item_id: str) -> None:
         fingerprint, previous = chat_tx.command(conn, user_id, ident, ["cancel_queue", thread_id])
         if previous is None:
             chat_tx.remember(conn, user_id, ident, fingerprint, {"thread_id": thread_id, "cancelled": True})
-            chat_tx._board_changed(user_id)
         conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
         _changed(conn, user_id, thread_id)
 
@@ -174,7 +167,6 @@ def hold(user_id: int, thread_id: int, item_id: str | None = None, *, before: in
         else:
             updated = conn.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND user_id=?", (thread_id, user_id))
         if updated.rowcount:
-            chat_tx._board_changed(user_id)
             _changed(conn, user_id, thread_id)
     return bool(updated.rowcount)
 
@@ -183,31 +175,19 @@ def next_item(user_id: int, thread_id: int) -> dict | None:
     """The item that sends next: Send now's priority first, then queue order
     (the tab sorts the same way, static/chat/turns/queue-store.js)."""
     row = db.fetchone(
-        """SELECT id, body FROM chat_queue WHERE thread_id=? AND user_id=? AND held=0
+        """SELECT id, body FROM chat_queue WHERE thread_id=? AND user_id=? AND held=0 AND id NOT LIKE 'as-%'
            ORDER BY priority DESC, created, id LIMIT 1""",
         (thread_id, user_id),
     )
     return {"id": row["id"], **json.loads(row["body"])} if row else None
 
 
-def eligible(conn, user_id, thread, item_id, selected) -> bool:
+def eligible(conn, user_id, thread_id, item_id) -> bool:
     """Recheck selection under the turn's thread lock. Stop updates held
     directly, so lock the queue row as well until admission commits."""
-    columns = "held, body" if item_id.startswith("as-") else "held"
-    row = conn.execute(f"SELECT {columns} FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?" + db.for_update(conn),
-                       (thread["id"], item_id, user_id)).fetchone()
-    if not row or row["held"]:
-        return False
-    if item_id.startswith("as-"):
-        from . import assistant_actions
-
-        if json.loads(row["body"]) != selected:
-            raise ChatValidationError("Queued message changed. Review the chat instead.", 409)
-        try:
-            assistant_actions.admit_queued(conn, user_id, thread, item_id, selected)
-        except assistant_actions.ActionError as exc:
-            raise ChatValidationError(str(exc), 409) from None
-    return True
+    row = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=? AND user_id=? AND id NOT LIKE 'as-%'"
+                       + db.for_update(conn), (thread_id, item_id, user_id)).fetchone()
+    return bool(row and not row["held"])
 
 
 def outcome(user_id, thread_id, item_id):
@@ -228,4 +208,4 @@ def outcome(user_id, thread_id, item_id):
 
 
 def pending_threads() -> list[dict]:
-    return [dict(row) for row in db.fetchall("SELECT DISTINCT user_id, thread_id FROM chat_queue WHERE held=0")]
+    return [dict(row) for row in db.fetchall("SELECT DISTINCT user_id, thread_id FROM chat_queue WHERE held=0 AND id NOT LIKE 'as-%'")]
