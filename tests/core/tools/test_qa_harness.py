@@ -21,8 +21,6 @@ def test_an_eval_restores_only_what_it_changed_and_waits_for_compaction():
     def handler(request):
         path = request.url.path
         seen.append((request.method, path, json.loads(request.content or b"null"), request.extensions["timeout"]["read"]))
-        if path == "/assistant/state":
-            return httpx.Response(200, json={"profile": {"settings": {"level": "read"}}, "thread": {"id": "t1"}})
         if path == "/settings/secrets":
             return httpx.Response(200, json={"items": [{"id": 5, "label": "EVAL_API_KEY"}]})
         if path == "/chat/runs/r1":
@@ -38,8 +36,8 @@ def test_an_eval_restores_only_what_it_changed_and_waits_for_compaction():
 
     seen.clear()
     assert evals.run_task(_dev(handler), "x", {**task, "assistant": {"level": "see"}}, "m") == (True, "ok")
-    assert [body for _, path, body, _ in seen if path == "/assistant/profile"] == [
-        {"settings": {"level": "see"}}, {"settings": {"level": "read"}}]
+    assert not any(path.startswith("/assistant") for _, path, *_ in seen)
+    assert [method for method, path, *_ in seen if path == "/chat/threads/t1"][-1] == "DELETE"
 
 
 def test_a_seeded_skill_draft_belongs_to_the_planning_chat(fresh_db, monkeypatch):

@@ -47,19 +47,6 @@ def _cheap_password_hashes():
 
 
 @pytest.fixture(autouse=True)
-def _no_board_timers(monkeypatch):
-    """assistant.board goes out on a timer thread that would fire after its
-    test, into the next test's schema; tests of the board event patch
-    _schedule themselves."""
-    from app import assistant_brain
-
-    monkeypatch.setattr(assistant_brain, "_schedule", lambda delay, fn: None)
-    assistant_brain._board_pending.clear()
-    assistant_brain._board_last.clear()
-    assistant_brain._profiles.clear()
-
-
-@pytest.fixture(autouse=True)
 def _kernels_end_with_their_loop(monkeypatch):
     """run_code kernels belong to the loop that started them: a test's
     asyncio.run ends them before the loop closes (code_mode.close_kernels)."""

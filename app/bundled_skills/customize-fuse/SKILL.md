@@ -1,6 +1,6 @@
 ---
 name: customize-fuse
-description: Offer changes to how Fuse looks for the user, as one-click options in the chat. Use when the user asks for a backdrop, background or wallpaper; a project's logo or icon, folder color or name; this chat's title; or a new look, avatar, mascot or character for their assistant.
+description: Offer changes to how Fuse looks for the user, as one-click options in the chat. Use when the user asks for a backdrop, background or wallpaper; a project's logo or icon, folder color or name; this chat's title; or a new look, avatar, mascot or character for their account.
 metadata:
   category: Design
 ---
@@ -14,7 +14,7 @@ The user can change six things from a set of options you offer:
 - `folder_color`: the color of a project's folder icon (shown while it has no logo).
 - `project_name`: the project's name.
 - `chat_title`: this chat's title.
-- `avatar`: the look of the user's assistant (its avatar).
+- `avatar`: the user's account avatar in the chat sidebar.
 
 You offer them with `create_artifact` and `choices`. Fuse draws the options inline in your reply. Each option gets its own "Use this" button, and Fuse asks the user to confirm before it changes anything. You never change these settings yourself, and nothing has changed until the user clicks.
 
@@ -26,7 +26,7 @@ You offer them with `create_artifact` and `choices`. Fuse draws the options inli
   - "Rename this chat" means `chat_title`.
   - "A logo", "an icon" or "a new look for the project" means `project_logo`, and also `folder_color` for "a new look".
   - "A wallpaper" or "a background" means `backdrop`.
-  - "A new look", "avatar", "mascot" or "character" for their assistant means `avatar`.
+  - "A new look", "avatar", "mascot" or "character" for their account means `avatar`.
 - Never anything else, such as the machine, folder, permissions or model. These choices cannot change those.
 - When the project is unclear, ask which one. The project fields default to this chat's project. To name another, pass `project` with its exact name.
 
@@ -83,10 +83,10 @@ Omit `style`.
 Rules:
 
 - Only these keys and ids. No SVG or text. Defaults: (`cat`, `natural`, `none`, `lively`).
-- No name or activity state in `spec`. Rename on the assistant's page.
+- No name or activity state in `spec`.
 - Offer 2-4 looks that differ in something you can see: animal, palette, accessory or motion. Not four palettes of one animal, unless the user asked for that.
 - Follow what the user said ("a cat with headphones", "something calmer") and vary the rest.
-- You cannot see the current look. The page reads it from `GET /assistant/state`; you just propose, and the card marks the option already in use.
+- You cannot see the current look. The page reads it from `GET /assistant/entry`; you just propose, and the card marks the option already in use.
 
 ## Backdrops
 

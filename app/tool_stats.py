@@ -10,7 +10,7 @@ model did not learn from the error; before 2026-12-12 any call with the same
 signature counted). No user, thread, arguments or output are stored.
 
 mode: chat, coding or code_only (file and shell tools only inside run_code).
-agent: main, sub (a subagent), auto (scheduled or unattended) or assistant.
+agent: main, sub (a subagent), or auto (scheduled or unattended).
 os: the host a host tool ran on (linux, windows, macos, ...); '' for others.
 source: the model's source type (claude, openrouter, ...). A signature is
 an error's first line with quoted text, paths, URLs, addresses, numbers, ids
@@ -203,7 +203,7 @@ def context(diag: dict | None, session: dict | None, *, coding: bool = False) ->
         "source": str(diag.get("source_type") or ""),
         "run": str(diag.get("run_id") or session.get("run_id") or ""),
         "mode": "code_only" if session.get("code_only") else "coding" if session.get("coding") or coding else "chat",
-        "agent": ("assistant" if session.get("assistant") else "sub" if requester.get("role") == "subagent"
+        "agent": ("sub" if requester.get("role") == "subagent"
                   else "auto" if session.get("unattended") else "main"),
     }
 

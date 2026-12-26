@@ -118,8 +118,9 @@ app/providers/*                  providers
 app/endpoints.py                 providers
 app/sources/*                    providers
 
-# personal assistant (before the app/web/* catch-all)
-app/assistant*.py                assistant
+# Chat history and account avatar (before the app/web/* catch-all)
+app/chat_recall.py               assistant
+app/assistant_avatar.py           assistant
 app/web/assistant.py             assistant
 static/assistant/*               assistant
 

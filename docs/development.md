@@ -465,7 +465,8 @@ a run's reads past the first 40 draw no row, and the failure log records the
 calls a snippet made with phase `code`. The deadline stops while a permission
 prompt waits. The helpers are the file and shell tools, `web_search`,
 `fetch_url` (the value then opens with an untrusted-web line),
-`spawn_subagent` and `get_subagent_output`. Spawning takes one object: `prompt`
+`spawn_subagent` and `get_subagent_output`, and in interactive chats the read-only
+`find_chat`, `search_chats` and `read_chat` (see [chat history](assistant.md)). Spawning takes one object: `prompt`
 (up to 100,000 characters) with `description` to start or `task_id` to continue.
 The 400,000-character JSON argument cap applies separately to the snippet and
 each call. Other helpers take an argument object or a string (the path,

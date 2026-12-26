@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import assistant, chat_store, chat_titles, chats
+from app import chat_store, chat_titles, chats, db
 from app.web import chat as chat_routes
 from tests.core.auth._support import sign_in
 from tests.core.helpers import quick_user
@@ -67,9 +67,11 @@ def test_a_streamed_chat_is_serialized_off_the_event_loop(web, uid, monkeypatch,
     assert on_loop == [False] * len(lines) and len(lines) == (1 if count == 2 else 2)
 
 
-def test_the_assistants_own_thread_is_never_retitled(web, uid, monkeypatch):
+def test_a_former_assistant_chat_can_be_retitled(web, uid, monkeypatch):
     spawned = []
     monkeypatch.setattr(chat_titles, "spawn_regen", lambda *args: spawned.append(args))
-    public = chats.public_id_for(assistant.ensure_thread(uid))
-    assert web.post(f"/chat/threads/{public}/title").status_code == 409
-    assert spawned == []
+    public = chats.create_thread(uid, model="offline", messages=[{"role": "user", "content": "name me"}])["id"]
+    pk = chats.resolve_thread_pk(uid, public)
+    db.execute("UPDATE chat_threads SET kind='assistant' WHERE id=?", (pk,))
+    assert web.post(f"/chat/threads/{public}/title").json() == {"started": True}
+    assert spawned == [(uid, pk)]

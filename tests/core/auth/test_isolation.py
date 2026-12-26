@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app import (
-    accounts, artifacts, assistant, assistant_media, chat_images, chat_questions, chat_store, chats, db, endpoints,
+    accounts, artifacts, chat_images, chat_questions, chat_store, chats, db, endpoints,
     hosts, memory, notices, permissions, schedules, skill_proposals, skills, vault,
 )
 from app.config import settings
@@ -155,7 +155,7 @@ def test_chat_images_notices_and_pin_order_belong_to_their_owner(web, alice, bob
     sha = hashlib.sha256(image_url(5).encode("ascii")).hexdigest()
     pixels = base64.b64decode(image_url(5).partition(",")[2])
     assert chat_images.attachment_image(alice, sha) == ("image/png", pixels)  # her cache is warm
-    [preview] = assistant_media.recent(alice, assistant.default_settings(), thread["id"])
+    preview = f"/assistant/media/{sha}"
     notices.post(alice, "alice-notice", title="Alice notice", body="private", kind="warn")
     [notice] = notices.list_open(alice)
     other = chats.create_thread(alice, model="offline", title="two")["id"]
@@ -168,7 +168,7 @@ def test_chat_images_notices_and_pin_order_belong_to_their_owner(web, alice, bob
 
     sign_in(web, bob)
     assert web.get(f"/chat/images/{sha}").status_code == 404
-    assert web.get(preview["url"]).status_code == 404
+    assert web.get(preview).status_code == 404
     assert web.post(f"/chat/notices/{notice['id']}/dismiss").status_code == 200
     reordered = web.post("/chat/threads/pin-order", json={"ids": [other, thread["id"]], "command_id": "b1"})
     assert reordered.status_code == 200 and reordered.json()["threads"] == []
@@ -178,20 +178,19 @@ def test_chat_images_notices_and_pin_order_belong_to_their_owner(web, alice, bob
     sign_in(web, alice)
     shown = web.get(f"/chat/images/{sha}")
     assert shown.status_code == 200 and shown.content == pixels
-    shown = web.get(preview["url"])
-    assert shown.status_code == 200 and shown.content == pixels
+    assert web.get(preview).status_code == 404
     assert web.post("/chat/threads/pin-order", json={"ids": [other, thread["id"]], "command_id": "a1"}).status_code == 200
     assert pins() == [1, 0]
     assert web.post(f"/chat/notices/{notice['id']}/dismiss").status_code == 200
     assert notices.list_open(alice) == []
 
 
-def test_assistant_fill_requires_an_empty_draft(web, alice):
+def test_if_empty_refuses_to_overwrite_a_draft(web, alice):
     from app import chat_drafts
 
     sign_in(web, alice)
     key = chats.create_thread(alice, model="offline")["id"]
-    data = {"key": key, "text": "first", "origin": "assistant", "if_empty": True}
+    data = {"key": key, "text": "first", "origin": "tab", "if_empty": True}
     assert web.put("/chat/drafts", json=data).status_code == 204
     assert web.put("/chat/drafts", json={**data, "text": "second"}).status_code == 409
     assert chat_drafts.list_drafts(alice) == {key: "first"}
@@ -624,10 +623,6 @@ def test_the_shared_revoke_route_removes_a_personal_key_and_refuses_what_it_cann
 # it. A new route with an id fails test_every_route_with_an_id_is_covered
 # until it is tested and listed here.
 ISOLATED = {
-    # assistant/test_returns.py::test_only_the_original_held_message_can_be_released
-    ("POST", "/assistant/delegations/{ident}/release"),
-    # test_a_chat_question_is_dismissed_only_by_its_owner
-    ("POST", "/assistant/questions/{public_id}/dismiss"),
     # test_cached_history_page_is_private_even_with_a_valid_cursor
     ("GET", "/chat/threads/{thread_id}/history"),
     # test_threads_and_runs_are_private_to_their_owner
@@ -647,7 +642,7 @@ ISOLATED = {
     ("GET", "/chat/runs/{run_id}/images/{event_id}"), ("POST", "/chat/runs/{run_id}/cancel"),
     ("POST", "/chat/runs/{run_id}/resume"), ("POST", "/chat/runs/{run_id}/message"), ("DELETE", "/chat/runs/{run_id}/message/{message_id}"),
     # test_chat_images_notices_and_pin_order_belong_to_their_owner
-    ("GET", "/assistant/media/{path:path}"), ("GET", "/chat/images/{sha}"), ("POST", "/chat/notices/{notice_id}/dismiss"),
+    ("GET", "/chat/images/{sha}"), ("POST", "/chat/notices/{notice_id}/dismiss"),
     # test_project_instructions_cannot_be_written_into_another_accounts_project
     ("PUT", "/chat/threads/{thread_id}/project-agents"),
     # test_hosts_and_projects_are_private_to_their_owner
@@ -713,7 +708,7 @@ def test_every_route_with_an_id_is_covered():
     assert not covered - with_ids, sorted(covered - with_ids)
 
 
-def test_a_chat_question_is_dismissed_only_by_its_owner(web, alice, bob):
+def test_retired_route_cannot_dismiss_any_chat_question(web, alice, bob):
     thread = chats.create_thread(alice, model="offline")
     pk = chats.resolve_thread_pk(alice, thread["id"])
     asked = {"id": "m1", "tools": [{"id": "t1", "name": "ask_user", "status": "done", "ends_turn": True,
@@ -727,8 +722,8 @@ def test_a_chat_question_is_dismissed_only_by_its_owner(web, alice, bob):
     assert db.fetchone("SELECT 1 FROM chat_questions WHERE thread_id=?", (pk,))
 
     sign_in(web, alice)
-    assert web.post(path).status_code == 200
-    assert not db.fetchone("SELECT 1 FROM chat_questions WHERE thread_id=?", (pk,))
+    assert web.post(path).status_code == 404
+    assert db.fetchone("SELECT 1 FROM chat_questions WHERE thread_id=?", (pk,))
 
 
 def test_alerts_memories_and_grants_belong_to_their_owner(web, alice, bob):

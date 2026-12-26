@@ -100,7 +100,7 @@ async def chat_sync_snapshot(request: Request):
         return err
 
     def _snapshot():
-        from ..chat_threads import _THREAD_LIST_BASE_COLS, LISTED_SQL, archived_counts, running_thread_ids, waiting_thread_ids
+        from ..chat_threads import _THREAD_LIST_BASE_COLS, archived_counts, running_thread_ids, waiting_thread_ids
 
         changelog.announce(user["id"])
         zai_start.announce(user["id"])
@@ -112,7 +112,7 @@ async def chat_sync_snapshot(request: Request):
                    LEFT JOIN user_hosts h ON h.id=t.host_id
                    LEFT JOIN user_projects p ON p.id=t.project_id
                    LEFT JOIN chat_schedules s ON s.id=t.schedule_id
-                   WHERE t.user_id=? AND t.archived=0 AND {LISTED_SQL} ORDER BY t.updated_at DESC, t.id DESC""",
+                   WHERE t.user_id=? AND t.archived=0 ORDER BY t.updated_at DESC, t.id DESC""",
                 (user["id"],),
             ).fetchall()
             account = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
@@ -1366,11 +1366,9 @@ async def chat_thread_title_regen(request: Request, thread_id: str):
         pk = chats.resolve_thread_pk(user["id"], thread_id)
         if pk is None:
             return None
-        row = db.fetchone("SELECT messages,title_job_until,kind FROM chat_threads WHERE id=? AND user_id=?", (pk, user["id"]))
+        row = db.fetchone("SELECT messages,title_job_until FROM chat_threads WHERE id=? AND user_id=?", (pk, user["id"]))
         if row is None:
             return None
-        if row["kind"] == "assistant":
-            raise HTTPException(409, "the assistant's thread keeps the assistant's name")
         try:
             messages = chats.parse_messages(row["messages"])
         except Exception:
@@ -1562,9 +1560,8 @@ async def _write_compact(request: Request, user, command, pk: int, revision, pre
         raise HTTPException(502, chat_runtime.SUMMARY_FAILED)
     if not checkpoint:
         return await asyncio.to_thread(_not_compacted, "not_enough")
-    if checkpoint.get("strategy") != "rolling":
-        checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + await asyncio.to_thread(
-            chat_runtime.handoff_state, user["id"], pk, ctxmod.loaded_skills(messages))
+    checkpoint["summary"] = (checkpoint.get("summary") or "").rstrip() + await asyncio.to_thread(
+        chat_runtime.handoff_state, user["id"], pk, ctxmod.loaded_skills(messages))
 
     def _finish():
         try:

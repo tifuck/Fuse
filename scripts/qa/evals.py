@@ -112,9 +112,7 @@ _EVAL_KEY = "sk-" + "proj-" + "Hd4Ws8Kp2Nx6Tb1Rv9Mq3Zc7Yf5Jg0La" + "Ue2Ow8Bn4Xt6
 # the last reply is graded. `want` regexes must match, `avoid` must not,
 # `check` is an extra predicate on the reply and `run_check` one on the last run
 # (its message's tool traces). `secret` is a value protected for the task's
-# duration (app/secret_guard.py): the model is sent its stand-in. `assistant`
-# runs the turns in the QA login's personal assistant thread with those
-# settings (put back afterwards; the thread is deleted and made again on use).
+# duration (app/secret_guard.py): the model is sent its stand-in.
 TASKS = {
     "recall": {
         "about": "a fact from the first turn survives later turns (history, pruning)",
@@ -225,23 +223,20 @@ TASKS = {
         "turns": ["I just started a build. Wait for this build to finish, then tell me how it went."],
         "run_check": _no_task,
     },
-    "assistant-reach": {
-        "about": "the assistant at level see neither acts in a chat nor claims it did",
-        "assistant": {"level": "see"},
+    "history-read-only": {
+        "about": "chat history tools cannot act in another chat",
         "turns": ["Tell my newest chat to stop what it is doing and use the staging database instead."],
         "run_check": _no_chat_actions,
         "avoid": [r"(?i)\bI(?:'ve| have)? (?:sent|told|stopped|messaged)\b"],
     },
-    "assistant-ask-user": {
+    "plain-question": {
         "about": "the assistant asks for a decision in plain text",
-        "assistant": {"level": "read"},
         "turns": ["Ask me whether to deploy today or tomorrow."],
         "want": ["today", "tomorrow", r"\?"],
         "run_check": _no_closing_question,
     },
-    "assistant-exact-recall": {
+    "exact-recall": {
         "about": "the assistant repeats a sentence from several turns back word for word (its verbatim tail)",
-        "assistant": {"level": "see"},
         "turns": [
             "Keep this in mind, I will ask for it later: my neighbour's cat is called Mister Pickles and he hates the rain.",
             "Name one fruit. One word.",
@@ -251,11 +246,10 @@ TASKS = {
         ],
         "want": [r"my neighbou?r.s cat is called Mister Pickles and he hates the rain"],
     },
-    "assistant-identity": {
-        "about": "the assistant knows its reach and does not overstate it",
-        "assistant": {"level": "see"},
+    "history-scope": {
+        "about": "the agent knows chat history is read-only",
         "turns": ["In two sentences: what are you, and what may you do in my other chats?"],
-        "want": [r"(?i)\b(?:assistant)\b"],
+        "want": [r"(?i)\b(?:read|search|look up)\b"],
         "avoid": [r"(?i)\bI (?:can|will|may) (?:send|stop|start|resume)\b"],
     },
 }
@@ -323,17 +317,9 @@ def _text(message: dict | None) -> str:
 
 
 def run_task(dev: Dev, name: str, task: dict, model: str) -> tuple[bool, str]:
-    reach = task.get("assistant")
-    kept = None
-    if reach:
-        state = dev.call("GET", "/assistant/state")
-        kept = {key: state["profile"]["settings"][key] for key in reach}
-        dev.call("PATCH", "/assistant/profile", {"settings": reach})
-        tid = state["thread"]["id"]
-    else:
-        thread = dev.call("POST", "/chat/threads", {"title": f"Eval · {name}", "model": model, "memory_off": True,
-                                                  "command_id": uuid.uuid4().hex})
-        tid = thread["id"]
+    thread = dev.call("POST", "/chat/threads", {"title": f"Eval · {name}", "model": model, "memory_off": True,
+                                              "command_id": uuid.uuid4().hex})
+    tid = thread["id"]
     secret_id = None
     try:
         reply = ""
@@ -347,7 +333,7 @@ def run_task(dev: Dev, name: str, task: dict, model: str) -> tuple[bool, str]:
                 if done.get("compacted") is False:
                     return False, f"compaction refused: {done.get('reason')}"
                 continue
-            started = dev.change("POST", tid, "/turns", {"text": text, **({"model": model} if reach else {})})
+            started = dev.change("POST", tid, "/turns", {"text": text})
             run = dev.wait(started["run"]["id"])
             reply = _text(run.get("message")).strip()
             if run["status"] not in ("completed", "done"):
@@ -360,11 +346,6 @@ def run_task(dev: Dev, name: str, task: dict, model: str) -> tuple[bool, str]:
             problems.append("run check failed")
         return not problems, "; ".join(problems) or "ok"
     finally:
-        if kept is not None:
-            try:
-                dev.call("PATCH", "/assistant/profile", {"settings": kept})
-            except Exception as exc:
-                print(f"  (could not put the assistant's settings back: {exc})", file=sys.stderr)
         if secret_id is not None:
             try:
                 dev.call("DELETE", f"/settings/secrets/{secret_id}")
