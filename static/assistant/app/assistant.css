@@ -675,8 +675,8 @@ a.as-dr-l:hover { background: var(--a-raise); }
 .as-toggle:has(input:checked) .as-switch::after { transform: translateX(20px); }
 .as-toggles { display: flex; flex-direction: column; gap: 8px; }
 .as-quietbox { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.as-quiet { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.as-quiet label { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border: 1px solid var(--a-line); border-radius: var(--a-r-m); background: var(--a-surface); }
+.as-quiet { display: flex; flex-wrap: wrap; gap: 8px; }
+.as-quiet label { flex: 1; display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border: 1px solid var(--a-line); border-radius: var(--a-r-m); background: var(--a-surface); }
 .as-quiet span { color: var(--a-muted); font-size: 13px; }
 .as-quiet input { min-height: 32px; border: 0; background: transparent; color: var(--a-text); font: 600 18px var(--a-font); color-scheme: inherit; }
 

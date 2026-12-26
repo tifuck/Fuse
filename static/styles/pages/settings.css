@@ -47,7 +47,9 @@
   align-items: center;
   gap: 0.65rem;
   flex-shrink: 0;
-  height: var(--chat-bar-h);
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--chat-bar-h);
   padding: 0 1.1rem;
   background: transparent;
   border: 0;
@@ -56,6 +58,8 @@
 :where(html:not(.is-chat-root)) .settings-bar .chat-bar-title {
   flex: 1 1 auto;
   min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 0.95rem;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -63,14 +67,24 @@
 :where(html:not(.is-chat-root)) .settings-tools {
   display: flex;
   align-items: center;
-  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
   order: 9;
   gap: 0.5rem;
   margin-left: auto;
 }
-/* The bar is 36px, 44px on touch: its buttons keep a rim of it. */
-html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { height: 26px; }
-@media (pointer: coarse) { html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { height: 36px; min-height: 0; } }
+/* Keep the usual rim around single-line actions, but let long labels wrap. */
+html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn {
+  height: auto;
+  min-height: 26px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+@media (max-width: 800px), (pointer: coarse) {
+  html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { min-height: 36px; }
+}
 :where(html:not(.is-chat-root)) .settings-tools:empty,
 :where(html:not(.is-chat-root)) .settings-tools:not(:has(*)) { display: none; }
 
@@ -115,7 +129,7 @@ html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { 
   padding: 0.2rem 0.55rem 0.85rem;
 }
 :where(html:not(.is-chat-root)) .settings-shell .app-rail-nav a { border-radius: var(--radius-sm); }
-@media (min-width: 801px) {
+@media (min-width: 1280px) {
   :where(html:not(.is-chat-root)) .settings-shell.history-collapsed { grid-template-columns: 0 minmax(0, 1fr); }
   :where(html:not(.is-chat-root)) .settings-shell.history-collapsed .app-rail { display: none; }
   :where(html:not(.is-chat-root)) .settings-shell:not(.history-collapsed) .settings-bar .chat-history-toggle { display: none; }
@@ -155,10 +169,8 @@ html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { 
 /* Between a phone and a wide window the rail is a strip of icons, so pages
    keep their width. Pointing at it or tabbing into it opens it over the page. */
 @media (min-width: 801px) and (max-width: 1279px) {
-  :where(html:not(.is-chat-root)) .settings-shell,
-  :where(html:not(.is-chat-root)) .settings-shell.history-collapsed { grid-template-columns: 2.75rem minmax(0, 1fr); }
-  :where(html:not(.is-chat-root)) .settings-shell .app-rail,
-  :where(html:not(.is-chat-root)) .settings-shell.history-collapsed .app-rail {
+  :where(html:not(.is-chat-root)) .settings-shell { grid-template-columns: 2.75rem minmax(0, 1fr); }
+  :where(html:not(.is-chat-root)) .settings-shell .app-rail {
     position: absolute;
     inset: 0 auto 0 0;
     display: flex;
@@ -213,7 +225,7 @@ html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { 
      Keep the dock in flow and shrink only the scrolling pane above it. */
   html:not([data-desktop-app]) .settings-stage {
     position: fixed;
-    inset: var(--sheet-top, 0px) 0 auto;
+    inset: var(--sheet-top, 0px) var(--safe-right) auto var(--safe-left);
     height: var(--sheet-height, 100%);
   }
   :where(html:not(.is-chat-root)) .settings-scroll { padding-bottom: 1.5rem; }
@@ -225,7 +237,7 @@ html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { 
     z-index: 8;
     border-top: 1px solid var(--line);
     background: #000;
-    padding: 0.25rem max(0.25rem, env(safe-area-inset-right)) calc(0.25rem + var(--safe-bottom)) max(0.25rem, env(safe-area-inset-left));
+    padding: 0.25rem 0.25rem calc(0.25rem + var(--safe-bottom));
   }
   :where(html:not(.is-chat-root)) .app-dock :is(a, button) {
     display: flex;
@@ -285,8 +297,8 @@ html:root body.is-settings .settings-shell .settings-bar .settings-tools .btn { 
     display: flex;
     flex-direction: column;
     position: fixed;
-    left: 0;
-    right: 0;
+    left: var(--safe-left);
+    right: var(--safe-right);
     bottom: calc(100% - var(--sheet-top, 0px) - var(--sheet-height, 100%));
     z-index: 21;
     max-height: min(max(82dvh, 30rem), var(--sheet-height, 100dvh));
@@ -518,13 +530,8 @@ html body.is-settings .settings-shell .set-search input[type="search"] { width: 
 }
 :where(html:not(.is-chat-root)) .set-jump a:hover { color: var(--mist); background: var(--raise); }
 :where(html:not(.is-chat-root)) .set-jump a[hidden] { display: none; }
-/* Only Settings has a sticky finder. Short screens scroll it away. */
-@media (min-height: 541px) {
-  [data-settings-page] :is(.set, .is-hit) { scroll-margin-top: 6.5rem; }
-  @container page (min-width: 64rem) {
-    [data-settings-page] :is(.set, .is-hit) { scroll-margin-top: 3.5rem; }
-  }
-}
+/* The scroll pane already supplies the gap below the sticky finder. */
+[data-settings-page] :is(.set, .is-hit) { scroll-margin-top: var(--set-find-height, 0px); }
 .set-empty { margin: 1rem 0; color: var(--mute); font-size: var(--fs-md); }
 .set-empty[hidden] { display: none; }
 ::highlight(set-hit) { background: color-mix(in srgb, var(--brass) 35%, transparent); color: var(--mist); }
@@ -558,6 +565,7 @@ label.check.set-switch input[type="checkbox"] { width: 2.1rem; height: 1.2rem; }
 }
 @media (max-height: 540px) {
   :where(html:not(.is-chat-root)) .set-find { position: static; }
+  [data-settings-page] :is(.set, .is-hit) { scroll-margin-top: 0; }
 }
 :where(html:not(.is-chat-root)) .settings-jump a {
   flex: none;

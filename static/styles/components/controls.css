@@ -143,7 +143,12 @@ form.stack, .auth-card form {
   gap: 0.85rem;
 }
 form.stack .btn { align-self: flex-start; }
-.auth-card form .btn { width: 100%; }
+.auth-card form .btn {
+  width: 100%;
+  min-height: var(--control);
+  height: auto;
+  white-space: normal;
+}
 input, select, textarea {
   background: var(--raise);
   border: 1px solid var(--line);
