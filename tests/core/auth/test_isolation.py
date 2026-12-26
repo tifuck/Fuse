@@ -37,6 +37,24 @@ def _thread_state(uid, public_id):
     return thread["title"], thread["revision"], len(thread["messages"])
 
 
+def test_cached_history_page_is_private_even_with_a_valid_cursor(web, alice, bob):
+    from app.chat_scrollback import PAGE_SIZE
+
+    rows = [{"role": "user", "content": f"private note {i}"} for i in range(PAGE_SIZE + 1)]
+    thread = chats.create_thread(alice, model="offline", messages=rows)
+    url = f"/chat/threads/{thread['id']}"
+    sign_in(web, alice)
+    tail = web.get(url, params={"history": 1}).json()
+    cursor = {"revision": tail["revision"], "before": tail["history_start"], "anchor": tail["messages"][0]["id"]}
+    page = web.get(url + "/history", params=cursor)
+    assert page.status_code == 200 and page.json()["messages"][0]["content"] == "private note 0"
+    before = _thread_state(alice, thread["id"])
+    sign_in(web, bob)
+    denied = web.get(url + "/history", params=cursor)
+    assert denied.status_code == 404 and "private note" not in denied.text
+    assert _thread_state(alice, thread["id"]) == before
+
+
 def test_threads_and_runs_are_private_to_their_owner(web, alice, bob):
     thread = chats.create_thread(alice, model="offline", title="Alice thread", context="alice-private-context")
     tid = thread["id"]
@@ -610,6 +628,8 @@ ISOLATED = {
     ("POST", "/assistant/delegations/{ident}/release"),
     # test_a_chat_question_is_dismissed_only_by_its_owner
     ("POST", "/assistant/questions/{public_id}/dismiss"),
+    # test_cached_history_page_is_private_even_with_a_valid_cursor
+    ("GET", "/chat/threads/{thread_id}/history"),
     # test_threads_and_runs_are_private_to_their_owner
     ("GET", "/chat/threads/{thread_id}"), ("PATCH", "/chat/threads/{thread_id}"), ("DELETE", "/chat/threads/{thread_id}"),
     ("POST", "/chat/threads/{thread_id}/turns"), ("POST", "/chat/threads/{thread_id}/queue"),
