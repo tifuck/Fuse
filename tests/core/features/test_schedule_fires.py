@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app import chat_runs, chat_store, chats, db, schedules
+from tests.core.auth._support import sign_in, web_client
 from tests.core.helpers import fake_provider, quick_user, run_async, text_frames, wait_until, wait_until_async
 
 from ._support import (add_fire, at, clock, fire_row, fires, make_host, make_project, make_schedule, set_due, stored,
@@ -561,6 +562,59 @@ def test_fresh_threads_are_trimmed_to_the_cap_without_touching_other_chats(fresh
     assert db.fetchone("SELECT COUNT(*) AS n FROM chat_threads WHERE schedule_id=?", (item["id"],))["n"] == 3
 
 
+@pytest.mark.parametrize("fresh", [True, False])
+def test_rejected_admission_neither_evicts_chats_nor_leaves_an_empty_chat(fresh_db, fresh):
+    uid = quick_user()
+    item = hourly(uid, fresh_each_fire=fresh)
+    for n in range(2):
+        old = chats.create_thread(uid, title=f"old {n}", schedule_id=item["id"])
+    pk = chats.resolve_thread_pk(uid, old["id"])
+    db.execute("UPDATE chat_schedules SET thread_id=? WHERE id=?", (pk, item["id"]))
+    db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (json.dumps([
+        {"role": "assistant", "content": "x"} for _ in range(chats.MSG_MAX - 9)]), pk))
+    refusal = chats.ChatValidationError("capacity", 429)
+    with picked(), patch.object(schedules, "FRESH_CAP", 2), patch.object(schedules, "CONTINUITY_KEEP", 2), \
+            patch.object(schedules, "admit_fire", side_effect=refusal) as admit:
+        for minute in (0, 2):
+            with clock(f"2030-03-04T07:0{minute}:05Z"):
+                run_async(schedules.tick())
+    assert admit.call_count == 2
+    assert {row["title"] for row in chats.list_threads(uid)} == {"old 0", "old 1"}
+    assert stored(item["id"])["thread_id"] == pk
+    fire = fire_row(item["id"], SLOT)
+    assert (fire["status"], fire["thread_id"], fire["run_id"]) == ("skipped_capacity", None, None)
+
+
+def test_root_started_during_model_lookup_is_an_overlap(fresh_db):
+    uid = quick_user()
+    item = hourly(uid)
+    thread = chats.create_thread(uid, schedule_id=item["id"])
+    pk = chats.resolve_thread_pk(uid, thread["id"])
+    db.execute("UPDATE chat_schedules SET thread_id=? WHERE id=?", (pk, item["id"]))
+
+    async def pick_while_starting(*args, **kwargs):
+        chat_store.start_turn(uid, pk, "busy", None, None)
+        return object()
+
+    with clock(SLOT), patch("app.sources.pick", new=pick_while_starting):
+        run_async(schedules.tick())
+    assert fire_row(item["id"], SLOT)["status"] == "skipped_overlap"
+
+
+def test_unreadable_continuity_chat_fails_instead_of_skipping_as_busy(fresh_db):
+    uid = quick_user()
+    item = hourly(uid)
+    thread = chats.create_thread(uid, schedule_id=item["id"])
+    pk = chats.resolve_thread_pk(uid, thread["id"])
+    db.execute("UPDATE chat_schedules SET thread_id=? WHERE id=?", (pk, item["id"]))
+    db.execute("UPDATE chat_threads SET messages='{}' WHERE id=?", (pk,))
+    with clock(SLOT), picked(), patch("app.push.notify_user", new=AsyncMock()) as notify:
+        run_async(schedules.tick())
+    fire = fire_row(item["id"], SLOT)
+    assert fire["status"] == "failed" and "unreadable" in fire["error"]
+    notify.assert_awaited_once()
+
+
 def test_a_paused_disabled_or_deleted_schedule_admits_no_automatic_run(fresh_db):
     uid = quick_user()
     thread = chats.create_thread(uid, model="offline", tools=[])
@@ -600,6 +654,64 @@ def test_stopping_a_chat_pauses_only_the_continuity_schedules_bound_to_it(fresh_
     assert [stored(i["id"])["paused"] for i in (continuity, fresh, elsewhere)] == [1, 0, 0]
 
 
+def test_run_now_receipt_tracks_its_own_fire_even_after_another_run(fresh_db):
+    uid = quick_user()
+    item = hourly(uid, fresh_each_fire=True)
+    other = hourly(uid, name="other")
+    url = f"/schedules/{item['public_id']}/run"
+    with web_client() as web, picked(), patch.object(chat_runs, "start", new=AsyncMock()) as start:
+        sign_in(web, uid)
+        first = web.post(url, json={"command_id": "one"}).json()
+        second = web.post(url, json={"command_id": "two"}).json()
+        again = web.post(url, json={"command_id": "one"}).json()
+        assert again["command_id"] == "one" and again["fire"] == first["fire"]
+        assert again["fire"]["thread_id"] == first["thread_id"] != second["thread_id"]
+        assert len(fires(item["id"])) == start.await_count == 2
+        assert web.post(f"/schedules/{other['public_id']}/run", json={"command_id": "one"}).status_code == 409
+        assert not fires(other["id"])
+
+
+def test_manual_replay_during_pick_and_after_an_uncertain_commit_keeps_one_fire(fresh_db):
+    uid = quick_user()
+    item = hourly(uid, fresh_each_fire=True)
+    start = chat_store.start_turn
+    pending = []
+
+    def commit_then_raise(*args, **kwargs):
+        start(*args, **kwargs)
+        raise RuntimeError("lost commit acknowledgment")
+
+    async def retry_during_pick(*args, **kwargs):
+        pending.append(await schedules.run_now(uid, item["id"], command_id="retry"))
+        return object()
+
+    with patch("app.sources.pick", new=retry_during_pick), patch.object(chat_store, "start_turn", new=commit_then_raise):
+        result = run_async(schedules.run_now(uid, item["id"], command_id="retry"))
+        replay = run_async(schedules.run_now(uid, item["id"], command_id="retry"))
+    assert pending[0]["fire"]["status"] == "queued"
+    assert pending[0]["fire"]["id"] == result["fire"]["id"]
+    assert replay["fire"] == result["fire"] and replay["fire"]["status"] == "running"
+    assert len(fires(item["id"])) == len(chats.list_threads(uid)) == 1
+    assert chats.get_thread(uid, result["fire"]["thread_id"])["messages"]
+
+
+def test_run_now_receipt_does_not_retry_a_skip_or_return_the_previous_chat_as_its_result(fresh_db):
+    uid = quick_user()
+    item = hourly(uid)
+    url = f"/schedules/{item['public_id']}/run"
+    with web_client() as web, picked(), patch.object(chat_runs, "start", new=AsyncMock()):
+        sign_in(web, uid)
+        first = web.post(url, json={"command_id": "one"}).json()
+        skipped = web.post(url, json={"command_id": "two"}).json()
+        assert skipped["thread_id"] == first["thread_id"]
+        fire = skipped["fire"]
+        assert (fire["status"], fire["error"], fire["thread_id"], fire["run_id"]) == (
+            "skipped_overlap", "already running", "", "")
+        chat_store.finish_run(first["fire"]["run_id"], {"content": "done"}, "completed")
+        assert web.post(url, json={"command_id": "two"}).json()["fire"] == fire
+        assert len(fires(item["id"])) == 2
+
+
 def test_run_now_fires_without_consuming_the_next_slot(fresh_db):
     uid = quick_user()
     item = hourly(uid)
@@ -611,5 +723,6 @@ def test_run_now_fires_without_consuming_the_next_slot(fresh_db):
     assert stored(item["id"])["firing_at"] == "2030-03-04T06:30:00Z"
     [fire] = schedules.list_fires(uid, item["public_id"])
     assert (fire["trigger"], fire["status"]) == ("manual", "running") and fire["run_id"]
+    assert after["fire"] == fire
     with pytest.raises(schedules.ScheduleError):
         run_async(schedules.run_now(quick_user("other@core.test"), item["public_id"]))

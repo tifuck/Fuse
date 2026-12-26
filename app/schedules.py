@@ -9,11 +9,11 @@ import secrets
 import threading
 import time
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import accounts, chats, cron, db, hosts
+from . import accounts, chat_tx, chats, cron, db, hosts
 from .cron import CronError, iso_utc, parse_iso_utc, utcnow
 from .security import limiter
 from .skill_parse import SkillError
@@ -653,15 +653,31 @@ def retired_watch(item):
     return (item.get("public_id") or "").startswith("s_ap_")
 
 
+@contextmanager
+def _schedule_command(user_id, command_id, intent, transaction=None):
+    try:
+        with db.tx() if transaction is None else nullcontext(transaction) as conn:
+            if transaction is None:
+                conn.execute("BEGIN IMMEDIATE")
+            # Serialize receipts and per-owner counts (including PATCH conversions)
+            # before the first snapshot read. BEGIN alone does not lock on MariaDB.
+            conn.execute("SELECT id FROM users WHERE id=?" + db.for_update(conn), (user_id,)).fetchone()
+            fingerprint, previous = chat_tx.command(conn, user_id, command_id, intent)
+            if previous is None and not limiter.allow(f"schedules:{user_id}", 30, 60):
+                raise ScheduleError("too many schedule changes", 429)
+            yield conn, fingerprint, previous
+    except chats.ChatValidationError as exc:
+        raise ScheduleError(exc.detail, exc.status_code) from exc
+
+
 def create_schedule(user_id: int, raw: dict, transaction=None) -> dict:
-    if not limiter.allow(f"schedules:{user_id}", 30, 60):
-        raise ScheduleError("too many schedule changes", 429)
-    with db.tx() if transaction is None else nullcontext(transaction) as conn:
-        if transaction is None:
-            conn.execute("BEGIN IMMEDIATE")
-        # Serialize per-owner counts, including PATCH conversions, before the
-        # first snapshot read. BEGIN alone does not lock anything on MariaDB.
-        conn.execute("SELECT id FROM users WHERE id=?" + db.for_update(conn), (user_id,)).fetchone()
+    command_id = raw.get("command_id")
+    with _schedule_command(user_id, command_id, ["schedule.create", raw], transaction) as (conn, fingerprint, previous):
+        if previous is not None:
+            found = get_schedule(user_id, previous["schedule_id"], conn=conn)
+            if not found:
+                raise ScheduleError("schedule not found", 404)
+            return found
         item = _normalize(user_id, raw, conn=conn)
         now = db.now()
         n = conn.execute("SELECT COUNT(*) AS n FROM chat_schedules WHERE user_id=?", (user_id,)).fetchone()["n"]
@@ -694,6 +710,7 @@ def create_schedule(user_id: int, raw: dict, transaction=None) -> dict:
         found = get_schedule(user_id, public, conn=conn)
         if found is None:
             raise ScheduleError("could not create schedule", 500)
+        chat_tx.remember(conn, user_id, command_id, fingerprint, {"schedule_id": public})
         return found
 
 
@@ -783,31 +800,32 @@ def delete_schedule(user_id: int, token) -> None:
         conn.execute("DELETE FROM chat_schedules WHERE id=? AND user_id=?", (existing["id"], user_id))
 
 
+_FIRE_SQL = """SELECT f.*, t.public_id AS thread_public_id
+               FROM schedule_fires f
+               LEFT JOIN chat_threads t ON t.id=f.thread_id AND t.user_id=f.user_id
+               WHERE f.schedule_id=? AND f.user_id=?"""
+
+
+def _public_fire(row) -> dict:
+    return {
+        "id": row["fire_id"],
+        "trigger": row["trigger"],
+        "status": row["status"],
+        "started_at": row["started_at"],
+        "finished_at": row["finished_at"] or "",
+        "error": row["error"] or "",
+        "thread_id": row["thread_public_id"] or "",
+        "run_id": row["run_id"] or "",
+    }
+
+
 def list_fires(user_id: int, token, *, limit: int = 40) -> list[dict]:
     item = get_schedule(user_id, token)
     if item is None:
         raise ScheduleError("schedule not found", 404)
-    rows = db.fetchall(
-        """SELECT f.*, t.public_id AS thread_public_id
-           FROM schedule_fires f
-           LEFT JOIN chat_threads t ON t.id=f.thread_id
-           WHERE f.schedule_id=? AND f.user_id=?
-           ORDER BY f.id DESC LIMIT ?""",
-        (item["id"], user_id, max(1, min(int(limit), 100))),
-    )
-    out = []
-    for row in rows:
-        out.append({
-            "id": row["fire_id"],
-            "trigger": row["trigger"],
-            "status": row["status"],
-            "started_at": row["started_at"],
-            "finished_at": row["finished_at"] or "",
-            "error": row["error"] or "",
-            "thread_id": row["thread_public_id"] or "",
-            "run_id": row["run_id"] or "",
-        })
-    return out
+    rows = db.fetchall(_FIRE_SQL + " ORDER BY f.id DESC LIMIT ?",
+                       (item["id"], user_id, max(1, min(int(limit), 100))))
+    return [_public_fire(row) for row in rows]
 
 
 def _event_block(event: str | None, host: str) -> str:
@@ -1042,6 +1060,7 @@ def _capacity() -> tuple[int, dict[int, int]]:
 
 async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
     from . import chat_runs, chat_store
+    from .chat_run_state import ActiveRunError
     from .vault import VaultLocked, get_dek, pin_run
 
     user_id = schedule["user_id"]
@@ -1111,75 +1130,59 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
         kind = "project" if schedule["target"] == "project" else "chat"
         hid = (project or {}).get("host_id") if project else None
         pid = schedule.get("project_id") if project else None
-        thread = None
         reused = None
-        if schedule["fresh_each_fire"]:
-            n = db.fetchone(
-                "SELECT COUNT(*) AS n FROM chat_threads WHERE user_id=? AND schedule_id=?",
-                (user_id, schedule["id"]),
-            )["n"]
-            if int(n) >= FRESH_CAP:
-                _trim_schedule_threads(user_id, schedule["id"], keep_id=schedule.get("thread_id") or 0, cap=FRESH_CAP - 1)
-            title = f"Scheduled: {schedule['name']}"[: chats.TITLE_MAX]
-            if schedule["fresh_each_fire"]:
-                title = f"Scheduled: {schedule['name']} · {utcnow().strftime('%Y-%m-%d')}"[: chats.TITLE_MAX]
-            thread = chats.create_thread(
-                user_id, model=schedule["model"], title=title, tools=schedule["tools"],
-                kind=kind, host_id=hid, project_id=pid, schedule_id=schedule["id"],
+        trim_cap = FRESH_CAP if schedule["fresh_each_fire"] else None
+        if not schedule["fresh_each_fire"] and schedule.get("thread_id"):
+            # Only the transcript's length, not the transcript: this runs
+            # under _START_LOCK. A stored transcript holds only rows
+            # parse_messages keeps (invalid JSON counts 0, as it parses).
+            row = db.fetchone(
+                "SELECT id, JSON_LENGTH(messages) AS n, kind, host_id, project_id"
+                " FROM chat_threads WHERE id=? AND user_id=?",
+                (schedule["thread_id"], user_id),
             )
-        else:
-            thread_pk = schedule.get("thread_id")
-            if thread_pk:
-                # Only the transcript's length, not the transcript: this runs
-                # under _START_LOCK. A stored transcript holds only rows
-                # parse_messages keeps (invalid JSON counts 0, as it parses).
-                row = db.fetchone(
-                    "SELECT id, JSON_LENGTH(messages) AS n, kind, host_id, project_id"
-                    " FROM chat_threads WHERE id=? AND user_id=?",
-                    (thread_pk, user_id),
-                )
-                if row and kind == "project" and (row["host_id"], row["project_id"]) != (hid, pid):
-                    # The schedule was retargeted since this thread was made;
-                    # the thread's binding decides host and cwd, so start a
-                    # new continuity thread rather than run on the old target.
-                    # (Chat targets are left alone: a chat may legitimately
-                    # have been promoted into a project by its own work.)
-                    row = None
-                if row:
-                    if int(row["n"] or 0) + 2 > chats.MSG_MAX - 8:
-                        title = f"Scheduled: {schedule['name']}"[: chats.TITLE_MAX]
-                        thread = chats.create_thread(
-                            user_id, model=schedule["model"], title=title, tools=schedule["tools"],
-                            kind=kind, host_id=hid, project_id=pid, schedule_id=schedule["id"],
-                        )
-                        _trim_schedule_threads(user_id, schedule["id"], keep_id=_thread_pk(thread), cap=CONTINUITY_KEEP)
-                    else:
-                        reused = int(row["id"])
-            if thread is None and reused is None:
-                title = f"Scheduled: {schedule['name']}"[: chats.TITLE_MAX]
-                thread = chats.create_thread(
-                    user_id, model=schedule["model"], title=title, tools=schedule["tools"],
-                    kind=kind, host_id=hid, project_id=pid, schedule_id=schedule["id"],
-                )
-        thread_pk = reused or _thread_pk(thread)
+            if row and kind == "project" and (row["host_id"], row["project_id"]) != (hid, pid):
+                # The schedule was retargeted since this thread was made;
+                # the thread's binding decides host and cwd, so start a
+                # new continuity thread rather than run on the old target.
+                # (Chat targets are left alone: a chat may legitimately
+                # have been promoted into a project by its own work.)
+                row = None
+            if row:
+                if int(row["n"] or 0) + 2 > chats.MSG_MAX - 8:
+                    trim_cap = CONTINUITY_KEEP
+                else:
+                    reused = int(row["id"])
+        new_thread = None
+        if reused is None:
+            title = f"Scheduled: {schedule['name']}"
+            if schedule["fresh_each_fire"]:
+                title += f" · {utcnow().strftime('%Y-%m-%d')}"
+            new_thread = {"title": title[:chats.TITLE_MAX], "kind": kind, "host_id": hid, "project_id": pid}
         coding_override = schedule["target"] == "project" or bool(schedule["allow_coding"])
         try:
             result = chat_store.start_turn(
-                user_id, thread_pk, prompt, None, None,
+                user_id, reused, prompt, None, None, new_schedule_thread=new_thread,
                 model=schedule["model"], tools=schedule["tools"],
                 reasoning_effort=schedule["reasoning_effort"] or None,
                 auto_title=False, auto=True, scheduled=True, coding_override=coding_override,
                 schedule_id=schedule["id"], schedule_manual=slot.startswith("manual:"), schedule_slot=slot,
                 schedule_snapshot=schedule, schedule_fire=fire,
             )
+        except ActiveRunError as exc:
+            return ("skipped_overlap", str(exc.detail), schedule["recur_kind"] != "once"), None, None
         except chats.ChatValidationError as exc:
-            if exc.status_code == 409:
-                return ("skipped_overlap", str(exc.detail), schedule["recur_kind"] != "once"), None, None
             if exc.status_code == 429:
                 return ("skipped_capacity", str(exc.detail), False), None, None
             raise ScheduleError(str(exc.detail), exc.status_code) from exc
-        run = result.get("run") or {}
-        run_id = run.get("id")
+        run = result["run"]
+        run_id = run["id"]
+        thread_pk = run["thread_id"]
+        if trim_cap is not None:
+            try:
+                _trim_schedule_threads(user_id, schedule["id"], keep_id=thread_pk, cap=trim_cap)
+            except Exception:
+                logger.exception("Failed to trim threads for schedule %s", schedule["id"])
         if coding_override:
             try:
                 get_dek(user_id)
@@ -1248,14 +1251,6 @@ async def _fire(schedule: dict, fire: dict, *, consume_slot: bool) -> None:
         logger.exception("schedule fire failed")
         if not run_id:
             await finish("failed", "internal error", thread_pk, run_id, consume=True)
-
-
-def _thread_pk(thread) -> int | None:
-    if not thread:
-        return None
-    token = thread.get("id")
-    row = db.fetchone("SELECT id FROM chat_threads WHERE public_id=? OR id=?", (str(token), token if isinstance(token, int) else -1))
-    return int(row["id"]) if row else None
 
 
 # updated_at also changes on run completion, and has only second precision.
@@ -1688,40 +1683,51 @@ async def loop(app):
         await asyncio.sleep(max(0.5, min(delay, 5.0)))
 
 
-async def run_now(user_id: int, token) -> dict:
-    if not limiter.allow(f"schedules:{user_id}", 30, 60):
-        raise ScheduleError("too many schedule changes", 429)
-    fire_id = str(uuid4())
-    slot = "manual:" + fire_id
-
+async def run_now(user_id: int, token, *, command_id=None) -> dict:
     def queue():
-        found = get_schedule(user_id, token)
-        if found is not None:
+        intent = ["schedule.run", str(token)]
+        with _schedule_command(user_id, command_id, intent) as (conn, fingerprint, previous):
+            found = get_schedule(user_id, token, conn=conn)
+            if found is None:
+                raise ScheduleError("schedule not found", 404)
+            if previous is not None:
+                return found, previous["fire_id"], False
             if retired_watch(found):
                 raise ScheduleError("this watch is retired; create a new task instead", 409)
-            db.execute(
+            fire_id = str(uuid4())
+            conn.execute(
                 """INSERT INTO schedule_fires(schedule_id, user_id, trigger, status, slot_key, fire_id, started_at)
                    VALUES(?,?, 'manual', 'queued', ?, ?, ?)""",
-                (found["id"], user_id, slot, fire_id, db.now()),
+                (found["id"], user_id, "manual:" + fire_id, fire_id, db.now()),
             )
-        return found
+            chat_tx.remember(conn, user_id, command_id, fingerprint, {"fire_id": fire_id})
+            return found, fire_id, True
 
-    item = await asyncio.to_thread(queue)
-    if item is None:
-        raise ScheduleError("schedule not found", 404)
-    fire = {"slot_key": slot, "fire_id": fire_id, "status": "queued", "run_id": None}
-    if item.get("watch"):
-        watch = item["watch"]
-        fire["event"] = "(manual run; output of the last check)\n" + (watch.get("last_output") or "(not checked yet)")
-        fire["event_host"] = watch.get("host_alias") or ""
-    _inflight_enter(item["id"])
-    try:
-        await _fire(item, fire, consume_slot=False)
-    finally:
-        # Manual fires never claim firing_at; leaving it alone keeps a
-        # concurrent scheduled claim's marker intact.
-        _inflight_exit(item["id"])
-    return await asyncio.to_thread(get_schedule, user_id, item["public_id"]) or item
+    item, fire_id, dispatch = await asyncio.to_thread(queue)
+    slot = "manual:" + fire_id
+    if dispatch:
+        fire = {"slot_key": slot, "fire_id": fire_id, "status": "queued", "run_id": None}
+        if item.get("watch"):
+            watch = item["watch"]
+            fire["event"] = "(manual run; output of the last check)\n" + (watch.get("last_output") or "(not checked yet)")
+            fire["event_host"] = watch.get("host_alias") or ""
+        _inflight_enter(item["id"])
+        try:
+            await _fire(item, fire, consume_slot=False)
+        finally:
+            # Manual fires never claim firing_at; leaving it alone keeps a
+            # concurrent scheduled claim's marker intact.
+            _inflight_exit(item["id"])
+
+    def outcome():
+        # Another fire can already own the schedule's last status and thread.
+        current = get_schedule(user_id, item["public_id"])
+        row = db.fetchone(_FIRE_SQL + " AND f.slot_key=?", (item["id"], user_id, slot))
+        if not current or not row:
+            raise ScheduleError("schedule fire not found", 404)
+        return dict(current, fire=_public_fire(row))
+
+    return await asyncio.to_thread(outcome)
 
 
 async def fire_event(item: dict, event: str, *, host_alias: str = "", probe_result=None) -> bool:

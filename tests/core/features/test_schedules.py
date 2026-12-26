@@ -8,6 +8,7 @@ import pytest
 
 from app import chats, db, hosts, schedules
 from app.schedules import ScheduleError
+from tests.core.auth._support import sign_in, web_client
 from tests.core.helpers import quick_user
 from tests.core.threads.test_lock_order import _race
 
@@ -117,6 +118,24 @@ def test_pausing_clears_the_next_run_and_preview(fresh_db):
         assert schedules.preview_fires(paused) == []
         resumed = schedules.patch_schedule(uid, item["public_id"], {"paused": False})
     assert resumed["next_fire_at"] == "2026-10-20T07:00:00Z"
+
+
+def test_create_receipt_replays_only_its_owners_request_and_never_recreates(fresh_db):
+    uid = quick_user()
+    body = {"name": "hourly", "prompt": "hi", "model": "offline", "recur_kind": "every",
+            "every_seconds": 3600, "command_id": "create-hourly"}
+    with web_client() as web:
+        sign_in(web, uid)
+        first = web.post("/schedules", json=body).json()
+        again = web.post("/schedules", json=body).json()
+        assert first["id"] == again["id"] and again["command_id"] == body["command_id"]
+        assert web.post("/schedules", json=dict(body, name="other")).status_code == 409
+        assert len(schedules.list_schedules(uid)) == 1
+        schedules.delete_schedule(uid, first["id"])
+        assert web.post("/schedules", json=body).status_code == 404
+        assert not schedules.list_schedules(uid)
+        sign_in(web, quick_user("other@core.test"))
+        assert web.post("/schedules", json=body).json()["id"] != first["id"]
 
 
 def test_schedule_count_is_capped_per_account(fresh_db):

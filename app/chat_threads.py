@@ -13,6 +13,7 @@ import logging
 import re
 import threading
 import time
+from contextlib import nullcontext
 from uuid import uuid4
 
 from . import chat_images, db
@@ -725,7 +726,8 @@ def create_thread(
     bypass_permissions: bool | None = None,
     auto_permissions: bool | None = None,
     memory_off: bool | None = None,
-) -> dict:
+    _turn_conn=None,
+) -> dict | int:
     from . import chat_store as store
     from . import hosts
 
@@ -739,7 +741,7 @@ def create_thread(
     tool_json = json.dumps(parse_thread_tools(tools, strict=tools is not None), separators=(",", ":"))
     payload = json.dumps(msgs, ensure_ascii=False, separators=(",", ":"))
     ts = db.now()
-    with store.transaction() as conn:
+    with store.transaction() if _turn_conn is None else nullcontext(_turn_conn) as conn:
         fingerprint, previous = store.command(conn, user_id, command_id, request)
         if previous is not None:
             return previous
@@ -805,6 +807,10 @@ def create_thread(
         )
         if memory_off:
             conn.execute("UPDATE chat_threads SET memory_off=1 WHERE id=?", (tid,))
+        if _turn_conn is not None:
+            # The first turn owns the transaction and publishes both updates
+            # after admission, not an intermediate empty chat.
+            return tid
         # Its project's session count and latest session changed.
         if proj is not None:
             hosts.projects_changed(conn, user_id)
