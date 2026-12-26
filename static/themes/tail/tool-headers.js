@@ -1,3 +1,4 @@
+import { lookupVerbs } from '../../chat/traces/history.js';
 // tool-headers presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 // Tail: the verb column is one short lower-case word.
@@ -8,6 +9,7 @@ function consoleVerb(name, trace) {
   }
 
 function baseVerb(name, trace) {
+    if (Object.hasOwn(lookupVerbs, name)) return lookupVerbs[name];
     if (name === "fuse-steer") return "Notice";
     {
       if (name === "grep" || name === "glob") return "Search";
