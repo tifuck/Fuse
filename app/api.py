@@ -94,15 +94,21 @@ async def http_errors(request: Request, exc):
 
 
 def require_key(request: Request):
+    from .web.deps import _check_credentials
+
     ip = client_ip(request)
-    if not limiter.allow(f"api-ip:{ip}", settings.api_rate_per_minute * 4, 60):
+    failures = settings.api_rate_per_minute * 4
+    # Protect key lookups even against a flood with a valid but throttled key.
+    if not limiter.allow(f"api-attempt:{ip}", failures * 10, 60):
         raise HTTPException(429, "Too many requests")
     token = _bearer(request)
-    if not token:
-        raise HTTPException(401, "Missing API key")
-    user = accounts.user_by_api_key(token)
+    user, limited = _check_credentials(
+        lambda: accounts.user_by_api_key(token) if token else None, (f"api-ip:{ip}", failures, 60),
+    )
+    if limited:
+        raise HTTPException(429, "Too many requests")
     if not user:
-        raise HTTPException(401, "Invalid API key")
+        raise HTTPException(401, "Invalid API key" if token else "Missing API key")
     if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
         raise HTTPException(429, "Too many requests")
     return user
@@ -1010,12 +1016,7 @@ async def chat_completions(request: Request):
             # Same strict parser as the dashboard: invalid UTF-8, lone surrogates,
             # NaN/Infinity and pathological nesting are client errors, not 500s or
             # upstream encode failures blamed on a pool account.
-            if len(await request.body()) > _LARGE_BODY:
-                # The body is read already, so _json_object never waits on
-                # the request: its own loop in a worker thread runs it whole.
-                body = await asyncio.to_thread(asyncio.run, _json_object(request))
-            else:
-                body = await _json_object(request)
+            body = await _json_object(request)
         except HTTPException as exc:
             logger.warning(
                 "Rejected chat request user=%s status=%s detail=%s", user["id"], exc.status_code, exc.detail

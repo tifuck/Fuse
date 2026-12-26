@@ -8,15 +8,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.background import BackgroundTask
 
 from .. import accounts, chat_events, vault
+from ..config import settings
 from ..crypto import run_password_work
-from ..security import ensure_csrf
+from ..security import client_ip, ensure_csrf, limiter
 from .deps import (
-    DEVICE_COOKIE,
     _auth_failed,
     _auth_limited,
     _chat_auth,
     _clear_vault_cookie,
     _json_object,
+    _login,
     _set_vault_cookie,
     _stash_key_reveal,
     current_user,
@@ -43,17 +44,13 @@ async def login_post(request: Request, email: str = Form(), password: str = Form
     # No account has a longer address (normalize_email), and none reaches the limiter.
     if len(email.strip()) > 254:
         return render(request, "login.html", error="Email or password is wrong.", next=target, status_code=401)
-    # A device cookie counts only for the account it was issued to.
-    device_uid = None
-    if request.cookies.get(DEVICE_COOKIE):
-        known = await asyncio.to_thread(accounts.user_by_email, email)
-        device_uid = known["id"] if known else None
-    if _auth_limited(request, email, device_uid):
+    # Bound submissions to the password pool separately from failed guesses.
+    user, limited = None, True
+    if limiter.allow(f"login-post:{client_ip(request)}", settings.auth_rate_per_minute * 10, 60):
+        user, limited = await run_password_work(_login, request, email, password)
+    if limited:
         return render(request, "login.html", error="Too many attempts. Try again in a minute.", next=target, status_code=429)
-    # scrypt is ~300 ms of CPU: off the event loop, or every guess stalls the site.
-    user = await run_password_work(accounts.login, email, password)
     if not user:
-        _auth_failed(request, email, device_uid)
         return render(request, "login.html", error="Email or password is wrong.", next=target, status_code=401)
     accounts.start_session(request.session, user)
     request.session.pop("csrf", None)
