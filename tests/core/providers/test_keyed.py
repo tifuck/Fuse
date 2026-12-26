@@ -4,6 +4,7 @@ storage, per-user listing, and the Anthropic Messages adapter.
 """
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 from pytest import fixture
@@ -207,6 +208,42 @@ def test_listing_follows_each_users_own_key_and_hides_non_chat_models(fresh_db, 
     assert len(upstream.calls("api.openai.com/v1/models")) == 1
 
 
+def test_bad_private_catalog_keeps_stale_names_until_short_retry_but_empty_clears(fresh_db, upstream, monkeypatch):
+    uid = quick_user()
+    sid = keyed.ensure_source("openai_api")
+    key(sid, "personal", owner=uid)
+    now = 0
+    monkeypatch.setattr(keyed, "time", SimpleNamespace(time=lambda: now))
+    src = sources.get(sid)
+    upstream.on("GET", "/models", *(httpx.Response(200, json=obj) for obj in (
+        {"data": [{"id": "gpt-5.1"}]}, {"error": "down"}, {"data": [{}]}, {"data": []})))
+    assert asyncio.run(src.models(user_id=uid)) == ["openai/gpt-5.1"]
+    now += keyed.CATALOG_TTL
+    for calls in (2, 3):
+        for _ in range(2):
+            assert asyncio.run(src.models(user_id=uid)) == ["openai/gpt-5.1"]
+        assert len(upstream.requests) == calls
+        now += keyed.FAILED_TTL
+    assert asyncio.run(src.models(user_id=uid)) == []
+    now += keyed.FAILED_TTL
+    assert src.cached_models(uid, fresh=True) == []
+
+
+def test_catalog_stops_reading_past_the_limit(fresh_db, upstream, monkeypatch):
+    from app.sources import openai_compat
+
+    class Huge(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b" " * 101
+            raise AssertionError("catalog read past cap")
+
+    monkeypatch.setattr(openai_compat, "CATALOG_BYTES", 100)
+    response = httpx.Response(200, stream=Huge())
+    upstream.on("GET", "/models", response)
+    assert asyncio.run(keyed.fetch_models(keyed.preset("openai_api"), "personal")) is None
+    assert response.is_closed
+
+
 def test_a_key_is_validated_without_echoing_it_and_never_linked_twice(fresh_db, upstream):
     alice, bob = quick_user("alice@core.test"), quick_user("bob@core.test")
     upstream.on("GET", "api.deepseek.com/models",
@@ -314,6 +351,22 @@ def test_anthropic_errors_keep_the_reason_and_a_rejected_key_fails_over(fresh_db
     assert result.status == 200 and result.body["choices"][0]["message"]["content"] == "hello"
     assert result.body["model"] == "anthropic/claude-x"
     assert [a["status"] for a in result.attempts] == [401]
+
+
+def test_anthropic_broken_rejection_keeps_status_key_and_closes(fresh_db, upstream):
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"error":'
+            raise httpx.ReadError("lost connection")
+
+    uid = quick_user()
+    sid = keyed.ensure_source("anthropic")
+    cid = key(sid, "personal", owner=uid)
+    response = httpx.Response(429, stream=Broken(), headers={"retry-after": "8"})
+    upstream.on("POST", "/messages", response)
+    result = _chat(sid, uid, {"model": "claude-x"})
+    assert (result.status, result.credential_id, response.is_closed) == (429, cid, True)
+    assert result.response_headers == {"Retry-After": "8"}
 
 
 def test_a_translated_anthropic_stream_records_one_row_with_the_cache_inside_the_prompt(fresh_db, upstream):

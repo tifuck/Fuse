@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -111,6 +112,92 @@ def test_a_streamed_completion_is_relayed_and_recorded_against_its_key(v1, upstr
     assert (row["api_key_id"], row["user_id"], row["model"], row["requested_model"]) == (keyrow["id"], uid, "up-1", "m1")
     assert (row["prompt_tokens"], row["usage_status"], row["request_status"]) == (20, "complete", "success")
     assert (keyrow["requests"], keyrow["prompt_tokens"], keyrow["completion_tokens"]) == (1, 20, 4)
+
+
+@pytest.mark.parametrize("progress", [False, True])
+def test_public_stream_deadlines_close_and_bill_once(v1, monkeypatch, progress):
+    client, uid, _raw = v1
+    now = 0
+    monkeypatch.setattr(api, "time", SimpleNamespace(monotonic=lambda: now))
+    closed = []
+
+    async def chunks():
+        nonlocal now
+        yield sse({"usage": USAGE, "choices": []}, done=False)
+        for _ in range(50):
+            now += 100
+            yield sse(delta("x" if progress else ""), done=False) + b": ping\n\n"
+        pytest.fail("unbounded stream")
+
+    async def held(*args, **kwargs):
+        return ChatResult(status=200, stream=UsageStream(chunks(), {}, on_close=lambda: closed.append(now)))
+
+    monkeypatch.setattr(api, "_run_chat", held)
+    got = client.post("/v1/chat/completions", json={"model": "m1", "stream": True,
+                                                    "messages": [{"role": "user", "content": "hi"}]})
+    assert frames_of(got.content)[-1]["error"] and got.content.endswith(b"data: [DONE]\n\n")
+    assert closed == [api._REQUEST_SECONDS if progress else api._STREAM_IDLE_SECONDS]
+    assert uid not in api._in_flight
+    (row,) = events()
+    assert (row["request_status"], row["total_tokens"]) == ("failed", 24)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_public_timeout_interrupts_a_pending_read(v1, upstream, monkeypatch, stream):
+    client, uid, _raw = v1
+    timeout = asyncio.timeout
+    timers = []
+
+    def capture(delay):
+        timers.append(timeout(delay))
+        return timers[-1]
+
+    monkeypatch.setattr(asyncio, "timeout", capture)
+
+    class Silent(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b": ping\n\n" if stream else b"{"
+            # Expire the active read deadline without racing setup against a clock.
+            assert timers[-1].when() is not None
+            timers[-1].reschedule(0)
+            await asyncio.Event().wait()
+
+    response = httpx.Response(200, stream=Silent())
+    upstream.on("POST", "/chat/completions", response)
+    got = client.post("/v1/chat/completions", json={"model": "m1", "stream": stream,
+                                                    "messages": [{"role": "user", "content": "hi"}]})
+    if stream:
+        assert frames_of(got.content)[-1]["error"] and got.content.endswith(b"data: [DONE]\n\n")
+    else:
+        assert got.status_code == 504
+    assert response.is_closed and uid not in api._in_flight
+    assert [r["request_status"] for r in events()] == ["failed"]
+
+
+def test_an_old_but_open_request_keeps_its_slot(v1, monkeypatch):
+    client, uid, _raw = v1
+    monkeypatch.setattr(settings, "api_max_in_flight", 1)
+    token = api._admit(uid)
+    monkeypatch.setattr(api, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + 7200))
+    try:
+        assert client.post("/v1/chat/completions", json={}).status_code == 429
+    finally:
+        api._release(uid, token)
+
+
+@pytest.mark.parametrize("value", [b"NaN", b"1e400", b'"\\ud800"'])
+def test_public_bad_completion_is_failed_not_replayed(v1, upstream, value):
+    client, _uid, _raw = v1
+    sid = db.fetchone("SELECT id FROM sources WHERE type='openai'")["id"]
+    key(sid, "second", label="key2")
+    raw = json.dumps(completion(usage=USAGE, extra="bad")).encode().replace(b'"bad"', value)
+    upstream.on("POST", "/chat/completions", httpx.Response(200, content=raw))
+    got = client.post("/v1/chat/completions", json={"model": "m1", "messages": [{"role": "user", "content": "hi"}]})
+    assert got.status_code == 502 and got.json()["error"]["message"]
+    assert got.json()["error"]["retryable"] is False
+    assert len(upstream.sent("/chat/completions")) == 1
+    (row,) = events()
+    assert (row["request_status"], row["total_tokens"]) == ("failed", 24)
 
 
 def test_a_plain_completion_is_relayed_and_recorded(v1, upstream):

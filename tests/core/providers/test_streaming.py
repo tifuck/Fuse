@@ -326,6 +326,42 @@ class _Body(httpx.AsyncByteStream):
         self.closed = True
 
 
+def test_done_stops_the_adapter_and_tap_without_waiting_for_eof(upstream, owner):
+    async def chunks():
+        yield sse(delta("hi"), {"usage": USAGE}, done=False) + b"data: [DO"
+        yield b"NE]\n\n: ping\n\n"
+        pytest.fail("read past terminal frame")
+
+    class Held(_Body):
+        def __aiter__(self):
+            return chunks()
+
+    body = Held()
+    upstream.on("POST", "/chat/completions", httpx.Response(200, stream=body))
+    _, _, raw, usage, _ = _call({"model": "m", "stream": True, "messages": []})
+    assert raw.endswith(b"data: [DONE]\n\n") and body.closed and usage["stream_status"] == "complete"
+    assert _tap(chunks(), *owner) == raw
+    (row,) = events()
+    assert (row["request_status"], row["total_tokens"]) == ("success", 107)
+
+
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("status,exc", [(400, httpx.ReadError), (429, httpx.ReadTimeout)])
+def test_broken_error_body_keeps_http_rejection(upstream, stream, status, exc):
+    class Broken(_Body):
+        async def __aiter__(self):
+            yield b'{"error":'
+            raise exc("interrupted")
+
+    body = Broken()
+    upstream.on("POST", "/chat/completions", httpx.Response(status, stream=body,
+                headers={"retry-after": "5", "x-ratelimit-reset-requests": "6m0s"}))
+    got, obj, _, _, headers = _call({"model": "m", "stream": stream, "messages": []})
+    assert got == status and body.closed and headers == {"Retry-After": "5"}
+    assert obj["_fuse_headers"] == {"x-ratelimit-reset-requests": "6m0s"}
+    assert str(status) in obj["error"]["message"]
+
+
 def test_a_stream_closed_before_its_first_chunk_still_closes_the_upstream(upstream):
     body = _Body()
     upstream.on("POST", "/chat/completions", httpx.Response(200, stream=body))
