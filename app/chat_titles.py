@@ -600,11 +600,10 @@ def apply_regenerated_title(user_id, thread_id, title, *, token=None):
         if pk is None:
             return None
         row = conn.execute(
-            "SELECT id, kind, title, title_state, title_job_token FROM chat_threads WHERE id=? AND user_id=?",
+            "SELECT title_job_token FROM chat_threads WHERE id=? AND user_id=?",
             (pk, user_id),
         ).fetchone()
-        # The assistant's thread is titled with its name.
-        if row is None or row["kind"] == "assistant":
+        if row is None:
             return None
         if token is not None and row["title_job_token"] != token:
             return None

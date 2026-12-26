@@ -5,7 +5,7 @@ import asyncio
 import threading
 from unittest.mock import AsyncMock, patch
 
-from app import assistant, chat_runtime, chat_store, chat_titles, chats, db
+from app import chat_runtime, chat_store, chat_titles, chats, db
 from tests.core.helpers import make_user, run_async
 
 from ._support import pk
@@ -171,10 +171,12 @@ def test_a_requested_title_is_built_off_the_event_loop(fresh_db):
     assert _title_row(uid, thread["id"])["title"] == "Lisbon"
 
 
-def test_a_requested_title_never_renames_the_assistants_thread(fresh_db):
+def test_a_requested_title_renames_a_legacy_assistant_thread(fresh_db):
     uid = make_user()
-    numeric = assistant.ensure_thread(uid)
-    before = db.fetchone("SELECT title FROM chat_threads WHERE id=?", (numeric,))["title"]
+    thread = chats.create_thread(uid, title="Old name")
+    numeric = pk(uid, thread["id"])
+    db.execute("UPDATE chat_threads SET kind='assistant',title_state='user' WHERE id=?", (numeric,))
 
-    assert chat_titles.apply_regenerated_title(uid, numeric, "Something else") is None
-    assert db.fetchone("SELECT title FROM chat_threads WHERE id=?", (numeric,))["title"] == before
+    renamed = chat_titles.apply_regenerated_title(uid, numeric, "Something else")
+    assert renamed["kind"] == "chat" and renamed["title"] == "Something else"
+    assert _title_row(uid, thread["id"])["title_state"] == "generated"

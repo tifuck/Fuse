@@ -1161,15 +1161,6 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0
     recent = messages[-tail_size:] if split else messages
     settle_command_traces(conn, user_id, thread_id, recent)
     settle_artifact_traces(conn, user_id, recent)
-    if result["messages"] and not run:
-        from . import chat_questions
-
-        last = result["messages"][-1]
-        if chat_questions.question_of(last) and conn.execute(
-            "SELECT 1 FROM attention_acks WHERE user_id=? AND ack=? AND until IS NULL",
-            (user_id, f"question:{thread_id}@{last['id']}"),
-        ).fetchone():
-            result["dismissed_question"] = last["id"]
     from .skill_proposals import settle_cards
 
     settle_cards(conn, user_id, thread_id, recent)

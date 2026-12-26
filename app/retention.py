@@ -11,8 +11,8 @@ when they were archived. Instance-wide ceilings (RETENTION_FORCE_*) apply
 on top of what users choose and can only shorten it, and CHAT_MAX_IDLE_DAYS
 deletes any chat idle that long, archived or not, pinned or not, whatever the
 user chose. Artifacts expire on their own clock (artifacts.expire_idle).
-The assistant's thread (kind 'assistant', app/assistant.py) is never
-archived, deleted or purged.
+Legacy assistant threads keep their previous exemption from automatic
+archiving, deletion and media cleanup.
 
 Media and run transcripts have shorter clocks of their own, for every chat
 whatever its user chose: an archived chat, and one idle CHAT_MEDIA_IDLE_DAYS,

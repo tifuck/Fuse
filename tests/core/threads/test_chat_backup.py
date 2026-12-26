@@ -35,7 +35,6 @@ def test_download_restore_personal_and_project_history(account):
     chats.update_thread(uid, personal["id"], archived=True)
     session = chats.create_thread(uid, kind="project", host_id=host, project_id=project, title="Work",
                                   messages=messages, context="Project notes", bypass_permissions=True)
-    chats.create_thread(uid, kind="assistant", internal=True, title="Not a chat")
     chats.create_thread(quick_user("other@core.test"), title="Private")
     download = web.get(URL)
     assert download.status_code == 200 and download.headers["cache-control"] == "no-store"
@@ -47,7 +46,7 @@ def test_download_restore_personal_and_project_history(account):
     result = web.post(URL, headers=ZIP, content=download.content)
     assert result.json() == {"personal": 1, "project": 1, "detached": 0, "skipped": 0}
     [notes] = chats.list_threads(uid, archived=True)
-    assert notes["title"] == "Notes" and notes["created_at"] == personal["created_at"]
+    assert notes["kind"] == "chat" and notes["title"] == "Notes" and notes["created_at"] == personal["created_at"]
     [work] = chats.list_threads(uid)
     assert work["project_id"] == project and work["host_id"] == host and not work["bypass_permissions"]
     restored = chats.get_thread(uid, work["id"])

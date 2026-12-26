@@ -216,8 +216,7 @@ def test_context_names_mode_and_agent_from_the_session():
                                              "agent": "sub"}
     assert tool_stats.context(diag, {"coding": True, "unattended": True})["mode"] == "coding"
     assert tool_stats.context(diag, {"unattended": True, "requester": {"role": "main"}})["agent"] == "auto"
-    assert tool_stats.context({}, {"assistant": True}) == {"model": "", "source": "", "run": "", "mode": "chat",
-                                                           "agent": "assistant"}
+    assert tool_stats.context({}, {}) == {"model": "", "source": "", "run": "", "mode": "chat", "agent": "main"}
 
 
 def test_a_very_long_error_line_is_signed_at_once():

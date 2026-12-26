@@ -18,6 +18,21 @@ def _finished_thread(uid, text="hello", reply="world"):
     return chats.get_thread(uid, thread_id), run
 
 
+def test_legacy_assistant_history_can_be_forked_and_moved_but_not_created(fresh_db):
+    uid = quick_user()
+    with pytest.raises(ChatValidationError, match="chat or project"):
+        chats.create_thread(uid, kind="assistant")
+    thread = chats.create_thread(uid, model="offline", messages=[{"role": "user", "content": "Keep me"}])
+    public = thread["id"]
+    db.execute("UPDATE chat_threads SET kind='assistant' WHERE public_id=?", (public,))
+    fork = chats.fork_thread(uid, public)
+    assert fork["kind"] == "chat" and fork["messages"][0]["content"] == "Keep me"
+    assert db.fetchone("SELECT kind FROM chat_threads WHERE public_id=?", (fork["id"],))["kind"] == "chat"
+    host = make_host(uid)
+    moved = chats.move_thread_to_project(uid, public, host, make_project(uid, host))
+    assert moved["kind"] == "project" and moved["messages"] == thread["messages"]
+
+
 def test_fork_copies_the_conversation_and_runs_under_new_ids(fresh_db):
     uid = make_user()
     source, run = _finished_thread(uid)
