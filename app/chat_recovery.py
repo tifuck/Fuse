@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from contextlib import nullcontext
 from uuid import uuid4
 
-from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots
+from . import db, chat_admission, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots
 from .chat_run_state import (
     DEFAULT_REMAINING_SECONDS,
     INTERRUPT_NOTICE,
@@ -19,7 +20,6 @@ from .chat_run_state import (
     _append_notice,
     _apply_parent_stop,
     _provider_messages,
-    _root_admission_lock,
     finish_run,
     intent_time,
     seal_provider_messages,
@@ -582,29 +582,18 @@ BOOT_RESUME_BATCH = 8
 _reap_resume_lock = threading.Lock()
 
 
-def _check_resume_admission(row, user_id, is_child):
-    """A resume starts generation again: same caps as a new turn or spawn."""
-    from . import chat_children
-    from . import chats
+def _check_resume_admission(row, user_id, is_child, refusal):
+    """Thread admission excludes concurrent spawns, reparenting and resumes."""
+    from . import chat_children, chats
 
-    def count(sql, params=()):
-        return int(db.fetchone(sql, params)["n"])
-
-    live = "status IN ('queued','running')"
-    if not is_child:
-        # active_parent_thread (generated) is set exactly on live root runs.
-        if count("SELECT COUNT(*) AS n FROM chat_runs WHERE user_id=? AND active_parent_thread IS NOT NULL", (user_id,)) >= 20:
-            raise chats.ChatValidationError("maximum of 20 active runs reached", 409)
-        if count("SELECT COUNT(*) AS n FROM chat_runs WHERE active_parent_thread IS NOT NULL") >= chat_children.LIVE_ROOT_RUNS:
-            raise chats.ChatValidationError("chat generation capacity reached; try again shortly", 429)
-        return
-    root = row["root_run_id"] or row["parent_run_id"]
-    if count(f"SELECT COUNT(*) AS n FROM chat_runs WHERE root_run_id=? AND id<>? AND {live}", (root, root)) >= chat_children.LIVE_TREE_CHILDREN:
-        raise chats.ChatValidationError(f"tree already has {chat_children.LIVE_TREE_CHILDREN} live children", 409)
-    if count(f"SELECT COUNT(*) AS n FROM chat_runs WHERE user_id=? AND {live}", (user_id,)) >= chat_children.LIVE_USER_RUNS:
-        raise chats.ChatValidationError(f"maximum of {chat_children.LIVE_USER_RUNS} live agents reached", 409)
-    if count(f"SELECT COUNT(*) AS n FROM chat_runs WHERE {live}") >= chat_children.LIVE_PROCESS_RUNS:
-        raise chats.ChatValidationError("agent generation capacity reached; try again shortly", 429)
+    if refusal:
+        raise refusal
+    if is_child:
+        root = row["root_run_id"] or row["parent_run_id"]
+        live = db.fetchone("SELECT COUNT(*) FROM chat_runs WHERE root_run_id=? AND id<>? AND status IN ('queued','running')",
+                           (root, root))[0]
+        if live >= chat_children.LIVE_TREE_CHILDREN:
+            raise chats.ChatValidationError(f"tree already has {chat_children.LIVE_TREE_CHILDREN} live children", 409)
 
 
 def resume_run(user_id, run_id):
@@ -612,7 +601,7 @@ def resume_run(user_id, run_id):
     from . import chat_children
     from . import chats
 
-    row = db.fetchone("SELECT * FROM chat_runs WHERE id=? AND user_id=?", (run_id, user_id))
+    row = db.fetchone(f"SELECT {chat_views.RUN_COLUMNS},provider_messages FROM chat_runs WHERE id=? AND user_id=?", (run_id, user_id))
     if row is None:
         raise chats.ChatValidationError("run not found", 404)
     if row["status"] not in ("interrupted", "cancelled"):
@@ -639,16 +628,16 @@ def resume_run(user_id, run_id):
         )
         if active_root:
             raise chats.ChatValidationError("this chat already has an active run", 409)
-    # Check and requeue under the same lock new turns/spawns admit under, so
-    # concurrent resumes cannot all pass the cap before any is counted.
-    with (chat_children._child_admission_lock if is_child else _root_admission_lock):
-        _check_resume_admission(row, user_id, is_child)
+    with (chat_admission.threads.thread(row["thread_id"]),
+          chat_admission.reserve(user_id, run_id, child=is_child) as refusal):
+        _check_resume_admission(row, user_id, is_child, refusal)
         if not _requeue_for_resume(row, messages, allowed=set(chat_tx.ACTIVE) | {"interrupted", "cancelled"}, by_user=True,
                                    latest_root=not is_child):
             raise chats.ChatValidationError("this run changed or was already resumed; reload the chat", 409)
     if not is_child:
         with chat_tx.transaction() as conn:
-            thread = conn.execute("SELECT * FROM chat_threads WHERE id=? AND user_id=?", (row["thread_id"], user_id)).fetchone()
+            thread = conn.execute("SELECT id,user_id,archived,kind,project_id FROM chat_threads WHERE id=? AND user_id=?",
+                                  (row["thread_id"], user_id)).fetchone()
             if thread is not None and int(thread["archived"] or 0):
                 chats.unarchive_on_activity(conn, thread, db.now())
                 conn.execute("UPDATE chat_threads SET revision=revision+1 WHERE id=?", (thread["id"],))
@@ -718,16 +707,15 @@ def recover_one(row, allow_resume=True, capped=False):
                 # Boot batch cap: leave ACTIVE; the 60s reaper requeues the
                 # overflow as generation capacity allows.
                 return
-            if capped:
-                # Counted and requeued under one lock: the page-load reaper
-                # runs beside the 60s one.
-                from . import chat_runs
+            # These rows already count against admissions as running. Only
+            # the worker slot needs checking, even in the first boot batch
+            # (queued runs may have filled it). After boot two reapers can
+            # race, so count and requeue under one lock.
+            from . import chat_runs
 
-                with _reap_resume_lock:
-                    if chat_runs.resume_room() > 0:
-                        _requeue_for_resume(row, messages)
-                return
-            _requeue_for_resume(row, messages)
+            with _reap_resume_lock if capped else nullcontext():
+                if chat_runs.resume_room() > 0:
+                    _requeue_for_resume(row, messages)
             return
         _interrupt_abandoned(row)
         if child:
@@ -751,7 +739,7 @@ def recover_one(row, allow_resume=True, capped=False):
 
 
 def _active_run(run_id):
-    row = db.fetchone("SELECT * FROM chat_runs WHERE id=?", (run_id,))
+    row = db.fetchone(f"SELECT {chat_views.RUN_COLUMNS},provider_messages FROM chat_runs WHERE id=?", (run_id,))
     return row if row is not None and row["status"] in ("queued", "running") else None
 
 

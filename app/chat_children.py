@@ -7,9 +7,8 @@ import random
 import re
 import time
 from uuid import uuid4
-import threading
 
-from . import db, chat_checkpoint, chat_images, chat_schema, chat_tx, chat_views, chat_run_state, run_inbox
+from . import db, chat_admission, chat_checkpoint, chat_images, chat_schema, chat_tx, chat_views, chat_run_state, run_inbox
 from .chat_tx import _stored_request
 from .config import settings
 from .database_errors import is_lock_conflict
@@ -262,7 +261,6 @@ def message_child(user_id: int, run_id: str, text, attachments=None) -> str:
     Returns "queued" or "continued"; the caller starts a continued run.
     """
     from . import chats
-    from .chat_recovery import _check_resume_admission
 
     text = chats._text(text if text is not None else "", "text", chats.CONTENT_MAX)
     attachments = chat_schema.parse_attachments(attachments, strict=True)
@@ -281,14 +279,8 @@ def message_child(user_id: int, run_id: str, text, attachments=None) -> str:
             raise chats.ChatValidationError(
                 "This subagent is stopping or has too many undelivered messages; try again shortly.", 409)
     item = {"id": uuid4().hex[:12], "text": text, "user": True, "attachments": attachments}
-    with _child_admission_lock:
-        # An ancestor can have moved to another root since the first read.
-        row = db.fetchone(sql, (run_id, user_id))
-        if row is None:
-            raise chats.ChatValidationError("subagent not found", 404)
-        _check_resume_admission(row, user_id, True)
-        if not continue_child_with_followups(run_id, [item], by_user=True):
-            raise chats.ChatValidationError("This subagent could not be continued; reload and try again.", 409)
+    if not continue_child_with_followups(run_id, [item], by_user=True):
+        raise chats.ChatValidationError("This subagent could not be continued; reload and try again.", 409)
     return "continued"
 
 
@@ -366,23 +358,27 @@ def cancel_followup(user_id: int, run_id: str, followup_id: str) -> None:
 
 
 def continue_child_with_followups(run_id: str, followups: list, *, by_user: bool = False) -> bool:
-    if by_user:
-        # message_child already admitted it, under _child_admission_lock.
-        return _continue_child_with_followups(run_id, followups, by_user=True)
     from . import chats
     from .chat_recovery import _check_resume_admission
 
-    # Requeued, it generates again: the same live-run caps as a spawn or a
-    # resume. Over them, the caller reports the follow-ups instead.
-    with _child_admission_lock:
+    # Requeued, it generates again. Over capacity a worker reports the
+    # follow-ups instead; a user gets the actual admission failure.
+    target = db.fetchone("SELECT user_id,thread_id FROM chat_runs WHERE id=?", (run_id,))
+    if not target or chat_admission.in_progress(target["user_id"], run_id):
+        return False
+    with (chat_admission.threads.thread(target["thread_id"]),
+          chat_admission.reserve(target["user_id"], run_id, child=True) as refusal):
+        # An ancestor may have moved to another root since the first read.
         row = db.fetchone("SELECT id,user_id,parent_run_id,root_run_id FROM chat_runs WHERE id=?", (run_id,))
         if row is None or not row["parent_run_id"]:
             return False
         try:
-            _check_resume_admission(row, row["user_id"], True)
+            _check_resume_admission(row, row["user_id"], True, refusal)
         except chats.ChatValidationError:
+            if by_user:
+                raise
             return False
-        return _continue_child_with_followups(run_id, followups)
+        return _continue_child_with_followups(run_id, followups, by_user=by_user)
 
 
 def _continue_child_with_followups(run_id: str, followups: list, *, by_user: bool = False) -> bool:
@@ -1040,7 +1036,7 @@ def promote_run_binding(run_id: str, host_id=None, cwd: str = "") -> None:
         )
 
 
-def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages):
+def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages, *, rows=None):
     """Delete subagent runs whose spawn evidence was rewound/edited away.
 
     A child run survives only if a kept message still references it via a
@@ -1075,10 +1071,11 @@ def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages):
     }
     # wake_pending (generated): a finished background child whose report is
     # not delivered yet.
-    rows = conn.execute(
-        "SELECT id, parent_run_id, message_id, status, wake_pending FROM chat_runs WHERE user_id=? AND thread_id=?",
-        (user_id, thread_id),
-    ).fetchall()
+    if rows is None:
+        rows = conn.execute(
+            "SELECT id, parent_run_id, message_id, status, wake_pending FROM chat_runs WHERE user_id=? AND thread_id=?",
+            (user_id, thread_id),
+        ).fetchall()
     by_id = {r["id"]: r for r in rows}
     roots = [r for r in rows if not r["parent_run_id"]]
     children = [r for r in rows if r["parent_run_id"]]
@@ -1183,7 +1180,7 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
     return None
 
 
-_child_admission_lock = threading.Lock()
+_child_admission_lock = chat_admission._budget_lock
 ADMISSION_ATTEMPTS = 3
 
 
@@ -1218,22 +1215,18 @@ def _child_cwd(cwd: str, host_id, resume_host_id, resume_cwd: str, parent_agent:
 
 
 def start_child_run(**kwargs):
-    # Admission used to run without an await on the sole event loop. Preserve
-    # that serialization when callers move the transaction to worker threads:
-    # different parents must not both pass the tree/user/process count checks.
-    with _child_admission_lock:
-        for attempt in range(1, ADMISSION_ATTEMPTS + 1):
-            try:
-                return _start_child_run(**kwargs)
-            except Exception as exc:
-                # The parent's row lock and the new run's insert can lose a
-                # deadlock to a concurrent run write (1213) or time out a lock
-                # wait (1205). The whole admission rolled back, so run it
-                # again rather than failing the spawn as "Tool failed."
-                if attempt == ADMISSION_ATTEMPTS or not is_lock_conflict(exc):
-                    raise
-                logger.warning("Subagent admission hit lock contention; retrying (attempt %d)", attempt)
-                time.sleep(random.uniform(0.02, 0.1) * attempt)
+    for attempt in range(1, ADMISSION_ATTEMPTS + 1):
+        try:
+            return _start_child_run(**kwargs)
+        except Exception as exc:
+            # The parent's row lock and the new run's insert can lose a
+            # deadlock to a concurrent run write (1213) or time out a lock
+            # wait (1205). The whole admission rolled back, so run it
+            # again rather than failing the spawn as "Tool failed."
+            if attempt == ADMISSION_ATTEMPTS or not is_lock_conflict(exc):
+                raise
+            logger.warning("Subagent admission hit lock contention; retrying (attempt %d)", attempt)
+            time.sleep(random.uniform(0.02, 0.1) * attempt)
 
 
 def _move_descendants(conn, user_id, thread_id, run_id, root, depth):
@@ -1291,11 +1284,14 @@ def _start_child_run(
     prompt = chats._text(prompt, "prompt", chats.CONTENT_MAX)
     description = chats._legacy_text(description, 200) or "subagent"
     kind = subagent_type if subagent_type in ("general-purpose", "explore", "plan") else "general-purpose"
-    with chat_tx.transaction() as conn:
-        pk = chats.resolve_thread_pk(user_id, thread_id, conn)
-        if pk is None:
-            raise SpawnCapError("chat not found")
-        thread_id = pk
+    thread_id = chats.resolve_thread_pk(user_id, thread_id)
+    if thread_id is None:
+        raise SpawnCapError("chat not found")
+    child_id = str(resume_from_id or uuid4())
+    if resume_from_id and chat_admission.in_progress(user_id, child_id):
+        raise SpawnCapError("resume_from is already being continued.")
+    with (chat_admission.threads.thread(thread_id), chat_admission.reserve(user_id, child_id, child=True) as refusal,
+          chat_tx.transaction() as conn):
         parent = conn.execute(
             """SELECT id,status,thread_id,cancel_requested,root_run_id,agent_depth,request
                FROM chat_runs WHERE id=? AND user_id=?""",
@@ -1314,17 +1310,8 @@ def _start_child_run(
         ).fetchone()[0]
         if n_live_tree >= LIVE_TREE_CHILDREN:
             raise SpawnCapError(f"tree already has {LIVE_TREE_CHILDREN} live children.")
-        n_live_user = conn.execute(
-            "SELECT COUNT(*) FROM chat_runs WHERE user_id=? AND status IN ('queued','running')",
-            (user_id,),
-        ).fetchone()[0]
-        if n_live_user >= LIVE_USER_RUNS:
-            raise SpawnCapError(f"maximum of {LIVE_USER_RUNS} live agents for this user.")
-        n_live_all = conn.execute(
-            "SELECT COUNT(*) FROM chat_runs WHERE status IN ('queued','running')"
-        ).fetchone()[0]
-        if n_live_all >= LIVE_PROCESS_RUNS:
-            raise SpawnCapError("agent generation capacity reached.")
+        if refusal:
+            raise SpawnCapError(refusal.detail)
         parent_depth = int(parent["agent_depth"] or 0)
         depth = parent_depth + 1
         if parent_depth >= effective_max:
@@ -1405,6 +1392,8 @@ def _start_child_run(
             if not isinstance(resume_messages, list) or not resume_messages:
                 raise SpawnCapError("resume_from has no stored transcript.")
             resume_messages = [m for m in resume_messages if isinstance(m, dict)]
+            if not resume_messages:
+                raise SpawnCapError("resume_from has no stored transcript.")
             # Parity with restart recovery: an unanswered tool call from the
             # prior life must be sealed before the continuation runs.
             resume_messages = chat_run_state.seal_provider_messages(resume_messages)
@@ -1466,7 +1455,6 @@ def _start_child_run(
         ts = db.now()
         if resume_from_id and resume_messages:
             # Same session id (OpenCode). Do not mint a new descendant row.
-            child_id = str(resume_from_id)
             source_row = conn.execute("SELECT id,message_id,request,message,display_legs FROM chat_runs WHERE id=?", (child_id,)).fetchone()
             message_id = source_row["message_id"] if source_row else str(uuid4())
             try:
@@ -1581,7 +1569,6 @@ def _start_child_run(
             )
             chat_tx.thread_event(conn, user_id, thread_id)
             return chat_views.run_view(conn.execute(f"SELECT {chat_views.RUN_COLUMNS} FROM chat_runs WHERE id=?", (child_id,)).fetchone())
-        child_id = str(uuid4())
         message_id = str(uuid4())
         assistant = chats.parse_messages(
             [{"id": message_id, "role": "assistant", "content": "", "tools": [], "segments": [],

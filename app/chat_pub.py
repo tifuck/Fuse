@@ -1,9 +1,10 @@
-"""Group-commit event publication (one FIFO queue, one committer task)."""
+"""Group-commit event publication: per-user FIFO, bounded parallel commits."""
 from __future__ import annotations
 
 import logging
 import asyncio
 import collections
+from itertools import islice
 import random
 import threading
 
@@ -15,15 +16,15 @@ logger = logging.getLogger(__name__)
 
 
 # --- Group-commit publication -------------------------------------------------
-# Live run/agent progress is published through one FIFO queue drained by a
-# single committer task. Each user's share of a batch is a tiny transaction of
-# its own (cursor upsert, inserts, cursor bump) that never carries run
+# Each user has a FIFO. One batch per user can be in flight, in a tiny
+# transaction (cursor upsert, inserts, cursor bump) that never carries run
 # payloads, so the per-user cursor row is only ever held for a few small
 # statements regardless of how many subagents stream concurrently, and a user
 # whose rows another transaction holds delays only their own events.
 # Durable-but-slow work (the chat_runs message/request rewrite) happens in
 # separate, per-run transactions.
 
+_PUB_WORKERS = 4
 _PUB_BATCH = 128
 _PUB_MAX_DEPTH = 2048
 # Seconds a user's events wait for a row lock (their runs' rows, their event
@@ -32,7 +33,8 @@ _PUB_MAX_DEPTH = 2048
 # before they fail, about as long as one such wait.
 _PUB_LOCK_WAIT = 1
 _PUB_DEFER_MAX = 50
-_pub_queue: collections.deque = collections.deque()
+_pub_queue: dict[int, collections.deque] = {}
+_pub_depth = 0  # accepted, including in-flight batches and retries
 _pub_lock = threading.Lock()
 _pub_loop: asyncio.AbstractEventLoop | None = None
 _pub_gate: asyncio.Event | None = None
@@ -72,14 +74,16 @@ async def stop_publisher():
 
 def _publish_submit(user_id, type, thread_id, payload, guard_run=None, future=None, stale=None):
     """Enqueue one event; safe from worker threads. FIFO order is preserved."""
+    global _pub_depth
     with _pub_lock:
         if _pub_stopping:
             raise RuntimeError("Event publisher is stopping")
-        if len(_pub_queue) >= _PUB_MAX_DEPTH:
+        if _pub_depth >= _PUB_MAX_DEPTH:
             # Fail the flush explicitly; never drop an ordered patch or grow
             # an unbounded queue while storage is unavailable.
             raise RuntimeError("Event publication queue is full")
-        _pub_queue.append((user_id, type, thread_id, payload, guard_run, future, stale))
+        _pub_queue.setdefault(user_id, collections.deque()).append((user_id, type, thread_id, payload, guard_run, future, stale))
+        _pub_depth += 1
     loop = _pub_loop
     gate = _pub_gate
     if loop is not None and gate is not None:
@@ -91,12 +95,15 @@ def _publish_submit(user_id, type, thread_id, payload, guard_run=None, future=No
             pass  # loop closed during shutdown; stop_publisher owns draining
 
 
-def _pub_drain():
-    batch = []
+def _pub_drain(busy=()):
+    """One batch from the next available user, round-robin under load."""
     with _pub_lock:
-        while _pub_queue and len(batch) < _PUB_BATCH:
-            batch.append(_pub_queue.popleft())
-    return batch
+        uid = next((user for user in _pub_queue if user not in busy), None)
+        if uid is None:
+            return []
+        # Leave the batch in its queue until commit. Cancellation before
+        # its task starts must still fail every accepted future.
+        return list(islice(_pub_queue[uid], _PUB_BATCH))
 
 
 def _fail_futures(batch) -> None:
@@ -109,29 +116,12 @@ def _fail_futures(batch) -> None:
 def _fail_stranded() -> None:
     """No committer can run: fail everything still queued so its waiters do not
     hang and a fallback cannot reorder those events after newer ones."""
+    global _pub_depth
     with _pub_lock:
-        stranded = list(_pub_queue)
+        stranded = [item for queue in _pub_queue.values() for item in queue]
         _pub_queue.clear()
+        _pub_depth = 0
     _fail_futures(stranded)
-
-
-def _commit_by_user(batch, last=frozenset()):
-    """Each user's items in their own transaction, FIFO within the user, the
-    users in ``last`` after everyone else."""
-    groups: dict = {}
-    for index, item in enumerate(batch):
-        groups.setdefault(item[0], []).append(index)
-    eids = [None] * len(batch)
-    for user_id in sorted(groups, key=lambda user_id: user_id in last):
-        indexes = groups[user_id]
-        try:
-            out = _commit_publications([batch[index] for index in indexes])
-        except Exception:
-            logger.exception("Event publication failed (%d items)", len(indexes))
-            out = [_FAILED] * len(indexes)
-        for index, eid in zip(indexes, out):
-            eids[index] = eid
-    return eids
 
 
 def _commit_publications(batch):
@@ -209,81 +199,74 @@ _FAILED = object()
 _DEFERRED = object()
 
 
-def _hold_back(batch, eids, deferred) -> bool:
-    """Requeue the batch's _DEFERRED items behind every other user's, each
-    still ahead of its own user's later ones; fail a user's once they were
-    requeued _PUB_DEFER_MAX rounds in a row. True when nothing went through."""
-    stuck: dict = {}
-    for index, item in enumerate(batch):
-        if eids[index] is _DEFERRED:
-            stuck.setdefault(item[0], []).append(index)
-    for user_id in {item[0] for item in batch} - set(stuck):
-        deferred.pop(user_id, None)
-    held = []
-    for user_id, indexes in stuck.items():
-        deferred[user_id] = deferred.get(user_id, 0) + 1
-        if deferred[user_id] == 1:
-            logger.warning("Event publication for user %s waits on a row lock; requeueing %d items", user_id, len(indexes))
-        if deferred[user_id] > _PUB_DEFER_MAX:
-            logger.error("Event publication for user %s stayed locked out; failing %d items", user_id, len(indexes))
-            del deferred[user_id]
-            for index in indexes:
-                eids[index] = _FAILED
-        else:
-            held.extend(indexes)
+async def _commit_user(batch, deferred):
+    """Keep the user's place until commit or rollback, including retry backoff."""
+    global _pub_depth
+    uid = batch[0][0]
+    try:
+        eids = await asyncio.to_thread(_commit_publications, batch)
+    except Exception:
+        logger.exception("Event publication failed (%d items)", len(batch))
+        eids = [_FAILED] * len(batch)
+    # A rollback defers the whole batch or (in the one-by-one fallback)
+    # a suffix. Never let a later item overtake it.
+    held = eids.count(_DEFERRED)
     if held:
-        items = [batch[index] for index in sorted(held)]
-        users = {item[0] for item in items}
-        with _pub_lock:
-            later = [item for item in _pub_queue if item[0] in users]
-            others = [item for item in _pub_queue if item[0] not in users]
-            _pub_queue.clear()
-            _pub_queue.extend(others + items + later)
-    return len(held) == len(batch)
+        deferred[uid] = deferred.get(uid, 0) + 1
+        if deferred[uid] == 1:
+            logger.warning("Event publication for user %s waits on a row lock; requeueing %d items", uid, held)
+        if deferred[uid] > _PUB_DEFER_MAX:
+            logger.error("Event publication for user %s stayed locked out; failing %d items", uid, held)
+            eids[-held:] = [_FAILED] * held
+            held = 0
+    if not held:
+        deferred.pop(uid, None)
+    with _pub_lock:
+        queue = _pub_queue.pop(uid)
+        for _ in range(len(batch) - held):
+            queue.popleft()
+        _pub_depth -= len(batch) - held
+        if queue:
+            _pub_queue[uid] = queue
+    for item, eid in zip(batch, eids):
+        future = item[5]
+        if future is not None and eid is not _DEFERRED:
+            _resolve_future(future, eid, error=eid is _FAILED)
+    if held == len(batch):
+        await asyncio.sleep(random.uniform(0.02, 0.1))
 
 
 async def _pub_committer():
-    # Rounds in a row each user's oldest events were requeued.
-    deferred: dict = {}
-    while True:
-        await _pub_gate.wait()
-        _pub_gate.clear()
-        while True:
-            batch = _pub_drain()
-            if not batch:
-                if _pub_stopping:
-                    return
-                break
-            eids = None
-            error = None
-            try:
-                eids = await asyncio.to_thread(_commit_by_user, batch, frozenset(deferred))
-            except asyncio.CancelledError:
-                # Shutdown mid-batch: do not strand its waiters unobserved.
-                _fail_futures(batch)
-                raise
-            except Exception as exc:  # noqa: BLE001 - surfaced to every waiter
-                error = exc
-                logger.exception("Event publication batch failed (%d items)", len(batch))
-            if eids and _hold_back(batch, eids, deferred):
-                # Nothing went through: an immediate retry meets the same
-                # contention.
-                await asyncio.sleep(random.uniform(0.02, 0.1))
-            for index, (_user_id, _type, _thread_id, _payload, _guard_run, future, _stale) in enumerate(batch):
-                if future is None or future.done() or (eids and eids[index] is _DEFERRED):
-                    continue
-                try:
-                    if error is not None or (eids and eids[index] is _FAILED):
-                        # Do not attach the active committer's traceback to an
-                        # exception owned by another task; consumers may clear
-                        # traceback frames while this coroutine is suspended.
-                        future.set_exception(RuntimeError("event publication failed"))
-                    else:
-                        future.set_result(eids[index] if eids else None)
-                except Exception:
-                    # One bad future must not kill the committer: that strands
-                    # the queue and every later waiter.
-                    logger.exception("Failed to settle event publication future")
+    deferred = {}
+    busy = {}
+
+    async def commit(batch):
+        try:
+            await _commit_user(batch, deferred)
+        finally:
+            del busy[batch[0][0]]
+            _pub_gate.set()
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            while True:
+                await _pub_gate.wait()
+                _pub_gate.clear()
+                while len(busy) < _PUB_WORKERS:
+                    batch = _pub_drain(busy)
+                    if not batch:
+                        if _pub_stopping and not busy:
+                            return
+                        break
+                    task = group.create_task(commit(batch))
+                    busy[batch[0][0]] = task
+                    # A small burst usually needs just one pool connection.
+                    # Ramp up immediately for a backlog, or after one short
+                    # grace period if the first commit is waiting on storage.
+                    if len(busy) == 1 and 1 < len(_pub_queue) < _PUB_WORKERS:
+                        await asyncio.wait([task], timeout=0.02)
+    finally:
+        _fail_stranded()
 
 
 def publish(user_id, type, thread_id=None, payload=None, guard_run=None, future=None, stale=None):
