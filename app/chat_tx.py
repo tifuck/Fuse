@@ -369,8 +369,6 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
                        (user_id, type, thread_id, dumps(payload if payload is not None else {}), db.now())).lastrowid
     if not grouped:
         advance_cursor(conn, user_id, eid)
-    if type in _BOARD_EVENTS or (type == "thread.updated" and payload and payload.get("transcript_changed")):
-        _board_changed(user_id)
     if getattr(_writes, "users", None) is not None:
         _writes.users.add(user_id)
         threads = getattr(_writes, "threads", None)
@@ -382,23 +380,6 @@ def event(conn, user_id, type, thread_id=None, payload=None, guard_run=None, wat
         if cursors is not None and eid > cursors.get(int(user_id), 0):
             cursors[int(user_id)] = eid
     return eid
-
-
-# Writes that change the personal assistant's board (app/assistant_brain.py
-# sends 'assistant.board', throttled, once they commit).
-_BOARD_EVENTS = frozenset({"run.started", "run.resumed", "run.completed", "run.failed", "run.cancelled", "run.interrupted",
-                           "agent.started", "agent.resumed", "agent.completed", "agent.failed", "agent.cancelled", "agent.interrupted",
-                           "run.cancel_requested", "agent.delivered", "notice.updated", "notice.dismissed", "thread.deleted"})
-
-
-def _board_changed(user_id) -> None:
-    from . import assistant_brain
-
-    pending = getattr(_writes, "after", None)
-    if pending is not None:
-        pending.append(lambda: assistant_brain.board_changed(user_id))
-    else:
-        assistant_brain.board_changed(user_id)
 
 
 def cursor(user_id):

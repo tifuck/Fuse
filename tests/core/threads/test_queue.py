@@ -161,7 +161,7 @@ def test_a_mirror_write_racing_stop_or_send_now_never_undoes_them(fresh_db):
     assert chat_queue.next_item(uid, numeric)["id"] == "b"
 
 
-def test_a_client_cannot_queue_under_the_assistants_ids(fresh_db):
+def test_a_client_cannot_queue_under_reserved_legacy_ids(fresh_db):
     uid = make_user()
     numeric = pk(uid, chats.create_thread(uid, model="offline")["id"])
 

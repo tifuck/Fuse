@@ -97,10 +97,6 @@ def post(user_id, key: str, *, title: str = "", body="", kind: str = "idle", thr
             "SELECT data FROM user_notices WHERE user_id=? AND notice_key=?" + db.for_update(conn),
             (user_id, key),
         ).fetchone()
-        if item and key == f"usage-limit:{thread_id}" and conn.execute(
-                "SELECT 1 FROM attention_acks WHERE user_id=? AND ack=? AND until IS NULL",
-                (user_id, f"failed:{item}")).fetchone():
-            return None  # The user acknowledged the failure before its notice arrived.
         items = list(json.loads(old["data"] or "{}").get("items") or []) if old else []
         if item is not None:
             item = str(item)
@@ -145,7 +141,7 @@ def flush(timeout: float = 10.0) -> None:
 
 def _dismiss(conn, user_id: int, where: str, arg) -> bool:
     row = conn.execute(
-        f"SELECT id, notice_key, thread_id FROM user_notices WHERE user_id=? AND {where} AND dismissed_at IS NULL",
+        f"SELECT id, notice_key, thread_id FROM user_notices WHERE user_id=? AND {where} AND dismissed_at IS NULL" + db.for_update(conn),
         (user_id, arg),
     ).fetchone()
     if not row:
@@ -158,18 +154,7 @@ def _dismiss(conn, user_id: int, where: str, arg) -> bool:
 def dismiss(user_id, notice_id) -> bool:
     """Dismiss on every device. False when it is not this user's open notice."""
     with chat_tx.transaction() as conn:
-        uid = int(user_id)
-        row = conn.execute("SELECT notice_key,thread_id,data FROM user_notices WHERE user_id=? AND id=? AND dismissed_at IS NULL"
-                           + db.for_update(conn), (uid, int(notice_id))).fetchone()
-        if not row:
-            return False
-        if row["notice_key"] == f"usage-limit:{row['thread_id']}":
-            from . import assistant_decisions
-
-            items = json.loads(row["data"] or "{}").get("items")
-            if items:
-                assistant_decisions.failure(conn, uid, items[-1], from_notice=True)
-        return _dismiss(conn, uid, "id=?", int(notice_id))
+        return _dismiss(conn, int(user_id), "id=?", int(notice_id))
 
 
 def dismiss_key(user_id, key: str) -> bool:

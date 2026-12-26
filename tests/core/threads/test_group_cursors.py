@@ -2,7 +2,7 @@
 import asyncio
 from unittest.mock import patch
 
-from app import assistant_brain, chat_pub, chat_tx, chats, db, mysql_compat
+from app import chat_events, chat_pub, chat_tx, chats, db, mysql_compat
 from tests.core.helpers import quick_user, run_async
 
 from ._support import events, pk
@@ -49,7 +49,7 @@ def test_group_keeps_floor_and_thread_watermarks_and_commits_before_callbacks(fr
     db.execute("UPDATE chat_event_cursors SET floor=? WHERE user_id=?", (floor, uid))
     seen = []
 
-    with patch.object(assistant_brain, "board_changed", lambda user: seen.append(chat_tx.cursor(user))):
+    with patch.object(chat_events, "notify", lambda users: seen.extend(chat_tx.cursor(user) for user in users)):
         first, middle, last, dropped = run_async(_publish(
             (uid, "notice.updated", a), (uid, "test.b", b), (uid, "test.a", a), (uid, "test.gone", b, {}, "missing-run")))
 

@@ -180,7 +180,7 @@ def clip_output(text: str) -> str:
     return _SECRET_RE.sub("[redacted]", str(text or ""))[:OUTPUT_MAX]
 
 
-def evaluate(spec: dict, last_hash: str, result: dict, *, mask=None) -> tuple[bool, str, str]:
+def evaluate(spec: dict, last_hash: str, result: dict) -> tuple[bool, str, str]:
     """One successful probe -> (hit, event text, stdout hash). A `changed`
     watch never fires on its first probe: that one only sets the baseline."""
     from . import monitor
@@ -204,7 +204,7 @@ def evaluate(spec: dict, last_hash: str, result: dict, *, mask=None) -> tuple[bo
         hit = code is not None and code != 0
     if rule.startswith("exit"):
         event = f"exit {code}\n{out}"
-    return hit, clip_output(mask(event) if mask else event) or "(no output)", digest
+    return hit, clip_output(event) or "(no output)", digest
 
 
 async def probe(user_id: int, host_id: int, command: str, cwd: str) -> dict:
@@ -227,11 +227,11 @@ async def probe(user_id: int, host_id: int, command: str, cwd: str) -> dict:
     return {"exit": data["exit"], "out": out, "error": ""}
 
 
-def _notify(user_id: int, name: str, body: str, *, url="/tasks") -> None:
+def _notify(user_id: int, name: str, body: str) -> None:
     from . import push
 
     task = asyncio.get_running_loop().create_task(push.notify_user(user_id, {
-        "title": f"Fuse: {name or 'Task'}"[:140], "body": body[:220], "url": url,
+        "title": f"Fuse: {name or 'Task'}"[:140], "body": body[:220], "url": "/tasks",
     }))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
@@ -321,7 +321,7 @@ async def check(item: dict, *, fire: bool = True) -> dict:
             if not item:
                 raise _error("watch changed or a check is already in progress", 409)
         current = await asyncio.to_thread(schedules.get_schedule, uid, item["id"])
-        if not current or not schedules.same_config(item, current):
+        if not current or schedules.retired_watch(current) or not schedules.same_config(item, current):
             raise _error("watch changed", 409)
         return await _check(item, fire)
     except BaseException:
@@ -361,26 +361,10 @@ async def _check(item, fire):
             with workspace.host_scope(host):
                 result = await probe(user_id, int(host["id"]), watch["command"], cwd)
             error = result["error"]
-    mode = item.get("_assistant")
-    mask = None
-    if mode:
-        from . import secret_guard
-
-        registry = await asyncio.to_thread(secret_guard.map_for, user_id)
-        if registry.broken:
-            error = "protected values unavailable"
-        elif not error and result["exit"] != 0 and watch["condition"] not in ("exit_zero", "exit_nonzero"):
-            error = f"check exited with status {result['exit']}"
-        def mask(text):
-            return secret_guard.mask_text(registry, text)
-
-        error = schedules.sanitize_schedule_error(mask(error))
     hit = fired = capped = False
     result = {**(result or {}), "error": error, "manual": not fire}
     if not error:
-        hit, event, digest = evaluate(watch, watch["last_hash"], result, mask=mask)
-        if mask:
-            result["out"] = mask(result["out"])
+        hit, event, digest = evaluate(watch, watch["last_hash"], result)
         result.update(hit=hit, digest=digest)
         last = parse_iso_utc(watch.get("last_fired_at") or "")
         cooling = last is not None and (utcnow() - last).total_seconds() < watch["cooldown_seconds"]
@@ -388,20 +372,9 @@ async def _check(item, fire):
             current = await asyncio.to_thread(schedules.get_schedule, user_id, sid)
             if current and schedules.same_config(item, current):
                 capped = await asyncio.to_thread(_fires_last_day, sid) >= DAY_FIRE_CAP
-                if not capped and mode == "notify":
-                    from . import assistant_watches
-
-                    fired = await asyncio.to_thread(assistant_watches.deliver, item, event, result)
-                elif not capped:
+                if not capped:
                     fired = await schedules.fire_event(item, event, host_alias=host["alias"], probe_result=result)
-    # An assistant delivery already consumed the probe in its own commit.
-    alert = None if mode and fired else await asyncio.to_thread(_store, item, result, fired, capped)
-    if mode:
-        from . import assistant_brain
-
-        assistant_brain.board_changed(user_id)
-        if fired and mode == "notify":
-            _notify(user_id, item["name"], "Watch matched. Open your assistant for the result.", url="/assistant")
+    alert = await asyncio.to_thread(_store, item, result, fired, capped)
     if alert:
         _notify(user_id, item.get("name") or "", alert)
     return {"hit": hit, "fired": fired, "error": error}
@@ -432,14 +405,6 @@ def _claim_one(uid, sid, *, manual=False, expected=None):
             return None
         if not expected and (not watch["next_check_at"] or watch["next_check_at"] > iso_utc(now)):
             return None
-        if schedules.assistant_watch(item):
-            from . import assistant_brain, assistant_watches
-
-            item["_assistant"] = assistant_watches.binding(conn, item)
-            if not item["_assistant"]:
-                conn.execute("UPDATE chat_schedules SET paused=1, updated_at=? WHERE id=?", (db.now(), sid))
-                assistant_brain.board_changed(uid)
-                return None
         token = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
         conn.execute("UPDATE task_watches SET checking_at=? WHERE schedule_id=?", (token, sid))
         item["_claim"] = token
@@ -447,11 +412,13 @@ def _claim_one(uid, sid, *, manual=False, expected=None):
 
 
 def _claim(limit: int) -> list[dict]:
+    from . import schedules
+
     global _due_cursor
     now = utcnow()
     stamp, sid = _due_cursor
     rows = db.fetchall(
-        """SELECT w.schedule_id, w.user_id, w.next_check_at, w.checking_at, s.enabled, s.paused, s.ends_at, s.recur_kind
+        """SELECT w.schedule_id, w.user_id, w.next_check_at, w.checking_at, s.public_id, s.enabled, s.paused, s.ends_at, s.recur_kind
            FROM task_watches w JOIN chat_schedules s ON s.id=w.schedule_id
            WHERE w.next_check_at<=? AND (w.next_check_at>? OR (w.next_check_at=? AND w.schedule_id>?))
            ORDER BY w.next_check_at, w.schedule_id LIMIT ?""",
@@ -464,7 +431,7 @@ def _claim(limit: int) -> list[dict]:
     counts = Counter(_running.copy())
     ready = []
     for row in rows[:_DUE_PAGE]:
-        if row["recur_kind"] != "watch" or not row["enabled"] or row["paused"]:
+        if row["recur_kind"] != "watch" or not row["enabled"] or row["paused"] or schedules.retired_watch(row):
             continue
         if row["ends_at"] and row["ends_at"] < iso_utc(now):
             continue

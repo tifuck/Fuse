@@ -16,11 +16,9 @@ def _used(tid):
     return db.fetchone("SELECT SUM(OCTET_LENGTH(body)) FROM chat_queue WHERE thread_id=?", (tid,))[0]
 
 
-def test_sync_reads_only_missing_user_bodies_in_one_batch(fresh_db, monkeypatch):
+def test_sync_reads_only_missing_user_bodies_in_one_batch(fresh_db):
     uid = quick_user()
     tid = pk(uid, chats.create_thread(uid, model="offline")["id"])
-    monkeypatch.setattr("app.assistant_actions.admit_queued", lambda *args: None)
-    chat_queue.put(uid, tid, {"id": "as-hidden", "text": "handoff", "_assistant": True})
     for i in range(3):
         chat_queue.put(uid, tid, {"id": f"q{i}", "text": str(i), "priority": i})
     reads = []
@@ -83,21 +81,21 @@ def test_only_a_winning_replacement_charges_growth(fresh_db, monkeypatch):
     assert chat_queue.next_item(uid, tid)["text"] == "original"
 
 
-def test_concurrent_admission_includes_assistant_messages(fresh_db, monkeypatch):
+def test_concurrent_admission_counts_held_messages(fresh_db, monkeypatch):
     uid = quick_user()
     tid = pk(uid, chats.create_thread(uid, model="offline")["id"])
-    monkeypatch.setattr("app.assistant_actions.admit_queued", lambda *args: None)
     chat_queue.put(uid, tid, {"id": "seed", "text": "same"})
+    chat_queue.hold(uid, tid, "seed")
     monkeypatch.setattr(chat_queue, "PER_THREAD_BYTES", 2 * _used(tid))
-    handoff = {"id": "as-handoff", "text": "same", "_assistant": True}
+    next_item = {"id": "next", "text": "same"}
 
     def second():
         with pytest.raises(chats.ChatValidationError) as refused:
             chat_queue.put(uid, tid, {"id": "late", "text": "same"})
         assert refused.value.status_code == 413
 
-    _race(lambda: chat_queue.put(uid, tid, handoff), (db, "now"), second)
+    _race(lambda: chat_queue.put(uid, tid, next_item), (db, "now"), second)
     assert _used(tid) == chat_queue.PER_THREAD_BYTES
     with pytest.raises(chats.ChatValidationError) as refused:
-        chat_queue.put(uid, tid, {**handoff, "id": "as-extra"})
+        chat_queue.put(uid, tid, {**next_item, "id": "extra"})
     assert refused.value.status_code == 413

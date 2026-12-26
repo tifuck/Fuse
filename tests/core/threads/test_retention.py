@@ -50,6 +50,22 @@ def test_idle_chats_archive_and_old_archives_delete(fresh_db):
     assert sorted(e["type"] for e in events(uid, cursor)) == ["thread.deleted", "thread.updated"]
 
 
+def test_legacy_assistant_history_stays_available_until_explicitly_deleted(fresh_db, monkeypatch):
+    uid = quick_user()
+    thread = _chat(uid, "legacy", idle_days=400, kind="assistant")
+    prefs = {**PREFS, "limits": {**PREFS["limits"], "idle_days": 30}}
+    retention.sweep_user(uid, prefs, now=NOW)
+    assert _state(uid) == {"legacy": "open"}
+    chats.update_thread(uid, thread["id"], archived=True)
+    monkeypatch.setattr(retention.settings, "chat_media_idle_days", 30)
+    retention.purge_idle_media()
+    assert not db.fetchone("SELECT 1 FROM chat_media_purges WHERE thread_id=?", (pk(uid, thread["id"]),))
+    retention.sweep_user(uid, prefs, now=datetime.now(timezone.utc) + timedelta(days=90))
+    assert _state(uid) == {"legacy": "archived"}
+    assert not chats.delete_thread(uid, thread["id"], cancel_active=False)
+    assert chats.delete_thread(uid, thread["id"])
+
+
 def test_pinned_scheduled_and_busy_chats_are_never_touched(fresh_db):
     uid = make_user()
     _chat(uid, "pinned", idle_days=60, pinned=1)

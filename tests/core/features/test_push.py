@@ -9,11 +9,12 @@ import io
 import json
 import logging
 import threading
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app import chat_events, chats, db, push
+from app import chat_events, chats, cron, db, push
 from tests.core.helpers import fake_provider, frame, quick_user, run_async, run_turn, text_frames
 
 FCM = "https://fcm.googleapis.com/fcm/send/"
@@ -212,6 +213,36 @@ def test_push_needs_a_contact_address(keys, monkeypatch):
     assert push.ready() is False
     monkeypatch.setattr(push.settings, "public_base_url", "https://fuse.example.test")
     assert push.ready() is (push.HAVE_PYWEBPUSH is True)
+
+
+def _saved_preferences(uid, **settings):
+    db.execute("INSERT INTO assistant_profiles(user_id,settings,created_at,updated_at) VALUES(?,?,?,?)",
+               (uid, json.dumps(settings), db.now(), db.now()))
+
+
+def test_push_preferences_do_not_create_a_profile_or_send_when_off(fresh_db, monkeypatch):
+    uid = quick_user()
+    monkeypatch.setattr(push, "ready", lambda: True)
+    monkeypatch.setattr(push, "subscriptions_for", lambda user_id: [{"id": "fake"}])
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr(push, "_send_bounded", send)
+    assert run_async(push.notify_user(uid, {"title": "ready"})) == 1
+    assert db.fetchone("SELECT 1 FROM assistant_profiles WHERE user_id=?", (uid,)) is None
+    _saved_preferences(uid, features={"push": False})
+    assert run_async(push.notify_user(uid, {"status": "permission"})) == 0
+    send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("start,end,hour,minute,allowed", [
+    ("23:00", "07:00", 17, 30, False), ("23:00", "07:00", 0, 0, False),
+    ("23:00", "07:00", 1, 30, True), ("10:00", "11:00", 5, 0, False),
+    ("10:00", "10:00", 5, 0, True),
+])
+def test_quiet_hours_use_the_saved_zone_and_exclusive_end(fresh_db, monkeypatch, start, end, hour, minute, allowed):
+    uid = quick_user()
+    _saved_preferences(uid, quiet={"from": start, "to": end, "timezone": "Asia/Kolkata"})
+    monkeypatch.setattr(cron, "utcnow", lambda: datetime(2026, 1, 1, hour, minute, tzinfo=timezone.utc))
+    assert push._push_allowed(uid) is allowed
 
 
 def test_payloads_are_redacted_and_storage_errors_never_escape(fresh_db):

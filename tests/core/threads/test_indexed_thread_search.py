@@ -63,7 +63,29 @@ def test_search_refreshes_edits_and_rechecks_index_candidates(search_db):
             assert [r["snippet"] for r in result["archived"]] == ["ПРИВЕТ 👋 100%_ok"]
 
 
-def test_only_the_owners_listed_visible_prose_is_indexed(search_db):
+def test_legacy_assistant_thread_is_listed_opened_and_archived_as_a_chat(search_db):
+    uid = search_db
+    thread = chats.create_thread(uid, messages=[{"role": "user", "content": "legacy notes"}])
+    public = thread["id"]
+    db.execute("UPDATE chat_threads SET kind='assistant' WHERE public_id=?", (public,))
+    with web_client() as web:
+        sign_in(web, uid)
+        for url in ("/chat/sync", "/chat/threads"):
+            [row] = web.get(url).json()["threads"]
+            assert (row["id"], row["kind"]) == (public, "chat")
+        opened = web.get(f"/chat/threads/{public}").json()
+        assert opened["kind"] == "chat" and opened["messages"] == thread["messages"]
+    [hit] = chats.search_threads(uid, "legacy")
+    assert hit["id"] == public and hit["kind"] == "chat"
+    chats.update_thread(uid, public, messages=[{"role": "user", "content": "edited legacy notes"}],
+                        expected_revision=thread["revision"], archived=True)
+    assert chat_threads.archived_counts(uid) == {"chat": 1, "project": 0}
+    assert chats.list_threads(uid) == []
+    open_hits, archived = chat_threads.search_thread_lists(uid, "legacy")
+    assert open_hits == [] and [row["id"] for row in archived] == [public]
+
+
+def test_only_the_owners_visible_prose_is_indexed(search_db):
     uid = search_db
     messages = [{"role": "user", "content": "automatic", "auto": True},
                 {"role": "tool", "content": "internal"},
@@ -74,8 +96,9 @@ def test_only_the_owners_listed_visible_prose_is_indexed(search_db):
         for owner, kind in ((uid, "chat"), (other, "chat"), (uid, "assistant")):
             conn.execute("INSERT INTO chat_threads(user_id,kind,messages,created_at,updated_at) VALUES(?,?,?,?,?)",
                          (owner, kind, json.dumps(messages), stamp, stamp))
-    assert [r["snippet"] for r in chats.search_threads(uid, "shown")] == ["shown"]
-    assert [r["body"] for r in db.fetchall("SELECT body FROM chat_thread_search")] == ["shown"]
+    hits = chats.search_threads(uid, "shown")
+    assert [(r["kind"], r["snippet"]) for r in hits] == [("chat", "shown"), ("chat", "shown")]
+    assert [r["body"] for r in db.fetchall("SELECT body FROM chat_thread_search")] == ["shown", "shown"]
     for hidden in ("internal", "automatic", "hidden"):
         assert chats.search_threads(uid, hidden) == []
 

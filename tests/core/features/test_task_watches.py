@@ -62,6 +62,28 @@ def make_watch(uid, host, **watch):
     return make_schedule(uid, recur_kind="watch", watch=body)
 
 
+def test_retired_watches_cannot_run_a_check_or_start_a_task(fresh_db):
+    uid = quick_user()
+    sid = make_watch(uid, make_host(uid))["id"]
+    db.execute("UPDATE chat_schedules SET public_id='s_ap_retired' WHERE id=?", (sid,))
+    item = schedules.get_schedule(uid, sid)
+    assert not item["enabled"]
+    assert task_watches._claim(1) == []
+    with patch.object(task_watches, "probe", AsyncMock()) as probe, patch.object(schedules, "_fire", AsyncMock()) as fire:
+        with pytest.raises(ScheduleError) as refused:
+            run_async(task_watches.check(item, fire=False))
+        assert refused.value.status_code == 409
+        with pytest.raises(ScheduleError, match="retired"):
+            schedules.patch_schedule(uid, sid, {"enabled": True})
+        with pytest.raises(ScheduleError, match="retired"):
+            run_async(schedules.run_now(uid, sid))
+        assert not run_async(schedules.fire_event(item, "matched"))
+        probe.assert_not_awaited()
+        fire.assert_not_awaited()
+    schedules.delete_schedule(uid, sid)
+    assert schedules.get_schedule(uid, sid) is None
+
+
 def test_a_watch_task_never_runs_by_the_clock_and_stores_its_spec(fresh_db):
     uid = quick_user()
     item = make_watch(uid, make_host(uid))

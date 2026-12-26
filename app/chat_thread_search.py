@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from . import db
-from .chat_threads import LISTED_SQL, _messages, _message_text, _clip, _SNIPPET_HEAD
+from .chat_threads import _messages, _message_text, _clip, _SNIPPET_HEAD
 
 
 # Bound the index even for pasted code or random data. NULL grams means
@@ -67,7 +67,7 @@ def _candidates(user_id, words):
                 LEFT JOIN chat_thread_search s ON s.thread_id=t.id AND s.revision=t.revision
                 LEFT JOIN user_hosts h ON h.id=t.host_id AND h.user_id=t.user_id
                 LEFT JOIN user_projects p ON p.id=t.project_id AND p.user_id=t.user_id
-                WHERE t.user_id=%s AND t.archived IN (0,1) AND {LISTED_SQL}
+                WHERE t.user_id=%s AND t.archived IN (0,1)
                 ORDER BY t.updated_at DESC, t.id DESC""",
             (*map(_query, words), user_id),
         ).fetchall()
@@ -93,7 +93,7 @@ def _read(user_id, batch, *, sizes=False):
         join = "" if stale else "JOIN chat_thread_search s ON s.thread_id=t.id AND s.revision=t.revision"
         rows = db.fetchall(
             f"""SELECT t.id, t.revision, {column} FROM chat_threads t {join}
-                WHERE t.user_id=? AND {LISTED_SQL} AND t.id IN ({','.join('?' * len(ids))})""",
+                WHERE t.user_id=? AND t.id IN ({','.join('?' * len(ids))})""",
             (user_id, *ids),
         )
         for row in rows:
@@ -129,9 +129,9 @@ def _bodies(user_id, batch):
         with db.tx() as conn:
             for ident, revision, body, grams in sorted(pending):
                 conn.native(
-                    f"""INSERT INTO chat_thread_search(thread_id, revision, body, grams)
+                    """INSERT INTO chat_thread_search(thread_id, revision, body, grams)
                         SELECT t.id, t.revision, %s, %s FROM chat_threads t
-                        WHERE t.id=%s AND t.user_id=%s AND t.revision=%s AND {LISTED_SQL}
+                        WHERE t.id=%s AND t.user_id=%s AND t.revision=%s
                         ON DUPLICATE KEY UPDATE revision=VALUES(revision), body=VALUES(body), grams=VALUES(grams)""",
                     (body, grams, ident, user_id, revision),
                 )
