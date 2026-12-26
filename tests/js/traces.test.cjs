@@ -522,6 +522,7 @@ test('a live copy_file event and its saved trace keep where the file went', () =
   reset();
   const m = merge();
   const dests = [{ host: 'web1', path: '/srv/www/site.tgz', status: 'done', existed: false },
+    { host: 'pc', path: '/tmp/site.tgz', status: 'done', existed_at_open: true, size_at_open: 9 },
     { host: 'web2', path: '/srv/www/site.tgz', status: 'error', error: 'No space left on device' }];
   const copy = m.mergeToolEvent(m.mergeToolEvent(null, { id: 'c', name: 'copy_file', path: 'site.tgz', to_host: ['web1', 'web2'] }, 'running'),
     { id: 'c', name: 'copy_file', path: '/srv/app/site.tgz', to_path: '/srv/www/', sha256: 'ab'.repeat(32), dests }, 'error');

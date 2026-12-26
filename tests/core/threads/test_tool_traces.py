@@ -12,9 +12,10 @@ def test_every_tool_keeps_its_trace_in_a_saved_transcript():
 
 
 def test_a_copy_keeps_where_it_went_in_a_saved_transcript():
-    trace = {"name": "copy_file", "status": "error", "path": "/srv/app/site.tgz", "to_host": ["web1", "web2"],
+    trace = {"name": "copy_file", "status": "error", "path": "/srv/app/site.tgz", "to_host": ["web1", "web2", "pc"],
              "to_path": "/srv/www/", "sha256": "ab" * 32, "bytes": 1234,
              "dests": [{"host": "web1", "path": "/srv/www/site.tgz", "status": "done", "existed": True, "old_size": 99},
+                       {"host": "pc", "path": "/tmp/site.tgz", "status": "done", "existed_at_open": True, "size_at_open": 9},
                        {"host": "web2", "path": "/srv/www/site.tgz", "status": "error", "error": "No space left on device"}]}
 
     for strict in (True, False):

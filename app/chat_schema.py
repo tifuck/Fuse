@@ -1246,10 +1246,12 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
                     kept = {k: str(dest[k])[:n] for k, n in (("host", 40), ("path", 400), ("error", 400))
                             if isinstance(dest.get(k), str)}
                     kept["status"] = "error" if dest.get("status") == "error" else "done"
-                    if isinstance(dest.get("existed"), bool):
-                        kept["existed"] = dest["existed"]
-                    if type(dest.get("old_size")) is int and dest["old_size"] >= 0:
-                        kept["old_size"] = dest["old_size"]
+                    for key in ("existed", "existed_at_open"):
+                        if isinstance(dest.get(key), bool):
+                            kept[key] = dest[key]
+                    for key in ("old_size", "size_at_open"):
+                        if type(dest.get(key)) is int and dest[key] >= 0:
+                            kept[key] = dest[key]
                     rec["dests"].append(kept)
         if isinstance(item.get("queries"), list):
             rec["queries"] = []
