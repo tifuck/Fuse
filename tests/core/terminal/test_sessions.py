@@ -15,7 +15,7 @@ from app import agent_hub, chats, ssh_pool, terminal
 from app.web import terminal as routes
 from tests.core.agents._support import agent_host
 from tests.core.helpers import quick_user, run_async, wait_until_async
-from tests.core.terminal._support import PtyConnector, audit
+from tests.core.terminal._support import FakePty, PtyConnector, audit
 from tests.core.tools._support import make_host, make_project
 
 FRAME = terminal.FRAME_BYTES
@@ -89,6 +89,26 @@ def test_a_failed_ssh_read_closes_the_channel(ssh_ptys):
 
     s, pty = run_async(body())
     assert s.reason == "offline" and pty.closed
+
+
+def test_cancelling_a_pending_ssh_drain_ends_the_session(ssh_ptys):
+    uid = quick_user()
+    hid = make_host(uid)
+
+    async def body():
+        s = await terminal.open_session(uid, "login", host_id=hid)
+        pty = ssh_ptys[0]
+        pty.stdin.drain = asyncio.Event().wait
+        task = asyncio.create_task(s.write(b"paste"))
+        await wait_until_async(lambda: pty.input)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert pty.closed and not s.alive and s.reason == "offline"
+        assert pty.input == b"paste" and s.bytes_in == 0
+        await terminal.drain()
+
+    run_async(body())
 
 
 def test_connector_credit_follows_the_browser_and_runs_free_while_detached(fresh_db):
@@ -279,6 +299,34 @@ def test_interrupted_terminal_open_releases_the_slot_and_records_one_close(monke
         row = audit(run_async(body()))
     close.assert_called_once()
     assert row["closed_at"] and row["close_reason"] == ("logout" if outcome == "logout" else "error")
+
+
+def test_stalled_ssh_open_releases_its_slot_and_closes_a_late_channel(monkeypatch):
+    uid = quick_user()
+    hid = make_host(uid)
+    pty = FakePty(80, 24, None)
+    opened = []
+
+    async def open_pty(*args, **kwargs):
+        opened.append(terminal.list_for(uid)[0]["id"])
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return pty
+
+    monkeypatch.setattr(ssh_pool, "open_pty", open_pty)
+    monkeypatch.setattr(terminal, "SSH_OPEN_SECONDS", 0)
+
+    async def body():
+        async with asyncio.timeout(2):
+            with pytest.raises(terminal.TerminalError, match="timed out") as exc:
+                await terminal.open_session(uid, "login", host_id=hid)
+        assert exc.value.status_code == 504 and not terminal.list_for(uid)
+        await wait_until_async(lambda: pty.closed)
+        await terminal.drain()
+
+    run_async(body())
+    assert audit(opened[0])["close_reason"] == "error"
 
 
 def test_the_audit_row_holds_metadata_and_never_the_bytes(ssh_ptys):

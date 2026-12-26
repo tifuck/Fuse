@@ -40,6 +40,7 @@ LOW_WATER = 128 * 1024
 QUEUE_LIMIT = 1024 * 1024
 DETACH_SECONDS = 600.0
 ENDED_SECONDS = 60.0
+SSH_OPEN_SECONDS = 30.0
 MAX_PER_USER = 8
 MAX_PER_HOST = 4
 # Open on this server, every account's together.
@@ -97,9 +98,9 @@ def host_list(user_id: int) -> list[dict]:
             "alias": row["alias"],
             "os": os_name,
             "transport": "agent" if agent else "ssh",
-            "online": agent_hub.is_online(user_id, int(row["id"])) if agent else unlocked,
+            "online": bool(shells) and (agent_hub.is_online(user_id, int(row["id"])) if agent else unlocked),
             "shells": shells,
-            "default_shell": shells[0]["id"],
+            "default_shell": shells[0]["id"] if shells else None,
         })
     return out
 
@@ -420,9 +421,25 @@ class _SshPty:
 
     async def open(self) -> None:
         s = self.s
-        self.proc = await ssh_pool.open_pty(s.uid, s.host_id, cols=s.cols, rows=s.rows,
-                                            command=_ssh_command(s.os, s.shell, s.cwd))
+        opening = asyncio.create_task(ssh_pool.open_pty(
+            s.uid, s.host_id, cols=s.cols, rows=s.rows, command=_ssh_command(s.os, s.shell, s.cwd)))
+        try:
+            done, _ = await asyncio.wait({opening}, timeout=SSH_OPEN_SECONDS)
+            if not done:
+                raise TerminalError("opening the SSH terminal timed out", 504)
+        except (TerminalError, asyncio.CancelledError):
+            # Release the slot without waiting for the transport to unwind.
+            # A channel may have opened just as the request was cancelled.
+            opening.cancel()
+            opening.add_done_callback(self._discard_open)
+            raise
+        self.proc = opening.result()
         _spawn(self._read())
+
+    @staticmethod
+    def _discard_open(task) -> None:
+        if not task.cancelled() and task.exception() is None:
+            task.result().close()
 
     async def _read(self) -> None:
         reason = "exit"
@@ -458,8 +475,11 @@ class _SshPty:
         try:
             self.proc.stdin.write(data)
             await asyncio.wait_for(self.proc.stdin.drain(), 10)
-        except Exception:
-            logger.debug("terminal ssh write failed", exc_info=True)
+        except (Exception, asyncio.CancelledError) as exc:
+            # A partial paste cannot safely be replayed or followed by more input.
+            await self.s.close("offline")
+            if isinstance(exc, asyncio.CancelledError):
+                raise
 
     async def resize(self, cols: int, rows: int) -> None:
         try:
@@ -514,6 +534,8 @@ def _prepare(user_id: int, host_id, thread_id, shell) -> tuple:
         raise TerminalError("a terminal never runs on the Fuse server itself", 403)
     os_name = _os(row)
     shells = [item["id"] for item in _shells(user_id, row, os_name)]
+    if not shells:
+        raise TerminalError("no compatible shell is available on this machine", 409)
     shell = shell or shells[0]
     if shell not in shells:
         raise TerminalError("unknown shell for this machine", 400)

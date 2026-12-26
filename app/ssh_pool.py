@@ -31,6 +31,7 @@ _key_locks: dict[tuple[int, int], asyncio.Lock] = {}
 # not land in the pool afterwards.
 _gen: dict[tuple[int, int], int] = {}
 IDLE_CLOSE = 300.0
+CONNECT_CLOSE_SECONDS = 5.0
 
 
 def _connect_gate(key: tuple[int, int]) -> asyncio.Lock:
@@ -257,10 +258,12 @@ async def _connect_once(user_id: int, host_id: int, *, probe: bool):
         return conn, algo, digest
     except BaseException:
         # Cancellation included: an authenticated connection nobody pooled
-        # would otherwise stay open on its keepalives.
+        # would otherwise stay open on its keepalives. A stalled close must
+        # not hold the host's connect gate indefinitely.
         conn.close()
         try:
-            await conn.wait_closed()
+            async with asyncio.timeout(CONNECT_CLOSE_SECONDS):
+                await conn.wait_closed()
         except Exception:
             pass
         raise
