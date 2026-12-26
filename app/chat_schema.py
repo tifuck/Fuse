@@ -474,17 +474,33 @@ def _legacy_json_value(value, depth: int = 0):
 
 
 def stored_messages(raw) -> list[dict] | None:
-    """A stored transcript for read-modify-write: None when the blob is
-    unreadable, where parse_messages reads [] and the caller would write that
-    back over a transcript that might still be repaired."""
-    if isinstance(raw, (str, bytes)) and raw:
-        try:
+    """Refuse a read-modify-write if the display parser lost rows or text.
+
+    Strict client validation would reject server-only fields on steered
+    replies. Allow legacy defaults (including missing ids) but not data loss.
+    """
+    try:
+        if isinstance(raw, (str, bytes)):
             raw = json.loads(raw)
-        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        if not isinstance(raw, list) or len(raw) > MSG_MAX:
             return None
-        if not isinstance(raw, list):
-            return None
-    return parse_messages(raw)
+        messages = parse_messages(raw)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if len(messages) != len(raw):
+        return None
+    for item, msg in zip(raw, messages):
+        for key in ("id", "content", "reasoning", "error", "notice"):
+            if item.get(key) is not None and item[key] != msg.get(key, ""):
+                return None
+        attachments = item.get("attachments")
+        if attachments is not None:
+            kept = msg.get("attachments", [])
+            if not isinstance(attachments, list) or len(attachments) != len(kept):
+                return None
+            if any(a["data"] != b["data"] for a, b in zip(attachments, kept)):
+                return None
+    return messages
 
 
 UNREADABLE_TRANSCRIPT = "this chat's stored transcript is unreadable; it was left unchanged"
