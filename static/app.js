@@ -658,6 +658,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
   } catch (_) {}
 
   const mobile = window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)");
+  const narrowRail = window.matchMedia("(min-width: 801px) and (max-width: 1279px)");
   const STORE_WIDTH = "fuse.settings.railWidth";
   const WIDTH = { min: 14 * 16, max: 30 * 16, default: 19 * 16 };
   const background = shell.querySelectorAll(".settings-bar > :not([data-rail-toggle]), .settings-scroll");
@@ -680,7 +681,7 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
 
   function sync() {
     const drawer = mobile.matches && shell.classList.contains("is-history");
-    const expanded = mobile.matches ? drawer : !shell.classList.contains("history-collapsed");
+    const expanded = mobile.matches ? drawer : narrowRail.matches || !shell.classList.contains("history-collapsed");
     toggles.forEach((btn) => {
       btn.setAttribute("aria-expanded", expanded ? "true" : "false");
       const label = btn.querySelector(".visually-hidden");
@@ -799,12 +800,12 @@ document.querySelectorAll("[data-or-models]").forEach(function modelListSettings
   mobile.addEventListener("change", () => {
     setDrawer(false);
     setSheet(false);
-    shell.classList.remove("history-collapsed");
-    sync();
+  });
+  narrowRail.addEventListener("change", () => {
+    if (!mobile.matches) sync();
   });
 
   // Keep the hover-expanded narrow rail open across page switches until the pointer leaves it.
-  const narrowRail = window.matchMedia("(min-width: 801px) and (max-width: 1279px)");
   rail.querySelector(".app-rail-nav")?.addEventListener("click", (event) => {
     if (!narrowRail.matches || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (!event.target.closest("a[href]")) return;
