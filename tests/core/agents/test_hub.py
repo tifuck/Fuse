@@ -215,6 +215,37 @@ def test_calls_are_matched_to_results_by_job_id(box):
     assert len(one["err"]) == agent_hub.RESULT_CHARS and one["truncated"] and not one["output_complete"]
 
 
+def test_workspace_uses_the_live_file_protocol_across_the_socket(box):
+    from app import workspace
+
+    uid, hid, token = box
+
+    async def body():
+        ws = ConnectorWS(_hello(token, ver="1.19.0"))
+        socket = asyncio.create_task(agent_hub.handle_socket(ws))
+        await wait_until_async(lambda: agent_hub.is_online(uid, hid))
+        try:
+            read = asyncio.create_task(workspace.execute(
+                "read_file", json.dumps({"path": "sample"}), user_id=uid, bound_host_id=hid, raw=True))
+            await wait_until_async(lambda: ws.jobs() or read.done())
+            first, = ws.jobs()
+            assert first["op"] == "read" and first["page"] is True
+            ws.reply(first["id"], ok=True, exit=0, out=json.dumps({
+                "text": "é\n", "identity": "version", "cursor": 3, "eof": False}))
+            await wait_until_async(lambda: len(ws.jobs()) == 2 or read.done())
+            _, second = ws.jobs()
+            assert second["cursor"] == 3 and second["identity"] == "version"
+            ws.reply(second["id"], ok=True, exit=0, out=json.dumps({
+                "text": "end", "identity": "version", "cursor": 6, "eof": True}))
+            text, result = await asyncio.wait_for(read, 2)
+            assert result["status"] == "done" and text.endswith("é\nend")
+            assert not _pending(uid, hid)
+        finally:
+            await _hang_up(ws, socket)
+
+    run_async(body())
+
+
 def test_a_payload_over_the_frame_limit_is_refused_before_sending(box):
     uid, hid, token = box
 
