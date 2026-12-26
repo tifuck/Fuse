@@ -188,7 +188,7 @@ def test_disabling_or_deleting_a_host_closes_its_terminals(web, ssh_ptys):
     assert not terminal.get(a).alive and terminal.get(b).alive and ssh_ptys[0].closed
     assert web.delete(f"/hosts/{second}").status_code == 200
     assert not terminal.get(b).alive and ssh_ptys[1].closed
-    wait_until(lambda: audit(a)["closed_at"] and audit(b)["closed_at"])
+    wait_until(lambda: all((audit(sid) or {}).get("closed_at") for sid in (a, b)))
     assert (audit(a)["close_reason"], audit(b)["close_reason"]) == ("host_disabled", "host_removed")
 
 

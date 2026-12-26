@@ -177,6 +177,7 @@ class Session:
         self.bytes_in = 0
         self.bytes_out = 0
         self.backend = None
+        self._audit_insert: asyncio.Future | None = None
         self._detach_timer: asyncio.TimerHandle | None = None
 
     def view(self) -> dict:
@@ -541,15 +542,17 @@ async def open_session(user_id: int, login: str, *, host_id=None, thread_id=None
                 thread_id=thread_pk, project_id=project_id, client_ip=client_ip, user_agent=user_agent)
     s.cols, s.rows = _clamp(cols, 2, 1000, 80), _clamp(rows, 1, 500, 24)
     s.backend = _AgentPty(s) if transport == "agent" else _SshPty(s)
+    # Submit immediately, but only the close needs to wait for the insert.
+    s._audit_insert = asyncio.get_running_loop().run_in_executor(None, _audit_open, s)
     _sessions[s.id] = s  # holds its slot against concurrent opens
-    await asyncio.to_thread(_audit_open, s)
     try:
         await s.backend.open()
     except BaseException as exc:
-        s.alive = False
-        s.reason = "error"
         _sessions.pop(s.id, None)
-        _spawn(_record_close(s))
+        if s.alive:  # teardown may have already recorded a close
+            s.alive = False
+            s.reason = "error"
+            _spawn(_record_close(s))
         if isinstance(exc, HostError):
             raise TerminalError(exc.detail, exc.status_code) from exc
         if isinstance(exc, Exception):
@@ -621,6 +624,8 @@ def _audit_close(s: Session) -> None:
 
 
 async def _record_close(s: Session) -> None:
+    if s._audit_insert is not None:
+        await asyncio.shield(s._audit_insert)
     await asyncio.to_thread(_audit_close, s)
 
 

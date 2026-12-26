@@ -409,6 +409,11 @@ def set_host_order(user_id: int, ids: list[int]) -> None:
             )
 
 
+def host_access(user_id: int, host_id: int):
+    """Transport and enabled state only, scoped to the owner."""
+    return db.fetchone("SELECT auth_type, disabled FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
+
+
 def host_row(user_id: int, host_id: int):
     """The raw user_hosts row, without the public view's project lists."""
     return db.fetchone("SELECT * FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
@@ -1080,7 +1085,7 @@ def set_pin(user_id: int, host_id: int, algorithm: str, fingerprint: str) -> dic
         return _public_host(row, _projects(conn, user_id, host_id))
 
 
-def set_host_status(user_id: int, host_id: int, *, ok: bool, error: str = "") -> None:
+def set_host_status(user_id: int, host_id: int, *, ok: bool, error: str = "") -> dict | None:
     err = (error or "")[:400]
     ts = db.now()
     if ok:
@@ -1096,6 +1101,7 @@ def set_host_status(user_id: int, host_id: int, *, ok: bool, error: str = "") ->
     view = get_host(user_id, host_id)
     if view:
         _publish(user_id, {"type": "host", "host": view})
+    return view
 
 
 def _project_catalog_bit(project: dict) -> str:

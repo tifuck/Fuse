@@ -288,8 +288,8 @@ async def hosts_probe(request: Request, host_id: int):
         return err
     if not limiter.allow(f"ssh-probe:{user['id']}", 6, 60):
         raise HTTPException(429, "Too many probe attempts")
-    row = await asyncio.to_thread(hosts.get_host, user["id"], host_id)
-    if row and row.get("auth_type") == "agent":
+    row = await asyncio.to_thread(hosts.host_access, user["id"], host_id)
+    if row and row["auth_type"] == "agent":
         return _host_fail(hosts.HostError("connector hosts are not SSH"))
     from .. import ssh_pool
     try:
@@ -358,8 +358,12 @@ async def hosts_test(request: Request, host_id: int):
         return err
     if not limiter.allow(f"ssh-test:{user['id']}", 6, 60):
         raise HTTPException(429, "Too many test attempts")
-    row = await asyncio.to_thread(hosts.get_host, user["id"], host_id)
-    if row and row.get("auth_type") == "agent":
+    row = await asyncio.to_thread(hosts.host_access, user["id"], host_id)
+    if not row:
+        return _host_fail(hosts.HostError("host not found", 404))
+    if row["disabled"]:
+        return _host_fail(hosts.HostError("host is disabled", 409))
+    if row["auth_type"] == "agent":
         from .. import agent_hub
         try:
             data = await agent_hub.call(user["id"], host_id, "exec", {"cwd": "~", "cmd": "echo ok", "timeout_ms": 10000}, 12)
@@ -369,8 +373,9 @@ async def hosts_test(request: Request, host_id: int):
         if not data.get("ok") or data.get("exit") != 0 or "ok" not in (data.get("out") or "").lower():
             await asyncio.to_thread(hosts.set_host_status, user["id"], host_id, ok=False, error="connector test failed")
             return _host_fail(hosts.HostError("connector test failed"))
-        await asyncio.to_thread(hosts.set_host_status, user["id"], host_id, ok=True)
-        live = await asyncio.to_thread(hosts.get_host, user["id"], host_id) or row
+        live = await asyncio.to_thread(hosts.set_host_status, user["id"], host_id, ok=True)
+        if live is None:
+            return _host_fail(hosts.HostError("host not found", 404))
         return JSONResponse({"ok": True, "online": True, "agent_version": live.get("agent_version") or "", "host": live})
     from .. import ssh_pool
     try:
