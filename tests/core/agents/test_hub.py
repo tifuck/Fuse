@@ -353,6 +353,28 @@ def test_close_user_closes_only_that_users_connectors(fresh_db):
     run_async(body())
 
 
+def test_closing_a_slow_socket_does_not_hold_another_one():
+    async def body():
+        released = asyncio.Event()
+
+        class Slow(ConnectorWS):
+            async def close(self, code=None):
+                await released.wait()
+                await super().close(code)
+
+        class Fast(ConnectorWS):
+            async def close(self, code=None):
+                released.set()
+                await super().close(code)
+
+        peers = [Slow(None), Fast(None)]
+        recs = [{"ws": peer, "user_id": 1, "host_id": i} for i, peer in enumerate(peers)]
+        await agent_hub._finish_connections(recs, "shutdown")
+        assert all(peer.closed and peer.sent[-1]["t"] == "bye" for peer in peers)
+
+    run_async(body())
+
+
 def test_a_call_during_the_reconnect_window_waits_for_the_connector(box):
     uid, hid, token = box
 

@@ -219,8 +219,7 @@ async def close_user(user_id: int) -> None:
     held = [_held.pop(k) for k in held_keys]
     for k in [k for k in _dropped_at if k[0] == uid]:
         _dropped_at.pop(k, None)
-    for rec in recs:
-        await _finish_rec(rec, "logout")
+    await _finish_connections(recs, "logout")
     for rec in held:
         task = rec.get("task")
         if task is not None:
@@ -236,8 +235,7 @@ async def drain() -> None:
     _conns.clear()
     held = list(_held.values())
     _held.clear()
-    for rec in recs:
-        await _finish_rec(rec, "shutdown")
+    await _finish_connections(recs, "shutdown")
     for rec in held:
         task = rec.get("task")
         if task is not None:
@@ -287,6 +285,16 @@ async def _cancel_pending(ws, pending: dict) -> None:
                 await ws.send_json({"v": 1, "t": "cancel", "id": job_id})
     except Exception:
         return
+
+
+async def _finish_connections(recs: list[dict], reason: str) -> None:
+    slots = asyncio.Semaphore(16)
+
+    async def finish(rec):
+        async with slots:
+            await _finish_rec(rec, reason)
+
+    await asyncio.gather(*(finish(rec) for rec in recs))
 
 
 async def _finish_rec(rec: dict, reason: str) -> None:
@@ -422,8 +430,8 @@ async def call(user_id: int, host_id: int, op: str, args: dict | None = None, ti
     payload.update({"v": 1, "t": "job", "id": job_id, "op": op})
     try:
         # Match Starlette's compact UTF-8 serialization (ensure_ascii=False).
-        wire = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
-        if len(wire) > MAX_PAYLOAD_CHARS:
+        wire = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(wire.encode("utf-8")) > MAX_PAYLOAD_CHARS:
             raise AgentError("payload too large")
     except (TypeError, ValueError, UnicodeError) as exc:
         raise AgentError("payload is not serializable") from exc
@@ -436,7 +444,7 @@ async def call(user_id: int, host_id: int, op: str, args: dict | None = None, ti
     try:
         async with asyncio.timeout(max(1.0, float(timeout))):
             try:
-                await rec["ws"].send_json(payload)
+                await rec["ws"].send_text(wire)
             except Exception as exc:
                 raise AgentError("agent is offline; remote outcome is unknown") from exc
             return await fut

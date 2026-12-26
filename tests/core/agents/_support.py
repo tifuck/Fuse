@@ -192,6 +192,9 @@ class ConnectorWS:
     async def send_bytes(self, data):
         self.binary.append(bytes(data))
 
+    async def send_text(self, text):
+        await self.send_json(json.loads(text))
+
     async def send_json(self, obj):
         self.sent.append(obj)
         if self.answer is not None and obj.get("t") == "job" and obj.get("op") in self.answer:
