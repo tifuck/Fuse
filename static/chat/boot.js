@@ -96,6 +96,10 @@ export function createBoot(ctx) {
     if (view && view.threadId === S.currentId && !view.following) {
       // An unrendered shell is far shorter than its message: render the one
       // the reader was in before measuring from it.
+      if (S.historyStart && view.anchorId) {
+        await sidebar.loadHistoryUntil(() => S.messages.some(m => m.id === view.anchorId));
+        if (view.threadId !== S.currentId) return;
+      }
       const anchor = view.anchorId && [...S.log.children].find((el) => el.dataset.messageId === view.anchorId);
       if (anchor?.hasAttribute("data-deferred-message")) transcript.hydrateHistoricalMessage(anchor);
       transcript.pauseThreadFollow();
@@ -162,6 +166,8 @@ export function createBoot(ctx) {
         if (resume && (S.currentId || "") === wanted) await comeBack(resume).catch((error) => console.warn("Could not restore the view", error));
         const messageId = params.get("message");
         if (!resume && messageId && wanted && S.currentId === wanted) {
+          if (S.historyStart) await sidebar.loadHistoryUntil(() => S.messages.some(m => m.id === messageId));
+          if (S.currentId !== wanted) return;
           const row = transcript.revealMessage(messageId);
           if (row) {
             transcript.pauseThreadFollow();

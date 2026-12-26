@@ -443,6 +443,11 @@ export function createStream(ctx) {
         context.syncContextMeter();
         if (S.transcriptDirty && !S.streaming) await persist.flushSave().catch(() => {});
         await apply.reconcileThread();
+        if (isTracked && S.historyStart != null && event.thread_id === S.currentId &&
+            S.undoStack.at(-1)?.end === payload.message_id && S.messages.at(-1)?.id === payload.message_id) {
+          S.historyRevision = S.serverRevision;
+          sidebar.saveHistoryStacks();
+        }
         if (isTracked) turns.drainQueue();
       }
     }

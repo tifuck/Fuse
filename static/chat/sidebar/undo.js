@@ -59,6 +59,8 @@ export function createUndo(ctx) {
   const { artifacts, composer, context, net, picker, sync, traces, transcript, turns } = ctx;
     function resetHistoryStacks() {
     S.historyTail = null;
+    S.historyStart = null;
+    S.historyMedia = [];
     S.undoStack = [];
     S.redoStack = [];
     composer.closeSlash();
@@ -76,6 +78,11 @@ export function createUndo(ctx) {
     const fallbackRevision = S.historyRevision;
     clearTimeout(historyWrites.get(key));
     const undo = S.undoStack.slice(-12), redo = S.redoStack.slice(-12);
+    if (S.historyStart != null) {
+      // Opaque inverse commands, never serialized messages.
+      try { sessionStorage.setItem(key, JSON.stringify({ revision: S.historyRevision, u: undo, r: redo })); } catch (_) {}
+      return;
+    }
     // Persistence is best effort; never serialize twelve multi-megabyte
     // transcripts synchronously in a Send handler. Keep in-memory undo intact.
     historyWrites.set(key, setTimeout(() => {
@@ -121,6 +128,12 @@ export function createUndo(ctx) {
       // A stored revision gate only stacks this code saved. Legacy entries
       // carry none: keep them and let the restore lineage rule constrain use.
       if (data.revision != null && data.revision !== S.serverRevision) { dropHistoryStacks(S.currentId); return; }
+      if (S.historyStart != null) {
+        const command = item => item && (typeof item.restore === "string" || typeof item.cut === "string");
+        S.undoStack = data.u.filter(command).slice(-12);
+        S.redoStack = data.r.filter(command).slice(-12);
+        return;
+      }
       // JSON.parse already detached these rows from the live transcript.
       if (Array.isArray(data.u)) S.undoStack = data.u.filter(Array.isArray).slice(-12);
       if (Array.isArray(data.r)) S.redoStack = data.r.filter(Array.isArray).slice(-12);
@@ -189,7 +202,11 @@ export function createUndo(ctx) {
 
     function rememberUndo(snap) {
     if (!snap || S.partialTranscript) return;
-    S.undoStack.push(tagKnownIds(snap));
+    if (S.historyStart != null) {
+      if (Array.isArray(snap) || snap.end !== (S.messages.at(-1)?.id ?? null)) return;
+      S.historyRevision = S.serverRevision;
+      S.undoStack.push(snap);
+    } else S.undoStack.push(tagKnownIds(snap));
     if (S.undoStack.length > 40) S.undoStack.shift();
     S.redoStack = [];
     saveHistoryStacks();
@@ -210,6 +227,34 @@ export function createUndo(ctx) {
       return;
     }
     for (const { from } of appends) rememberUndo(snapshotMessages(from));
+  }
+
+  // Retry a lost acknowledgement with exactly the same command. Never
+  // retarget an edit onto a newer branch following a revision conflict.
+  async function applyHistory(action, origin, gen) {
+    const body = JSON.stringify({ history: action, expected_revision: S.serverRevision, command_id: newSession() });
+    const path = `/chat/threads/${origin}?pack=1&window=${action.detach ? S.messages.length : 16}`;
+    const send = () => net.api(path, { method: "PATCH", body });
+    const task = S.saveChain.then(send).catch(error => {
+      if (net.isTransportError(error) && gen === S.generation && origin === S.currentId) return send();
+      throw error;
+    });
+    S.saveChain = task.catch(() => {});
+    const updated = net.unpackThread(await task);
+    if (gen !== S.generation || origin !== S.currentId) return null;
+    if (updated.revision < S.serverRevision) {
+      await sync.reconcileThread();
+      return null;
+    }
+    sync.acceptThread(updated);
+    if (!updated.inverse) {
+      S.undoStack = [];
+      S.redoStack = [];
+      dropHistoryStacks(origin);
+      return null;
+    }
+    S.historyRevision = S.serverRevision;
+    return updated.inverse;
   }
 
     async function undoConversation(times = 1) {
@@ -248,6 +293,32 @@ export function createUndo(ctx) {
       await sync.flushPending();
       for (let i = 0; i < times; i += 1) {
         if (gen !== S.generation || origin !== S.currentId || traces.runIsActive(S.activeRun)) break;
+        if (S.historyStart != null) {
+          const end = S.messages.at(-1)?.id ?? null;
+          if (S.undoStack.length && S.undoStack.at(-1).end !== end) S.undoStack = [];
+          const point = S.undoStack.at(-1);
+          const action = point || { cut: S.messages[dropLastTurn(S.messages).length]?.id, end };
+          if (!point && !action.cut) break;
+          const target = action.cut && S.messages.find(m => m.id === action.cut);
+          let inverse;
+          try { inverse = await applyHistory(action, origin, gen); }
+          catch (error) {
+            if (error.status === 410) { S.undoStack.pop(); saveHistoryStacks(); }
+            if (error.status !== 409 || retried) throw error;
+            retried = true;
+            await sync.reconcileThread();
+            if (end !== (S.messages.at(-1)?.id ?? null)) throw error;
+            i -= 1;
+            continue;
+          }
+          if (!inverse) break;
+          if (point) S.undoStack.pop();
+          S.redoStack.push(inverse);
+          saveHistoryStacks();
+          if (target?.role === "user" && !target.auto) restored = target.content || "";
+          picker.setHint(S.messages.length ? "Undid last turn." : "Chat cleared.");
+          continue;
+        }
         const current = snapshotMessages();
         const currentIds = lineageIds(current);
         // Rows this tab never saw (a steer, a wake turn, another tab's
@@ -372,6 +443,21 @@ export function createUndo(ctx) {
         picker.setHint("Nothing to redo.");
         return;
       }
+      if (S.historyStart != null) {
+        const action = S.redoStack.at(-1);
+        if (action.end !== (S.messages.at(-1)?.id ?? null)) {
+          S.redoStack = [];
+          saveHistoryStacks();
+          return picker.setHint("History changed elsewhere; that redo point is no longer valid.", "warn");
+        }
+        const inverse = await applyHistory(action, origin, gen);
+        if (!inverse) return;
+        S.redoStack.pop();
+        S.undoStack.push(inverse);
+        saveHistoryStacks();
+        picker.setHint("Redid.");
+        return;
+      }
       let current, next, updated;
       for (let attempt = 0; ; attempt += 1) {
         current = snapshotMessages();
@@ -408,6 +494,7 @@ export function createUndo(ctx) {
     } catch (error) {
       if (origin === S.currentId && gen === S.generation) {
         await sync.reconcileThread().catch(() => {});
+        if (error.status === 410) { S.redoStack.pop(); saveHistoryStacks(); }
         sync.showFailure("Could not confirm the redo", error);
       }
     } finally {
@@ -418,7 +505,35 @@ export function createUndo(ctx) {
     }
   }
 
-    function mutateTranscript(fn, hint) {
+  async function editHistory(action, hint) {
+    const origin = S.currentId, gen = S.generation;
+    const end = S.messages.at(-1)?.id ?? null;
+    const marks = artifacts.versionMarks();
+    S.sending = true;
+    composer.syncComposer();
+    try {
+      await sync.flushPending();
+      if (gen !== S.generation || origin !== S.currentId || traces.runIsActive(S.activeRun)) return false;
+      const inverse = await applyHistory({ ...action, end }, origin, gen);
+      if (!inverse) return false;
+      rememberUndo(inverse);
+      artifacts.offerRestore(marks);
+      picker.setHint(hint);
+      return true;
+    } catch (error) {
+      if (gen === S.generation && origin === S.currentId) {
+        await sync.reconcileThread().catch(() => {});
+        sync.showFailure("Could not confirm the edit", error);
+      }
+      return false;
+    } finally {
+      S.sending = false;
+      composer.syncComposer();
+      sync.syncStatus();
+    }
+  }
+
+    function mutateTranscript(fn, hint, action) {
     if (traces.runIsActive(S.activeRun) || S.sending) {
       picker.setHint("Wait for the reply to finish.", "warn");
       return false;
@@ -428,6 +543,7 @@ export function createUndo(ctx) {
       return false;
     }
     if (!net.requireLive()) return false;
+    if (S.historyStart != null) return editHistory(action, hint);
     rememberUndo(snapshotMessages());
     const marks = artifacts.versionMarks();
     fn();
@@ -440,7 +556,7 @@ export function createUndo(ctx) {
     return true;
   }
 
-    function rewindTo(index) {
+    async function rewindTo(index) {
     if (traces.runIsActive(S.activeRun) || S.sending) return;
     if (!net.requireLive()) return;
     const msg = S.messages[index];
@@ -448,9 +564,11 @@ export function createUndo(ctx) {
     const text = msg.content || "";
     const kept = Array.isArray(msg.attachments) ? msg.attachments.slice() : [];
     turns.closeRewind();
-    if (!mutateTranscript(() => {
+    const gen = S.generation, draft = S.input.value;
+    if (!await mutateTranscript(() => {
       S.messages = S.messages.slice(0, index);
-    }, "Rewound. Edit and send, or keep going.")) return;
+    }, "Rewound. Edit and send, or keep going.", { cut: msg.id })) return;
+    if (gen !== S.generation || S.input.value !== draft) return;
     const fresh = S.pendingAttachments.filter(
       (att) => !kept.some((other) => String(other.id || "") && String(other.id) === String(att.id))
     );

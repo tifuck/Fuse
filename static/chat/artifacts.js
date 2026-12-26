@@ -125,7 +125,7 @@ export function createArtifacts(ctx) {
   function artifactsInThread() {
     // A deleted or archived artifact is a record in the transcript, not
     // one the pane can show, count or restore.
-    return artifactCalls().filter((trace) => normalizeId(trace.identifier) && trace.status !== "error" && !trace.artifact_gone);
+    return artifactCalls(S.historyMedia?.length ? S.historyMedia.concat(S.messages) : S.messages).filter((trace) => normalizeId(trace.identifier) && trace.status !== "error" && !trace.artifact_gone);
   }
 
   function latestArtifact() {

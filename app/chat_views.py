@@ -1092,7 +1092,7 @@ def _thread_view_columns(conn, messages=True) -> str:
     return _view_columns[messages]
 
 
-def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0, on_tail=None):
+def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0, on_tail=None, window=0):
     from . import chat_checkpoint
     from . import chats
 
@@ -1138,6 +1138,13 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0
         latest = (state.get("checkpoints") or [{}])[-1]
         if not result.get("context_cut") and latest.get("display_through_id") == run["message_id"]:
             result["context_cut"] = compaction_cut(result["messages"], state)
+    from . import chat_recaps
+
+    chat_recaps.attach(conn, user_id, thread_id, result)
+    if window:
+        from . import chat_scrollback
+
+        chat_scrollback.window(conn, user_id, thread_id, result, window, row["messages"] if stamps is not None else None)
     # A resumed child's newest spawn can be on the other side of the split.
     messages = settle_spawn_traces(conn, user_id, result["messages"])
     split = on_tail and 0 < tail_size < len(messages)
@@ -1163,9 +1170,6 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0
     result["queued_count"] = _queued_count(conn, user_id, thread_id)
     high = conn.execute("SELECT cursor FROM chat_event_cursors WHERE user_id=?", (user_id,)).fetchone()
     _stamp_cursors(result, user_id, thread_id, int(high[0]) if high else 0, stamps)
-    from . import chat_recaps
-
-    chat_recaps.attach(conn, user_id, thread_id, result)
     if split:
         on_tail(thread_id, {**result, "messages": recent, "partial": True, "message_count": len(messages)})
     if later:
@@ -1220,13 +1224,13 @@ def turn_view(conn, user_id, thread_id, messages, meter, preamble, run, base_rev
     return result
 
 
-def publish_thread_view(conn, user_id, thread_id, transcript_changed=False):
+def publish_thread_view(conn, user_id, thread_id, transcript_changed=False, *, window=0):
     """thread_view, then the thread's thread.updated event, for writers that
     answer with the view. Publishing takes the per-user event cursor, held to
     commit; building the view first keeps that lock short and its run reads
     ahead of it (run -> thread -> cursor). The cursors are stamped as if the
     event had been published before the view."""
-    result = thread_view(conn, user_id, thread_id)
+    result = thread_view(conn, user_id, thread_id, window=window)
     eid = chat_tx.thread_event(conn, user_id, thread_id, transcript_changed=transcript_changed)
     if result is not None and eid is not None:
         _stamp_cursors(result, user_id, thread_id, eid, None)
@@ -1489,7 +1493,7 @@ def _writeup_key(status, req) -> str:
     return chat_tx.dumps([status, agent.get("unconsumed_followups"), agent.get("carried_report")])
 
 
-def settle_spawn_traces(conn, user_id, messages):
+def settle_spawn_traces(conn, user_id, messages, *, newer=()):
     """Reconcile pending spawn/join traces with children that outlive their turn."""
     from . import chat_run_state
     wanted = []
@@ -1588,7 +1592,7 @@ def settle_spawn_traces(conn, user_id, messages):
         if row is None:
             continue
         latest = newest[tool["child_id"]]
-        if latest is not tool and latest.get("summary") != "Follow-up delivered":
+        if tool["child_id"] in newer or (latest is not tool and latest.get("summary") != "Follow-up delivered"):
             if tool.get("status") in ("done", "error", "interrupted") and tool.get("execution_status") not in chat_tx.ACTIVE:
                 continue
             if row["status"] in chat_tx.ACTIVE:

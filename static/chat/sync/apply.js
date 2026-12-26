@@ -230,6 +230,10 @@ export function createApply(ctx) {
       return prior;
     });
     S.serverRevision = data.revision;
+    if (!keepLocalTranscript && !data.partial) {
+      S.historyStart = data.history_start ?? (S.historyStart == null ? null : 0);
+      S.historyMedia = data.history_media || [];
+    }
     transcript.setPartialTranscript(Boolean(data.partial));
     if (!data.partial && S.historyTail) sidebar.finishAppends();
     if (!keepLive) {
@@ -330,7 +334,7 @@ export function createApply(ctx) {
     // already represented by this view (including in-flight run progress).
     const query = (!S.dirty && !S.transcriptDirty && (!S.partialTranscript || S.historyTail?.waiting)
       ? "?observed_cursor=" + S.viewCursor + "&observed_thread_cursor=" + S.threadWatermark + "&pack=1"
-      : "?pack=1") + net.queuedParam(id);
+      : "?pack=1") + net.queuedParam(id) + (S.historyStart == null ? "" : "&history=1&window=" + S.messages.length);
     const flying = reconciling;
     if (shared === true && flying && flying.id === id && flying.gen === gen && flying.load === S.loadEpoch && flying.query === query) return flying.read;
     const load = ++S.loadEpoch;
@@ -344,6 +348,7 @@ export function createApply(ctx) {
     // would be dropped below anyway.
     async function readThread(id, gen, load, query) {
     const compactionEvent = S.compactionEventId;
+    const start = S.historyStart;
     let data;
     try { data = net.unpackThread(await net.api("/chat/threads/" + id + query, { signal: S.generationSignal })); }
     catch (error) {
@@ -356,6 +361,9 @@ export function createApply(ctx) {
     // Compaction changes need not advance the thread cursor. A read that
     // crossed a running event must not put the previous status back.
     if (compactionEvent !== S.compactionEventId) data.compacting = S.compacting;
+    // A page prepended during this read: ask for the wider window rather
+    // than throwing away the newly visible messages under the reader.
+    if (!data.unchanged && start > S.historyStart && data.history_start > S.historyStart) return reconcileThread();
     if (!data.unchanged) acceptThread(data);
     else if (Boolean(data.compacting) !== S.compacting) {
       S.compacting = Boolean(data.compacting);

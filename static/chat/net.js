@@ -252,7 +252,7 @@ export function createNet(ctx) {
     const kept = !queued && !boot ? snapshots.get(id) : null;
     if (kept?.preview) onPreview?.(kept.preview);
     const seen = S.cursor;
-    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1&pages=1" +
+    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1&pages=1&history=1" +
       (kept ? "&observed_thread_cursor=" + kept.cursor : "") + queued, {
       headers: { "X-CSRF-Token": csrfToken() },
       signal,
@@ -278,7 +278,7 @@ export function createNet(ctx) {
     if (signal?.aborted) throw signal.reason;
     // Errors, redirects to sign-in and interrupted streams take the ordinary
     // request path so they surface exactly as before.
-    return unpackThread(await api("/chat/threads/" + encodeURIComponent(id) + "?pack=1" + queued, { signal }));
+    return unpackThread(await api("/chat/threads/" + encodeURIComponent(id) + "?pack=1" + queued, { signal, headers: { "X-Fuse-History": "1" } }));
   }
 
     // Only a thread at rest is kept: a live run's snapshot is durable only
