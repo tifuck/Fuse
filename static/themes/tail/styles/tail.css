@@ -312,18 +312,24 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-compose > .chat-compose-mirror { inset: auto; }
   & .chat-box [data-chat-input] { padding: 0 !important; font: var(--tl-fs)/1.5rem var(--mono) !important; }
   & .chat-box > .chat-box-bar {
-    order: 1; display: flex !important; align-items: stretch; min-height: calc(1.625rem + var(--safe-bottom)); margin: 0 !important; padding: 0 0 var(--safe-bottom) !important;
+    --tl-bar-row: 1.625rem;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 0;
+    order: 1; display: flex !important; align-items: stretch; min-height: calc(var(--tl-bar-row) + var(--safe-bottom)); margin: 0 !important; padding: 0 0 var(--safe-bottom) !important;
     border-top: 1px solid var(--line); background: var(--panel); color: var(--mute); font-size: var(--tl-fs-sm);
   }
-  & .chat-box-bar > :is(.chat-box-left, .chat-box-right) { display: flex !important; align-items: stretch; min-width: 0; margin: 0 !important; padding: 0 !important; }
-  & .chat-box-bar > .chat-box-left { flex: 1 1 auto !important; flex-wrap: nowrap !important; min-width: 0 !important; }
+  /* Let tools break individually while the context, stash and mic stay together.
+     Send remains anchored to the top of the bar, however many rows it takes. */
+  & .chat-box-bar > .chat-box-left { display: contents; }
+  & .chat-box-bar > .chat-box-right { display: flex; flex: none; align-items: stretch; margin: 0 0 0 auto; padding: 0; }
   & .chat-box-bar .chat-model { flex: 0 1 auto !important; min-width: 0 !important; }
   & .chat-box-bar .chat-picker-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  & .chat-box-bar > .chat-box-right { flex: none !important; }
   & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-stash-btn, .chat-mic-btn, .chat-context, .chat-picker-btn) {
-    height: auto !important; min-height: 0 !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: none; color: var(--mute); font-size: inherit !important;
+    height: auto !important; min-height: 0; margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: none; color: var(--mute); font-size: inherit !important;
   }
   & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-stash-btn, .chat-mic-btn, .chat-context) { width: 2rem !important; }
+  & .chat-box-bar > .chat-box-left > *, & .chat-box-bar > .chat-box-right { min-height: var(--tl-bar-row); }
   & .chat-box-bar .chat-search-btn.is-on { color: var(--brass); }
   & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-stash-btn, .chat-mic-btn, .chat-context, .chat-picker-btn):hover { background: var(--tl-soft); color: var(--mist); }
   & .chat-box-bar :is(.chat-perm-host, .chat-model, .chat-context-wrap) { display: flex; align-items: stretch; max-width: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; order: 0 !important; }
@@ -352,7 +358,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-box > .chat-box-bar .chat-send:focus-visible { outline-offset: 2px; }
   & .chat-box > .chat-box-bar .chat-send:disabled { background: var(--tl-soft) !important; color: var(--tl-dim) !important; }
   & .chat-box > .chat-box-bar { position: relative; max-width: 100%; }
-  & .chat-box-bar > .tail-where:not([hidden]) { flex: 0 999 auto; display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0 0.7rem; border-left: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  & .chat-box-bar > .tail-where:not([hidden]) { flex: 1 1 0; display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0 0.7rem; border-left: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  & .chat-box-bar > .tail-where .tail-machine-dot { margin-left: auto; }
   & .chat-box-bar > .tail-where b { flex: none; font-weight: 400; color: var(--mist); }
   & .chat-box-bar > .tail-where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   & .chat-box-bar > .chat-host-stats:not([hidden]) { flex: none; display: flex !important; align-items: center; gap: 0.9rem; margin: 0 !important; padding: 0 0.7rem !important; border: 0 !important; border-left: 1px solid var(--line) !important; background: none !important; color: var(--mute); font: inherit !important; white-space: nowrap; }
@@ -460,7 +467,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"]:has([data-perm-
     --tl-tabs: 2.75rem;
     & .tail-pane-tabs > [data-tail-tab] { height: 2.75rem; }
     & :is(.tail-pane-close, .tail-pane-wide) { width: 2.75rem; height: 2.75rem; }
-    & .chat-box > .chat-box-bar { min-height: calc(2.75rem + var(--safe-bottom)); }
+    & .chat-box > .chat-box-bar { --tl-bar-row: 2.75rem; }
     & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-stash-btn, .chat-mic-btn, .chat-context) { width: 2.75rem !important; }
     & .chat-box > .chat-compose { min-height: 2.75rem; padding-block: 0.6rem !important; padding-right: 3rem !important; }
     & .chat-box::before { height: 2.75rem; }
