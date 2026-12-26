@@ -215,6 +215,9 @@ export function createMerge(ctx) {
       status: status === "progress" ? "interrupted" : status,
     };
     if (trace.id) rec.id = String(trace.id).slice(0, 64);
+    if (trace.parent) rec.parent = String(trace.parent).slice(0, 64);
+    if (trace.kind) rec.kind = String(trace.kind).slice(0, 64);
+    if (trace.code) rec.code = String(trace.code).slice(0, 24000);
     if (trace.query) rec.query = String(trace.query).slice(0, 300);
     if (Array.isArray(trace.queries) && trace.queries.length) {
       rec.queries = trace.queries.filter((q) => typeof q === "string").slice(0, 8).map((q) => q.slice(0, 400));
@@ -262,8 +265,8 @@ export function createMerge(ctx) {
       rec.dests = trace.dests.filter((d) => d && typeof d === "object").slice(0, 8).map((d) => {
         const dest = { host: String(d.host || "").slice(0, 40), path: String(d.path || "").slice(0, 400), status: d.status === "error" ? "error" : "done" };
         if (d.error) dest.error = String(d.error).slice(0, 400);
-        if (typeof d.existed === "boolean") dest.existed = d.existed;
-        if (Number.isInteger(d.old_size) && d.old_size >= 0) dest.old_size = d.old_size;
+        for (const key of ["existed", "existed_at_open"]) if (typeof d[key] === "boolean") dest[key] = d[key];
+        for (const key of ["old_size", "size_at_open"]) if (Number.isInteger(d[key]) && d[key] >= 0) dest[key] = d[key];
         return dest;
       });
     }

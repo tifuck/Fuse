@@ -458,10 +458,10 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
           continue;
         }
       }
-      // Console: subagents started together print as one block.
-      if ((entry.trace.name === "spawn_subagent")) {
+      // Keep refusals as expandable calls: a tooltip cannot show the reason on touch.
+      if (entry.trace.name === "spawn_subagent" && !deps.toolPresentation(entry.trace, live).failed) {
         const agents = [{ entry, key }];
-        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.name === "spawn_subagent") {
+        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.name === "spawn_subagent" && !deps.toolPresentation(entries[i].trace, live).failed) {
           const next = entries[i++];
           agents.push({ entry: next, key: deps.toolKey(next.trace, next.index) });
         }

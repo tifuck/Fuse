@@ -458,6 +458,12 @@ an online SQL dump and its `.sha256` file to `backups/` on the host. Set
 different number of dumps (default 14). Use a separate directory per database;
 overlapping backups there fail rather than prune each other's files.
 
+**Pending usage:** if `data/pending-usage/` is nonempty, back it up with
+its matching SQL dump while Fuse is stopped. Restore both together before
+startup, using the same `APP_SECRET`. Never combine this directory with a
+newer or older dump. It holds encrypted accounting writes, not requests to
+run again. Fuse pauses affected capped loans until it reconciles the writes.
+
 **A SQL dump alone does not contain installed skills.** For a full backup, stop
 the Fuse app (leave MariaDB running), take the dump above and archive the
 matching skills directory before restarting. Set `dump` to the dump filename

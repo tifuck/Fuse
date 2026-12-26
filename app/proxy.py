@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import math
 import re
 from collections.abc import AsyncIterator
@@ -378,6 +379,33 @@ def merge_usage(parsed: dict, extra: dict | None) -> dict:
     return merged
 
 
+def trailing_usage(lines, usage: dict, *, reasoning_separate: bool) -> dict:
+    """Keep usage already buffered after [DONE], without another upstream read."""
+    for line in lines:
+        if not line.strip().startswith(b"data:"):
+            continue
+        try:
+            obj = json.loads(line.strip()[5:])
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("usage"), dict) and obj["usage"]:
+            usage = merge_usage(usage, usage_from_obj(obj, reasoning_separate=reasoning_separate))
+    return usage
+
+
+async def read_rejection(resp: httpx.Response) -> bytes:
+    """A lost error body must not turn a known rejection into a retryable 502."""
+    from .sources.http_pool import read_error_body
+
+    try:
+        async with asyncio.timeout(10):
+            return await read_error_body(resp)
+    except (httpx.HTTPError, OSError, EOFError) as exc:
+        logging.getLogger(__name__).warning("Could not read upstream HTTP %s rejection body (%s)",
+                                            resp.status_code, type(exc).__name__)
+        return b""
+
+
 def _error_object(status: int, raw: bytes, headers=None) -> dict:
     """Upstream error body as an error object. Keeps the upstream status: an
     HTML 413/400 page is still the request's fault, not a retryable 502.
@@ -387,15 +415,15 @@ def _error_object(status: int, raw: bytes, headers=None) -> dict:
         obj = json.loads(raw)
     except (ValueError, RecursionError):
         obj = None
-    if isinstance(obj, dict):
-        kept = _rate_headers(headers)
-        if kept:
-            obj["_fuse_headers"] = kept
-        return obj
-    text = raw.decode("utf-8", errors="replace").strip() if isinstance(raw, (bytes, bytearray)) else ""
-    if text.lstrip().startswith("<"):
-        text = ""
-    return {"error": {"message": scrub_secrets(text)[:500] or f"upstream returned HTTP {status}"}}
+    if not isinstance(obj, dict):
+        text = raw.decode("utf-8", errors="replace").strip() if isinstance(raw, (bytes, bytearray)) else ""
+        if text.lstrip().startswith("<"):
+            text = ""
+        obj = {"error": {"message": scrub_secrets(text)[:500] or f"upstream returned HTTP {status}"}}
+    kept = _rate_headers(headers)
+    if kept:
+        obj["_fuse_headers"] = kept
+    return obj
 
 
 def _rate_headers(headers) -> dict:
@@ -443,8 +471,6 @@ async def openai_chat(
 
     on_response(resp) sees the upstream response as soon as its headers
     arrive, for per-request capture on a shared client."""
-    from .sources.http_pool import read_error_body
-
     payload = dict(body)
     stream = bool(payload.get("stream"))
     if stream:
@@ -476,11 +502,7 @@ async def openai_chat(
             if resp.headers.get("retry-after"):
                 safe_headers["Retry-After"] = resp.headers["retry-after"][:128]
             try:
-                err = await read_error_body(resp)
-            except httpx.TimeoutException as exc:
-                return 504, {"error": {"message": f"upstream timeout ({type(exc).__name__})"}}, None, {}, safe_headers
-            except httpx.HTTPError as exc:
-                return 502, {"error": {"message": f"upstream transport failure ({type(exc).__name__})"}}, None, {}, safe_headers
+                err = await read_rejection(resp)
             finally:
                 await resp.aclose()
                 if close_client:
@@ -497,7 +519,10 @@ async def openai_chat(
         async def gen() -> AsyncIterator[bytes]:
             buf = b""
 
+            done = False
+
             def inspect(line: bytes) -> None:
+                nonlocal done
                 text = line.decode(errors="replace").strip()
                 if not text.startswith("data:"):
                     return
@@ -505,6 +530,7 @@ async def openai_chat(
                 if not data:
                     return
                 if data == "[DONE]":
+                    done = True
                     if collected.get("stream_status") != "failed":
                         collected["stream_status"] = "complete"
                     return
@@ -534,9 +560,16 @@ async def openai_chat(
                     # carry the usage and [DONE] frames after a huge one. The
                     # remainder holds no newline, so only this chunk can end one.
                     if b"\n" in chunk:
+                        end = len(chunk) - len(buf)
                         *lines, buf = buf.split(b"\n")
-                        for line in lines:
+                        for i, line in enumerate(lines):
+                            end += len(line) + 1
                             inspect(line)
+                            if done:
+                                collected.update(trailing_usage(lines[i + 1:], collected,
+                                                                reasoning_separate=reasoning_separate))
+                                yield chunk[:end] + b"\n"
+                                return
                     if len(buf) > 1_048_576:
                         buf = b""
                     yield chunk
@@ -568,7 +601,7 @@ async def openai_chat(
                 safe_headers = {}
                 if resp.headers.get("retry-after"):
                     safe_headers["Retry-After"] = resp.headers["retry-after"][:128]
-                err = await read_error_body(resp)
+                err = await read_rejection(resp)
                 return resp.status_code, _error_object(resp.status_code, err, resp.headers), None, {}, safe_headers
             raw = bytearray()
             async for chunk in resp.aiter_bytes():
@@ -590,6 +623,12 @@ async def openai_chat(
         # Before the shape checks: a malformed body can still report tokens
         # and cost the upstream billed, and those must be recorded.
         usage = usage_from_obj(obj, reasoning_separate=reasoning_separate)
+        try:
+            # json.loads accepts nonfinite floats and lone surrogates; the
+            # public JSON response cannot encode either.
+            _json_body(obj)
+        except (ValueError, RecursionError):
+            return _chat_failure(502, "upstream returned invalid JSON values", "response_received", usage)
         if resp.status_code == 200:
             error = completion_error(obj)
             if error:

@@ -1,3 +1,4 @@
+import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function isSearchTool(name) {
@@ -73,6 +74,7 @@ function displayCommand(trace) {
   }
 
 function toolSubject(trace) {
+    if (Object.hasOwn(lookupVerbs, trace.name)) return lookupSubject(trace);
     const name = trace.name;
     if (name === "monitor") return toolText(trace.url || displayCommand(trace) || deps.executionIdentity(trace) || "watch");
     if (deps.isShellExecTool(name)) return toolText(commandFor(trace) || "command");
@@ -102,7 +104,7 @@ function toolSubject(trace) {
   }
 
 function toolAction(trace) {
-    const labels = { read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit", copy_file: "Copy",
+    const labels = { ...lookupVerbs, read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit", copy_file: "Copy",
       run_terminal_command: "Shell", get_command_output: "Output", kill_command: "Stop", monitor: "Watch", spawn_subagent: "Agent",
       get_subagent_output: "Result", kill_subagent: "Stop", list_subagents: "Agents", search_models: "Models", search_tools: "Tools", run_code: "Code",
       load_skill: "Skill", propose_skill: "Draft", propose_task: "Task", todo_write: "Todos", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", fetch_url: "Page", web_search: "Search", search: "Search",
@@ -210,6 +212,7 @@ function kvListHtml(rows, limit = 12) {
   }
 
 function structuredToolHtml(trace, output) {
+    if (["search_chats", "find_chat", "read_chat"].includes(trace.name)) return historyHtml(trace, output, deps.escapeHtml);
     const name = trace && trace.name;
     const text = String(output || "").trim();
     if (!text) return null;
@@ -303,7 +306,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     }
     if (name === "todo_write") {
       // The row says what the call changed: "Added 3 todos, marked 1 finished".
-      const said = running ? "Updating todos" : todoChange(trace);
+      const said = running ? "Updating todos" : presentation?.failed ? "Could not update todos" : todoChange(trace);
       const cut = said.indexOf(" ");
       return `<span class="chat-console-call is-described"><span class="chat-tool-action">${deps.escapeHtml(said.slice(0, cut))}</span>` +
         `<span class="chat-console-val">${deps.escapeHtml(said.slice(cut + 1))}</span></span>${hostHtml}${clock}`;
@@ -409,7 +412,7 @@ function shellDescription(trace, presentation, full) {
   }
 
 // A row reads as a sentence: settled calls in the past ("Read config.py"),
-// failed ones too, and running ones as they happen ("Searching the web for …").
+// failed ones as attempts, and running ones as they happen ("Searching the web for …").
 const VERB_FORMS = {
   Read: ["Read", "Reading"], View: ["Viewed", "Viewing"], List: ["Listed", "Listing"], Write: ["Wrote", "Writing"], Copy: ["Copied", "Copying"],
   Edit: ["Edited", "Editing"], Run: ["Ran", "Running"], Monitor: ["Watched", "Watching"], Wait: ["Waited for", "Waiting for"],
@@ -418,6 +421,7 @@ const VERB_FORMS = {
   Remember: ["Remembered", "Remembering"], Recall: ["Recalled", "Recalling"],
   Forget: ["Forgot", "Forgetting"], Tools: ["Loaded tools", "Loading tools"], Transcript: ["Reread earlier messages", "Rereading earlier messages"],
   Models: ["Searched models for", "Searching models for"],
+  Find: ["Looked for", "Looking for"], Result: ["Read saved result", "Reading saved result"],
 };
 const ARTIFACT_VERBS = { create_artifact: "Create", update_artifact: "Update", edit_artifact: "Edit", read_artifact: "Read" };
 const ARTIFACT_FORMS = { Create: ["Created", "Creating"], Update: ["Updated", "Updating"], Edit: ["Edited", "Editing"], Read: ["Read", "Reading"] };
@@ -437,6 +441,7 @@ function sentenceVerb(verb, name, presentation, trace) {
       if (name === "write_file" && !presentation?.failed && /^created /.test(cleanToolOutput(trace, String(trace.output || "")).trim())) return "Created";
       if (name === "load_skill" && trace.path) return "Read";
     }
+    if ((presentation?.failed || shellExitError(trace, presentation)) && ["Run", "Write", "Edit", "Copy", "Fetch", "List", "Search"].includes(verb)) return `Failed to ${verb.toLowerCase()}`;
     if (name === "load_skill" && trace?.path) return "Reading";
     const forms = artifact ? ARTIFACT_FORMS[artifact] : VERB_FORMS[verb];
     const word = !forms ? (artifact || verb) : forms[running ? 1 : 0];
@@ -758,7 +763,7 @@ function codeRunParts(trace) {
       .replace(/^<console>$/m, "[console]").replace(/\n<\/console>$/m, "");
     let code = typeof trace?.code === "string" ? trace.code : "";
     if (!code && at >= 0) code = lines.slice(end).join("\n").replace(/^\n+/, "");
-    else if (!code && trace?.status === "error" && text.includes("\n\n")) {
+    else if (!code && !trace?.backgroundResult && trace?.status === "error" && text.includes("\n\n")) {
       // shortcut: an error whose console logs hold a blank line splits there.
       code = text.slice(text.indexOf("\n\n") + 2);
       result = text.slice(0, text.indexOf("\n\n"));

@@ -3,6 +3,7 @@ import { S, draftKey, newSession } from './chat/state.js';
 import { escapeHtml, formatTurnDuration, formatTurnMeta, humanMs, modelName, runIsStopping, safeUrl, usageInOut } from './chat/core.js';
 import { createOverlays } from './chat/overlays.js';
 import { createNet } from './chat/net.js';
+import { installHistoryResults } from './chat/traces/history.js';
 import { createTraces } from './chat/traces.js';
 import { createContext } from './chat/context.js';
 import { createPicker } from './chat/picker.js';
@@ -301,6 +302,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     turns: { queueStoreKey: (...args) => turns.queueStoreKey(...args) },
   });
 
+  installHistoryResults(net.api);
   const traces = createTraces({
     agents: {
       jobStarted: () => { if (!document.hidden && net.isLive()) agents.refreshJobs(); },

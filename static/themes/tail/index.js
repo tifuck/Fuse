@@ -190,6 +190,7 @@ export function createTailTheme(runtime) {
   }));
   Object.assign(theme, createToolResults({
     get ccNotRun() { return theme.ccNotRun; },
+    get ccExitMeaning() { return theme.ccExitMeaning; },
     get providerErrorLine() { return theme.providerErrorLine; },
     get agentSubject() { return theme.agentSubject; },
     get ccAgentLastCall() { return theme.ccAgentLastCall; },

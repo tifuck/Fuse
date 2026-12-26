@@ -63,7 +63,7 @@ import json
 import re
 import time
 
-from .. import accounts, db
+from .. import accounts, db, usage_recovery
 from ..crypto import DecryptionError
 from ..providers import creds, registry
 
@@ -795,15 +795,19 @@ def _reachable(rows, kind: str, user_id: int | None, member: bool | None = None,
                 continue
             if uid is not None and (rule["caps"]["person"] or rule["caps"]["total"]):
                 if used is None:
-                    used = used_today(source_id(kind))
+                    sid = source_id(kind)
+                    used = used_today(sid)
                 # A pin reads just one account. A pool-wide cap still counts
                 # every enabled sibling governed by the same lending rule.
                 if single and cid not in lending["accounts"]:
                     owned[donor] = [int(c["id"]) for c in db.fetchall(
                         "SELECT id FROM credentials WHERE source_id=? AND donated_by=? AND disabled=0",
-                        (row["source_id"], donor))]
+                        (sid, donor))]
                 scope = {cid} if cid in lending["accounts"] else {
                     c for c in owned.get(donor, ()) if c not in lending["accounts"]}
+                if usage_recovery.uncertain(sid, scope, donor, uid, rule["caps"]):
+                    req["skipped"].add("accounting")
+                    continue
                 if over_cap(rule["caps"], used, scope, donor, uid):
                     req["skipped"].add("capped")
                     continue

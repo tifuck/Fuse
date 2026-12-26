@@ -172,7 +172,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
       return { status: ccSpawnLine(trace), preview: "", full: "" };
     }
     if (name === "run_terminal_command") {
-      if (deps.toolBackground(trace)) {
+      if (deps.toolBackground(trace) && !(trace.backgroundResult && (failed || presentation.warning))) {
         if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "Running in the background", preview: "", full: "", keep: true };
         if (["interrupted", "cancelled"].includes(trace.status)) return { ...ccInterruptedFold(trace, true), keep: true };
         // Ended: say how, not what the launch said. (Interrupted is above.)
@@ -222,8 +222,14 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const error = String(trace.error || "failed").trim();
       return deps.ccErrorFold([error, ...(receipt && receipt !== error ? receipt.split("\n") : [])]);
     }
-    if (failed && name !== "run_terminal_command" && name !== "get_command_output") {
-      return deps.ccErrorFold(ccFailure(trace).error.split("\n"));
+    if ((failed || (name === "get_command_output" && presentation.warning)) && name !== "run_terminal_command") {
+      const failure = ccFailure(trace);
+      if (name === "get_command_output") {
+        const reason = failed ? failure.error : "Exit code " + deps.shellExitCode(trace);
+        const output = failed ? failure.output : deps.cleanToolOutput(trace, trace.output || trace.preview || "").trimEnd();
+        return deps.ccErrorFold([reason, ...(output ? output.split("\n") : [])], true);
+      }
+      return deps.ccErrorFold(failure.error.split("\n"));
     }
     return null;
   }
@@ -382,7 +388,7 @@ function consoleAgentNoticeHtml(trace, key) {
 // Activity pane's rows; each finished command or monitor is one line.
 function dkLedgerTone(trace) {
     const state = deps.executionState(trace);
-    if (trace.status === "interrupted" || ["cancelled", "interrupted", "lost", "timed_out"].includes(state)) return "stopped";
+    if (trace.status === "interrupted" || ["cancelled", "interrupted", "lost"].includes(state) || (trace.name === "monitor" && state === "timed_out")) return "stopped";
     if (trace.status !== "done") return "failed";
     const exit = trace.agentReport ? null : deps.shellExitCode(trace);
     return exit === null || exit === 0 ? "done" : "failed";
@@ -428,7 +434,7 @@ function dkFinishLineHtml(trace, key, open) {
     const side = tone === "failed" && exit !== null && exit !== 0 ? `Exit ${exit}`
       : tone === "done" && Number.isFinite(took) && took > 0 ? deps.ccDuration(Math.max(1000, took)) : "";
     const output = monitor || typeof trace.output !== "string" ? "" : deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "");
-    const lines = output ? output.split("\n") : [];
+    const lines = output ? output.split("\n") : tone === "failed" && trace.error ? [trace.error] : [];
     const text = `<span class="dk-finish-dot" aria-hidden="true"></span><span class="dk-finish-name">${deps.escapeHtml(name)}</span>` +
       `<span class="dk-finish-verb">${verb}</span>${side ? `<span class="dk-finish-side">${side}</span>` : ""}`;
     if (!lines.length) {

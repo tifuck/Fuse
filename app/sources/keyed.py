@@ -23,10 +23,10 @@ from .. import accounts, context_meter as ctxmod, db
 from ..crypto import encrypt
 from ..providers import creds, model_prefs, registry
 from ..providers.reasoning import replay_mode, replay_text, thinking_off
-from ..proxy import UsageStream
+from ..proxy import UsageStream, read_rejection
 from . import http_pool
 from .base import ChatResult, UnsupportedInput, map_effort
-from .openai_compat import OpenAICompatSource
+from .openai_compat import OpenAICompatSource, catalog_json, catalog_rows
 from .pool_pick import AUTH_RECHECK_SECONDS, note_failure
 
 logger = logging.getLogger(__name__)
@@ -165,14 +165,10 @@ def catalog_window(item: dict) -> int | None:
 
 
 def parse_catalog(p, data, *, missing: set[str] | None = None) -> list[str]:
-    items = data.get("data") if isinstance(data, dict) else data
-    names: list[str] = []
+    names: dict[str, None] = {}
     windows: dict[str, int] = {}
-    for item in items if isinstance(items, list) else []:
-        mid = item.get("id") if isinstance(item, dict) else None
-        if not isinstance(mid, str) or not mid.strip():
-            continue
-        mid = mid.strip()
+    for item in catalog_rows(data):
+        mid = item["id"].strip()
         if p.id_strip and mid.startswith(p.id_strip):
             mid = mid[len(p.id_strip):]
         if p.hide and re.search(p.hide, mid, re.I):
@@ -187,10 +183,9 @@ def parse_catalog(p, data, *, missing: set[str] | None = None) -> list[str]:
             windows.update({name: context, mid: context})
         elif missing is not None:
             missing.add(mid)
-        if name not in names:
-            names.append(name)
+        names[name] = None
     ctxmod.store_windows(p.id, windows)
-    return names
+    return list(names)
 
 
 async def fetch_models(p, key: str, region: str = "", *, etag: str | None = None,
@@ -207,21 +202,23 @@ async def fetch_models(p, key: str, region: str = "", *, etag: str | None = None
     if last_modified and not p.windows:
         headers["If-Modified-Since"] = last_modified
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.get(catalog_url(p, region), headers=headers)
-        if meta is not None:
-            meta["status"] = r.status_code
-        if r.status_code == 304 and (etag or last_modified):
+        async with asyncio.timeout(30), httpx.AsyncClient(timeout=30) as client, client.stream(
+            "GET", catalog_url(p, region), headers=headers
+        ) as r:
             if meta is not None:
-                meta.update(etag=etag, last_modified=last_modified)
-            return NOT_MODIFIED
-        if r.status_code != 200:
-            return None
+                meta["status"] = r.status_code
+            if r.status_code == 304 and (etag or last_modified):
+                if meta is not None:
+                    meta.update(etag=etag, last_modified=last_modified)
+                return NOT_MODIFIED
+            if r.status_code != 200:
+                return None
+            data = await catalog_json(r)
         missing = set() if p.windows else None
-        names = parse_catalog(p, r.json(), missing=missing)
+        names = parse_catalog(p, data, missing=missing)
         if meta is not None:
             meta.update(etag=r.headers.get("etag"), last_modified=r.headers.get("last-modified"))
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, OSError, ValueError, RecursionError):
         return None
     if missing:
         await _learn_listed_windows(p, key, missing)
@@ -241,10 +238,10 @@ async def _learn_listed_windows(p, key: str, missing: set[str]) -> None:
     try:
         async with asyncio.timeout(10), httpx.AsyncClient() as client:
             while missing and len(seen) < 10:
-                r = await client.get(url, headers=headers)
-                if r.status_code != 200:
-                    break
-                data = r.json()
+                async with client.stream("GET", url, headers=headers) as r:
+                    if r.status_code != 200:
+                        break
+                    data = await catalog_json(r)
                 items = (data.get("models") or data.get("data")) if isinstance(data, dict) else None
                 if not isinstance(items, list):
                     break
@@ -261,7 +258,7 @@ async def _learn_listed_windows(p, key: str, missing: set[str]) -> None:
                     break
                 seen.add(token)
                 url = url.copy_set_param("pageToken", token)
-    except (httpx.HTTPError, ValueError, TimeoutError):
+    except (httpx.HTTPError, OSError, ValueError, RecursionError):
         pass
     for model, window in found.items():
         ctxmod.remember_window(p.id, model, window)
@@ -435,9 +432,11 @@ class KeyedSource(OpenAICompatSource):
                 return ChatResult(status=status, body={"error": {"message": f"{label} request failed ({type(exc).__name__})"}},
                                   credential_id=cred["id"], model=public, attempts=attempts)
             if resp.status_code != 200:
-                raw = (await http_pool.read_error_body(resp)).decode("utf-8", errors="replace")
-                retry_after = str(resp.headers.get("retry-after") or "").strip()
-                await resp.aclose()
+                try:
+                    raw = (await read_rejection(resp)).decode("utf-8", errors="replace")
+                finally:
+                    await resp.aclose()
+                retry_after = str(resp.headers.get("retry-after") or "").strip()[:128]
                 detail = _error_message(raw)
                 error = {"message": f"{label} request failed ({resp.status_code})" + (f": {detail[:300]}" if detail else "")}
                 error.update(_error_fields(raw))
@@ -572,17 +571,19 @@ async def validate_key(p, key: str, region: str = "") -> str:
     """"" when the provider accepts the key on its catalog endpoint, else why
     not. Never repeats the key or the provider's response text."""
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(catalog_url(p, region), headers=auth_headers(p, key))
-    except httpx.HTTPError:
+        async with asyncio.timeout(10), httpx.AsyncClient(timeout=10) as client, client.stream(
+            "GET", catalog_url(p, region), headers=auth_headers(p, key)
+        ) as r:
+            status = r.status_code
+    except (httpx.HTTPError, OSError):
         return f"Could not reach {p.label} to check the key. Try again shortly."
-    if r.status_code == 200:
+    if status == 200:
         return ""
-    if r.status_code in (401, 403):
+    if status in (401, 403):
         return f"{p.label} rejected this key."
-    if r.status_code == 429:
+    if status == 429:
         return f"{p.label} rate limited the key check. Try again in a minute."
-    return f"{p.label} could not check the key (HTTP {r.status_code})."
+    return f"{p.label} could not check the key (HTTP {status})."
 
 
 def _same_key(rows, key: str):

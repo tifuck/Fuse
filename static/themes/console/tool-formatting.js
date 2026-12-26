@@ -1,3 +1,4 @@
+import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
 // Tools that act on a machine: only their rows carry the @host badge.
 const HOST_TOOLS = new Set(["read_file", "write_file", "search_replace", "list_dir", "grep", "glob", "run_terminal_command", "get_command_output", "kill_command", "monitor", "copy_file"]);
@@ -76,6 +77,7 @@ function displayCommand(trace) {
   }
 
 function toolSubject(trace) {
+    if (Object.hasOwn(lookupVerbs, trace.name)) return lookupSubject(trace);
     const name = trace.name;
     if (name === "monitor") return toolText(trace.url || displayCommand(trace) || deps.executionIdentity(trace) || "watch");
     if (deps.isShellExecTool(name)) return toolText(commandFor(trace) || "command");
@@ -105,7 +107,7 @@ function toolSubject(trace) {
   }
 
 function toolAction(trace) {
-    const labels = { read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit", copy_file: "Copy",
+    const labels = { ...lookupVerbs, read_file: "Read", list_dir: "List", grep: "Grep", glob: "Glob", write_file: "Write", search_replace: "Edit", copy_file: "Copy",
       run_terminal_command: "Shell", get_command_output: "Output", kill_command: "Stop", monitor: "Watch", spawn_subagent: "Agent",
       get_subagent_output: "Result", kill_subagent: "Stop", list_subagents: "Agents", search_models: "Models", search_tools: "Tools", run_code: "Code",
       load_skill: "Skill", propose_skill: "Draft", propose_task: "Task", todo_write: "Todos", remember: "Remember", recall: "Recall", forget: "Forget", read_transcript: "Transcript", fetch_url: "Page", web_search: "Search", search: "Search",
@@ -230,6 +232,7 @@ function kvListHtml(rows, limit = 12) {
   }
 
 function structuredToolHtml(trace, output) {
+    if (["search_chats", "find_chat", "read_chat"].includes(trace.name)) return historyHtml(trace, output, deps.escapeHtml);
     const name = trace && trace.name;
     const text = String(output || "").trim();
     if (!text) return null;
@@ -644,7 +647,7 @@ function codeRunParts(trace) {
       .replace(/^<console>$/m, "[console]").replace(/\n<\/console>$/m, "");
     let code = typeof trace?.code === "string" ? trace.code : "";
     if (!code && at >= 0) code = lines.slice(end).join("\n").replace(/^\n+/, "");
-    else if (!code && trace?.status === "error" && text.includes("\n\n")) {
+    else if (!code && !trace?.backgroundResult && trace?.status === "error" && text.includes("\n\n")) {
       // shortcut: an error whose console logs hold a blank line splits there.
       code = text.slice(text.indexOf("\n\n") + 2);
       result = text.slice(0, text.indexOf("\n\n"));

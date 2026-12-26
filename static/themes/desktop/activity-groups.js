@@ -1,4 +1,4 @@
-import { scriptErrorCodeHtml, scriptErrorParts } from '../../chat/traces/script-error.js';
+import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -532,7 +532,7 @@ function scriptRowHtml(item, live, openMap) {
     // Steps, as the summary line counts them; a syntax error names its line.
     const steps = `${total} ${total === 1 ? "step" : "steps"}`;
     const notRun = deps.ccNotRun(trace);
-    const error = String(notRun.replace(/^Not run: /, "") || trace.error || "failed").split("\n")[0].replace(/^Error:\s*/i, "").trim();
+    const error = String(notRun.replace(/^Not run: /, "") || trace.error || parts.result.trim() || "failed").split("\n")[0].replace(/^Error:\s*/i, "").trim();
     const at = error.match(/^line (\d+): (\w*Error)\b/);
     const shExit = error.match(/^sh\s+[\s\S]*?:\s*exited\s+(-?\d+)\b/i);
     const shStatus = error.match(/^sh\s+[\s\S]*?:\s*ended with status (\S+)/i);
@@ -556,8 +556,9 @@ function scriptRowHtml(item, live, openMap) {
       why = deps.ccClip(why, 48);
     }
     // A script that ended well can still hold calls that failed: its row says so, as the summary line does.
-    const failedSteps = presentation.failed || presentation.interrupted ? 0 : calls.filter((c) => failedCall(c.trace, deps.toolPresentation(c.trace, live))).length;
-    const end = presentation.failed ? `failed: ${why}` : presentation.interrupted ? "stopped" : failedSteps ? `${failedSteps} failed` : "";
+    const failures = calls.filter((c) => failedCall(c.trace, deps.toolPresentation(c.trace, live)));
+    const failedSteps = presentation.failed || presentation.interrupted ? 0 : failures.length;
+    const end = presentation.failed ? why : presentation.interrupted ? "stopped" : failedSteps ? `${failedSteps} failed` : "";
     const result = `${presentation.failed && !total ? "" : `<span>${deps.escapeHtml(steps)}</span>`}${end ? `<span class="dk-script-end">${deps.escapeHtml(end)}</span>` : ""}`;
     // No description: the code's first line says what it is, as in Console.
     const name = trace.description || parts.code.split("\n").map((l) => l.trim()).find(Boolean) || "Script";
@@ -565,8 +566,8 @@ function scriptRowHtml(item, live, openMap) {
     // returned (or its error).
     // When a call itself failed, the error is that call's. Otherwise it is the
     // script's own, and its source row carries it: neither gets a row of its own.
-    const callFailed = presentation.failed && calls.some((c) => ["error", "warning"].includes(deps.toolPresentation(c.trace, live).state));
-    const own = presentation.failed && !callFailed && parts.code && parts.result.trim() ? scriptErrorParts(parts.result.trim(), parts.code) : null;
+    const failure = presentation.failed && !notRun ? scriptFailure(trace, parts, failures.map((c) => c.trace)) : null;
+    const own = failure?.child ? null : failure;
     const rows = parts.code ? [codeRowHtml(trace, parts, `${key}:code`, deps.stepOpenAt(openMap, `${key}:code`), own)] : [];
     for (let at = 0; at < calls.length;) {
       let end = at;
@@ -581,7 +582,10 @@ function scriptRowHtml(item, live, openMap) {
       const k = deps.toolKey(c.trace, c.index);
       rows.push(deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
     }
-    if (parts.code && parts.result.trim() && !presentation.failed) rows.push(resultRowHtml(trace, parts, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
+    const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");
+    if (detail) rows.push(`<li>${deps.callBoxHtml({ note: detail, bad: true })}</li>`);
+    const output = failure?.child ? failure.rest : !presentation.failed && (parts.code || trace.backgroundResult) ? parts.result : "";
+    if (output.trim()) rows.push(resultRowHtml(trace, { ...parts, result: output }, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
     // A description reads as a sentence, like a described command's.
     // One the step gate held back says it did not run.
     const said = (trace.description ? deps.rowSentence(deps.ccFlat(trace.description), presentation, false, Boolean(notRun)) : null)
@@ -645,8 +649,8 @@ function skillsRowHtml(item, live, openMap) {
 
 function codeRowHtml(trace, parts, key, open, own = null) {
     const lines = parts.code.split("\n").length;
-    // The script's own error: where, on this row (the run's line says what); drawn under the line that threw.
-    const said = own ? `<span class="dk-script-end">${own.line ? `error on line ${own.line}` : `error: ${deps.escapeHtml(deps.ccClip(own.message, 60))}`}</span>` : "";
+    // The source row owns the reason until it opens to the failing line.
+    const said = own ? `<span class="dk-script-end">${own.line ? `line ${own.line}: ` : ""}${deps.escapeHtml(deps.ccClip(own.message, 80))}</span>` : "";
     const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">The script</span></span>` +
       `<span class="chat-console-result-text"><span>JavaScript · ${lines} ${lines === 1 ? "line" : "lines"}</span>${said}</span>`;
     const body = own
@@ -659,10 +663,9 @@ function codeRowHtml(trace, parts, key, open, own = null) {
 // long it is. A failed run's text is its error, the calls that finished before
 // it and its console output: shown, not dropped.
 function resultRowHtml(trace, parts, key, open) {
-    const failed = deps.toolPresentation(trace, false).failed;
     const said = parts.result.trim().split("\n");
     const meta = said.length === 1 ? deps.ccClip(deps.ccFlat(said[0]), 80) : `${said.length} lines`;
-    const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">${failed ? "Its error" : "Returned"}</span></span>` +
+    const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">${deps.toolPresentation(trace, false).failed ? "Console" : "Returned"}</span></span>` +
       `<span class="chat-console-result-text">${deps.escapeHtml(meta)}</span>`;
     const body = `<div class="dk-code-part"><pre class="chat-console-out is-stdout">${deps.escapeHtml(parts.result)}</pre>${deps.consoleTruncationNote(trace)}</div>`;
     return boxRowHtml(key, line, deps.callBoxHtml({ body }), open, " is-dk-coderow");
@@ -689,12 +692,15 @@ const AGENT_TOOLS = new Set(["spawn_subagent", "get_subagent_output", "kill_suba
 
 // Calls the shell classes do not cover, counted on the summary line.
 const OTHER_KIND = {
+    search_chats: "chat-search", find_chat: "chat-lookup", read_chat: "chat-read", read_result: "result",
     fetch_url: "fetch", monitor: "monitor", get_command_output: "wait", kill_command: "stop", load_skill: "skill",
     propose_skill: "draft", propose_task: "draft", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
     read_artifact: "artifact-read", remember: "remember", recall: "recall", forget: "forget",
     read_transcript: "transcript", search_models: "models", run_code: "script", copy_file: "copy",
   };
 const OTHER_WORDS = {
+    "chat-search": ["ran", "running", "chat search", "chat searches"], "chat-lookup": ["ran", "running", "chat lookup", "chat lookups"],
+    "chat-read": ["read", "reading", "chat", "chats"], result: ["read", "reading", "kept result", "kept results"],
     fetch: ["fetched", "fetching", "page", "pages"], web: ["ran", "running", "web search", "web searches"],
     monitor: ["started", "starting", "monitor", "monitors"], wait: ["waited on", "waiting on", "command", "commands"],
     stop: ["stopped", "stopping", "command", "commands"], skill: ["loaded", "loading", "skill", "skills"],

@@ -654,6 +654,9 @@ def explain_empty(kind: str, why: list, *, model: str = "", user_id: int | None 
     name = provider_errors.label(kind)
     if not why:
         left_out = pool_policy.skipped()
+        if "accounting" in left_out:
+            return ChatResult(status=503, model=model, body={"error": {
+                "message": f"Shared {name} usage is being reconciled. Try again shortly."}})
         if "capped" in left_out:
             midnight = (int(time.time()) // 86400 + 1) * 86400
             return ChatResult(status=429, model=model, body={"error": {

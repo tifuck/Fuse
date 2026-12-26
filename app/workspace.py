@@ -2506,12 +2506,14 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None, 
         raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
     mode = (attrs.permissions & 0o777) if attrs is not None else 0o666
     tmp = path + f".fuse-tmp.{uuid4().hex}"
+    created = False
     try:
         try:
             async with _sftp_handle(sftp, tmp, "xb", attrs=asyncssh.SFTPAttrs(permissions=mode)) as handle:
+                created = True
                 await handle.write(content)
         except Exception as exc:
-            if attrs is not None and _sftp_denied(exc):
+            if not created and attrs is not None and _sftp_denied(exc):
                 await _sftp_write_in_place(sftp, path, content, expected=expected, prior=prior)
                 return
             if isinstance(exc, WorkspaceError):
@@ -2556,30 +2558,34 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None, 
                 if attrs is not None:
                     raise WorkspaceError("server does not support atomic replacement; original file preserved")
                 await sftp.rename(tmp, path)
+            created = False
         except asyncssh.SFTPError as exc:
             if _sftp_transport_error(exc):
                 raise
             raise _sftp_error(exc, path, "write") from exc
     finally:
-        with contextlib.suppress(Exception), asyncio.timeout(_SFTP_CLOSE_S):
-            await sftp.remove(tmp)
+        if created:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(_SFTP_CLOSE_S):
+                    await sftp.remove(tmp)
 
 
 async def _ssh_link_count(user_id, host_id, path: str) -> int:
-    """Hard-link count of an existing file (SFTP v3 attributes omit it).
-    Best effort: any failure reads as 1, the ordinary atomic path."""
+    """SFTP v3 omits the link count. A guess could split a hard link."""
     from . import ssh_pool
 
     quoted = _quote_host_path(path)
     cmd = f"stat -L -c %h -- {quoted} 2>/dev/null || stat -L -f %l -- {quoted} 2>/dev/null"
-    try:
+    with contextlib.suppress(Exception):
         async with asyncio.timeout(8):
             conn = await ssh_pool.connection(user_id, host_id)
             result = await _ssh_capped_run(conn, "sh -c " + shlex.quote(cmd), 8)
-        text = result.stdout.strip().splitlines()
-        return int(text[-1]) if result.exit_status == 0 and not result.stdout_clipped and text and text[-1].isdigit() else 1
-    except Exception:
-        return 1
+        text = result.stdout.strip()
+        if result.exit_status == 0 and not result.stdout_clipped and text.isdecimal():
+            count = int(text)
+            if count > 0:
+                return count
+    raise WorkspaceError(f"could not verify the hard link count of {path}; nothing was written")
 
 
 async def _sftp_publish(user_id, host_id, sftp, path: str, content: bytes, *, attrs=None, expected=None, prior=None) -> None:

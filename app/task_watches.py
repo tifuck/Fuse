@@ -194,7 +194,7 @@ def evaluate(spec: dict, last_hash: str, result: dict) -> tuple[bool, str, str]:
         hit = bool(last_hash) and digest != last_hash
     elif rule in ("match", "no_match"):
         pattern = monitor.compile_pattern(spec["pattern"])
-        lines = [line for line in out.splitlines() if monitor.match_line(line, pattern)]
+        lines = monitor.matching_lines(out, pattern)
         hit = bool(lines) if rule == "match" else not lines
         if lines:
             event = "\n".join(lines)
@@ -364,7 +364,11 @@ async def _check(item, fire):
     hit = fired = capped = False
     result = {**(result or {}), "error": error, "manual": not fire}
     if not error:
-        hit, event, digest = evaluate(watch, watch["last_hash"], result)
+        try:
+            hit, event, digest = await asyncio.to_thread(evaluate, watch, watch["last_hash"], result)
+        except TimeoutError:
+            error = result["error"] = "pattern check timed out; simplify the pattern or limit the command's output"
+    if not error:
         result.update(hit=hit, digest=digest)
         last = parse_iso_utc(watch.get("last_fired_at") or "")
         cooling = last is not None and (utcnow() - last).total_seconds() < watch["cooldown_seconds"]

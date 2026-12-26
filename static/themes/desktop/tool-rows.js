@@ -194,9 +194,11 @@ const ROW_CHEV_EMPTY = '<span class="dk-row-chev is-empty" aria-hidden="true"></
 
 // A failure's first line; one ending in a colon ("regex parse error:") takes
 // the next line with it.
-function errorLine(text) {
+function errorLine(text, target) {
   const lines = String(text || "").split("\n").map((line) => line.trim()).filter(Boolean);
-  return lines[0]?.endsWith(":") && lines[1] ? `${lines[0]} ${lines[1]}` : lines[0] || "";
+  const first = (lines[0] || "").replace(/^Error: /i, "");
+  if (target && first.startsWith(target + ": ")) return first.slice(target.length + 2);
+  return first.endsWith(":") && lines[1] ? `${first} ${lines.at(-1)}` : first;
 }
 
 // A cut-short call's row says it in one word; its box says why.
@@ -293,7 +295,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
         ? (deps.toolBackground(trace) ? "in the background" : presentation.statusLabel === "Stopping" ? "Stopping…" : "")
         : stopText ? (deps.rowSaysStopped(trace, presentation) ? "" : stopWord(stopText))
         : fold.status || (opts.oneLine && (failed || dotState === "error")
-          ? (exit !== null && exit !== 0 ? `Exit code ${exit}` : deps.ccNotRun(trace).replace(/^Not run: /, "") || errorLine(trace.error || trace.summary) || "failed")
+          ? (exit !== null && exit !== 0 ? `Exit code ${exit}` : deps.ccNotRun(trace).replace(/^Not run: /, "") || errorLine(trace.error || trace.summary || trace.output, trace.path || trace.url) || "failed")
           : "");
       // A pending call names its deadline at the end of the line under it
       // ("Waiting for output… (timeout: 2m)"), and that line exists even when

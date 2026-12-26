@@ -13,6 +13,7 @@ import json
 import time
 from collections import defaultdict
 
+import anyio
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
@@ -190,8 +191,11 @@ async def _stream(ws: WebSocket, uid: int) -> None:
         session.detach(client)
         for task in (sender, reader):
             task.cancel()
-        await asyncio.gather(sender, reader, return_exceptions=True)
-        await _close(ws, 1000)
+        # The ASGI request scope may be cancelled as soon as the peer leaves.
+        # Finish detaching without passing that cancellation into both tasks.
+        with anyio.move_on_after(SEND_TIMEOUT, shield=True):
+            await asyncio.gather(sender, reader, return_exceptions=True)
+            await _close(ws, 1000)
 
 
 async def _close(ws: WebSocket, code: int) -> None:

@@ -140,7 +140,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-console-bundle .chat-step.is-console-call.is-error .chat-step-label .chat-tool-action { color: var(--dk-mute, var(--mute)); }
   & .chat-console-bundle .chat-step.is-console-call:is(.is-error, .is-interrupted) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text { color: var(--call-fail); }
   @media (max-width: 480px) {
-    & .chat-console-bundle .chat-step.is-console-call:not(.is-error, .is-interrupted) .chat-step-label > .chat-console-result-text:not(:has(.dk-plus, .dk-minus)) { display: none; }
+    & .chat-console-bundle .chat-step.is-console-call:not(.is-error, .is-interrupted) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text:not(:has(.dk-plus, .dk-minus, .dk-script-end)) { display: none; }
   }
 
   /* An opened row: its box (below) and nothing else. A thought opens to its
@@ -193,11 +193,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-call-box .chat-console-nline.is-del { background: color-mix(in srgb, var(--dk-del, var(--fault)) 13%, transparent); }
   & .dk-call-box .chat-console-nline:is(.is-add, .is-del) .chat-console-nbody { color: var(--dk-text, var(--mist)); }
   & .dk-call-box > :is(.chat-console-more, .chat-tool-truncated, .chat-console-result-text, .chat-tool-note) { display: block; margin: 0; padding: 0 12px 7px; color: var(--dk-mute, var(--mute)); font-family: var(--sans); font-size: 0.95em; }
-  /* A command's exit and error are the caption's; the box keeps the output. */
-  & .chat-step[data-tool="run_terminal_command"] .dk-call-box > .chat-console-result-text { display: none; }
-  & .chat-step[data-tool="run_terminal_command"] .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout:last-child:not(:only-child) { display: none; }
-  /* A failed call's error wraps in its box, and the open row does not repeat it on its line. */
-  & .chat-step.is-console-call.is-error.is-console-expanded:not(.is-dk-script, [data-tool="run_terminal_command"], [data-tool="get_command_output"]) > .chat-step-main > .chat-step-head .chat-console-result-text { display: none; }
+  /* Move the reason into its box, leaving the call and duration in place. */
+  & .chat-step.is-console-call.is-console-expanded:has(> .chat-step-main > .chat-step-reveal .dk-call-box > .chat-console-lines.is-error):not(.is-dk-script) > .chat-step-main > .chat-step-head .chat-console-result-text { display: none; }
   & .dk-call-box .chat-tool-image { margin: 0; padding: 8px 12px 10px; }
   /* Prose bodies (skills, reports): reading type, headings no bigger than the row. */
   & .dk-call-box .chat-tool-md { padding: 4px 0; font-family: var(--sans); font-size: 1.1em; line-height: 1.5; }
@@ -260,6 +257,11 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-console-bundle .chat-step.is-dk-script .dk-script-end { color: var(--call-fail); }
   & .chat-console-bundle .chat-step.is-dk-script.is-interrupted .dk-script-end { color: var(--dk-warn); }
   & .chat-console-bundle .dk-script-end:not(:first-child) { margin-left: 0.6em; }
+  & .chat-console-bundle .is-dk-coderow:not(.is-console-expanded) .chat-console-result-text:has(.dk-script-end) > :first-child { display: none; }
+  & .chat-console-bundle .chat-step.is-console-expanded > .chat-step-main > .chat-step-head .dk-script-end { display: none; }
+  @media (max-width: 480px) {
+    & .is-dk-script.is-error:not(.is-console-expanded) > .chat-step-main > .chat-step-head .chat-console-result-text:has(.dk-script-end) > :first-child:not(.dk-script-end) { display: none; }
+  }
   /* The sentence takes the free space, so the result and chevron keep the
      right edge whatever is hidden (a phone hides most results). */
   & .chat-console-bundle .chat-step.is-console-call .chat-step-label > .chat-console-call { margin-right: auto; }
@@ -309,8 +311,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* Numbered and diff lines share one width, the longest line's, so a tinted
      row reaches the end of the scroll. */
   & .dk-call-box .chat-console-lines { display: grid; grid-template-columns: minmax(max-content, 1fr); }
-  /* A failed command with no output: the box holds the error, so the open row's line does not repeat it. */
-  & .chat-step.is-console-call.is-console-expanded[data-tool="run_terminal_command"]:has(> .chat-step-main .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout:only-child) > .chat-step-main > .chat-step-head .chat-console-result-text { display: none; }
+
   /* A failed script's source: the lines its trace passed through tinted, what was thrown in red under the line that threw it.
      The code scrolls sideways like any box; the note is prose, so it keeps to the box's visible width and stays put as the code scrolls. */
   & .dk-code-part:has(.chat-console-lines.is-errsrc) { container-type: inline-size; }
@@ -325,11 +326,12 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-step[data-tool="copy_file"] .dk-call-box > :is(.chat-console-lines, .chat-console-out) { display: block; }
   & .chat-step[data-tool="copy_file"] .dk-call-box > :is(.chat-console-lines, .chat-console-out) > .chat-console-stdout { white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
   & .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout { width: auto; min-width: 0; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
+  & .dk-call-box > .chat-console-lines.is-error > .chat-console-stdout:last-child { color: var(--call-fail); }
   & .dk-call-note { padding: 1px 12px; border-top: 1px solid var(--dk-card-line, var(--line)); color: var(--dk-mute, var(--mute)); font: calc(0.72rem * var(--chat-text-scale, 1))/1.125rem var(--sans); white-space: pre; overflow-x: auto; scrollbar-width: none; }
   & .dk-call-note::-webkit-scrollbar { display: none; }
   & .dk-call-head + .dk-call-note { border-top: 0; }
   & .dk-call-note.is-stop, & .dk-call-state.is-stop { color: var(--dk-warn); }
-  & .dk-call-note.is-bad { color: var(--call-fail); }
+  & .dk-call-note.is-bad { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--call-fail); }
   & .dk-call-foot { align-items: center; justify-content: space-between; padding: 1px 12px; line-height: 1.125rem; white-space: nowrap; }
   & .dk-call-end { display: inline-flex; flex: none; align-items: baseline; }
   & .dk-call-state::first-letter { text-transform: uppercase; }

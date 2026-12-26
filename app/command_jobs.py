@@ -69,6 +69,8 @@ _COLLECT_S = 5.0
 USER_STOPPED = "Stopped by the user"
 # At shutdown, how long saving the jobs left on connectors may take.
 DETACH_S = 3.0
+# Room for a partial line, a full batch and unreceipted events even with JSON Unicode escapes.
+MAX_RESUME_CHARS = 4 * 1024 * 1024
 
 _live: dict[str, dict] = {}
 _schema_ready = False
@@ -188,18 +190,37 @@ def _load_state(row) -> dict:
     """resume_state, every field present and of its type: a boot must not fail
     on what a row holds."""
     try:
-        raw = json.loads(row["resume_state"] or "{}")
-    except (TypeError, ValueError):
+        text = row["resume_state"] or "{}"
+        raw = json.loads(text) if len(text) <= MAX_RESUME_CHARS else None
+    except (TypeError, ValueError, RecursionError):
+        raw = None
+    if not isinstance(raw, dict):
+        logger.warning("Cannot read resume state for job %s; pending output may be incomplete",
+                       row["id"] if "id" in row.keys() else "unknown")
         raw = {}
-    raw = raw if isinstance(raw, dict) else {}
     lines, events = raw.get("lines"), raw.get("events")
     blank = {"head": "", "err": "", "err_live": "", "stderr": "", "stderr_len": 0, "seq": 0, "moved": False}
     return {
         **{key: raw[key] if type(raw.get(key)) is type(value) else value for key, value in blank.items()},
-        "events": [item for item in (events if isinstance(events, list) else []) if isinstance(item, dict)
-                   and type(item.get("seq")) is int and isinstance(item.get("envelope"), str)],
+        "events": [{"seq": item["seq"], "envelope": item["envelope"]}
+                   for item in (events[-monitor_mod.MAX_PENDING_EVENTS:] if isinstance(events, list) else [])
+                   if isinstance(item, dict) and type(item.get("seq")) is int and isinstance(item.get("envelope"), str)],
         "lines": monitor_mod.LineBatcher.checked(lines) if isinstance(lines, dict) else {},
     }
+
+
+def _merge_events(row, unsaved: tuple) -> dict:
+    """Under the job row lock, append only the writer's missing suffix. Every
+    save includes the whole suffix, so seq covers even an event that has since
+    been receipted and removed, including after an uncertain commit."""
+    state = _load_state(row)
+    if not unsaved or row["status"] in TERMINAL:
+        return state  # An already committed finish dropped the sequence watermark.
+    missed = [{"seq": seq, "envelope": text} for text, seq, _ in unsaved if seq > state["seq"]]
+    if missed:
+        # The first batch after a restart holds the lines saved at it.
+        state.update(seq=missed[-1]["seq"], events=(state["events"] + missed)[-monitor_mod.MAX_PENDING_EVENTS:], lines={})
+    return state
 
 
 def _restore_events(rec: dict, events: list[dict]) -> None:
@@ -292,17 +313,17 @@ def _save_detached(rec: dict) -> None:
         row = conn.execute("SELECT status,resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
         if row is None or row["status"] != "running":
             return
-        # The events in the row stay: they are the ones no receipt has taken.
         stderr, stderr_len = rec.get("_stderr") or ("", 0)
         state = {
-            **_load_state(row), "head": rec.get("out_head") or "", "err": rec.get("err") or "",
+            **_merge_events(row, rec.get("_unsaved_events", ())),
+            "head": rec.get("out_head") or "", "err": rec.get("err") or "",
             "err_live": rec.get("err_live") or "", "stderr": stderr, "stderr_len": stderr_len, "seq": int(rec.get("event_seq") or 0),
             "lines": rec.get("_held_lines") or {}, "moved": rec.get("background_deadline") is not None,
         }
         conn.execute(
-            "UPDATE command_jobs SET `out`=?, out_bytes=?, out_chars=?, resume_state=? WHERE id=?",
+            "UPDATE command_jobs SET `out`=?, out_bytes=?, out_chars=?, event_count=?, resume_state=? WHERE id=?",
             ((rec.get("out") or "").encode("utf-8", "replace").decode("utf-8"), int(rec.get("out_bytes") or 0),
-             int(rec.get("out_chars") or 0), json.dumps(state), rec["id"]),
+             int(rec.get("out_chars") or 0), rec["event_count"], json.dumps(state), rec["id"]),
         )
 
 
@@ -518,9 +539,8 @@ def _start_rec(
         "connector": bool(getattr(runner, "connector", False)),
     }
     if kind == "monitor":
-        # Monitor event persistence/delivery is ordered through one writer
-        # task; _supervise drains it in its finally so a terminal state is
-        # never observed before its queued events are durable.
+        # One writer orders persistence and delivery. _supervise drains it
+        # before saving the terminal state along with any failed writes.
         rec["_write_queue"] = asyncio.Queue()
     loop = asyncio.get_running_loop()
     rec["future"] = loop.create_future()
@@ -679,30 +699,24 @@ def _is_monitor(rec: dict) -> bool:
     return str(rec.get("kind") or "") == "monitor"
 
 
-def _persist_monitor_event(rec: dict, envelope: str, seq: int, count: int) -> None:
+def _persist_monitor_event(rec: dict, count: int) -> None:
     """Save the count and, for a watch that can outlive this process, the event
     itself until its receipt (_apply_delivery) takes it out."""
     ensure_schema()
-    try:
-        with db.tx() as conn:
-            # Only forward: this runs in a worker thread and can land after the
-            # terminal write, which already stored a later count.
-            conn.execute(
-                "UPDATE command_jobs SET event_count=? WHERE id=? AND event_count<?",
-                (count, rec["id"], count),
-            )
-            if not rec.get("connector"):
-                return
-            row = conn.execute("SELECT status,resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
-            if row is None or row["status"] != "running":
-                return
-            state = _load_state(row)
-            events = [*state["events"], {"seq": int(seq), "envelope": envelope}]
-            # The first batch after a restart holds the lines saved at it.
-            state.update(seq=int(seq), events=events[-monitor_mod.MAX_PENDING_EVENTS:], lines={})
-            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps(state), rec["id"]))
-    except Exception:
-        logger.exception("Failed to persist monitor event count %s", rec["id"])
+    with db.tx() as conn:
+        # Only forward: this runs in a worker thread and can land after the
+        # terminal write, which already stored a later count.
+        conn.execute(
+            "UPDATE command_jobs SET event_count=? WHERE id=? AND event_count<?",
+            (count, rec["id"], count),
+        )
+        if not rec.get("connector"):
+            return
+        row = conn.execute("SELECT status,resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
+        if row is None or row["status"] in TERMINAL:
+            return
+        state = _merge_events(row, rec["_unsaved_events"])
+        conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps(state), rec["id"]))
 
 
 def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
@@ -723,7 +737,7 @@ def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
     if added > room:
         # max_events counts matching lines: nothing past the cap is delivered.
         if len(matched) > room:
-            lines = matched[:room]
+            lines = matched[:room] + [ln for ln in lines if monitor_mod.is_batch_note(ln) and "not checked:" in ln]
         added = room
     rec["event_count"] = int(rec.get("event_count") or 0) + added
     rec["event_seq"] = int(rec.get("event_seq") or 0) + 1
@@ -787,8 +801,19 @@ async def _monitor_writer(rec: dict) -> None:
         if item is None:
             return
         envelope, seq, count = item
+        if rec.get("connector"):
+            # Immutable snapshot for receipt workers. A failed write stays here
+            # for the next batch, detach or finish, without holding up delivery.
+            rec["_unsaved_events"] = (*rec.get("_unsaved_events", ()), item)
+        for attempt in range(2):
+            try:
+                await asyncio.to_thread(_persist_monitor_event, rec, count)
+                rec.pop("_unsaved_events", None)
+                break
+            except Exception:
+                if attempt:
+                    logger.exception("Failed to persist monitor event %s:e%s", rec["id"], seq)
         try:
-            await asyncio.to_thread(_persist_monitor_event, rec, envelope, seq, count)
             await _deliver_monitor_event(rec, envelope, seq)
         except asyncio.CancelledError:
             raise
@@ -998,8 +1023,8 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
             left = None
             if _is_monitor(rec) and rec.get("connector"):
                 # Its undelivered events outlast it, until their receipts.
-                row = conn.execute("SELECT resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
-                events = _load_state(row)["events"] if row is not None else []
+                row = conn.execute("SELECT status,resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
+                events = _merge_events(row, rec.get("_unsaved_events", ()))["events"] if row is not None else []
                 left = json.dumps({"events": events}) if events else None
             # Cancellation is persisted as nonterminal until executor cleanup.
             # Accept legacy 'cancelled' rows too; retain produced output.
@@ -1257,15 +1282,22 @@ def _apply_delivery(conn, ids: list[str], scope: tuple[int, int] | None = None):
             (int(seq), job_id, int(seq), *args),
         )
         row = conn.execute(
-            "SELECT status,resume_state FROM command_jobs WHERE id=? AND resume_state IS NOT NULL" + where + " FOR UPDATE",
+            "SELECT status,resume_state FROM command_jobs WHERE id=?" + where + " FOR UPDATE",
             (job_id, *args),
         ).fetchone()
         if row is not None:
+            # A receipt can beat a retry, even before settle() prunes memory.
+            # Save the missing batches in the same transaction as the receipt.
+            unsaved = (_live.get(job_id) or {}).get("_unsaved_events", ())
+            if not unsaved and row["resume_state"] is None:
+                continue
+            state = _merge_events(row, unsaved)
             # By exact number: a later, shorter batch can be taken first.
-            state = _load_state(row)
             state["events"] = [item for item in state["events"] if item["seq"] not in sequences]
             left = json.dumps(state) if state["events"] or row["status"] not in TERMINAL else None
-            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (left, job_id))
+            count = unsaved[-1][2] if unsaved else 0
+            conn.execute("UPDATE command_jobs SET resume_state=?, event_count=GREATEST(event_count,?) WHERE id=?",
+                         (left, count, job_id))
 
     def settle():
         for job_id, sequences in events.items():

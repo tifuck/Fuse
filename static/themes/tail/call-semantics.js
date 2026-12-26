@@ -207,20 +207,21 @@ function ccBytes(n) {
 // under it, as a terminal prints the exit status last.
 function ccErrorFold(lines, tail = false) {
     const all = lines.map((line) => String(line ?? ""));
-    if (!all.length) all.push("failed");
+    if (!all[0]) all[0] = "failed";
     // A provider failure (a subagent's model call) reads like the chat's error card.
     all[0] = deps.providerErrorLine(all[0]);
-    if (!/^(Error|Cancelled|Not run): /.test(all[0])) all[0] = `Error: ${all[0]}`;
+    if (!/^(Error|Cancelled|Not run): /i.test(all[0])) all[0] = `Error: ${all[0]}`;
     // Folded, one line: the error, and for a command its newest output line.
     const rest = all.slice(1);
-    const last = tail ? ccFlat((rest.findLast((line) => line.trim()) || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")) : "";
+    // An error line that ends in a colon introduces the lines under it: the
+    // last of them is what went wrong ("regex parse error:" … "unclosed group").
+    const lead = /:\s*$/.test(all[0]);
+    const last = tail || lead ? ccFlat((rest.findLast((line) => line.trim()) || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")) : "";
     const html = (rows) => `<div class="chat-console-lines is-error">${rows.map((line) => `<div class="chat-console-stdout">${deps.renderAnsi(line) || " "}</div>`).join("")}</div>`;
-    return {
-      status: last ? `${all[0]} — ${last}` : all[0],
-      preview: "",
-      full: rest.some((line) => line.trim()) ? html(rest) : "",
-      keep: true,
-    };
+    const said = last ? (lead ? `${all[0].replace(/\s+$/, "")} ${last}` : `${all[0]} — ${last}`) : all[0];
+    // Folded, the error is its first sentence, cut short; the open prints it whole.
+    const status = ccClip(ccFlat(said).replace(/^(.{12,}?[.!?])\s+\S.*$/, "$1"), 80);
+    return { status: status.replace(/^Error: /, "").replace(/^Exit code /, "exit "), preview: "", full: html(tail ? [...rest, all[0]] : all), errorDetail: true };
   }
 
 // A call the step gate held back. Its trace text is written for the model

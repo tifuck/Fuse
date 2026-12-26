@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse, Response
 
 from .config import ROOT, settings
 from . import static_assets
-from . import cron, stats, worker_lease
+from . import cron, stats, worker_lease, usage_recovery
 from . import accounts, changelog, db, chat_store, chat_runs, chat_events, chat_recaps, chat_titles, host_events, retention, sources as sources_module
 from .api import http_errors, router as api_router
 from .web import router as web_router
@@ -296,6 +296,7 @@ async def _refresh_loop(app: FastAPI):
         ("provider usage figures", provider_usage_due),
     )
     local_jobs = (
+        ("usage reconciliation", usage_recovery.reconcile),
         ("model pricing", auto_price_due),
         ("plan cycles", plan_cycles_due),
         ("sign-in sweep", logins.sweep),
@@ -404,6 +405,7 @@ async def lifespan(app: FastAPI):
         claim_refresh_ownership()
         from . import command_jobs
 
+        await asyncio.to_thread(usage_recovery.recover)
         # First: ending a run stopped before the restart ends its commands too.
         command_jobs.recover()
         chat_store.recover_runs()

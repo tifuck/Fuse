@@ -39,13 +39,15 @@
       opts = { ...opts, body: JSON.stringify(opts.body) };
     }
     const res = await fetch(path, { credentials: "same-origin", ...opts, headers });
-    const data = await res.json().catch(() => ({}));
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
       const msg = data?.error?.message || res.statusText || "Request failed";
       const error = new Error(msg);
       error.status = res.status;
+      error.rejected = data?.error?.type === "schedule" && [400, 404, 413, 422].includes(res.status);
       throw error;
     }
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid server response. Try again.");
     return data;
   }
 
@@ -736,17 +738,73 @@
 
   // —— Actions ——
 
+  const pending = new Map();
+  const invalidAck = "Task not confirmed. Try again.";
+
+  function taskAck(data, id) {
+    if (typeof data.id !== "string" || !data.id || (id && data.id !== id) ||
+        typeof data.name !== "string" || typeof data.paused !== "boolean" || typeof data.enabled !== "boolean") {
+      throw new Error(invalidAck);
+    }
+    return data;
+  }
+
+  async function postTask(body, scheduleId = null) {
+    const path = scheduleId ? "/schedules/" + encodeURIComponent(scheduleId) + "/run" : "/schedules";
+    const intent = JSON.stringify([cfg.user_id, path, body]);
+    // Reuse an unconfirmed command after a lost response, even across reloads.
+    // Store only the digest and random id, never the prompt or watch command.
+    let key, commandId;
+    try {
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(intent));
+      key = "fuse.schedule." + new Uint8Array(hash).join(".");
+      commandId = sessionStorage.getItem(key);
+    } catch (_) { /* In-memory retries still work without storage or HTTPS. */ }
+    commandId ||= pending.get(key || intent) || crypto.getRandomValues(new Uint32Array(4)).join("-");
+    pending.set(key || intent, commandId);
+    try { if (key) sessionStorage.setItem(key, commandId); } catch (_) {}
+    function clear() {
+      pending.delete(key || intent);
+      try { if (key) sessionStorage.removeItem(key); } catch (_) {}
+    }
+    let saved;
+    try {
+      saved = taskAck(await api(path, { method: "POST", body: { ...body, command_id: commandId } }), scheduleId);
+    } catch (error) {
+      if (error.rejected) clear();
+      throw error;
+    }
+    if (saved.command_id !== commandId) throw new Error(invalidAck);
+    if (scheduleId) {
+      const fire = saved.fire;
+      if (fire?.trigger !== "manual" || typeof fire.id !== "string" || !fire.id ||
+          typeof fire.run_id !== "string" || typeof fire.thread_id !== "string" || typeof fire.error !== "string" ||
+          !["queued", "running", "completed", "failed", "vault_locked", "skipped_capacity", "skipped_overlap",
+            "cancelled", "interrupted"].includes(fire.status)) throw new Error(invalidAck);
+      if (fire.status === "queued") throw new Error("Run is starting. Try again to check its status.");
+      if (["running", "completed"].includes(fire.status) && !fire.run_id) throw new Error(invalidAck);
+    }
+    clear();
+    return saved;
+  }
+
   async function runNow(item, errNode) {
-    const saved = await api("/schedules/" + encodeURIComponent(item.id) + "/run", { method: "POST", body: {} });
+    const saved = await postTask({}, item.id);
     listGen += 1;
     replaceItem(saved);
     render();
     showError(errNode, "");
-    if (saved.thread_id) window.location.href = chatHref(saved.thread_id);
+    const { fire } = saved;
+    if (!["running", "completed"].includes(fire.status)) {
+      throw new Error(`Run now: ${fire.error || statusLabel(fire.status)}`);
+    }
+    if (!fire.thread_id) throw new Error("The chat for this run is no longer available.");
+    window.location.href = chatHref(fire.thread_id);
   }
 
   async function checkNow(item) {
     const data = await api("/schedules/" + encodeURIComponent(item.id) + "/check", { method: "POST", body: {} });
+    if (!data.watch || typeof data.hit !== "boolean" || typeof data.error !== "string") throw new Error(invalidAck);
     listGen += 1;
     const fresh = items.find((s) => s.id === item.id);
     if (fresh && data.watch) fresh.watch = { ...(fresh.watch || {}), ...data.watch };
@@ -758,7 +816,8 @@
 
   async function removeTask(item) {
     if (!(await window.fuseConfirm(`Delete "${item.name}"? Existing chats stay.`, { confirmLabel: "Delete", danger: true }))) return false;
-    await api("/schedules/" + encodeURIComponent(item.id), { method: "DELETE" });
+    const data = await api("/schedules/" + encodeURIComponent(item.id), { method: "DELETE" });
+    if (data.ok !== true) throw new Error(invalidAck);
     listGen += 1;
     items = items.filter((s) => s.id !== item.id);
     if (openId === item.id) closeDetail();
@@ -767,7 +826,7 @@
   }
 
   async function setPaused(item, paused) {
-    const saved = await api("/schedules/" + encodeURIComponent(item.id), { method: "PATCH", body: { paused } });
+    const saved = taskAck(await api("/schedules/" + encodeURIComponent(item.id), { method: "PATCH", body: { paused } }), item.id);
     listGen += 1;
     replaceItem(saved);
     render();
@@ -888,8 +947,8 @@
     try {
       const data = payload();
       const saved = target
-        ? await api("/schedules/" + encodeURIComponent(target.id), { method: "PATCH", body: data })
-        : await api("/schedules", { method: "POST", body: data });
+        ? taskAck(await api("/schedules/" + encodeURIComponent(target.id), { method: "PATCH", body: data }), target.id)
+        : await postTask(data);
       listGen += 1;
       replaceItem(saved);
       if (target) busyIds.delete(target.id);

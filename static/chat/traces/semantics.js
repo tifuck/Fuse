@@ -58,12 +58,13 @@ function shellExitOnly(trace) {
 }
 
 function shellExitCode(trace) {
-  if (!trace || !isShellExecTool(trace.name)) return null;
+  if (!trace || !(isShellExecTool(trace.name) || (trace.name === "run_code" && trace.backgroundResult))) return null;
   return Number.isFinite(trace.exit_code) ? trace.exit_code : null;
 }
 
 function toolFailed(trace) {
   if (!trace) return false;
+  if (trace.name === "run_code" && trace.backgroundResult && Number.isFinite(trace.exit_code) && trace.exit_code !== 0) return true;
   if (["completed", "done"].includes(executionState(trace))) return false;
   if (trace.status !== "error" && trace.status !== "failed") return false;
   return !shellExitOnly(trace);
