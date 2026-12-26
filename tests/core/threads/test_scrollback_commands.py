@@ -45,6 +45,34 @@ def test_scrollback_pages_join_at_the_first_loaded_id_without_rebuilding_the_met
     assert web.get(url + "/history", params=cursor).status_code == 404
 
 
+def test_cold_open_does_not_replay_history_until_the_meter_read(history):
+    web, uid, url, thread = history
+    whole = web.get(url).json()
+    with patch("app.chat_threads.meter_may_hit", return_value=False), \
+            patch("app.chat_history.build", side_effect=AssertionError("open rebuilt replay")):
+        head = web.get(url + "?history=1&stream=split&meter=lazy").json()
+    assert head["meter_pending"] and head["compaction"]["meter"] is None
+    assert head["messages"] == whole["messages"][-chat_scrollback.PAGE_SIZE:]
+    meter = web.get(url + "?history=1&meter=only").json()
+    assert web.get(url + "?history=1&meter=lazy").json()["compaction"] == whole["compaction"]
+    assert meter == dict(id=thread["id"], revision=head["revision"], run_id=None,
+                         meter=whole["compaction"]["meter"], context_cut=whole.get("context_cut"))
+    sign_in(web, make_user(email="other@core.test"))
+    assert web.get(url + "?history=1&meter=only").status_code == 404
+
+
+def test_open_leaves_large_older_tool_output_for_scrollback(history):
+    web, uid, url, thread = history
+    rows = thread["messages"]
+    rows[-3]["tools"] = [dict(id=f"call{i}", name="read_file", status="done", output="x" * 24000) for i in range(12)]
+    chats.update_thread(uid, thread["id"], messages=rows)
+    head = web.get(url + "?history=1&meter=lazy").json()
+    assert head["messages"] == rows[-2:]
+    cursor = dict(revision=head["revision"], before=head["history_start"], anchor=rows[-2]["id"])
+    previous = web.get(url + "/history", params=cursor).json()
+    assert previous["messages"][-1]["tools"][-1]["output"] == "x" * 24000
+
+
 def test_scrollback_cut_replay_and_inverse_do_not_copy_the_transcript_to_the_ledger(history):
     web, uid, url, thread = history
     before = thread["messages"]

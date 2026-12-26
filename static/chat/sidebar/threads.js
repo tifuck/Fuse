@@ -284,16 +284,13 @@ export function createThreads(ctx) {
     const row = S.historyList?.querySelector(`[data-thread="${CSS.escape(id)}"]`);
     row?.setAttribute("data-opening", "");
     const item = threadById(id);
-    const show = (text = "") => {
+    const timer = window.setTimeout(() => {
       panel.firstElementChild.textContent = item?.title ? "Opening " + item.title + "…" : "Opening chat…";
-      panel.lastElementChild.textContent = text;
       panel.hidden = false;
-    };
-    const timer = window.setTimeout(show, 150);
+    }, 450);
     const preview = ({ revision, text }) => {
       if (!signal.aborted && !item?.running && item?.revision === revision && id !== S.currentId) {
-        window.clearTimeout(timer);
-        show(text);
+        panel.lastElementChild.textContent = text;
       }
     };
     const clear = () => {
@@ -430,6 +427,23 @@ export function createThreads(ctx) {
         }
       }
       if (workLeft) loadWork({ ...data, messages: S.messages, run: S.activeRun });
+    }
+    if (data.meter_pending) {
+      const model = S.modelId;
+      const stillOpen = () => current() && S.currentId === id && S.serverRevision === data.revision &&
+        S.viewCursor === data.event_cursor && S.modelId === model && !S.sending && !S.dirty;
+      transcript.whenIdle(async () => {
+        if (!stillOpen()) return;
+        const details = await net.api(`/chat/threads/${encodeURIComponent(id)}?history=1&meter=only`,
+          { signal: S.generationSignal }).catch(() => null);
+        if (!stillOpen() || details?.id !== id || details.revision !== data.revision ||
+            details.run_id !== (S.activeRun?.id ?? null)) return;
+        if (details.context_cut && !S.contextCut) {
+          S.contextCut = details.context_cut;
+          transcript.paint();
+        }
+        context.acceptMeter(details.meter);
+      });
     }
     // A kept snapshot's meter is up to its TTL old, and the account it names
     // may have lost its pin since: read the account the next request uses.

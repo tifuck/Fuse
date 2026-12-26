@@ -773,6 +773,9 @@ async def chat_thread_get(request: Request, thread_id: str):
     stream = split or request.query_params.get("stream") == "1"
     paged = request.query_params.get("history") == "1" or request.headers.get("X-Fuse-History") == "1"
     window = _history_window(request) if paged else 0
+    meter_mode = request.query_params.get("meter") if paged else None
+    if meter_mode == "only":
+        mark_read = False
     early = not window and split and request.query_params.get("early") == "1"
     pages = request.query_params.get("pages") == "1"
     loop = asyncio.get_running_loop()
@@ -789,10 +792,12 @@ async def chat_thread_get(request: Request, thread_id: str):
         thread = chats.get_thread(
             user["id"], thread_id,
             observed_cursor=observed, observed_thread_cursor=observed_thread, queued=queued, mark_read=mark_read,
-            tail_size=THREAD_TAIL, on_tail=send_tail if early else None, window=window,
+            tail_size=THREAD_TAIL, on_tail=send_tail if early else None, window=window, meter_mode=meter_mode,
         )
         if not thread:
             raise HTTPException(404, "Chat not found")
+        if meter_mode == "only":
+            return _json(thread, headers={"Cache-Control": "no-store"})
         if early and len(thread.get("messages", ())) > THREAD_TAIL:
             older = chat_images.link_attachments(chats.resolve_thread_pk(user["id"], thread_id), thread["messages"][:-THREAD_TAIL])
             rest = {key: thread[key] for key in ("id", "revision", "event_cursor", "thread_cursor")}

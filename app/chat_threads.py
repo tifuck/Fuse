@@ -297,6 +297,13 @@ def _digest(value):
     return (len(value), hash(value)) if isinstance(value, (str, bytes)) else value
 
 
+def meter_may_hit(thread_id):
+    """Avoid reading megabytes for the SQL digest when there's no key to match."""
+    cutoff = time.monotonic() - _METER_TTL
+    with _meters_lock:
+        return any(key[0] == thread_id and value[0] > cutoff for key, value in _meters.items())
+
+
 def _cached_meter(key):
     global _meters_pool
     pool = db.connect()
@@ -327,7 +334,7 @@ def _store_meter(key, meter: dict, preamble: bool) -> None:
             _meters.pop(next(iter(_meters)))
 
 
-def _view(row, *, include_messages: bool = False, coding: bool = False, conn=None, defer_meter=None, tail_size=0) -> dict:
+def _view(row, *, include_messages: bool = False, coding: bool = False, conn=None, defer_meter=None, tail_size=0, lazy_meter=False) -> dict:
     keys = row.keys() if hasattr(row, "keys") else []
     kind = row["kind"] if "kind" in keys and row["kind"] else "chat"
     if kind not in ("chat", "project", ASSISTANT_KIND):
@@ -408,9 +415,14 @@ def _view(row, *, include_messages: bool = False, coding: bool = False, conn=Non
             _store_meter(meter_key, meter, preamble)
             return meter, preamble
 
-        cached = _cached_meter(meter_key)
+        cached = None if lazy_meter and "retained_digest" not in keys else _cached_meter(meter_key)
         if cached is not None:
             meter, preamble = cached
+        elif lazy_meter:
+            # A cold replay can read every provider transcript. The page asks
+            # for the verified meter and handoff separately after first paint.
+            data["meter_pending"] = True
+            meter, preamble = None, False
         elif defer_meter is not None and len(data["messages"]) > tail_size and not state.get("checkpoints"):
             # Settlement edits tool/card dictionaries in place. Replay must
             # measure their stored form, not the later display projection.
@@ -662,7 +674,7 @@ def search_thread_lists(user_id: int, q: str) -> tuple[list[dict], list[dict]]:
             out[1 if row["archived"] else 0].append(view)
     return out
 def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, observed_thread_cursor: int | None = None,
-               queued=(), mark_read=False, tail_size=0, on_tail=None, window=0):
+               queued=(), mark_read=False, tail_size=0, on_tail=None, window=0, meter_mode=None):
     """mark_read: the page is showing the thread, which clears its finished-run
     badge. That write comes first, so a full view built after it already covers
     its thread.updated and the page has nothing to fetch again for it."""
@@ -694,13 +706,14 @@ def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, o
                 unchanged = {"unchanged": True, "event_cursor": cursor}
         if unchanged is None and not unread:
             return chat_store.thread_view(conn, user_id, pk, queued=queued, stamps=stamps,
-                                          tail_size=tail_size, on_tail=on_tail, window=window)
+                                          tail_size=tail_size, on_tail=on_tail, window=window, meter_mode=meter_mode)
     # The page that saw a turn finish here reconciles, and that read is
     # answered unchanged: it still reads the badge. The read leaves the
     # thread's watermark alone, so other tabs' reads stay unchanged too.
     if unread:
         mark_thread_read(user_id, pk)
-    return unchanged or get_thread(user_id, thread_id, queued=queued, tail_size=tail_size, on_tail=on_tail, window=window)
+    return unchanged or get_thread(user_id, thread_id, queued=queued, tail_size=tail_size, on_tail=on_tail,
+                                   window=window, meter_mode=meter_mode)
 def create_thread(
     user_id: int,
     *,

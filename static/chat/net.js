@@ -252,7 +252,7 @@ export function createNet(ctx) {
     const kept = !queued && !boot ? snapshots.get(id) : null;
     if (kept?.preview) onPreview?.(kept.preview);
     const seen = S.cursor;
-    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1&pages=1&history=1" +
+    const res = await (boot || fetch("/chat/threads/" + encodeURIComponent(id) + "?pack=1&stream=split&early=1&pages=1&history=1&meter=lazy" +
       (kept ? "&observed_thread_cursor=" + kept.cursor : "") + queued, {
       headers: { "X-CSRF-Token": csrfToken() },
       signal,

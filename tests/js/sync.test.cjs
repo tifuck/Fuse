@@ -626,6 +626,32 @@ test('opening a chat restores context and tools before mirroring its queue', asy
   assert.deepEqual([posted[0].model, posted[0].context, posted[0].tools, posted[0].reasoning_effort], ['new', 'for b', ['code_none'], 'high']);
 });
 
+test('a cold chat is usable before its meter arrives and a late meter cannot change another chat', async () => {
+  const rows = ['a', 'b'].map(id => ({ id, model: 'm', revision: 2, event_cursor: 9, run: null,
+    meter_pending: true, messages: [{ id: 'u', role: 'user', content: id }] }));
+  baseState({ threads: rows, archivedThreads: [], modelsById: new Map([['m', {}]]), drafts: new Map(), draftFiles: new Map(),
+    permCards: new Map(), input: { value: '' }, socket: null, searchOpen: false,
+    root: { classList: { contains: () => false }, querySelector: () => null } });
+  const pending = [], accepted = [];
+  const net = stub({ fetchThreadSnapshot: async id => rows.find(row => row.id === id),
+    api: () => new Promise(resolve => pending.push(resolve)) });
+  const threads = createThreads(deps({ net, sync: stub(), undo: stub(), render: stub(), drawer: stub(), spinners: stub(),
+    transcript: stub({ whenIdle: fn => fn() }), context: stub({ acceptMeter: m => accepted.push(m.used) }) }));
+  const previous = window.matchMedia;
+  window.matchMedia = () => ({ matches: false });
+  try {
+    await threads.openThread('a');
+    assert.equal(S.loading, false);
+    assert.equal(S.messages[0].content, 'a');
+    await threads.openThread('b');
+    pending[0]({ id: 'a', revision: 2, run_id: null, meter: { used: 42 }, context_cut: { id: 'u' } });
+    pending[1]({ id: 'b', revision: 2, run_id: null, meter: { used: 17 } });
+    await tick();
+    assert.deepEqual(accepted, [17]);
+    assert.equal(S.contextCut, null);
+  } finally { window.matchMedia = previous; }
+});
+
 function makeSend(api, extra = {}) {
   // The pending bubble is built from theme markup through a <template>.
   global.document = { createElement: () => ({ className: '', setAttribute: noop, append: noop, remove: noop, textContent: '', content: { firstElementChild: { remove: noop } } }) };

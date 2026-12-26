@@ -1092,12 +1092,14 @@ def _thread_view_columns(conn, messages=True) -> str:
     return _view_columns[messages]
 
 
-def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0, on_tail=None, window=0):
-    from . import chat_checkpoint
-    from . import chats
+def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0, on_tail=None, window=0, meter_mode=None):
+    from . import chat_checkpoint, chat_threads, chats
 
+    digest = "MD5(t.retained_history) AS retained_digest,"
+    if meter_mode == "lazy" and not chat_threads.meter_may_hit(thread_id):
+        digest = ""
     row = conn.execute(
-        f"""SELECT {_thread_view_columns(conn)}, MD5(t.retained_history) AS retained_digest, h.alias AS host_alias, p.name AS project_name, p.color AS project_color,
+        f"""SELECT {_thread_view_columns(conn)}, {digest} h.alias AS host_alias, p.name AS project_name, p.color AS project_color,
                   p.logo_rev AS project_logo_rev, p.archived AS project_archived, s.name AS schedule_name
            FROM chat_threads t
            LEFT JOIN user_hosts h ON h.id=t.host_id
@@ -1116,7 +1118,8 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0
     ).fetchone())
     later = []
     result = chats._view(row, include_messages=True, coding=bool(hosts.settings_for(user_id, conn).get("agent_coding")),
-                         conn=conn, defer_meter=later if on_tail and not run else None, tail_size=tail_size)
+                         conn=conn, defer_meter=later if on_tail and not run else None, tail_size=tail_size,
+                         lazy_meter=meter_mode == "lazy")
     result["run"] = run
     # "running" means any active run or background command, subagents included
     # (same as the list); "run" stays the root turn the composer streams.
@@ -1134,16 +1137,23 @@ def thread_view(conn, user_id, thread_id, *, queued=(), stamps=None, tail_size=0
         snap = state.get("meter") or {}
         if snap.get("scope") == "prompt" and snap.get("run_id") == run["id"] and snap.get("model") == result["model"]:
             result["compaction"]["meter"] = snap
+            if not state.get("checkpoints"):
+                result.pop("meter_pending", None)
         # A handoff this run just made is not in the replay until it finalizes.
         latest = (state.get("checkpoints") or [{}])[-1]
         if not result.get("context_cut") and latest.get("display_through_id") == run["message_id"]:
             result["context_cut"] = compaction_cut(result["messages"], state)
+    if meter_mode == "only":
+        return {"id": result["id"], "revision": result["revision"], "run_id": run["id"] if run else None,
+                "meter": result["compaction"]["meter"], "context_cut": result.get("context_cut")}
     from . import chat_recaps
 
     chat_recaps.attach(conn, user_id, thread_id, result)
     if window:
         from . import chat_scrollback
 
+        if meter_mode == "lazy":
+            window = chat_scrollback.open_size(result["messages"], window)
         chat_scrollback.window(conn, user_id, thread_id, result, window, row["messages"] if stamps is not None else None)
     # A resumed child's newest spawn can be on the other side of the split.
     messages = settle_spawn_traces(conn, user_id, result["messages"])
