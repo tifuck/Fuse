@@ -27,7 +27,7 @@
 #define BODY 100000
 
 static SSL_CTX *g_sctx;
-static int g_listen, g_port, g_timeout_ms = 10000;
+static int g_listen, g_port, g_timeout_ms = 10000, g_keep;
 static int g_ticket = -1, g_psk = -1, g_reused = -1;
 static char g_alpn[32];
 
@@ -65,7 +65,7 @@ static void *server(void *unused) {
         SSL_set_fd(s, fd);
         if (SSL_accept(s) == 1) {
             g_reused = SSL_session_reused(s);
-            char req[512];
+            char req[512] = {0};
             size_t got = 0;
             while (got < sizeof(req) - 1) {
                 int k = SSL_read(s, req + got, (int)(sizeof(req) - 1 - got));
@@ -73,6 +73,25 @@ static void *server(void *unused) {
                 got += (size_t)k;
                 req[got] = 0;
                 if (strstr(req, "\r\n\r\n")) break;
+            }
+            if (!strncmp(req, "GET /keep ", 10) || !strncmp(req, "GET /dup ", 9) || !strncmp(req, "GET /extra ", 11)) {
+                /* Split the length across records. Only a second request on
+                 * this very socket gets '2'. /stale closes without a byte. */
+                const char *first = "HTTP/1.1 200 OK\r\nContent-Le";
+                const char *last = "ngth: 1\r\n\r\n1";
+                if (!strncmp(req, "GET /dup ", 9)) last = "ngth: 1\r\nContent-Length: 1\r\n\r\n1";
+                if (!strncmp(req, "GET /extra ", 11)) last = "ngth: 1\r\n\r\n1extra";
+                SSL_write(s, first, (int)strlen(first));
+                SSL_write(s, last, (int)strlen(last));
+                int n = SSL_read(s, req, sizeof(req));
+                if (n >= 10 && !memcmp(req, "GET /keep ", 10)) {
+                    const char *second = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 1\r\n\r\n2";
+                    SSL_write(s, second, (int)strlen(second));
+                }
+                SSL_shutdown(s);
+                SSL_free(s);
+                close(fd);
+                continue;
             }
             unsigned char *b = malloc(BODY);
             for (size_t i = 0; i < BODY; i++) b[i] = body_at(i);
@@ -164,6 +183,7 @@ static struct reply run(const char *id, const char *ip, const char *host, int po
     if (req_b64) cJSON_AddStringToObject(msg, "req", req_b64);
     if (max_bytes) cJSON_AddNumberToObject(msg, "max_bytes", max_bytes);
     if (g_proxy) cJSON_AddItemToObject(msg, "proxy", cJSON_Duplicate(g_proxy, 1));
+    if (g_keep) cJSON_AddBoolToObject(msg, "keep", 1);
     cJSON_AddNumberToObject(msg, "timeout_ms", g_timeout_ms);
     http_op(NULL, id, msg, job);
     cJSON_Delete(msg);
@@ -219,6 +239,25 @@ static void *cancel_soon(void *arg) {
     job->cancel = 1;
     pthread_mutex_unlock(&g_job_mu);
     return NULL;
+}
+
+static struct reply keep_request(const char *path, const char *extra, struct job *job) {
+    char req[256], enc[512];
+    int n = snprintf(req, sizeof(req), "GET /%s HTTP/1.1\r\nHost: fuse.test\r\nconnection: keep-alive\r\n%s\r\n", path, extra);
+    assert(n > 0 && n < (int)sizeof(req));
+    assert(EVP_EncodeBlock((unsigned char *)enc, (unsigned char *)req, n) > 0);
+    return run("reuse", "127.0.0.1", "fuse.test", g_port, enc, 0, job);
+}
+
+static void not_reusable(const char *path, const char *extra) {
+    struct job job = {0};
+    pthread_t th;
+    assert(pthread_create(&th, NULL, cancel_soon, &job) == 0);
+    struct reply r = keep_request(path, extra, &job);
+    pthread_join(th, NULL);
+    /* Still waiting on the held socket instead of parking it. */
+    assert(!r.ok && !strcmp(r.error, "cancelled") && r.n && r.data[r.n - 1] == '1');
+    free(r.data);
 }
 
 static void body_matches(const struct reply *r, size_t n) {
@@ -351,6 +390,28 @@ int main(void) {
     assert(r.ok && !strcmp(r.out, "eof") && g_ticket == 0 && !strcmp(g_alpn, "http/1.1"));
     body_matches(&r, BODY);
     free(r.data);
+
+    /* Opt-in alone is insufficient: no credentials or ambiguous framing. */
+    not_reusable("keep", "");
+    g_keep = 1;
+    not_reusable("keep", "aUtHoRiZaTiOn: example\r\n");
+    not_reusable("dup", "");
+    /* Surplus bytes are relayed, but the next request needs a new socket. */
+    r = keep_request("extra", "", NULL);
+    assert(r.ok && r.n >= 6 && !memcmp(r.data + r.n - 6, "1extra", 6));
+    free(r.data);
+    for (int i = 0; i < 3; i++) {
+        r = keep_request("keep", "", NULL);
+        assert(r.ok && !strcmp(r.out, "eof") && r.n && r.data[r.n - 1] == (i == 1 ? '2' : '1'));
+        free(r.data);
+    }
+    /* The idle peer drops this request; one new connection succeeds. */
+    r = keep_request("stale", "", NULL);
+    assert(r.ok && !strcmp(r.out, "eof"));
+    body_matches(&r, BODY);
+    free(r.data);
+    g_keep = 0;
+    http_reap(INT64_MAX);
 
     /* Through a SOCKS5 proxy: it is asked for the pinned address, and the
      * certificate is still checked for the host end to end. */
