@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from ..chat_prompts import _text_of
 from ..chat_schema import TOOL_OUTPUT_MAX
-from ..chat_tools import ARTIFACT_TOOL_IDS
+from ..chat_tools import ARTIFACT_TOOL_IDS, HISTORY_TOOL_IDS
 from ..code_mode import KEEP_S, MUTATING, PART_CHARS, VALUE_CHARS, shell_reads, subject
 
 
@@ -733,6 +733,14 @@ def _running_event(job: ToolJob) -> dict:
         path = str(parsed.get("path") or "")
         if path:
             event["path"] = path[:400]
+        if job.name in HISTORY_TOOL_IDS or job.name == "read_result":
+            target = parsed.get("chat") if job.name == "read_chat" else parsed.get("id") or parsed.get("result_id")
+            if isinstance(target, str):
+                event["identifier"] = target[:64]
+            options = ("project", "role", "archived", "cursor", "around", "last_n", "offset", "limit")
+            filters = [f"{key}={str(parsed[key])[:200]}" for key in options if key in parsed]
+            if filters:
+                event["summary"] = ", ".join(filters)
         if job.name == "copy_file":
             to = parsed.get("to_host")
             to = [to] if isinstance(to, str) else to

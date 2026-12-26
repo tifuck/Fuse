@@ -37,6 +37,31 @@ def _thread_state(uid, public_id):
     return thread["title"], thread["revision"], len(thread["messages"])
 
 
+def test_history_row_expansion_rechecks_owner_and_message(web, alice, bob):
+    from app import chat_recall
+
+    thread = chats.create_thread(alice, model="offline", title="Lamp", messages=[
+        {"id": "a", "role": "user", "content": "Find a lantern finish"},
+        {"id": "b", "role": "assistant", "content": "Use brushed copper.", "reasoning": "private thought"}])
+    url = "/chat/history/details"
+    _, search = chat_recall.run_tool("search_chats", {"query": "copper"}, alice)
+    _, read = chat_recall.run_tool("read_chat", {"chat": thread["id"]}, alice)
+    for trace in (search, read):
+        assert "brushed copper" not in trace["output"]
+        body = json.loads(trace["output"])
+        if trace is search:
+            body["query"] = "copper"
+        sign_in(web, alice)
+        response = web.post(url, json=body)
+        assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+        assert "Use brushed copper." in response.text and "private thought" not in response.text
+        assert ("lantern" in response.text) == (trace is read)
+        sign_in(web, bob)
+        denied = web.post(url, json=body)
+        assert denied.json()["lines"] == ["Message unavailable"] * len(body["refs"])
+    assert web.post(url, json={"refs": [{}] * 41}).status_code == 400
+
+
 def test_cached_history_page_is_private_even_with_a_valid_cursor(web, alice, bob):
     from app.chat_scrollback import PAGE_SIZE
 

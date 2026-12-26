@@ -44,9 +44,13 @@ return (await read_chat(hit.chat, {around: hit.message_id})).messages.at(-1).tex
     if mode in ("code_mixed", "code_only"):
         assert [row["name"] for row in saved] == ["run_code", "find_chat", "search_chats", "read_chat"]
         assert "brushed copper" not in json.dumps(saved[1:])
+        assert saved[1]["query"] == "Lamp design" and saved[2]["query"] == "lantern"
+        assert saved[2]["summary"] == f"project={pid}"
+        assert json.loads(saved[2]["output"])["refs"][0]["chat"] == source["id"]
     else:
         assert [row["name"] for row in saved] == ["read_chat"]
         assert "brushed copper" not in json.dumps(saved)
+    assert saved[-1]["identifier"] == source["id"]
     assert not ssh_host.shell.reached
 
 

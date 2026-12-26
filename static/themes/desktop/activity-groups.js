@@ -689,12 +689,15 @@ const AGENT_TOOLS = new Set(["spawn_subagent", "get_subagent_output", "kill_suba
 
 // Calls the shell classes do not cover, counted on the summary line.
 const OTHER_KIND = {
+    search_chats: "chat-search", find_chat: "chat-lookup", read_chat: "chat-read", read_result: "result",
     fetch_url: "fetch", monitor: "monitor", get_command_output: "wait", kill_command: "stop", load_skill: "skill",
     propose_skill: "draft", propose_task: "draft", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
     read_artifact: "artifact-read", remember: "remember", recall: "recall", forget: "forget",
     read_transcript: "transcript", search_models: "models", run_code: "script", copy_file: "copy",
   };
 const OTHER_WORDS = {
+    "chat-search": ["ran", "running", "chat search", "chat searches"], "chat-lookup": ["ran", "running", "chat lookup", "chat lookups"],
+    "chat-read": ["read", "reading", "chat", "chats"], result: ["read", "reading", "kept result", "kept results"],
     fetch: ["fetched", "fetching", "page", "pages"], web: ["ran", "running", "web search", "web searches"],
     monitor: ["started", "starting", "monitor", "monitors"], wait: ["waited on", "waiting on", "command", "commands"],
     stop: ["stopped", "stopping", "command", "commands"], skill: ["loaded", "loading", "skill", "skills"],
