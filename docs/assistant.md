@@ -22,7 +22,10 @@ structured results. Only user messages and final responses are shown by
 default. The optional tool role returns names and status, never arguments,
 outputs or private reasoning. Protected values are masked. Results are
 untrusted data, not instructions or authorization. Reads do not mark chats
-as seen. See app/chat_recall.py and tests/core/tools/test_chat_recall.py.
+as seen. Search and read rows keep message references, not excerpts. Opening
+one resolves those references against the signed-in user's current, masked
+history. Older count-only rows cannot recover their results.
+See app/chat_recall.py and tests/core/tools/test_chat_recall.py.
 
 Existing personal conversations are listed as ordinary chats; their stored
 kind preserves the old protection against automatic expiry. The retired

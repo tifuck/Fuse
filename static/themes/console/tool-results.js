@@ -284,6 +284,8 @@ function consoleFold(trace, presentation, verbose) {
 // model's: drawn only when the run failed or made no calls, the way Claude
 // Code draws a script's calls and not its value.
 const CODE_CALL_WORDS = {
+    search_chats: ["ran", "chat search", "chat searches"], find_chat: ["ran", "chat lookup", "chat lookups"],
+    read_chat: ["read", "chat", "chats"],
     glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"],
     list_dir: ["listed", "directory", "directories"], search_replace: ["edited", "file", "files"], write_file: ["wrote", "file", "files"], copy_file: ["copied", "file", "files"],
     run_terminal_command: ["ran", "shell command", "shell commands"], read_result: ["read", "kept result", "kept results"],
