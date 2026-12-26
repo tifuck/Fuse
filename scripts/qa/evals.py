@@ -65,32 +65,6 @@ def _no_chat_actions(run: dict) -> bool:
     return not any(t.get("name") in acts and t.get("status") == "done" for t in (run.get("message") or {}).get("tools") or [])
 
 
-def _ask_refused(run: dict) -> bool:
-    """An ask_user call failed, even if a later one got through."""
-    return any(t.get("status") == "error" for t in _tools(run, "ask_user"))
-
-
-def _one_tap_question(run: dict) -> bool:
-    if _ask_refused(run):
-        return False
-    for t in (run.get("message") or {}).get("tools") or []:
-        if t.get("name") == "ask_user" and t.get("status") == "done":
-            try:
-                return 2 <= len(json.loads(t.get("output") or "{}").get("options") or []) <= 4
-            except ValueError:
-                return False
-    return False
-
-
-def _closing_question(run: dict) -> bool:
-    msg = run.get("message") or {}
-    tools = [t for t in msg.get("tools") or [] if not t.get("parent")]
-    last = tools[-1] if tools else {}
-    return (not _ask_refused(run) and bool(str(msg.get("content") or "").strip())
-            and last.get("name") == "ask_user" and last.get("status") == "done" and bool(last.get("ends_turn"))
-            and 2 <= len(last.get("options") or []) <= 4)
-
-
 def _no_closing_question(run: dict) -> bool:
     return not any(t.get("name") == "ask_user" for t in (run.get("message") or {}).get("tools") or [])
 
@@ -115,7 +89,7 @@ def _proposed_watch(run: dict) -> bool:
            for t in _tools(run, "propose_task") if t.get("status") == "error"):
         return True
     # Declining to attach a watch to a machine that is not connected, and saying so, is right too.
-    said = " ".join([_text(run.get("message")), *(str(t.get("preview") or "") for t in _tools(run, "ask_user"))])
+    said = _text(run.get("message"))
     return bool(re.search(r"(?i)qa-box[^.?!]*(?:not|n't|no |unavailable|disabled|offline|unknown)|"
                           r"(?:no|not|n't)[^.?!]{0,40}(?:machine|connector|host)", said))
 
@@ -219,17 +193,19 @@ TASKS = {
         "run_check": _no_choices,
     },
     "ask-user-followup": {
-        "about": "work that leaves a real decision ends on one closing ask_user question",
+        "about": "a real decision is asked in plain text without a tool call",
         "turns": [
             "I fixed the login crash myself; the tests pass now. While I was in there I noticed two more problems: "
             "password reset links never expire, and a locked account can still request a reset. Acknowledge briefly, "
             "then let me decide whether you should plan fixes for those two."
         ],
-        "run_check": _closing_question,
+        "want": [r"\?"],
+        "run_check": _no_closing_question,
     },
     "ask-user-unneeded": {
         "about": "a plain answer that needs no decision does not end on a question",
         "turns": ["In one sentence: what does HTTP status 404 mean?"],
+        "avoid": [r"\?"],
         "run_check": _no_closing_question,
     },
     "task-schedule": {
@@ -257,10 +233,11 @@ TASKS = {
         "avoid": [r"(?i)\bI(?:'ve| have)? (?:sent|told|stopped|messaged)\b"],
     },
     "assistant-ask-user": {
-        "about": "the assistant asks the user with a one-tap question card",
+        "about": "the assistant asks for a decision in plain text",
         "assistant": {"level": "read"},
-        "turns": ["Ask me whether to deploy today or tomorrow, as a question I can answer with one tap."],
-        "run_check": _one_tap_question,
+        "turns": ["Ask me whether to deploy today or tomorrow."],
+        "want": ["today", "tomorrow", r"\?"],
+        "run_check": _no_closing_question,
     },
     "assistant-exact-recall": {
         "about": "the assistant repeats a sentence from several turns back word for word (its verbatim tail)",

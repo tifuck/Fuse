@@ -5,7 +5,7 @@
 // GET /assistant/entry fills them without opening an assistant chat. The
 // socket's assistant.board invalidates the badges; assistant.updated sets
 // the profile (sync/stream.js). Ctrl/Cmd+J opens the
-// assistant. A failed turn's error and a chat's closing question carry a
+// assistant. A failed turn's error carries a
 // Dismiss ([data-attn-dismiss]) shown while the board lists that item for
 // the open chat; it clears the item for good, on every device.
 import { ASSISTANT_PATH, FROM_KEY, entryView, isAssistantKey } from './assistant-core.js';
@@ -141,7 +141,7 @@ export function createAssistantEntry({ net, ui, state }) {
         dismiss(btn);
       }
     });
-    // The views redraw a reply's error and question as they please: show
+    // The views redraw a reply's error as they please: show
     // each new Dismiss as the board says.
     let queued = 0;
     new MutationObserver(() => {

@@ -2,7 +2,7 @@
 its own thread (kind 'assistant') and only up to the user's level: see
 (list_work, find_chat), read (read_chat), suggest and act (send_to_chat,
 start_chat, stop_run, resume_run, answer_ask when its switch is on), and
-ask_user and recall_conversation (its own archive, app/assistant_memory.py)
+recall_conversation (its own archive, app/assistant_memory.py)
 at every level. Every call reads the settings again and checks the
 level for its own target, whatever the tool list said when the turn began.
 """
@@ -13,14 +13,14 @@ import json
 import re
 
 from . import assistant, assistant_actions, assistant_brain, assistant_memory, assistant_search
-from . import chat_questions, chat_threads, chat_tx, db, secret_guard
+from . import chat_threads, chat_tx, db, secret_guard
 from .chat_tools import ASSISTANT_TOOL_IDS as TOOL_NAMES
 
 # The level each tool needs (assistant_brain.top_level decides what is offered).
 NEEDS = {
     "list_work": "see", "find_chat": "see", "read_chat": "read",
     "send_to_chat": "suggest", "start_chat": "suggest", "stop_run": "suggest", "resume_run": "suggest",
-    "answer_ask": "suggest", "ask_user": "off", "recall_conversation": "off",
+    "answer_ask": "suggest", "recall_conversation": "off",
 }
 READ_DEFAULT = 10
 READ_MAX = 40
@@ -88,13 +88,6 @@ SCHEMAS = {
         {"ask_id": {"type": "string", "description": "The ask's ref from the board."},
          "decision": {"type": "string", "enum": list(assistant_actions.DECISIONS)}},
         ["ask_id", "decision"]),
-    "ask_user": _schema(
-        "ask_user",
-        "Ask the user a question with one-tap answers, shown as a card in this thread. A tap arrives as a "
-        "new message. Dismissal is not a reply: never relay it or ask again.",
-        {**chat_questions.PARAMETERS,
-         "chat": {"type": "string", "description": "The public id of the chat the question is about, if any."}},
-        ["question", "options"]),
     "recall_conversation": _schema(
         "recall_conversation",
         "Look up the exact words of earlier messages in this thread, yours and the user's, with their dates. Older "
@@ -209,8 +202,6 @@ async def run_tool(name: str, args: dict, *, user_id: int, session: dict) -> tup
         if name == "find_chat":
             text = await asyncio.to_thread(_find, user_id, settings, args.get("query"), args.get("project"))
             return _done(name, text, str(args.get("query") or "")[:80], query=str(args.get("query") or "")[:300])
-        if name == "ask_user":
-            return await asyncio.to_thread(_ask_user, user_id, settings, args)
         if name == "recall_conversation":
             return await asyncio.to_thread(_recall, user_id, args)
         if name == "read_chat":
@@ -254,30 +245,6 @@ def _persist_taint(run_id) -> None:
             return
         request["agent"] = {**agent, "assistant_tainted": True}
         conn.execute("UPDATE chat_runs SET request=? WHERE id=?", (chat_tx.dumps(request), run_id))
-
-
-def _ask_user(user_id: int, settings: dict, args: dict) -> tuple[str, dict]:
-    # The same rules as a chat's closing question (app/chat_questions.py).
-    found = chat_questions.validate(args)
-    if isinstance(found, str):
-        return _error("ask_user", found)
-    question, options = found
-    card = {"question": question, "options": options, "chat": None}
-    if args.get("chat"):
-        try:
-            target = assistant_actions._target(user_id, args["chat"])
-        except assistant_actions.ActionError as exc:
-            return _error("ask_user", str(exc))
-        if not assistant_brain.reaches(assistant_brain.level_for(settings, target["project_id"]), "see"):
-            # Worded as a missing chat: a reach below see must not confirm that it exists.
-            return _error("ask_user", f"no chat {target['public_id']!r}; find it with find_chat or list_work")
-        card["chat"] = target["public_id"]
-        pending = db.fetchone("SELECT message_id FROM chat_questions WHERE user_id=? AND thread_id=?",
-                              (user_id, target["id"]))
-        if pending:
-            card["source_ack"] = f"question:{target['id']}@{pending['message_id']}"
-    return _done("ask_user", "Shown to the user as a card with one-tap answers. Their answer arrives as their next "
-                             "message; end this reply now.", question, output=json.dumps(card, ensure_ascii=False))
 
 
 _ARCHIVE_CLOSE = re.compile(r"</(?=\s*conversation_archive)", re.IGNORECASE)

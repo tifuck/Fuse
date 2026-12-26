@@ -56,8 +56,7 @@ def _signature(schema):
 
 
 def operations(settings, mode):
-    ops = {name: _signature(assistant_tools.SCHEMAS[name]) for name in assistant_tools.offered(settings)
-           if name != "ask_user"}
+    ops = {name: _signature(assistant_tools.SCHEMAS[name]) for name in assistant_tools.offered(settings)}
     if "find_chat" in ops:
         ops["find_chat"] += " titles or project names; project takes an id or standalone"
     if "read_chat" in ops:
@@ -108,7 +107,7 @@ def schemas(settings, mode):
     return [assistant_tools._schema("run_code", description, {
         "description": {"type": "string", "description": "Short user-visible action, 3–10 words."},
         "code": {"type": "string", "description": "JavaScript to evaluate or a workspace request."},
-    }, ["description", "code"]), assistant_tools.SCHEMAS["ask_user"]]
+    }, ["description", "code"])]
 
 
 def _validate(name, args):

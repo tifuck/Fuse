@@ -192,7 +192,7 @@ def test_vision_turn_inspects_five_and_presents_only_two(adb):
 
 def test_workspace_scope_survives_new_schema_build():
     settings = {**assistant.default_settings(), "level": "off"}
-    schema, question = assistant_workspace.schemas(settings, "off")
+    [schema] = assistant_workspace.schemas(settings, "off")
     assert schema["function"]["description"].splitlines()[1:] == [
         "recall_conversation {query?:string, before?:string, after?:string, limit?:1..20}"]
-    assert question["function"]["name"] == "ask_user"
+    assert schema["function"]["name"] == "run_code"

@@ -526,7 +526,6 @@ export function createThreads(ctx) {
     S.threadAutoCompact = null;
     context.acceptAutoCompact(data.compaction);
     S.threadRecaps = transcript.visibleRecaps(data);
-    S.dismissedQuestion = data.dismissed_question || "";
     S.historyStart = data.history_start ?? null;
     S.historyMedia = data.history_media || [];
     S.messages = (data.messages || []).map(openedMessage);

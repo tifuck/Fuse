@@ -205,7 +205,6 @@ export function createApply(ctx) {
     const oldLength = S.messages.length;
     S.contextCut = data.context_cut || null;
     S.threadRecaps = transcript.visibleRecaps(data);
-    S.dismissedQuestion = data.dismissed_question || "";
     // Stored rows this snapshot leaves as they were need no patch; a reply's
     // article is only checked against the page state around it (transcript
     // syncAssistant). Not a reply with a call still pending: a finished

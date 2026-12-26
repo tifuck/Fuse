@@ -154,6 +154,7 @@ test('question card: last unanswered ask_user, from args or a JSON result', asyn
   const { askOf, pendingQuestion } = await state();
   const call = { id: 'c1', name: 'ask_user', args: { question: 'Keep the backup?', options: ['Keep', 'Delete', 7, ''], chat: 'Mc123456' } };
   assert.deepEqual(askOf(call), { id: 'c1', question: 'Keep the backup?', options: ['Keep', 'Delete'], chat: 'Mc123456' });
+  assert.equal(askOf({ ...call, status: 'error' }), null);
   assert.equal(askOf({ id: 'c2', name: 'ask_user', output: '{"question":"Q?","options":["A","B"],"chat":"bad id!"}' }).chat, null);
   assert.equal(askOf({ id: 'c3', name: 'web_search', args: { question: 'x' } }), null);
   const msgs = [

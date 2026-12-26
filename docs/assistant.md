@@ -118,7 +118,7 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   - needs: pending permission asks (`status='pending' AND expires_at>now`),
     failed or interrupted latest root runs of open chats, held queue items
     (one item per chat), failed enabled schedules, open notices,
-    open questions (a chat's closing ask_user, newer than 14 days; that chat
+    legacy open questions (newer than 14 days; that chat
     is not listed as unread too), finished-and-unread open chats.
   - moving: active root runs (with their live subagent count), live
     subagents whose root finished, background commands.
@@ -222,11 +222,9 @@ backdrops: `create_artifact` with `choices` `{"avatar": [{name, spec}, ...]}`,
   `assistant.updated` on the chat socket. The avatar's state: needs,
   error while a failure is not dismissed, sleeping in quiet hours, working
   while chats run, else idle.
-- **In the chat.** A failed turn's error line has Dismiss next to Continue,
-  and a chat's closing question has "Dismiss question", in every view
-  (`[data-attn-dismiss]`, hidden by default): `static/chat/assistant.js`
-  shows each while the board lists that item for the open chat and clears
-  it for good on a tap.
+- **In the chat.** A failed turn's error line has Dismiss next to Continue
+  in every view (`[data-attn-dismiss]`, hidden by default). `static/chat/assistant.js`
+  shows it while the board lists the failure for this chat.
 - **Keys.** Ctrl/Cmd+J opens `/assistant` from a chat. The chat page keeps
   where it was in sessionStorage (`fuse.assistant.from`); on `/assistant`,
   Ctrl/Cmd+J, Esc and the top bar's
@@ -282,17 +280,15 @@ The assistant is a relay and a steward, not a second user.
 - The involvement setting tunes the bar: urgent (only blocking or
   destructive), important (default: the list above), everything.
 - It batches: one short message with several items beats several pings.
-- Each question to the user is one or two sentences with the options as
-  one-tap answers. Relay an actual answer only when requested. Dismissing
+- Ask for decisions in plain text. Relay an actual answer only when requested. Dismissing
   is never a reply, a request to stop work or a new saved preference.
 - It never invents the user's intent, never widens access, never
   approves its own suggestions.
 
 ## Cards
 
-- **Question card.** Tool `ask_user` `{question (<= 200 chars), options (2-4 strings, <= 60 chars each), chat?}`
-  (`chat`: a chat's public id). It returns at once with a short ack and stays
-  a normal tool call in the assistant thread's transcript; its trace's
+- **Legacy question card.** In saved assistant transcripts, the retired
+  `ask_user` tool's
   `output` holds `{question, options, chat, source_ack?}` as JSON. A mirrored
   decision uses the exact original question key. The page draws the
   last unanswered `ask_user` as a card; a tap sends the option text as an
@@ -341,7 +337,7 @@ The assistant is a relay and a steward, not a second user.
 
 ## Orchestration
 
-- The only provider tools are run_code and the standalone ask_user UI.
+- The only provider tool is run_code.
   app/assistant_workspace.py builds the current signature list from reach
   and saved-note settings. Use await workspace("find_chat", {query:"Checkout"}).
   Every snippet has a fresh V8 worker, a 30 second timeout and at most 16
@@ -449,35 +445,18 @@ independently of the browser. `stop_watch` takes its `schedule` from
 
 ## Questions
 
-A chat's next step, written by its agent (`app/chat_questions.py`).
+Chat and Assistant ask questions in plain text. Neither offers `ask_user`.
 
-- **Tool.** Every main chat (not subagents, not the assistant's thread, which
-  has its own `ask_user`) is offered `ask_user` `{question (<=200),
-  options (2-4 plain strings, each <=60 characters)}`, search on or off; it is a direct tool, not a
-  `run_code` helper. Its description limits it to the last step of a turn
-  with a real decision for the user, with a declining option.
-- **It ends the turn.** Alone in its step and valid, it ends the run after
-  the tool round: no further model round, whatever the model would write
-  (`chat_runtime`; its trace gets `ends_turn`). A message the user sent
-  meanwhile wins: the round goes on and there is no question. Sharing its
-  step, it is refused (`not_alone`) and the turn goes on. Called with no reply
-  text, it is held for one text-only round, unless the step before was a
-  refused `ask_user` that came with the reply.
-- **One per chat.** `chat_questions` keeps the chat's one open question for
-  the board: `finish_run` of a completed root turn writes it (or clears it
-  when the turn did not end on one), starting any turn and editing the
-  transcript remove it, a dismiss deletes it, the thread's deletion cascades.
-  The board shows it for open chats, newer than 14 days.
-- **In the chat** (all three views): the latest reply's question is a card
-  (`nextHtml(items, question)`) whose answers fill the composer, the first
-  also its gray text (Tab); its tool row is not drawn. An earlier reply's
-  question stays as one "Asked" line (`askedHtml`).
+- **Older chats.** Saved questions appear as a read-only “Asked” line in
+  all three chat views. `chat_questions` keeps existing board entries for
+  open chats for up to 14 days. Starting a turn, editing the transcript or
+  dismissing the question clears the entry.
 - **On the board**: a Waiting card with the chat and project, the question
   and its answers. An answer saves the chat's draft (`PUT /chat/drafts`) and
   opens the chat, where the user sends it; Open, Later and Dismiss as usual.
-- **Suggested replies** (`chat_recaps`, opt-in) are the fallback next step:
-  generated only for a turn that did not end on a question, shown only in
-  the chat, never on the board.
+- **Suggested replies** (`chat_recaps`, opt-in) are independent of saved
+  questions. Tab fills the composer with the first suggestion. Desktop
+  also lists the suggestions below the reply.
 
 ## Page
 

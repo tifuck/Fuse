@@ -453,9 +453,7 @@ def background_thread() -> list[dict]:
 
 
 def question_thread() -> list[dict]:
-    """Replies that end on the agent's closing ask_user (app/chat_questions.py):
-    an earlier one the user answered (a quiet "Asked" line), and the latest
-    one, open: the question card in the chat and on the assistant's board."""
+    """Legacy questions: two read-only lines in chat, one pending on the assistant board."""
     return [
         user("The login page throws on an empty password. Fix it."),
         reply(tool("read_file", path="src/auth/login.py", preview="88 lines"),

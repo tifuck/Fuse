@@ -1455,11 +1455,6 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
                 f"UPDATE chat_threads SET {change},loaded_tools=?,revision=revision+1,updated_at=?,unread=1 WHERE id=?",
                 (*values, chat_tx.dumps(merged_tools), db.now(), row["thread_id"]),
             )
-            if thread["kind"] != "assistant":
-                from . import chat_questions
-
-                # The chat's open question is now this turn's, or none (app/chat_questions.py).
-                chat_questions.settle(conn, row["user_id"], row["thread_id"], message if status == "completed" else None)
             from . import chat_history
             run = row
             if request.get("history_replay"):

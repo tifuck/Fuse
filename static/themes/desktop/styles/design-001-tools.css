@@ -413,31 +413,10 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-step.is-think .c
   border: 0;
 }
 
-/* The agent's own question heads the card in the reading face (nextHtml);
-   an earlier reply's question stays as one quiet line. */
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next.is-question .chat-next-head {
-  padding: 0.25rem 0.5rem 0.55rem;
-  color: var(--mist);
-  font: 500 calc(0.875rem * var(--chat-text-scale, 1))/1.45 var(--sans);
-}
+/* Questions saved in older chats. */
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked {
   margin: 0.5rem 0 0.25rem;
   color: var(--dk-mute, var(--mute));
   font: 400 calc(0.8125rem * var(--chat-text-scale, 1))/1.45 var(--sans);
 }
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-asked-label { color: var(--dk-mute, var(--mute)); font-weight: 500; }
-/* Dismiss on the closing question (static/chat/assistant.js): drops it from
-   the assistant's board; the answers stay. */
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-dismiss {
-  min-height: 2rem;
-  margin-top: 0.375rem;
-  padding: 0.25rem 0;
-  border: 0;
-  background: none;
-  color: var(--mute, currentColor);
-  font: inherit;
-  font-size: 0.8125rem;
-  cursor: pointer;
-}
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-dismiss:hover { text-decoration: underline; }
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-next-dismiss:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

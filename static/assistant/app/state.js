@@ -311,11 +311,11 @@ function parseJson(value) {
   }
 }
 
-// An ask_user call as a question card: {id, question, options, chat}, or
+// A legacy ask_user call as a question card: {id, question, options, chat}, or
 // null. Its arguments come from the trace's args (or the fields themselves),
 // else from a JSON tool result that repeats them.
 export function askOf(trace) {
-  if (!trace || trace.name !== "ask_user") return null;
+  if (!trace || trace.name !== "ask_user" || (trace.status && trace.status !== "done")) return null;
   let src = parseJson(trace.args) || parseJson(trace.arguments) || (trace.question ? trace : null);
   if (!src) {
     const out = parseJson(trace.output);

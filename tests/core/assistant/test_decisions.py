@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import (assistant, assistant_actions, assistant_agents, assistant_attention, assistant_brain,
-                 assistant_decisions, chat_runs, chat_store, chats, db, notices)
+                 assistant_decisions, chat_questions, chat_runs, chat_store, chats, db, notices)
 from tests.core.assistant._brain import chat, project_chat, quiet_board, set_settings  # noqa: F401
 from tests.core.assistant.test_attention import _reply
 from tests.core.assistant.test_board import _asked, _run, _schedule
@@ -51,18 +51,22 @@ def test_source_question_disappears_on_all_devices_but_original_turn_remains(web
     sign_in(web, uid)
     tid, public = chat(uid)
     args = {"question": "Try a different model?", "options": ["Yes", "No"]}
-    with fake_provider([text_frames("Benchmarks complete.")[0], *tool_call_frames([("q", "ask_user", args)])]):
-        _, run = run_async(run_turn(uid, "Compare models", thread=chats.get_thread(uid, tid)))
+    trace = {"name": "ask_user", "status": "done", "ends_turn": True, **args}
+    root = chat_store.start_turn(uid, public, "Compare models", 0, None)["run"]
+    chat_store.finish_run(root["id"], {"content": "Benchmarks complete.", "tools": [trace]}, "completed")
     before = chats.get_thread(uid, tid)
+    message = before["messages"][-1]
+    with db.tx() as conn:
+        chat_questions.settle(conn, uid, tid, message)
     [item] = assistant.board(uid)["needs"]
     assert item["kind"] == "question"
     cursor = chat_store.cursor(uid)
     assert web.post("/assistant/acks", json={"ack": item["ack"]}).status_code == 200
     after = chats.get_thread(uid, tid)
-    assert after["dismissed_question"] == run["message"]["id"]
+    assert after["dismissed_question"] == message["id"]
     assert after["messages"] == before["messages"]
     assert any(e["type"] == "assistant.dismissed" and e["thread_id"] == public and
-               e["payload"]["message_id"] == run["message"]["id"] for e in chat_store.events_after(uid, cursor))
+               e["payload"]["message_id"] == message["id"] for e in chat_store.events_after(uid, cursor))
     assert not assistant.board(uid)["needs"]
 
 
@@ -158,11 +162,9 @@ def test_assistant_question_and_error_acknowledgements_have_no_reply(web):
     uid = quick_user()
     sign_in(web, uid)
     tid = assistant.ensure_thread(uid)
-    db.execute("UPDATE chat_threads SET model='offline' WHERE id=?", (tid,))
     args = {"question": "Keep checking?", "options": ["Yes", "No"]}
-    with fake_provider(tool_call_frames([("q", "ask_user", args)]), text_frames("Your choice.")):
-        _, run = run_async(run_turn(uid, "What now?", thread=chats.get_thread(uid, tid)))
-    question = "assistant-question:" + run["message"]["id"]
+    rid = _reply(uid, tid, content="Your choice.", tools=[{"name": "ask_user", "output": json.dumps(args)}])
+    question = "assistant-question:" + db.fetchone("SELECT message_id FROM chat_runs WHERE id=?", (rid,))["message_id"]
     assert assistant_decisions.previous_item(uid)["ack"] == question
     assert web.post("/assistant/acks", json={"ack": question}).status_code == 200
     assert not assistant_decisions.previous_item(uid)

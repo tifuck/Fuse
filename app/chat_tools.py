@@ -8,7 +8,6 @@ import logging
 import re
 from collections.abc import Callable
 
-from . import chat_questions
 from .config import settings
 from .search import (
     MAX_QUERY,
@@ -99,7 +98,7 @@ ARTIFACT_TOOL_IDS = ("create_artifact", "update_artifact", "read_artifact", "edi
 MEMORY_TOOL_IDS = ("remember", "recall", "forget")
 # The personal assistant's own thread only (app/assistant_tools.py), in the order offered.
 ASSISTANT_TOOL_IDS = ("list_work", "find_chat", "read_chat", "send_to_chat", "start_chat", "stop_run", "resume_run",
-                      "answer_ask", "ask_user", "recall_conversation")
+                      "answer_ask", "recall_conversation")
 DEFAULT_TOOLS = ["web_search"]
 # Tools renamed since chats were stored: old name -> current name.
 _RENAMED = {"read_url": "fetch_url"}
@@ -422,30 +421,6 @@ def _with_file_source(schema: dict) -> dict:
 
 # The schemas a coding session sees (agent_catalog.schema): create and update
 # also take a host file.
-# Every main chat's closing question (app/chat_questions.py). The assistant's
-# own thread has its own ask_user (app/assistant_tools.py).
-ASK_USER_SCHEMA = {
-    "type": "function",
-    "function": {
-        "name": "ask_user",
-        "description": (
-            "End your turn with a question and 2 to 4 one-tap answers. Always write your full response as normal text "
-            "in the same message before calling ask_user — never end on a question without answering the user first. "
-            "Call it alone as the very last step of a turn you are ending anyway, and only when the user has a real "
-            "decision to make: a follow-up beyond what they asked (other bugs you found, a riskier fix, the next "
-            "phase), a choice between approaches, or something you cannot do without them. Do not call it when the "
-            "work is done and needs nothing more, to ask whether there is anything else, or for a routine step you "
-            "should just take. Write each option as a short reply in the user's voice, with one option that declines "
-            "any optional work. Do not repeat the question or options in your text. The turn ends when this returns."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": chat_questions.PARAMETERS,
-            "required": ["question", "options"],
-        },
-    },
-}
-
 CODING_ARTIFACT_SCHEMAS = {
     name: _with_file_source(SCHEMAS[name]) if name in ("create_artifact", "update_artifact") else SCHEMAS[name]
     for name in ("create_artifact", "update_artifact", "read_artifact", "edit_artifact")
@@ -508,14 +483,11 @@ def openai_tools(
     artifacts: bool = True,
     memory: str = "off",
     assistant: list[dict] | None = None,
-    ask: bool = False,
 ) -> list[dict]:
     schemas = _openai_tools(names, coding=coding, extra=extra, allow_spawn=allow_spawn,
                             project_session=project_session, artifacts=artifacts)
     # The assistant thread's tools, already gated by its level (assistant_tools.schemas).
     schemas.extend(assistant or ())
-    if ask:
-        schemas.append(ASK_USER_SCHEMA)
     if memory != "off":
         from . import memory as memory_mod
 
@@ -1094,25 +1066,6 @@ async def execute_tool(
         from . import assistant_tools
 
         return await assistant_tools.run_tool(name, args, user_id=user_id, session=session)
-    if name == "ask_user" and (session or {}).get("ask_user"):
-        # The runtime offers it to main chats and says whether the call came alone (chat_runtime).
-        mode = session["ask_user"]
-        if mode not in ("alone", "need_reply"):
-            return chat_questions.ALONE_ERROR, {"name": name, "status": "error", "kind": "not_alone",
-                                                "error": chat_questions.ALONE_ERROR}
-        found = chat_questions.validate(args)
-        if isinstance(found, str):
-            msg = f"Tool error: {found}. The question was not shown."
-            return msg, {"name": name, "status": "error", "kind": "invalid_arguments", "error": msg}
-        question, options = found
-        reply = (
-            "Question saved, but you have not replied to the user yet. Write your normal response to the user now "
-            "(do not repeat the question or options); the question card will appear under your reply."
-            if mode == "need_reply"
-            else "Shown to the user with these answers. Your turn ends here."
-        )
-        return reply, {
-            "name": name, "status": "done", "preview": question, "question": question, "options": options}
     # Artifacts are core chat tools: they are advertised unconditionally and
     # are not part of the per-turn enabled_tools toggle (parse_tool_names only
     # admits search ids), so they must not be gated on it.

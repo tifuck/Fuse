@@ -56,7 +56,7 @@ def _tools(message):
         if not isinstance(call, dict) or not isinstance(name := call.get("name"), str):
             continue
         if (name not in agent_catalog.SCHEMAS and name not in chat_tools.SCHEMAS
-                and name not in (*chat_tools.MEMORY_TOOL_IDS, "read_result", "ask_user")):
+                and name not in (*chat_tools.MEMORY_TOOL_IDS, "read_result")):
             continue
         status = call.get("status", "done")
         if status in ("running", "done", "error", "interrupted"):

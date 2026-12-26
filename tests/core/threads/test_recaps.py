@@ -215,7 +215,7 @@ def test_a_manual_recap_with_suggestions_on_needs_recap_text(fresh_db):
     assert _recaps(uid, thread["id"])[-1]["state"] == "pending"  # retried, not a silent empty "ready"
 
 
-def test_a_turn_ending_on_a_question_waits_for_idle_even_with_suggestions_on(fresh_db):
+def test_a_legacy_question_does_not_block_the_recap_or_suggestion(fresh_db):
     uid = make_user()
     chats.set_user_context(uid, suggestions=True)
     thread = chats.create_thread(uid, model="offline")
@@ -224,8 +224,9 @@ def test_a_turn_ending_on_a_question_waits_for_idle_even_with_suggestions_on(fre
     chat_store.finish_run(run["id"], {"content": "x" * (chat_recaps.MIN_CONTEXT_CHARS + 10), "tools": [ask]}, "completed")
     job_id = _recaps(uid, thread["id"])[-1]["id"]
 
-    assert chat_recaps.claim(job_id) is None
-    assert _recaps(uid, thread["id"])[-1]["quiet_since"] != ""
+    job = chat_recaps.claim(job_id)
+    assert job["recap"] and job["next"]
+    assert _recaps(uid, thread["id"])[-1]["quiet_since"] == ""
 
 
 def test_chat_text_cannot_close_the_episode_block():

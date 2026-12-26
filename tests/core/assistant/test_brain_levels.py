@@ -2,8 +2,6 @@
 checks the level again for its own target, a project override decides for
 chats in that project, and its thread's prompt carries the behaviour rules
 and the level."""
-import json
-
 from app import assistant, assistant_brain, assistant_tools, chats, db
 from tests.core.assistant._brain import quiet_board  # noqa: F401
 from tests.core.assistant._brain import chat, no_runs, project_chat, set_settings, user_texts
@@ -11,7 +9,7 @@ from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, t
 
 SEE = ["list_work", "find_chat"]
 ACT = ["send_to_chat", "start_chat", "stop_run", "resume_run"]
-ANY = ["ask_user", "recall_conversation"]
+ANY = ["recall_conversation"]
 
 
 def test_tools_offered_follow_the_level():
@@ -56,23 +54,21 @@ def test_a_project_override_decides_for_its_chats(adb, monkeypatch):
     assert in_public not in board_text
 
 
-def test_ask_user_names_only_chats_within_reach(adb):
+def test_retired_question_tool_is_unavailable_at_every_level(adb):
     uid = quick_user()
     _, public = chat(uid)
     args = {"question": "Ship it?", "options": ["Yes", "No"], "chat": public}
-    set_settings(uid, level="off")
-    text, trace = run_async(assistant_tools.run_tool("ask_user", args, user_id=uid, session={"assistant": True}))
-    assert trace["status"] == "error" and "no chat" in text
-    set_settings(uid, level="see")
-    text, trace = run_async(assistant_tools.run_tool("ask_user", args, user_id=uid, session={"assistant": True}))
-    assert json.loads(trace["output"])["chat"] == public
+    for level in assistant.LEVELS:
+        set_settings(uid, level=level)
+        _, trace = run_async(assistant_tools.run_tool("ask_user", args, user_id=uid, session={"assistant": True}))
+        assert trace["status"] == "error" and trace["kind"] == "disabled"
 
 
 def test_prompt_section_states_the_rules_involvement_and_level():
     profile = {"name": "Pip", "settings": {**assistant.default_settings(), "level": "suggest", "involvement": "urgent"}}
     prompt = assistant_brain.prompt_section(profile)
     assert prompt.startswith("You are Pip, the user's personal assistant")
-    for rule in ("relay and a steward", "Surface only what matters", "Batch:", "one-tap answers",
+    for rule in ("relay and a steward", "Surface only what matters", "Batch:", "Ask for real decisions in plain text",
                  "Never invent the user's intent", "Never widen access", "Never approve your own proposals",
                  "Involvement: urgent", "Your reach", "suggest: you can also draft"):
         assert rule in prompt
@@ -93,7 +89,7 @@ def test_a_turn_gets_the_assistant_prompt_tools_and_board(adb):
     system = body["messages"][0]["content"]
     assert "the user's personal assistant" in system and "see: you can list chats" in system
     names = {tool["function"]["name"] for tool in body.get("tools") or []}
-    assert names == {"run_code", "ask_user"}
+    assert names == {"run_code"}
     bridge = next(t["function"] for t in body["tools"] if t["function"]["name"] == "run_code")
     assert {s.split()[0] for s in bridge["description"].splitlines()[1:]} == {
         "list_work", "find_chat", "machines", "recall_conversation"}

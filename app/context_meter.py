@@ -576,7 +576,7 @@ _TOOL_FAMILY = {
     "forget": "memory",
     "read_result": "run code",
     **dict.fromkeys(("list_work", "find_chat", "read_chat", "send_to_chat", "start_chat", "stop_run", "resume_run",
-                     "answer_ask", "ask_user", "recall_conversation"), "assistant"),
+                     "answer_ask", "recall_conversation"), "assistant"),
 }
 
 

@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import chat_questions, chat_store, chats, db
+from . import chat_store, chats, db
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
@@ -351,10 +351,7 @@ def claim(job_id: int):
         # Only suggestions need to inspect the reply before the idle window.
         messages = _claim_messages(conn, job) if wants_next else None
         last = messages[-1] if messages and messages[-1].get("role") == "assistant" else None
-        # A turn that ended on the agent's own question already has its next step
-        # (app/chat_questions.py); one that failed with no reply has none to guess.
-        if wants_next and last is not None and (chat_questions.question_of(last) or (
-                last.get("error") and not str(last.get("content") or "").strip())):
+        if last is not None and last.get("error") and not str(last.get("content") or "").strip():
             wants_next = False
         # An explicit /recap is already refused while busy, and a suggestion
         # that lands after the user starts typing is useless: neither waits.

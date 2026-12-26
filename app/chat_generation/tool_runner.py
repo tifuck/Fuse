@@ -496,11 +496,11 @@ async def run_tools(
                 emit({"event": "tool", "id": job.event_id, "status": "progress", **fields})
 
             run_coding = bool(session.get("coding")) if session else coding
-            if session.get("assistant") and (len(calls) != 1 or job.name not in ("run_code", "ask_user")):
+            if session.get("assistant") and (len(calls) != 1 or job.name != "run_code"):
                 text = json.dumps({"kind": "not_in_mode", "operation": job.name, "message": "Nothing ran.",
-                                   "hint": "Use one run_code with await workspace(name, args), or ask_user alone."})
+                                   "hint": "Use one run_code with await workspace(name, args)."})
                 trace = {"name": job.name, "status": "error", "kind": "not_in_mode", "error": text}
-            elif session.get("assistant") and job.name == "run_code":
+            elif session.get("assistant"):
                 text, trace = await assistant_workspace.run(arguments, user_id=user_id, thread_id=thread_id,
                                                            session=session, stats=stats)
                 job.workspace_images = trace.pop("workspace_images", [])
