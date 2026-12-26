@@ -66,7 +66,8 @@ export function createAttachments(ctx) {
       if (rest.length === (target.attachments || []).length) return;
       if (!rest.length && !(target.content || "").trim()) S.messages.splice(index, 1);
       else target.attachments = rest;
-    }, empties ? "Removed the attachment and its empty message." : "Attachment removed. It will leave the model's context on the next turn.");
+    }, empties ? "Removed the attachment and its empty message." : "Attachment removed. It will leave the model's context on the next turn.",
+    { detach: msg.id, index: atts.findIndex(att => !kept.includes(att)) });
   }
 
     const ATTACH_CHARS = Number(S.config.limits && S.config.limits.attachment_chars) || 1500000;

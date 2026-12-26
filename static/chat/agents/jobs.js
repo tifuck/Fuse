@@ -30,7 +30,7 @@ function jobElapsedMs(job, nowMs) {
 }
 
 export function createJobs(ctx) {
-  const { live, net, sync, traces, transcript, ui } = ctx;
+  const { live, net, sidebar, sync, traces, transcript, ui } = ctx;
     function jobDetail(job, open) {
     const tpl = document.createElement("template");
     tpl.innerHTML = ui.jobDetailHtml(job).trim();
@@ -57,7 +57,9 @@ export function createJobs(ctx) {
       if (!row && !inAgent) {
         // The reply that ran it may be a shell (older history, or one
         // scrolled far past): draw it, then look again.
-        const msg = S.messages.find((item) => item.role === "assistant" && item.tools?.some((trace) => String(traces.executionIdentity(trace)) === id));
+        const source = () => S.messages.find((item) => item.role === "assistant" && item.tools?.some((trace) => String(traces.executionIdentity(trace)) === id));
+        if (S.historyStart && !await sidebar.loadHistoryUntil(source)) return;
+        const msg = source();
         if (msg && transcript.revealMessage(msg.id)) row = find();
       }
       if (row && inAgent) {

@@ -29,7 +29,7 @@ export function createImages(ctx) {
       label: S.agentRun?.description,
       messages: S.agentRun ? [...(Array.isArray(S.agentRun.messages) ? S.agentRun.messages : []), S.agentMsgState] : [],
     } : null;
-    return imageGroups({ messages: S.messages, rows: S.agentsRows, agent });
+    return imageGroups({ messages: S.historyMedia?.length ? S.historyMedia.concat(S.messages) : S.messages, rows: S.agentsRows, agent });
   }
 
   // The tab's pictures; "All" names each one's agent once there are several.

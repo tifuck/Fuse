@@ -770,7 +770,7 @@ def _search_snippets(user_id, rows, words):
     # The words matched only an automated turn: nothing the row could show.
     return {ident: snippet for ident, snippet in snippets.items() if needed[ident] is not None}
 def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, observed_thread_cursor: int | None = None,
-               queued=(), mark_read=False, tail_size=0, on_tail=None):
+               queued=(), mark_read=False, tail_size=0, on_tail=None, window=0):
     """mark_read: the page is showing the thread, which clears its finished-run
     badge. That write comes first, so a full view built after it already covers
     its thread.updated and the page has nothing to fetch again for it."""
@@ -802,13 +802,13 @@ def get_thread(user_id: int, thread_id, *, observed_cursor: int | None = None, o
                 unchanged = {"unchanged": True, "event_cursor": cursor}
         if unchanged is None and not unread:
             return chat_store.thread_view(conn, user_id, pk, queued=queued, stamps=stamps,
-                                          tail_size=tail_size, on_tail=on_tail)
+                                          tail_size=tail_size, on_tail=on_tail, window=window)
     # The page that saw a turn finish here reconciles, and that read is
     # answered unchanged: it still reads the badge. The read leaves the
     # thread's watermark alone, so other tabs' reads stay unchanged too.
     if unread:
         mark_thread_read(user_id, pk)
-    return unchanged or get_thread(user_id, thread_id, queued=queued, tail_size=tail_size, on_tail=on_tail)
+    return unchanged or get_thread(user_id, thread_id, queued=queued, tail_size=tail_size, on_tail=on_tail, window=window)
 def create_thread(
     user_id: int,
     *,
@@ -940,6 +940,8 @@ def update_thread(
     reasoning_effort: str | None = None,
     memory_off: bool | None = None,
     brief: bool = False,
+    history=None,
+    window=0,
 ) -> dict | None:
     """brief: the caller reads only the list row and the revision, so a save
     that sends a transcript answers like one that does not, without it."""
@@ -951,6 +953,8 @@ def update_thread(
         if not jev.user_can_auto(user_id):
             raise ChatValidationError("auto-approve needs the local permission judge or an OpenRouter key on /sources", 409)
 
+    if history is not None and (not isinstance(history, dict) or not command_id or expected_revision is None or messages is not None):
+        raise ChatValidationError("Invalid history command")
     # Before the transaction: the bytes come from another connection.
     messages = chat_images.restore_messages(user_id, messages)
     with store.transaction() as conn:
@@ -959,8 +963,16 @@ def update_thread(
             request.append(reasoning_effort)
         if memory_off is not None:
             request.append(["memory_off", memory_off])
+        if history is not None:
+            request.append(["history", history])
         fingerprint, previous = store.command(conn, user_id, command_id, request)
         if previous is not None:
+            if history is not None:
+                pk = resolve_thread_pk(user_id, thread_id, conn)
+                if pk is None:
+                    return None
+                view = store.thread_view(conn, user_id, pk, window=window)
+                return {**view, "inverse": previous["inverse"] if view["revision"] == previous["revision"] else None}
             if messages is not None and not brief:
                 return previous
             pk = resolve_thread_pk(user_id, thread_id, conn)
@@ -982,11 +994,17 @@ def update_thread(
         # Only a root run writes the transcript; a background subagent that
         # outlived its turn may keep running. Runs whose rows this removes go
         # when the next turn starts (Undo, then Redo, keeps them).
-        if messages is not None and conn.execute("SELECT 1 FROM chat_runs WHERE thread_id=? AND parent_run_id IS NULL "
-                                                 "AND status IN ('queued','running')", (pk,)).fetchone():
+        if (messages is not None or history is not None) and conn.execute(
+            "SELECT 1 FROM chat_runs WHERE thread_id=? AND parent_run_id IS NULL AND status IN ('queued','running')", (pk,)
+        ).fetchone():
             raise ChatValidationError("cannot replace messages during an active run", 409)
+        stored = None
+        if history is not None:
+            from . import chat_scrollback
+
+            stored, messages, inverse = chat_scrollback.change(conn, row, history)
         _update_thread(conn, row, title=title, model=model, archived=archived, pinned=pinned, messages=messages, context=context,
-                       tools=tools, reasoning_effort=reasoning_effort)
+                       tools=tools, reasoning_effort=reasoning_effort, stored=stored)
         if memory_off is not None:
             conn.execute("UPDATE chat_threads SET memory_off=? WHERE id=?", (1 if memory_off else 0, pk))
         if bypass_permissions is not None and bool(bypass_permissions) != bool(row["bypass_permissions"] if "bypass_permissions" in row.keys() else 0):
@@ -997,7 +1015,11 @@ def update_thread(
             from . import permissions as permissions_mod
 
             permissions_mod.set_auto(user_id, pk, bool(auto_permissions), conn=conn)
-        if messages is not None and not brief:
+        if history is not None:
+            result = store.publish_thread_view(conn, user_id, pk, transcript_changed=True, window=window)
+            result["inverse"] = inverse
+            store.remember(conn, user_id, command_id, fingerprint, {"revision": result["revision"], "inverse": inverse})
+        elif messages is not None and not brief:
             result = store.publish_thread_view(conn, user_id, pk)
             store.remember(conn, user_id, command_id, fingerprint, result)
         else:
@@ -1265,7 +1287,7 @@ def _rebase_saved_rows(conn, row, stored: list[dict], messages) -> list[dict]:
     return msgs
 
 
-def _update_thread(conn, row, *, title, model, archived, pinned, messages, context, tools, reasoning_effort=None):
+def _update_thread(conn, row, *, title, model, archived, pinned, messages, context, tools, reasoning_effort=None, stored=None):
     if not row:
         return None
     if archived is not None and not isinstance(archived, bool):
@@ -1291,13 +1313,15 @@ def _update_thread(conn, row, *, title, model, archived, pinned, messages, conte
             pin_bits = ", pinned=0"
     edited = False
     if messages is not None:
-        stored_msgs = stored_messages(row["messages"])
+        stored_msgs = stored if stored is not None else stored_messages(row["messages"])
         if stored_msgs is None:
             raise ChatValidationError(UNREADABLE_TRANSCRIPT, 409)
-        msgs = _rebase_saved_rows(conn, row, stored_msgs, messages)
+        # A history command already spliced canonical rows, not client previews.
+        msgs = messages if stored is not None else _rebase_saved_rows(conn, row, stored_msgs, messages)
         payload = json.dumps(msgs, ensure_ascii=False, separators=(",", ":"))
         from . import chat_recaps
-        if dump_messages(msgs) != dump_messages(stored_msgs):
+        changed = msgs != stored_msgs if stored is not None else dump_messages(msgs) != dump_messages(stored_msgs)
+        if changed:
             from . import chat_questions
 
             chat_recaps.activity(conn, row["user_id"], row["id"])
@@ -1418,6 +1442,9 @@ def forget_thread_rows(conn, user_id: int, ids) -> None:
     ids = [int(i) for i in ids]
     if not ids:
         return
+    from . import chat_scrollback
+
+    chat_scrollback.forget(user_id, set(ids))
     marks = ",".join("?" * len(ids))
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='command_jobs'").fetchone():
         conn.execute(f"DELETE FROM command_jobs WHERE user_id=? AND thread_id IN ({marks})", (user_id, *ids))

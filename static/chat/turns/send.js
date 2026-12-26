@@ -28,11 +28,13 @@ export function createSend(ctx) {
     }
   }
 
-    function openRewind() {
+    async function openRewind() {
     if (!S.rewindPanel || !S.rewindList) return;
     if (S.partialTranscript) return picker.setHint("This chat is still loading. Try again in a moment.");
     if (traces.runIsActive(S.activeRun) || S.sending) return;
     if (!net.requireLive()) return;
+    if (S.historyStart && !await sidebar.loadHistoryUntil(() => false)) return;
+    if (traces.runIsActive(S.activeRun) || S.sending) return;
     composer.closeSlash();
     overlays.overlayPush("rewind");
     const prompts = S.messages
@@ -57,9 +59,9 @@ export function createSend(ctx) {
     if (index < S.messages.length - 1) return;
     if (S.partialTranscript) return picker.setHint("This chat is still loading. Try again in a moment.");
     const previous = S.messages[index - 1];
-    const snap = sidebar.snapshotMessages();
+    const snap = S.historyStart == null ? sidebar.snapshotMessages() : null;
 
-    completeTurn(previous.content, previous.attachments || [], { undoSnap: snap, truncatedTo: index - 1, progress: "Retrying…" });
+    completeTurn(previous.content, previous.attachments || [], { undoSnap: snap, truncatedTo: (S.historyStart || 0) + index - 1, progress: "Retrying…" });
   }
 
     function retryLastTurn() {
@@ -223,10 +225,11 @@ export function createSend(ctx) {
       tail.appends.push({ from, ids: thread.messages.map(msg => msg.id) });
       return { ...rest, partial: true, messages: S.messages.concat(thread.messages) };
     }
-    if (from > S.messages.length || (from > 0 && S.messages[from - 1].id !== after)) return null;
-    const messages = S.messages.slice(0, from);
+    const local = from - (S.historyStart || 0);
+    if (local < 0 || local > S.messages.length || (from > 0 && S.messages[local - 1]?.id !== after)) return null;
+    const messages = S.messages.slice(0, local);
     messages.push(...thread.messages);
-    return { ...rest, messages };
+    return { ...rest, messages, history_start: S.historyStart, history_media: S.historyMedia };
   }
 
     async function completeTurn(text, extraAttachments, opts) {
@@ -295,17 +298,18 @@ export function createSend(ctx) {
       // cap has only the request, so take the usual snapshot before flushing.
       const queued = opts?.queueBody;
       const retrySnap = !queued && S.pendingTurn?.undoSnap;
-      const undoSnap = opts?.undoSnap || (retrySnap || S.partialTranscript ? null : sidebar.snapshotMessages());
+      const undoSnap = opts?.undoSnap || (retrySnap || S.partialTranscript || S.historyStart != null ? null : sidebar.snapshotMessages());
       await sync.flushPending();
       if (gen !== S.generation) return;
 
       if (!S.currentId) {
         S.pendingCreate ||= sidebar.bindCreatePayload({ ...settings, messages: [], command_id: newSession() });
-        const created = await net.api("/chat/threads", { method: "POST", body: JSON.stringify(S.pendingCreate) });
+        const created = await net.api("/chat/threads", { method: "POST", headers: { "X-Fuse-History": "1" }, body: JSON.stringify(S.pendingCreate) });
         if (gen !== S.generation) return;
         const createdDraft = draftKey();
         S.currentId = created.id;
         S.serverRevision = created.revision;
+        S.historyStart = created.history_start ?? null;
         S.pendingCreate = null;
         S.pendingProject = null;
         // Files still being read for that unsent chat follow it here.
@@ -333,7 +337,7 @@ export function createSend(ctx) {
       if (!queued && !prior) sync.setPendingTurn({
         id: S.currentId,
         // An unconfirmed send may have been discarded during the flush.
-        undoSnap: undoSnap || (S.partialTranscript ? null : sidebar.snapshotMessages()),
+        undoSnap: S.historyStart != null ? null : undoSnap || (S.partialTranscript ? null : sidebar.snapshotMessages()),
         body: {
           text,
           attachments,
@@ -350,10 +354,10 @@ export function createSend(ctx) {
       const request = queued ? { id: S.currentId, body: queued } : S.pendingTurn;
       // What this view holds, for a queued turn's reply to carry only the turn.
       const have = !queued || S.partialTranscript || request.id !== S.currentId ? "" :
-        "&have=" + S.messages.length + "&base=" + S.serverRevision + "&after=" + encodeURIComponent(S.messages.at(-1)?.id || "");
+        "&have=" + ((S.historyStart || 0) + S.messages.length) + "&base=" + S.serverRevision + "&after=" + encodeURIComponent(S.messages.at(-1)?.id || "");
       S.sendingThread = request.id;
       S.sendRaced = false;
-      const data = await net.api("/chat/threads/" + request.id + (queued ? "/queue?pack=1" + have : "/turns?pack=1&tail=1"), { method: "POST", body: JSON.stringify(request.body) });
+      const data = await net.api("/chat/threads/" + request.id + (queued ? "/queue?pack=1" + have : "/turns?pack=1&tail=1" + (S.historyStart != null ? "&history=1" : "")), { method: "POST", body: JSON.stringify(request.body) });
       if (queued && !data.sent) {
         // Held there (a Stop elsewhere) or another item went first.
         if (data.held) queue.holdQueued(opts.queueId, origin);
@@ -396,7 +400,10 @@ export function createSend(ctx) {
       const thread = data.thread && withTranscript(net.unpackThread(data.thread));
       // History may have finished between the POST and its append receipt.
       let before = request.undoSnap || undoSnap;
-      if (!before && thread && !thread.partial && data.thread.messages_from != null) before = sidebar.snapshotMessages();
+      if (S.historyStart != null) {
+        const [user, reply] = data.thread?.messages?.slice(-2) || [];
+        before = data.inverse || (data.thread?.messages_from != null && reply && { cut: user.id, end: reply.id });
+      } else if (!before && thread && !thread.partial && data.thread.messages_from != null) before = sidebar.snapshotMessages();
       // Kept through a full read, so the transcript does not shrink under it.
       if (thread) {
         pending.remove();
@@ -420,7 +427,7 @@ export function createSend(ctx) {
       }
       if (gen !== S.generation) return false;
       window.fuseSound?.play("error");
-      if (opts?.undoSnap && !S.input.value.trim() && !S.pendingAttachments.length) {
+      if ((opts?.undoSnap || opts?.truncatedTo != null) && !S.input.value.trim() && !S.pendingAttachments.length) {
         // The transcript was never truncated, so a failed replacement only
         // needs its text (and files) back in the composer to try again.
         S.input.value = text;

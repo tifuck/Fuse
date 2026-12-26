@@ -46,7 +46,7 @@ function openedMessage(msg) {
 function snapshotWork(data) {
   const live = data.running !== false || Boolean(data.run && ["queued", "running"].includes(data.run.status));
   const named = (pattern) => (data.messages || []).some((msg) => (msg.tools || []).some((trace) => trace && pattern.test(trace.name || "")));
-  const agents = live || named(/subagent/);
+  const agents = live || Boolean(data.history_start) || named(/subagent/);
   return { live, agents, jobs: agents || named(/command|monitor/) };
 }
 
@@ -307,6 +307,59 @@ export function createThreads(ctx) {
     return { clear, preview };
   }
 
+  // Older pages only prepend. A competing snapshot or navigation always
+  // wins; no page may change the socket cursor, settings, or the live tail.
+  let paging;
+  function olderPage() {
+    const id = S.currentId, gen = S.generation, revision = S.serverRevision;
+    const before = S.historyStart, anchor = S.messages[0]?.id;
+    if (!before || !anchor || S.loading) return Promise.resolve(false);
+    if (paging?.gen === gen && paging.before === before && paging.revision === revision) return paging.read;
+    const current = () => id === S.currentId && gen === S.generation && !S.loading &&
+      before === S.historyStart && anchor === S.messages[0]?.id && revision === S.serverRevision;
+    const query = new URLSearchParams({ revision, before, anchor });
+    const read = net.api(`/chat/threads/${id}/history?${query}`, { signal: S.generationSignal }).then(raw => {
+      if (!current()) return false;
+      const data = net.unpackThread(raw);
+      const start = data.history_start;
+      if (data.id !== id || data.revision !== revision || data.anchor !== anchor || data.before !== before ||
+          !Number.isSafeInteger(start) || start < 0 || start >= before || data.messages?.length !== before - start) {
+        throw new Error("Chat history did not match the open thread.");
+      }
+      S.historyStart = start;
+      S.historyMedia = S.historyMedia.filter(item => item.index < start);
+      S.messages = data.messages.map(openedMessage).concat(S.messages);
+      transcript.paint();
+      return true;
+    }).catch(async error => {
+      if (current()) {
+        if (error.status === 409) await sync.reconcileThread().catch(sync.syncFailure);
+        else sync.showFailure("Could not load older messages", error);
+      }
+      return false;
+    }).finally(() => { if (paging?.read === read) paging = null; });
+    paging = { gen, before, revision, read };
+    return read;
+  }
+
+  // Explicit jumps and the rewind picker can need more than one page.
+  async function loadHistoryUntil(found) {
+    const gen = S.generation;
+    while (gen === S.generation && S.historyStart && !found()) {
+      if (!await olderPage()) return false;
+    }
+    return gen === S.generation;
+  }
+
+  function nearTop() {
+    if (!S.historyStart || S.agentsOpen || S.thread.scrollTop > 500 || !S.thread.clientHeight ||
+        (S.contextCut && S.messages.some(m => m.id === S.contextCut.id))) return;
+    if (S.stickToBottom && S.thread.scrollHeight - S.thread.clientHeight > 500) return;
+    olderPage().then(added => { if (added) requestAnimationFrame(nearTop); });
+  }
+  S.thread?.addEventListener?.("scroll", nearTop, { passive: true });
+  S.thread?.addEventListener?.("wheel", event => { if (event.deltaY < 0 && !S.thread.scrollTop) nearTop(); }, { passive: true });
+
     async function openThread(id, opts) {
     const gone = Boolean(opts && opts.gone);
     if (S.sending && !gone) return;
@@ -404,6 +457,7 @@ export function createThreads(ctx) {
       if (nav === S.navigation) {
         S.loading = false;
         if (S.partialTranscript && S.historyTail) S.historyTail.waiting = false;
+        if (S.historyStart) requestAnimationFrame(nearTop);
         composer.syncComposer();
         if (!S.streaming) turns.drainQueue();
       }
@@ -459,6 +513,8 @@ export function createThreads(ctx) {
     context.acceptAutoCompact(data.compaction);
     S.threadRecaps = transcript.visibleRecaps(data);
     S.dismissedQuestion = data.dismissed_question || "";
+    S.historyStart = data.history_start ?? null;
+    S.historyMedia = data.history_media || [];
     S.messages = (data.messages || []).map(openedMessage);
     S.serverRevision = data.revision;
     perms.acceptPermThread(data);
@@ -790,6 +846,7 @@ export function createThreads(ctx) {
     savePinOrder,
     bindCreatePayload,
     openThread,
+    loadHistoryUntil,
     pickerHostById,
     sessionProject,
     startProjectThread,

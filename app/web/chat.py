@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
 from .. import artifacts, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, permissions as permissions_mod, skills, vault, context_meter, zai_start
+from .. import chat_scrollback
 from ..config import settings
 from ..search import egress
 from ..security import limiter
@@ -259,7 +260,11 @@ async def chat_turn(request: Request, thread_id: str):
     # holds (static/chat/turns/send.js); without it the reply is the whole
     # thread, read once the run has started.
     tail = request.query_params.get("tail") == "1"
+    point = None
     try:
+        if tail and request.query_params.get("history") == "1" and raw.get("replace_from") is not None:
+            point = await asyncio.to_thread(chat_scrollback.replacement, user["id"], pk, _chat_revision(raw),
+                                            raw["replace_from"], _chat_command(raw))
         attachments = await asyncio.to_thread(chat_images.restore_attachments, user["id"], raw.get("attachments"))
         result = await asyncio.to_thread(
             chat_store.start_turn,
@@ -292,6 +297,8 @@ async def chat_turn(request: Request, thread_id: str):
         thread = result["thread"] or chats.get_thread(user["id"], pk)
         if thread is None:
             raise HTTPException(404, "Chat not found")
+        if point and result["run"]:
+            result["inverse"] = {"restore": point, "end": result["run"]["message_id"]}
         return _json({**result, "thread": _chat_public_thread(thread, user, pack, pk), "run": _chat_public_run(result["run"])},
                      headers={"Cache-Control": "no-store"})
 
@@ -686,6 +693,8 @@ async def chat_thread_create(request: Request):
             auto_permissions=raw.get("auto_permissions"),
             memory_off=raw.get("memory_off"),
         )
+        if request.headers.get("X-Fuse-History") == "1":
+            thread["history_start"] = 0
         return _public_thread_json(thread, None, 201)
 
     try:
@@ -710,6 +719,31 @@ async def chat_threads_pin_order(request: Request):
     except chats.ChatValidationError as exc:
         raise _chat_validation_error(exc) from None
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+def _history_window(request):
+    try:
+        return max(THREAD_TAIL, min(chats.MSG_MAX, int(request.query_params.get("window", THREAD_TAIL))))
+    except ValueError:
+        raise HTTPException(422, "Invalid history window") from None
+
+
+@router.get("/chat/threads/{thread_id}/history")
+async def chat_older(request: Request, thread_id: str, revision: int, before: int, anchor: str):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+
+    def _load():
+        try:
+            pk, page = chat_scrollback.page(user["id"], thread_id, revision, before, anchor)
+        except chats.ChatValidationError as exc:
+            raise _chat_validation_error(exc) from None
+        public = _chat_public_thread(page, user, pack=True, pk=pk)
+        public.pop("run", None)
+        return _json(public, headers={"Cache-Control": "no-store"})
+
+    return await asyncio.to_thread(_load)
 
 
 @router.get("/chat/threads/{thread_id}")
@@ -737,7 +771,9 @@ async def chat_thread_get(request: Request, thread_id: str):
     # split: the second line holds only the messages before the first's.
     split = request.query_params.get("stream") == "split"
     stream = split or request.query_params.get("stream") == "1"
-    early = split and request.query_params.get("early") == "1"
+    paged = request.query_params.get("history") == "1" or request.headers.get("X-Fuse-History") == "1"
+    window = _history_window(request) if paged else 0
+    early = not window and split and request.query_params.get("early") == "1"
     pages = request.query_params.get("pages") == "1"
     loop = asyncio.get_running_loop()
     first = loop.create_future()
@@ -753,7 +789,7 @@ async def chat_thread_get(request: Request, thread_id: str):
         thread = chats.get_thread(
             user["id"], thread_id,
             observed_cursor=observed, observed_thread_cursor=observed_thread, queued=queued, mark_read=mark_read,
-            tail_size=THREAD_TAIL, on_tail=send_tail if early else None,
+            tail_size=THREAD_TAIL, on_tail=send_tail if early else None, window=window,
         )
         if not thread:
             raise HTTPException(404, "Chat not found")
@@ -801,7 +837,7 @@ async def chat_thread_get(request: Request, thread_id: str):
 
 # Messages in the first line of a streamed thread snapshot. Enough to fill the
 # viewport and the fully rendered tail; older turns follow in the second line.
-THREAD_TAIL = 16
+THREAD_TAIL = chat_scrollback.PAGE_SIZE
 
 
 def _json_bytes(value) -> bytes:
@@ -852,7 +888,7 @@ def _thread_stream(public, split=False):
     the page joins them; the tail, most of an agent chat's bytes, comes once."""
     headers = {"Cache-Control": "no-store"}
     messages = public.get("messages") or []
-    if len(messages) <= THREAD_TAIL:
+    if "history_start" in public or len(messages) <= THREAD_TAIL:
         return Response(_json_line(public), media_type="application/x-ndjson", headers=headers)
     head = {**public, "messages": messages[-THREAD_TAIL:], "partial": True, "message_count": len(messages)}
     if split:
@@ -1234,6 +1270,18 @@ async def chat_thread_patch(request: Request, thread_id: str):
     if err:
         return err
     raw = await _json_object(request)
+    if "history" in raw:
+        if set(raw) - {"history", "expected_revision", "command_id"} or not isinstance(raw["history"], dict):
+            raise HTTPException(422, "Invalid history command")
+        try:
+            thread = await asyncio.to_thread(chats.update_thread, user["id"], thread_id, history=raw["history"],
+                                             window=_history_window(request), expected_revision=_chat_revision(raw),
+                                             command_id=_chat_command(raw))
+        except chats.ChatValidationError as exc:
+            raise _chat_validation_error(exc) from None
+        if not thread:
+            raise HTTPException(404, "Chat not found")
+        return await asyncio.to_thread(_public_thread_json, thread, user, pack=True)
     if set(raw) - {"title", "model", "archived", "pinned", "messages", "context", "tools", "expected_revision", "command_id", "bypass_permissions", "auto_permissions", "reasoning_effort", "memory_off"}:
         raise HTTPException(422, "Unsupported chat fields")
     kwargs = {"expected_revision": _chat_revision(raw), "command_id": raw.get("command_id")}
