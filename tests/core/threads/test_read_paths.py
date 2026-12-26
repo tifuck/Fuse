@@ -53,7 +53,9 @@ def test_a_snippet_past_the_transcript_head_reads_the_whole_transcript(fresh_db)
     assert hits == {"Late": "the late needle is here", "Early": "an early needle first"}
 
 
-def test_search_answers_both_lists_in_one_pass_within_a_byte_window(fresh_db):
+def test_search_answers_both_lists_across_bounded_byte_windows(fresh_db):
+    from app import chat_thread_search
+
     uid = quick_user()
     text = [{"role": "user", "content": "a needle in here " + "x" * 300}]
     chats.create_thread(uid, model="offline", title="Titled needle")
@@ -67,9 +69,12 @@ def test_search_answers_both_lists_in_one_pass_within_a_byte_window(fresh_db):
 
     assert titles(chat_threads.search_thread_lists(uid, "needle")) == [["Titled needle", "New", "Old"], ["Shelved"]]
     assert [t["title"] for t in chats.search_threads(uid, "needle", archived=True)] == ["Shelved"]
-    # Past the byte window only titles match; the newest transcript is always in.
-    with patch.object(chat_threads, "_SEARCH_MESSAGE_BYTES", 100):
-        assert titles(chat_threads.search_thread_lists(uid, "needle")) == [["Titled needle", "New"], ["Shelved"]]
+    # The byte budget limits each read, never the set of searchable chats.
+    with patch.object(chat_thread_search, "_BATCH_BYTES", 100), patch.object(
+            chat_thread_search, "_bodies", wraps=chat_thread_search._bodies) as reads:
+        assert titles(chat_threads.search_thread_lists(uid, "needle")) == [["Titled needle", "New", "Old"], ["Shelved"]]
+        assert reads.call_count == 4
+        assert all(len(call.args[1]) == 1 for call in reads.call_args_list)
 
 
 def test_search_pages_past_automatic_only_hits_before_limiting_each_list(fresh_db):
