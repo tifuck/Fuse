@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import ipaddress
 import re
@@ -237,6 +238,25 @@ def public_ips(host: str, port: int = 443) -> list[str]:
         if ip_s not in addrs:
             addrs.append(ip_s)
     return addrs
+
+
+_resolving: dict[tuple[asyncio.AbstractEventLoop, str, int], asyncio.Task] = {}
+
+
+async def resolve_public(host: str, port: int) -> list[str]:
+    """Share only an in-flight lookup. A later hop must vet DNS afresh."""
+    key = (asyncio.get_running_loop(), host.lower().rstrip("."), port)
+    task = _resolving.get(key)
+    if task is None or task.done():
+        def forget(done):
+            if _resolving.get(key) is done:
+                _resolving.pop(key)
+            if not done.cancelled():
+                done.exception()  # all the readers may already have left
+
+        task = _resolving[key] = asyncio.create_task(asyncio.to_thread(public_ips, host, port))
+        task.add_done_callback(forget)
+    return await asyncio.shield(task)
 
 
 def ips_public(host: str) -> bool:

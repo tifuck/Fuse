@@ -21,18 +21,23 @@ import contextlib
 import contextvars
 import hashlib
 import ipaddress
+import threading
 import time
+from dataclasses import dataclass, field
 from urllib.parse import unquote, urlsplit
 
 import h11
 import httpx
 
 from .. import crypto
-from .ssrf import ascii_host, is_blocked_host, public_ips
+from .ssrf import ascii_host, is_blocked_host, resolve_public
 
 MIN_VERSION = (1, 11, 0)  # first connector with the `http` op
 PROXY_VERSION = (1, 17, 0)  # first connector whose `http` op takes a `proxy`
+KEEP_VERSION = (1, 19, 0)
 PROXY_MAX = 1024
+PENDING_MAX = 1_048_576  # a slow reader must not block the connector's shared receive loop
+READ_CHUNK = 32_768
 MACHINE_CONCURRENCY = 8  # of the connector's 128 job slots, shared with coding work
 REQUEST_MAX = 65_536  # the connector refuses a larger request
 HEAD_ROOM = 65_536  # status line and headers, on top of the body cap
@@ -49,9 +54,20 @@ USER_HINT = "Web access is not available: pick an online machine under Settings 
 _IP_ECHO = ("https://api.ipify.org/", "https://icanhazip.com/")
 _SELECTED_TTL = 10.0
 
-_via: contextvars.ContextVar[tuple[int, int] | None] = contextvars.ContextVar("fuse_web_egress", default=None)
-_selected_cache: dict[int, tuple[float, list[tuple[int, str]]]] = {}
-_proxies: dict[int, dict[int, str]] = {}
+
+@dataclass(frozen=True)
+class _Route:
+    via: tuple[int, int]
+    key: str
+    scope: str
+    proxy: str = field(repr=False, compare=False)
+
+
+_via: contextvars.ContextVar[_Route | None] = contextvars.ContextVar("fuse_web_egress", default=None)
+_selected_cache: dict[int, tuple[float, list[tuple[int, str]], dict[int, str]]] = {}
+_cache_only = contextvars.ContextVar("web_cache_only", default=False)
+_lock = threading.RLock()
+_generation = 0
 _turn: dict[int, int] = {}
 
 
@@ -105,12 +121,27 @@ def network(ip: str) -> str:
     return str(addr) if addr.version == 4 else str(ipaddress.ip_network(f"{addr}/64", strict=False))
 
 
+class _ColdSelection(Exception):
+    pass
+
+
+def _invalidate(user_id: int) -> None:
+    global _generation
+    with _lock:
+        _generation += 1
+        _selected_cache.pop(int(user_id), None)
+
+
 def _selected(user_id: int) -> list[tuple[int, str]]:
     """(host id, public IP) of the connectors the user picked."""
     user_id = int(user_id)
-    hit = _selected_cache.get(user_id)
-    if hit and hit[0] > time.monotonic():
-        return hit[1]
+    with _lock:
+        hit = _selected_cache.get(user_id)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        if _cache_only.get():
+            raise _ColdSelection
+        generation = _generation
     from .. import db
 
     rows = db.fetchall(
@@ -126,18 +157,20 @@ def _selected(user_id: int) -> list[tuple[int, str]]:
                 proxies[int(row["id"])] = crypto.decrypt(row["web_proxy"])
             except crypto.DecryptionError:
                 proxies[int(row["id"])] = "!"  # unusable, so the machine is never used without it
-    if len(_selected_cache) > 4096:
-        _selected_cache.clear()
-        _proxies.clear()
-    _selected_cache[user_id] = (time.monotonic() + _SELECTED_TTL, picked)
-    _proxies[user_id] = proxies
+    with _lock:
+        # Never publish a read that raced a save, or publish picks without their proxies.
+        if generation == _generation:
+            if len(_selected_cache) > 4096:
+                _selected_cache.clear()
+            _selected_cache[user_id] = (time.monotonic() + _SELECTED_TTL, picked, proxies)
     return picked
 
 
 def proxy(user_id: int, host_id: int) -> str:
     """The proxy URL a picked connector sends its requests through, '' for none."""
     _selected(user_id)
-    return _proxies.get(int(user_id), {}).get(int(host_id), "")
+    hit = _selected_cache.get(int(user_id))
+    return hit[2].get(int(host_id), "") if hit else ""
 
 
 def available(user_id: int) -> bool:
@@ -146,13 +179,19 @@ def available(user_id: int) -> bool:
     return bool(_selected(user_id))
 
 
-def scope(user_id: int) -> str:
+def _exit_key(user_id: int, host_id: int, ip: str, url: str) -> str:
+    digest = hashlib.sha256(f"{ip}|{url}".encode()).hexdigest()[:32]
+    return f"{user_id}:{host_id}:{digest}"
+
+
+def _scope(user_id: int) -> str:
     """Cache-key prefix: what a user's connector fetched is that user's only,
     and only for the way out it took. Picking other machines or changing a
     proxy starts a fresh cache, so a page fetched without the proxy is never
     served once one is set."""
     user_id = int(user_id)
-    route = ",".join(f"{host_id}={proxy(user_id, host_id)}" for host_id, _ in sorted(_selected(user_id)))
+    route = ",".join(_exit_key(user_id, host_id, ip, proxy(user_id, host_id))
+                     for host_id, ip in sorted(_selected(user_id)))
     return f"u{user_id}:{hashlib.sha256(route.encode()).hexdigest()[:16]}|"
 
 
@@ -184,12 +223,62 @@ def pick(user_id: int) -> int:
     return list(by_network.values())[turn % len(by_network)]
 
 
+def _cached(fn, user_id: int):
+    # Snapshot the picks, exit and proxy together without ever doing SQL under the lock.
+    token = _cache_only.set(True)
+    try:
+        with _lock:
+            return fn(int(user_id))
+    except _ColdSelection:
+        return None
+    finally:
+        _cache_only.reset(token)
+
+
+def scope(user_id: int) -> str | None:
+    """Cache probes outside a request are misses when selection would require SQL."""
+    route = _via.get()
+    if route and route.via[0] == user_id:
+        return route.scope
+    return _cached(_scope, user_id)
+
+
+def _route(user_id: int) -> _Route:
+    host = pick(user_id)
+    ip = dict(_selected(user_id))[host]
+    url = proxy(user_id, host)
+    return _Route((user_id, host), _exit_key(user_id, host, ip, url), _scope(user_id), url)
+
+
 def enter(user_id: int) -> contextvars.Token:
-    return _via.set((int(user_id), pick(user_id)))
+    _selected(user_id)
+    route = _cached(_route, user_id)
+    if route is None:
+        raise NoEgress(OFFLINE)
+    return _via.set(route)
+
+
+async def enter_async(user_id: int) -> contextvars.Token:
+    route = _cached(_route, user_id)
+    if route is None:
+        await asyncio.to_thread(_selected, user_id)
+        route = _cached(_route, user_id)
+        if route is None:
+            raise NoEgress(OFFLINE)
+    return _via.set(route)
 
 
 def leave(token: contextvars.Token) -> None:
     _via.reset(token)
+
+
+@contextlib.asynccontextmanager
+async def through_async(user_id: int):
+    token = await enter_async(user_id)
+    try:
+        yield
+    finally:
+        leave(token)
 
 
 @contextlib.contextmanager
@@ -204,13 +293,14 @@ def through(user_id: int):
 
 def current() -> tuple[int, int] | None:
     """(user id, host id) of the connector this task sends through, None outside egress.through."""
-    return _via.get()
+    route = _via.get()
+    return route.via if route else None
 
 
 def key() -> str:
     """Names the exit a site sees, for state that follows an IP's reputation."""
-    via = _via.get()
-    return f"{via[0]}:{via[1]}" if via else ""
+    route = _via.get()
+    return route.key if route else ""
 
 
 _ERRORS = {
@@ -223,10 +313,21 @@ _ERRORS = {
 }
 
 
+class _ConnectorBody(httpx.AsyncByteStream):
+    def __init__(self, exchange):
+        self._exchange = exchange
+
+    def __aiter__(self):
+        return self._exchange
+
+    async def aclose(self) -> None:
+        await self._exchange.aclose()
+
+
 class ConnectorTransport(httpx.AsyncBaseTransport):
     """Sends each request through one connector's `http` op: the connector
     opens TLS to the IP given here, writes the request and relays the raw
-    reply, which is parsed here. One request per connection, no redirects."""
+    reply, which is parsed here. Only newer connectors may reuse a socket."""
 
     def __init__(self, user_id: int, host_id: int, max_bytes: int):
         self._user = int(user_id)
@@ -244,23 +345,58 @@ class ConnectorTransport(httpx.AsyncBaseTransport):
         try:
             ipaddress.ip_address(ip)
         except ValueError:
-            addrs = await asyncio.to_thread(public_ips, name, port)
+            addrs = await resolve_public(name, port)
             if not addrs:
                 raise httpx.ConnectError("no public address", request=request) from None
             ip = addrs[0]
         if is_blocked_host(ip):
             raise httpx.ConnectError("not a public address", request=request)
         body = await request.aread()
+        timeout = request.extensions.get("timeout") or {}
+        budget = min(60.0, (timeout.get("connect") or 5.0) + (timeout.get("read") or 10.0) + HOP_SLACK)
+        args = {
+            "host": name, "ip": ip, "port": port,
+            "max_bytes": self._max, "timeout_ms": int(budget * 1000),
+        }
+        route = _via.get()
+        if route and route.via == (self._user, self._host):
+            via = route.proxy
+        else:
+            # IP detection and standalone requests have no search route snapshot.
+            await asyncio.to_thread(_selected, self._user)
+            via = _cached(lambda uid: proxy(uid, self._host), self._user)
+            if via is None:
+                raise httpx.ConnectError("web route changed", request=request)
+        if via:
+            args["proxy"] = await self._proxy_args(via, request)
+        exchange = self._exchange(request, body, args, budget)
+        head = await anext(exchange)
+        return httpx.Response(
+            head.status_code, headers=list(head.headers), stream=_ConnectorBody(exchange),
+            extensions={"http_version": b"HTTP/" + head.http_version}, request=request,
+        )
+
+    def _request(self, request: httpx.Request, body: bytes, args: dict) -> h11.Connection:
+        from .. import agent_hub
+
+        version = agent_hub.connector_version(self._user, self._host)
+        if "proxy" in args and not supports(version, PROXY_VERSION):
+            raise httpx.ConnectError("the connector is too old for a proxy", request=request)
+        keep = (
+            supports(version, KEEP_VERSION) and request.method == "GET" and not body and not request.url.userinfo
+            and not any(h in request.headers for h in ("authorization", "proxy-authorization", "upgrade", "transfer-encoding"))
+            and request.headers.get("connection", "keep-alive").strip().lower() == "keep-alive"
+        )
         headers = [
             (k, v) for k, v in request.headers.raw
             if k.lower() not in (b"connection", b"transfer-encoding", b"content-length")
         ]
-        headers.append((b"connection", b"close"))
+        headers.append((b"connection", b"keep-alive" if keep else b"close"))
         if body:
             headers.append((b"content-length", str(len(body)).encode()))
         conn = h11.Connection(h11.CLIENT)
         try:
-            wire = conn.send(h11.Request(method=request.method, target=url.raw_path, headers=headers))
+            wire = conn.send(h11.Request(method=request.method, target=request.url.raw_path, headers=headers))
             if body:
                 wire += conn.send(h11.Data(data=body))
             wire += conn.send(h11.EndOfMessage())
@@ -268,29 +404,13 @@ class ConnectorTransport(httpx.AsyncBaseTransport):
             raise httpx.LocalProtocolError(str(exc), request=request) from exc
         if len(wire) > REQUEST_MAX:
             raise httpx.LocalProtocolError("request too large for a connector", request=request)
-        timeout = request.extensions.get("timeout") or {}
-        budget = min(60.0, (timeout.get("connect") or 5.0) + (timeout.get("read") or 10.0) + HOP_SLACK)
-        args = {
-            "host": name, "ip": ip, "port": port, "req": base64.b64encode(wire).decode("ascii"),
-            "max_bytes": self._max, "timeout_ms": int(budget * 1000),
-        }
-        via = proxy(self._user, self._host)
-        if via:
-            args["proxy"] = await self._proxy_args(via, request)
-        async with self._slots:
-            head, content = await self._exchange(conn, args, budget, request)
-        return httpx.Response(
-            head.status_code, headers=list(head.headers), stream=httpx.ByteStream(content),
-            extensions={"http_version": b"HTTP/1.1"}, request=request,
-        )
+        args["req"] = base64.b64encode(wire).decode("ascii")
+        if keep:
+            args["keep"] = True
+        return conn
 
     async def _proxy_args(self, url: str, request: httpx.Request) -> dict:
         """The proxy as the connector takes it: an address, never a name to look up."""
-        from .. import agent_hub
-
-        # An older connector would ignore the proxy and go out directly.
-        if not supports(agent_hub.connector_version(self._user, self._host), PROXY_VERSION):
-            raise httpx.ConnectError("the connector is too old for a proxy", request=request)
         try:
             p = parse_proxy(url)
         except ValueError:
@@ -300,79 +420,88 @@ class ConnectorTransport(httpx.AsyncBaseTransport):
         except ValueError:
             # A name is looked up here, like a site's, and must be public; an
             # address may be a proxy on the machine's own network.
-            addrs = await asyncio.to_thread(public_ips, p["host"], p["port"])
+            addrs = await resolve_public(p["host"], p["port"])
             if not addrs:
                 raise httpx.ConnectError("the proxy has no public address", request=request) from None
             ip = addrs[0]
         return {"ip": ip, "port": p["port"], "user": p["user"], "pass": p["pass"]}
 
-    async def _exchange(self, conn: h11.Connection, args: dict, budget: float, request: httpx.Request):
+    async def _exchange(self, request: httpx.Request, body: bytes, args: dict, budget: float):
         from .. import agent_hub
         from ..hosts import HostError
 
-        done = asyncio.Event()
-        content = bytearray()
-        head: list = []
-        broken: list[str] = []
+        pending = bytearray()
+        left = self._max
+        broken = ""
+        loop = asyncio.get_running_loop()
+        ready = None
+        conn = None
 
-        def pump() -> None:
-            while not done.is_set():
-                try:
-                    event = conn.next_event()
-                except h11.RemoteProtocolError as exc:
-                    broken.append(str(exc))
-                    done.set()
-                    return
-                if event is h11.NEED_DATA or event is h11.PAUSED:
-                    return
-                if isinstance(event, h11.Response):
-                    head.append(event)
-                elif isinstance(event, h11.Data):
-                    content.extend(event.data)
-                    if len(content) > self._max:
-                        done.set()  # the caller's own cap cuts it; stop the download
-                elif isinstance(event, (h11.EndOfMessage, h11.ConnectionClosed)):
-                    done.set()
+        async def send():
+            nonlocal conn
+            # Check the live version in the task dispatching the job, after any slot wait.
+            conn = self._request(request, body, args)
+            return await agent_hub.call(self._user, self._host, "http", args, timeout=budget + 2.0, on_chunk=on_chunk)
 
         def on_chunk(stream: str, data: str) -> None:
-            if stream != "b64" or done.is_set():
+            nonlocal left, broken
+            if stream != "b64" or broken:
                 return
+            room = min(left, PENDING_MAX - len(pending))
             try:
-                conn.receive_data(base64.b64decode(data, validate=True))
+                if len(data) > 4 * ((room + 2) // 3):
+                    raise ValueError
+                raw = base64.b64decode(data, validate=True)
+                if not raw or len(raw) > room:
+                    raise ValueError
+                pending.extend(raw)
+                left -= len(raw)
             except (binascii.Error, ValueError):
-                broken.append("bad chunk from the connector")
-                done.set()
-                return
-            pump()
+                broken = "bad or oversized chunk from the connector"
+            if ready is not None and not ready.done():
+                ready.set_result(None)
 
-        call = asyncio.ensure_future(
-            agent_hub.call(self._user, self._host, "http", args, timeout=budget + 2.0, on_chunk=on_chunk)
-        )
-        waiter = asyncio.ensure_future(done.wait())
-        try:
-            await asyncio.wait({call, waiter}, return_when=asyncio.FIRST_COMPLETED)
-            if not done.is_set():
-                try:
-                    result = call.result()
-                except HostError as exc:
-                    raise _ERRORS.get(str(exc.detail), httpx.ConnectError)(str(exc.detail), request=request) from exc
-                if not result.get("ok"):
-                    error = str(result.get("error") or "read failed")
-                    raise _ERRORS.get(error, httpx.ReadError)(error, request=request)
-                if result.get("out") == "eof":
-                    conn.receive_data(b"")
-                    pump()
-        finally:
-            waiter.cancel()
-            if not call.done():
-                # The reply is complete: stop the connector waiting for the
-                # site to close the connection.
+        async with self._slots:
+            call = asyncio.create_task(send())
+            try:
+                while True:
+                    event = conn.next_event() if conn is not None else h11.NEED_DATA
+                    if event is h11.NEED_DATA:
+                        if broken:
+                            raise httpx.RemoteProtocolError(broken, request=request)
+                        if pending:
+                            conn.receive_data(pending[:READ_CHUNK])
+                            del pending[:READ_CHUNK]
+                        elif not call.done():
+                            ready = loop.create_future()
+                            await asyncio.wait({call, ready}, return_when=asyncio.FIRST_COMPLETED)
+                        else:
+                            result = call.result()
+                            if not result.get("ok"):
+                                error = str(result.get("error") or "read failed")
+                                raise _ERRORS.get(error, httpx.ReadError)(error, request=request)
+                            if result.get("out") != "eof":
+                                raise httpx.RemoteProtocolError("incomplete response", request=request)
+                            conn.receive_data(b"")
+                    elif isinstance(event, h11.Response):
+                        yield event
+                    elif isinstance(event, h11.Data):
+                        yield bytes(event.data)
+                    elif isinstance(event, h11.EndOfMessage):
+                        # Let a result already following the last frame settle before cancel.
+                        if not call.done():
+                            await asyncio.sleep(0)
+                        return
+                    elif not isinstance(event, h11.InformationalResponse):
+                        raise httpx.RemoteProtocolError("unexpected response", request=request)
+            except h11.RemoteProtocolError as exc:
+                raise httpx.RemoteProtocolError(str(exc), request=request) from exc
+            except HostError as exc:
+                raise _ERRORS.get(str(exc.detail), httpx.ConnectError)(str(exc.detail), request=request) from exc
+            finally:
+                # Also runs on a redirect, unsupported content or a reader's own cap.
                 call.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await call
-        if broken or not head:
-            raise httpx.RemoteProtocolError(broken[0] if broken else "no response", request=request)
-        return head[0], bytes(content)
+                await asyncio.gather(call, return_exceptions=True)
 
 
 def machines(user_id: int) -> list[dict]:
@@ -441,13 +570,16 @@ def save(user_id: int, host_ids: list[int], proxies: dict[int, str] | None = Non
             if host_id in proxies:
                 url = proxies[host_id]
                 conn.execute("UPDATE user_hosts SET web_proxy=? WHERE id=?", (crypto.encrypt(url) if url else "", host_id))
-    _selected_cache.pop(int(user_id), None)
+    _invalidate(user_id)
 
 
 async def detect_ip(user_id: int, host_id: int) -> str:
     """The public IP sites see from this connector, '' if it could not be read."""
+    from .client import CappedTransport
+
     async with httpx.AsyncClient(
-        transport=ConnectorTransport(user_id, host_id, 4096), timeout=httpx.Timeout(6.0, connect=3.0)
+        transport=CappedTransport(4096, inner=ConnectorTransport(user_id, host_id, 4096)),
+        timeout=httpx.Timeout(6.0, connect=3.0),
     ) as client:
         for url in _IP_ECHO:
             try:
@@ -464,9 +596,16 @@ async def detect(user_id: int) -> None:
     """Read and store the public IP of every connector that can be asked."""
     from .. import db
 
-    ready = [m["id"] for m in machines(user_id) if _ready(user_id, m["id"])]
+    def candidates():
+        return [m["id"] for m in machines(user_id) if _ready(user_id, m["id"])]
+
+    def store(updates):
+        with db.tx() as conn:
+            conn.executemany("UPDATE user_hosts SET web_ip=? WHERE id=? AND user_id=?", updates)
+        _invalidate(user_id)
+
+    ready = await asyncio.to_thread(candidates)
     found = await asyncio.gather(*(detect_ip(user_id, host_id) for host_id in ready))
-    for host_id, ip in zip(ready, found):
-        if ip:
-            db.execute("UPDATE user_hosts SET web_ip=? WHERE id=? AND user_id=?", (ip, host_id, int(user_id)))
-    _selected_cache.pop(int(user_id), None)
+    updates = [(ip, host_id, int(user_id)) for host_id, ip in zip(ready, found) if ip]
+    if updates:
+        await asyncio.to_thread(store, updates)
