@@ -1,8 +1,8 @@
 #ifndef FUSE_HTTPOP_H
 #define FUSE_HTTPOP_H
 
-/* The http op: one pinned TLS connection that writes the server's request
- * bytes and relays the raw response as base64 chunks. Never parses HTTP. */
+/* The http op relays raw HTTP over pinned TLS. Only an opted-in, fully
+ * framed GET exchange can leave a socket for a later job. */
 
 #include "agent.h"
 #include "jobs.h"
@@ -14,5 +14,7 @@
 struct tls;
 
 void http_op(struct tls *t, const char *id, cJSON *msg, struct job *job);
+/* Alongside xfer_reap in the session loop; INT64_MAX drops all idle sockets. */
+void http_reap(int64_t now_ms);
 
 #endif

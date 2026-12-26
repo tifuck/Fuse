@@ -161,6 +161,135 @@ func TestHTTPOpOffersHTTP11ALPN(t *testing.T) {
 	}
 }
 
+const httpKeepGet = "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n"
+
+func TestHTTPKeepFilter(t *testing.T) {
+	for _, req := range []string{
+		httpOpGet, strings.Replace(httpKeepGet, "GET", "POST", 1), httpKeepGet + "body",
+		strings.Replace(httpKeepGet, "example.com", "other.test", 1),
+		strings.Replace(httpKeepGet, "Host:", "Authorization: x\r\nHost:", 1),
+		strings.Replace(httpKeepGet, "Host:", "Upgrade: websocket\r\nHost:", 1),
+		strings.Replace(httpKeepGet, "Host:", "Content-Length: 1\r\nHost:", 1),
+	} {
+		if httpKeepHead([]byte(req), "example.com", 443) >= 0 {
+			t.Errorf("unsafe request accepted: %q", req)
+		}
+	}
+	const ok = "HTTP/1.1 200 OK\r\n"
+	const length = "Content-Length: 1\r\n"
+	for _, head := range []string{
+		"HTTP/1.0 200 OK\r\n" + length, "HTTP/1.1 201 Created\r\n" + length, ok,
+		ok + length + length, ok + length + "transfer-Encoding: chunked\r\n",
+		ok + length + "Connection: keep-alive, Close\r\n", ok + length + "UPGRADE: h2c\r\n",
+		ok + length + " X: folded\r\n", ok + length + "X: a\x00b\r\n",
+		ok + "Content-Length: +1\r\n", ok + "Content-Length: 1, 1\r\n",
+		ok + "Content-Length: 18446744073709551617\r\n", ok + "Content-Length : 1\r\n",
+	} {
+		if httpKeepHead([]byte(head+"\r\n"), "", 0) >= 0 {
+			t.Errorf("unsafe response accepted: %q", head)
+		}
+	}
+}
+
+func TestHTTPKeepReusesOnlySameSessionAndRoute(t *testing.T) {
+	_, ip, port := httpOpTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(r.RemoteAddr)))
+		w.Write([]byte(r.RemoteAddr))
+	})
+	s, other := &session{}, &session{}
+	t.Cleanup(func() {
+		httpIdleMu.Lock()
+		defer httpIdleMu.Unlock()
+		for key, entry := range httpPool {
+			if key.owner == s || key.owner == other {
+				delete(httpPool, key)
+				entry.timer.Stop()
+				entry.conn.NetConn().Close()
+			}
+		}
+	})
+	call := func(owner *session, req string, keep bool, proxy any) (string, jobRes) {
+		owner.results = nil
+		owner.httpOp("job", map[string]any{"host": "example.com", "ip": ip, "port": port,
+			"keep": keep, "proxy": proxy, "req": base64.StdEncoding.EncodeToString([]byte(req)), "timeout_ms": 2000}, nil)
+		data, _, res := httpOpFrames(t, owner)
+		_, body, _ := bytes.Cut(data, []byte("\r\n\r\n"))
+		return string(body), res
+	}
+	get := func(owner *session, proxy any) string {
+		addr, res := call(owner, httpKeepGet, true, proxy)
+		if !res.OK || addr == "" || res.Out != "eof" {
+			t.Fatalf("expected framed response, got %+v %q", res, addr)
+		}
+		return addr
+	}
+	first := get(s, nil)
+	if get(s, nil) != first || get(other, nil) == first {
+		t.Fatal("socket not reused, or reused across accounts")
+	}
+	if addr, res := call(s, httpOpGet, false, nil); !res.OK || addr == first {
+		t.Fatalf("legacy request reused idle socket: %q %+v", addr, res)
+	}
+	xferAbortAll(s)
+	t.Cleanup(func() {
+		xferMu.Lock()
+		delete(xferGen, s)
+		xferMu.Unlock()
+	})
+	after := get(s, nil)
+	if after == first {
+		t.Fatal("reused a socket after reconnect")
+	}
+	p, _ := socksTestServer(t)
+	px := map[string]any{"ip": p.IP.String(), "port": p.Port, "user": "u", "pass": "p"}
+	if via := get(s, px); via == after || get(s, px) != via {
+		t.Fatal("proxy route not isolated or not reused")
+	}
+	px["pass"] = "wrong"
+	if _, res := call(s, httpKeepGet, true, px); res.OK || res.Error != "proxy failed" {
+		t.Fatalf("reused a socket with different credentials: %+v", res)
+	}
+}
+
+func TestHTTPKeepRetriesOnlyBeforeFirstByte(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		seen := make(chan string, 4)
+		_, ip, port := httpOpTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			seen <- r.RemoteAddr
+			if len(seen) == 2 {
+				c, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					if partial {
+						c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nx"))
+					}
+					c.Close()
+				}
+				return
+			}
+			if len(seen) > 2 {
+				w.Header().Set("Connection", "close")
+			}
+			w.Write([]byte("ok"))
+		})
+		s := &session{}
+		for range 2 {
+			s.results = nil
+			s.httpOp("job", map[string]any{"host": "example.com", "ip": ip, "port": port, "keep": true,
+				"req": base64.StdEncoding.EncodeToString([]byte(httpKeepGet)), "timeout_ms": 2000}, nil)
+			if _, _, res := httpOpFrames(t, s); !res.OK {
+				t.Fatal(res)
+			}
+		}
+		want := 3
+		if partial {
+			want = 2
+		}
+		if len(seen) != want || <-seen != <-seen {
+			t.Fatalf("wrong requests or socket on retry (partial=%v)", partial)
+		}
+	}
+}
+
 // A second op to the same host resumes the first one's TLS session.
 func TestHTTPOpResumesTLS(t *testing.T) {
 	resumed := make(chan bool, 2)
