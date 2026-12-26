@@ -482,6 +482,12 @@ class FakeShell:
         target = self.fs.home if cwd in ("~", "") else cwd.replace("~", self.fs.home, 1)
         if not self.fs.isdir(target):
             return cmd, Reply("", f"chdir {cwd}: no such file or directory\n", 1)
+        if cmd.startswith("for n in ") and 'if [ -f "$n" ]' in cmd:
+            for name in shlex.split(cmd.split(";", 1)[0])[3:]:
+                path = posixpath.join(target, name)
+                if self.fs.exists(path) and not self.fs.isdir(path):
+                    return cmd, Reply(name + "\n")
+            return cmd, Reply("missing\n")
         self.reached.append(cmd)
         return cmd, self._scripted(cmd)
 

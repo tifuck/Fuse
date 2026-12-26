@@ -530,6 +530,27 @@ def test_a_destination_outside_the_roots_is_not_probed_before_it_is_approved(lab
     assert not [a for op, a in lab.pc.connector.calls if op == "exec" and "echo dmiss" in a.get("cmd", "")]
 
 
+def test_directory_probes_overlap_but_finish_before_writing(lab, monkeypatch):
+    lab.box.fs.write(f"{ROOT}/a.bin", b"binary")
+    both = asyncio.Event()
+    probes = []
+
+    async def is_dir(leg, uid, path):
+        probes.append(leg.alias)
+        if len(probes) == 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), 2)
+        assert not parts(lab.pc.fs) and not parts(lab.pc2.fs)
+        return False
+
+    monkeypatch.setattr(copy_ops, "_is_dir", is_dir)
+    text, rec = copy(lab, lab.box, path="a.bin", to_host=["pc", "pc2"], to_path="out.bin")
+    assert rec["status"] == "done", text
+    assert sorted(probes) == ["pc", "pc2"]
+    for machine in (lab.pc, lab.pc2):
+        assert machine.fs.read(f"{ROOT}/out.bin") == b"binary"
+
+
 def test_a_link_to_the_source_on_its_own_host_is_the_source(lab):
     lab.box.fs.write(f"{ROOT}/x.bin", b"x")
     lab.box.fs.symlink(f"{ROOT}/x.bin", f"{ROOT}/link.bin")

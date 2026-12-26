@@ -148,6 +148,44 @@ def _is_dir_error(detail: str) -> bool:
     return "is a directory" in detail.lower()
 
 
+def decode_binary(out, limit):
+    try:
+        if not isinstance(out["data"], str) or len(out["data"]) > 4 * ((limit + 2) // 3):
+            raise ValueError
+        chunk = base64.b64decode(out["data"], validate=True)
+        size, identity, eof = out["size"], out["identity"], out["eof"]
+        if type(size) is not int or size < 0 or not identity or type(eof) is not bool or len(chunk) > limit:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, binascii.Error):
+        raise WorkspaceError("invalid connector binary response") from None
+    return chunk, size, identity, eof
+
+
+async def binary_tail(read, limit, first, expected_size, expected_id, changed):
+    offset = len(first)
+    pending: list[asyncio.Task] = []
+    nxt = offset
+    try:
+        while offset < expected_size:
+            while len(pending) < READ_AHEAD and nxt < expected_size:
+                pending.append(asyncio.ensure_future(read(nxt, limit)))
+                nxt += limit
+            chunk, size, identity, eof = await pending.pop(0)
+            if size != expected_size or identity != expected_id:
+                raise WorkspaceError(changed)
+            want = min(limit, expected_size - offset)
+            if len(chunk) != want or eof != (offset + want >= expected_size):
+                raise WorkspaceError("incomplete connector read")
+            offset += len(chunk)
+            yield chunk
+    finally:
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            with contextlib.suppress(BaseException):
+                await task
+
+
 class _AgentSource:
     def __init__(self, leg: _Leg, user_id):
         self.leg, self.user_id = leg, user_id
@@ -165,16 +203,7 @@ class _AgentSource:
             if "too large" in exc.detail.lower():
                 raise WorkspaceError(_too_big(self.leg.path, None)) from None
             raise WorkspaceError(f"cannot read {self.leg.alias}:{self.leg.path}: {exc.detail}") from None
-        try:
-            if not isinstance(out["data"], str) or len(out["data"]) > 4 * ((limit + 2) // 3):
-                raise ValueError
-            chunk = base64.b64decode(out["data"], validate=True)
-            size, identity, eof = out["size"], out["identity"], out["eof"]
-            if type(size) is not int or size < 0 or not identity or type(eof) is not bool or len(chunk) > limit:
-                raise ValueError
-        except (KeyError, TypeError, ValueError, binascii.Error):
-            raise WorkspaceError("invalid connector binary response") from None
-        return chunk, size, identity, eof
+        return decode_binary(out, limit)
 
     async def open(self) -> int:
         from .. import workspace as ws
@@ -188,28 +217,10 @@ class _AgentSource:
 
     async def chunks(self):
         yield self.first
-        offset = len(self.first)
-        pending: list[asyncio.Task] = []
-        nxt = offset
-        try:
-            while offset < self.size:
-                while len(pending) < READ_AHEAD and nxt < self.size:
-                    pending.append(asyncio.ensure_future(self._read(nxt, self.limit)))
-                    nxt += self.limit
-                chunk, size, identity, eof = await pending.pop(0)
-                if size != self.size or identity != self.identity:
-                    raise WorkspaceError(f"{self.leg.path} changed while it was being copied; nothing was kept")
-                want = min(self.limit, self.size - offset)
-                if len(chunk) != want or eof != (offset + want >= self.size):
-                    raise WorkspaceError("incomplete connector read")
-                offset += len(chunk)
+        changed = f"{self.leg.path} changed while it was being copied; nothing was kept"
+        async with contextlib.aclosing(binary_tail(self._read, self.limit, self.first, self.size, self.identity, changed)) as tail:
+            async for chunk in tail:
                 yield chunk
-        finally:
-            for task in pending:
-                task.cancel()
-            for task in pending:
-                with contextlib.suppress(BaseException):
-                    await task
 
     async def close(self) -> None:
         return None
@@ -314,13 +325,13 @@ class _AgentDest:
         self.existed = bool(out.get("existed"))
         self.old_size = out.get("old_size") if type(out.get("old_size")) is int else None
 
-    async def _chunk(self, offset: int, block: bytes) -> None:
+    async def _chunk(self, offset: int, block: str) -> None:
         await _agent_op(self.leg, self.user_id, "write_binary", {
             "action": "chunk", "transfer": self.transfer, "offset": offset,
-            "data": base64.b64encode(block).decode("ascii"),
+            "data": block,
         }, CALL_S)
 
-    async def write(self, offset: int, block: bytes) -> None:
+    async def write(self, offset: int, block: str) -> None:
         if not self.pipelined:
             await self._chunk(offset, block)
             return
@@ -605,6 +616,22 @@ async def execute(args: dict, *, user_id: int, mode: str, row, bound_host_id, bo
                                      extra={"exception": traceback.format_exc(limit=30)})
 
 
+def _destinations(user_id, aliases):
+    from .. import db, workspace as ws
+
+    marks = ",".join("?" for _ in aliases)
+    rows = db.fetchall(
+        f"SELECT id, user_id, alias, auth_type, agent_version, agent_os, default_cwd FROM user_hosts "
+        f"WHERE user_id=? AND disabled=0 AND alias IN ({marks})", (user_id, *aliases),
+    )
+    found = {row["alias"].lower(): row for row in rows}
+    for alias in aliases:
+        if alias in ws.RESERVED or alias not in found:
+            why = "host alias is not allowed" if alias in ws.RESERVED else "unknown host alias"
+            raise WorkspaceError(f"{alias}: {why}; nothing was copied")
+    return [found[alias] for alias in aliases]
+
+
 async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cwd, gate, on_started, on_output):
     from .. import secret_scan, workspace as ws
 
@@ -617,12 +644,7 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     if "to_host" not in args:
         raise WorkspaceError("to_host is required: the destination host alias, or a list of them")
     aliases = _targets(args.get("to_host"))
-    rows = []
-    for alias in aliases:
-        try:
-            rows.append(await asyncio.to_thread(ws.resolve_host_row, user_id, alias, None))
-        except WorkspaceError as exc:
-            raise WorkspaceError(f"{alias}: {exc.detail}; nothing was copied") from None
+    rows = await asyncio.to_thread(_destinations, user_id, aliases)
     dests = [_Leg(r, bound_host_id=bound_host_id, bound_cwd=bound_cwd) for r in rows]
     if on_started:
         on_started({"name": "copy_file", "status": "running", "host": src.alias, "cwd": src.root,
@@ -638,24 +660,35 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
         leg.raw = dest_raw(path, to_path, src.windows, leg.windows, leg.alias)
 
     others = sorted({leg.alias for leg in dests if leg.host_id != src.host_id})
-    src.path, refusal = await _review(src, user_id, gate, mode, {
-        "path": path, "copy_role": "source", "cross_host": bool(others),
-        "content": f"copy_file sends this file to {', '.join(aliases)}",
-    }, write=False)
+    with ws.host_scope(src.row):
+        src.path, refusal = await _review(src, user_id, gate, mode, {
+            "path": path, "copy_role": "source", "cross_host": bool(others),
+            "content": f"copy_file sends this file to {', '.join(aliases)}",
+        }, write=False)
     if refusal:
         raise WorkspaceError(refusal)
     content = f"(binary file copied here by copy_file from {src.alias}:{src.path})"
     for leg in dests:
-        leg.path, refusal = await _review(leg, user_id, gate, mode, {
-            "path": leg.raw, "copy_role": "dest", "content": content}, write=True)
-        # An existing directory takes the source's name: probed only once the path is approved, and the file
-        # in it is reviewed on its own (it may be secret-named, or run later).
-        if not refusal and to_path and not to_path.endswith(("/", "\\") if leg.windows else "/") \
-                and await _is_dir(leg, user_id, leg.path):
+        with ws.host_scope(leg.row):
             leg.path, refusal = await _review(leg, user_id, gate, mode, {
-                "path": _paths(leg.windows).join(leg.path, base), "copy_role": "dest", "content": content}, write=True)
+                "path": leg.raw, "copy_role": "dest", "content": content}, write=True)
         if refusal:
             raise WorkspaceError(f"{leg.alias}: {refusal}; nothing was copied")
+
+    async def directory(leg):
+        if to_path and not to_path.endswith(("/", "\\") if leg.windows else "/"):
+            return await _is_dir(leg, user_id, leg.path)
+        return False
+
+    # Probe only approved paths. The file inside a directory needs its own review.
+    directories = await asyncio.gather(*(directory(leg) for leg in dests))
+    for leg, is_dir in zip(dests, directories):
+        if is_dir:
+            with ws.host_scope(leg.row):
+                leg.path, refusal = await _review(leg, user_id, gate, mode, {
+                    "path": _paths(leg.windows).join(leg.path, base), "copy_role": "dest", "content": content}, write=True)
+            if refusal:
+                raise WorkspaceError(f"{leg.alias}: {refusal}; nothing was copied")
         if leg.host_id == src.host_id and await _same_file(src, leg, user_id):
             raise WorkspaceError(f"{leg.alias}:{leg.path} is the source file itself; pass another to_path")
         secret_scan.mark_dirty(user_id, leg.host_id)
@@ -702,7 +735,11 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
 
             async def flush(block: bytes) -> None:
                 nonlocal copied, last
-                await each(lambda w: w.write(copied, block), live())
+                targets = live()
+                encoded = None
+                if any(w.leg.agent for w in targets):
+                    encoded = (await asyncio.to_thread(base64.b64encode, block)).decode("ascii")
+                await each(lambda w: w.write(copied, encoded if w.leg.agent else block), targets)
                 copied += len(block)
                 if on_output and time.monotonic() - last >= _PROGRESS_S:
                     last = time.monotonic()

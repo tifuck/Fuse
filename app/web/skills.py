@@ -158,7 +158,7 @@ async def skills_catalog(request: Request):
     from ..skill_install import catalog_search
 
     try:
-        with egress.through(user["id"]):
+        async with egress.through_async(user["id"]):
             data = await catalog_search(q)
     except egress.NoEgress:
         raise HTTPException(503, egress.USER_HINT) from None
@@ -199,7 +199,7 @@ async def skills_install(request: Request):
     if not valid_github_source(source):
         raise HTTPException(400, "invalid source")
     try:
-        with egress.through(user["id"]):
+        async with egress.through_async(user["id"]):
             files = await fetch_github_skill(source, skill_id, user_id=user["id"])
         row = await asyncio.to_thread(
             skills.install_files,
