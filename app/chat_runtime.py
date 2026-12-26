@@ -1044,7 +1044,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # an explore or plan subagent may use.
         from .agent_catalog import SEARCH_TOOLS_CODE_ONLY
 
-        run_code = code_mode.schema_for(only, kind or "main", web="web_search" in tools, spawn=allow_spawn)
+        run_code = code_mode.schema_for(only, kind or "main", web="web_search" in tools, spawn=allow_spawn,
+                                        history=interactive)
         return [run_code if name == "run_code" else (SEARCH_TOOLS_CODE_ONLY if only and name == "search_tools" else s)
                 for s in found
                 if (name := (s.get("function") or {}).get("name")) not in hidden]

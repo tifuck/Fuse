@@ -453,7 +453,7 @@ def background_thread() -> list[dict]:
 
 
 def question_thread() -> list[dict]:
-    """Legacy questions: two read-only lines in chat, one pending on the assistant board."""
+    """Legacy questions: two read-only lines in chat."""
     return [
         user("The login page throws on an empty password. Fix it."),
         reply(tool("read_file", path="src/auth/login.py", preview="88 lines"),
@@ -1378,9 +1378,9 @@ CHOICES = (
                                                  "chat_title": ["Project look", "Logo and colors for demo", "Demo branding"]},
      "Rename this chat and suggest a better name for the project.",
      "A few names for the project and titles for this chat. Pick one of each, or none."),
-    ("avatar", "New looks for your assistant", {"avatar": CHOICE_LOOKS},
-     "Give my assistant a new look, something pixel-y or a sticker.",
-     "Four looks for your assistant. Pick the one you like."),
+    ("avatar", "New account avatars", {"avatar": CHOICE_LOOKS},
+     "Give my avatar a new look, something pixel-y or a sticker.",
+     "Four account avatars. Pick the one you like."),
 )
 
 
@@ -1624,11 +1624,6 @@ def _seed(uid: int) -> list[str]:
                 if message.get("auto"):
                     row["auto"] = True
             db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (chats_mod.dump_messages(stored), pk))
-        if build is question_thread:
-            from app import chat_questions
-
-            with db.tx() as conn:
-                chat_questions.settle(conn, uid, pk, messages[-1])
         if build is compacted_thread:
             from app import context_compact as ctxmod
 

@@ -55,6 +55,19 @@ def test_download_restore_personal_and_project_history(account):
     assert len(chats.list_threads(uid, archived=None)) == 2
 
 
+def test_a_legacy_personal_conversation_backs_up_as_a_normal_chat(account):
+    uid, web = account
+    thread = chats.create_thread(uid, messages=[{"role": "user", "content": "My old conversation"}])
+    db.execute("UPDATE chat_threads SET kind='assistant' WHERE user_id=? AND public_id=?", (uid, thread["id"]))
+    saved = web.get(URL).content
+    with zipfile.ZipFile(io.BytesIO(saved)) as archive:
+        assert json.loads(archive.read("chats/0.json"))["kind"] == "chat"
+    assert chats.delete_thread(uid, thread["id"])
+    assert web.post(URL, headers=ZIP, content=saved).json()["personal"] == 1
+    [restored] = chats.list_threads(uid)
+    assert chats.get_thread(uid, restored["id"])["messages"] == thread["messages"]
+
+
 def test_changed_or_corrupt_original_is_not_overwritten(account):
     uid, web = account
     chat = chats.create_thread(uid, messages=[{"role": "user", "content": "Recover this"}])

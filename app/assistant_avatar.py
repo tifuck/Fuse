@@ -1,4 +1,4 @@
-"""Assistant avatar specs: the small JSON the server stores and the page draws
+"""Account avatar specs: the small JSON the server stores and the page draws
 (docs/assistant.md › Avatar). Every id comes from the shared catalog,
 static/assistant/avatar/catalog.json, which static/assistant/avatar/render.js
 reads too; normalize here mirrors its normalize there."""

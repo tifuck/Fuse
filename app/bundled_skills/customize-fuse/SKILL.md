@@ -63,7 +63,7 @@ Each option is `{name, color}`, with a `#RRGGBB` color and a short name. Fuse ma
 - A project name is 1-80 characters and a chat title is 1-80 characters. Keep both short and plain, like the user's own words.
 - No quotes around them and no emoji unless asked.
 
-## Assistant look
+## Account avatar
 
 Each `{name, spec}` pairs a 1-40 character label with a look:
 

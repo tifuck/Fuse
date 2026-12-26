@@ -13,7 +13,7 @@ import re
 import secrets
 from uuid import uuid4
 
-from .chat_tools import _RENAMED, AVAILABLE, DEFAULT_TOOLS, parse_tool_names
+from .chat_tools import _RENAMED, AVAILABLE, DEFAULT_TOOLS, HISTORY_TOOL_IDS, parse_tool_names
 from .config import settings
 from .search.providers.base import source_id
 
@@ -1110,9 +1110,9 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "forget",
             "run_code",
             "read_result",
+            *HISTORY_TOOL_IDS,
+            # Retired calls still appear in older saved transcripts.
             "list_work",
-            "find_chat",
-            "read_chat",
             "send_to_chat",
             "start_chat",
             "stop_run",

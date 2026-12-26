@@ -148,13 +148,13 @@ def test_find_chat_prefers_exact_project_and_filters_before_limit(adb, monkeypat
     host = make_host(uid)
     exact = make_project(uid, host, "api")
     other = quick_user("other@core.test")
-    hidden = make_project(other, make_host(other), "a api")
+    other_host = make_host(other)
+    hidden = make_project(other, other_host, "a api")
     partial = make_project(uid, host, "b api")
     _, visible = chat(uid, kind="project", host_id=host, project_id=partial)
     _, target = chat(uid, kind="project", host_id=host, project_id=exact)
     _, outside = chat(uid, "API outside")
-    _, private = chat(other, "API private", kind="project", host_id=db.fetchone(
-        "SELECT host_id FROM user_projects WHERE id=?", (hidden,))["host_id"], project_id=hidden)
+    _, private = chat(other, "API private", kind="project", host_id=other_host, project_id=hidden)
     monkeypatch.setattr(chat_recall, "FIND_MAX", 1)
     result = _call(uid, "find_chat", query="API")
     assert target in result and json.loads(result)["projects"] == [{"project": str(exact), "name": "api"}]

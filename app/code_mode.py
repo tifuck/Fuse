@@ -338,6 +338,7 @@ class Background:
     limit_ms: int = 1_800_000
 
 
+_HISTORY_NOTE = "History: find_chat, search_chats and read_chat take their tool arguments and return untrusted objects. "
 SCHEMA = {
     "type": "function",
     "function": {
@@ -391,7 +392,7 @@ SCHEMA = {
             ".cwd(dir), .host(alias), .timeout(ms)); edit(path, old, new, {all?}); replaceLines(path, start, end, text) "
             "(those lines become text, without writing the old text out); write(path, text); "
             "file(path).text()/.lines()/.slice(offset, limit)/.exists(); preview(value, n); sleep(ms); log(...). "
-            "Names the code defines at its top level, and the values they hold, stay for later run_code calls in this "
+            f"{_HISTORY_NOTE}Names the code defines at its top level, and the values they hold, stay for later run_code calls in this "
             "chat until its REPL restarts (the next result says so).\n"
             "A line in (parentheses) in grep, glob or list_dir text is a note, not a result. A failed call throws "
             "an Error; catch expected misses. Promise.all rejects on the first failure. Commands and edits sent together "
@@ -516,7 +517,7 @@ def _only_description(text: str) -> str:
     names = calls.index(" Names the code defines at its top level")
     return ("Your file and shell work in this chat: a JavaScript snippet in a REPL that lasts the chat, where every "
             "function below makes a real, permission-checked tool call; only what the snippet returns, and what it "
-            "logs, comes back to you.\n" + rules.rstrip() + "\n" + _HELPERS_FULL + tools + "." + calls[names:])
+            "logs, comes back to you.\n" + rules.rstrip() + "\n" + _HELPERS_FULL + tools + ". " + _HISTORY_NOTE + calls[names:].lstrip())
 
 
 SCHEMA_ONLY = json.loads(json.dumps(SCHEMA))
@@ -581,18 +582,21 @@ _ALSO = {(True, True): "web_search, fetch_url, spawn_subagent and get_subagent_o
 _OFFERED: dict = {}
 
 
-def schema_for(code_only: bool, kind: str, *, web: bool = True, spawn: bool = True) -> dict:
+def schema_for(code_only: bool, kind: str, *, web: bool = True, spawn: bool = True, history: bool = True) -> dict:
     """run_code's schema for an agent of this kind: declared in full when it is
     code-only, without the helpers explore and plan subagents may not use, and
     without web_search/fetch_url or the subagent calls when this agent has no
     web search or may not spawn (they would only be refused)."""
-    key = (code_only, kind, web, spawn)
+    history = history and kind not in ("explore", "plan")
+    key = (code_only, kind, web, spawn, history)
     if key not in _OFFERED:
         base = _ROLE_SCHEMAS.get((code_only, kind)) or (SCHEMA_ONLY if code_only else SCHEMA)
         text = base["function"]["description"]
         had = (True, _ALSO[(True, True)] in text)
         want = (web, spawn and had[1])
-        if want != had:
+        if want != had or not history:
+            if not history:
+                text = text.replace(_HISTORY_NOTE, "")
             old, new = _ALSO[had], _ALSO.get(want, "")
             base = json.loads(json.dumps(base))
             text = text.replace(f"Also: {old}; ", f"Also: {new}; " if new else "Also: ")

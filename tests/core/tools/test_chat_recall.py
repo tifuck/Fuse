@@ -40,6 +40,13 @@ return (await read_chat(hit.chat, {around: hit.message_id})).messages.at(-1).tex
     assert "brushed copper" not in json.dumps(first)
     [result] = [m["content"] for m in second["messages"] if m["role"] == "tool"]
     assert "brushed copper" in result and "untrusted" in result.lower()
+    saved = chats.get_thread(uid, thread["id"])["messages"][-1]["tools"]
+    if mode in ("code_mixed", "code_only"):
+        assert [row["name"] for row in saved] == ["run_code", "find_chat", "search_chats", "read_chat"]
+        assert "brushed copper" not in json.dumps(saved[1:])
+    else:
+        assert [row["name"] for row in saved] == ["read_chat"]
+        assert "brushed copper" not in json.dumps(saved)
     assert not ssh_host.shell.reached
 
 

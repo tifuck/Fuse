@@ -28,7 +28,7 @@ def _profile(uid: int, spec=None):
             now = db.now()
             conn.execute(
                 """INSERT INTO assistant_profiles(user_id, name, avatar, settings, setup_done, created_at, updated_at)
-                   VALUES(?,?,?,'{}',0,?,?) ON DUPLICATE KEY UPDATE avatar=VALUES(avatar), updated_at=VALUES(updated_at)""",
+                   VALUES(?,?,?,'{}',0,?,?) ON CONFLICT(user_id) DO UPDATE SET avatar=excluded.avatar, updated_at=excluded.updated_at""",
                 (uid, assistant_avatar.random_name(uid), stored, now, now),
             )
         row = conn.execute("SELECT name, avatar FROM assistant_profiles WHERE user_id=?", (uid,)).fetchone()
