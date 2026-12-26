@@ -6,6 +6,7 @@
 
 #include "agent.h"
 #include "config.h"
+#include "httpop.h"
 #include "jobs.h"
 #include "lifecycle.h"
 #include "net.h"
@@ -171,6 +172,7 @@ static int live_io(void *ctx, const unsigned char *buf, size_t n) {
         if (s->drop) break;
         stats_tick(now);
         xfer_reap(now);
+        http_reap(now);
         int wait = stats_wait_ms(now, conn_watch_wait_ms(&s->watch, now));
         if (!buf) {
             pthread_mutex_lock(&g_out_mu);
@@ -426,10 +428,10 @@ int session_loop(void) {
         int64_t session_start = now_mono_ms();
         int got_frame;
         const char *drop_reason = session_connected(&t, &next_update_ms, &next_exec_ms, &got_frame);
+        xfer_disconnect();
+        http_reap(INT64_MAX);
         tls_close(&t);
-        /* The server forgets its transfers with the session: drop their part files. */
         if (!g_stop_main) {
-            xfer_abort_all();
             if (strcmp(drop_reason, "replaced") == 0) {
                 /* Another instance paired with the same token took over.
                    Retry slowly so two duplicates cannot kick each other. */
