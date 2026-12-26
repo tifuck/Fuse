@@ -226,7 +226,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
       return { status: ccSpawnLine(trace), preview: "", full: !report || deps.consoleSameText(report, "") ? "" : report };
     }
     if (name === "run_terminal_command") {
-      if (deps.toolBackground(trace)) {
+      if (deps.toolBackground(trace) && !(trace.backgroundResult && (failed || presentation.warning))) {
         if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "Running in the background", openStatus: "Running in the background", preview: "", full: "", keep: true };
         if (["interrupted", "cancelled"].includes(trace.status)) return { ...ccInterruptedFold(trace, true), keep: true };
         // Ended: say how, not what the launch said, then its newest output
@@ -285,9 +285,14 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const error = String(trace.error || "failed").trim();
       return deps.ccErrorFold([error, ...(receipt && receipt !== error ? receipt.split("\n") : [])]);
     }
-    if (failed && name !== "run_terminal_command" && name !== "get_command_output") {
-      const lines = ccFailure(trace).error.split("\n");
-      const target = String(trace.path || "").trim();
+    if ((failed || (name === "get_command_output" && presentation.warning)) && name !== "run_terminal_command") {
+      const failure = ccFailure(trace);
+      if (name === "get_command_output") {
+        const reason = failed ? failure.error : "Exit code " + deps.shellExitCode(trace);
+        return deps.ccErrorFold([reason, ...(failure.output ? failure.output.split("\n") : [])], true);
+      }
+      const lines = failure.error.split("\n");
+      const target = String(trace.path || trace.url || "").trim();
       if (target && lines[0]) {
         const clean = lines[0].replace(/^Error:\s*/i, "");
         if (clean.startsWith(`${target}:`)) lines[0] = clean.slice(target.length + 1).trim() || lines[0];

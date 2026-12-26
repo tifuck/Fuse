@@ -27,6 +27,42 @@ function view(extra = {}) {
   return createView({ jobs: stub(), live: stub(), net: stub(), overlays: stub(), picker: stub(), sync: stub(), traces: { ...sem, ...merge() }, transcript: stub(), turns: stub(), ui: stub(), ...extra });
 }
 
+test('a caught call does not own a later script exception', () => {
+  const { scriptFailure } = require('../../static/chat/traces/script-error.js');
+  const read = { name: 'read_file', path: 'a', error: 'missing' };
+  const failure = (result) => scriptFailure({ kind: 'code_error' }, { result, code: 'read();\nthrow err;' }, [read]);
+  const own = failure('Error: line 2: TypeError: bad input\n    at line 2:1\n[console]\nloaded');
+  assert.equal(own.child, false);
+  assert.equal(own.line, 2);
+  assert.equal(own.rest, '[console]\nloaded');
+  assert.equal(failure('Error: read_file a: missing').child, true);
+  assert.equal(failure('Error: read_file b: denied').child, false);
+});
+
+test('a thrown command shares its exit and output, not separate console logs', () => {
+  const { scriptFailure } = require('../../static/chat/traces/script-error.js');
+  const parts = { code: 'await sh("check")', result: 'Error: sh check: exited 2\n--- output ---\nfailed\n[console]\nstarted' };
+  const error = scriptFailure({ kind: 'command_failed' }, parts, [{ name: 'run_terminal_command', command: 'check', exit_code: 2 }]);
+  assert.equal(error.child, true);
+  assert.equal(error.rest, '[console]\nstarted');
+});
+
+test('a background script exit belongs to its delivery, not the original launch', () => {
+  const trace = sem.wakeStepTrace({ state: 'completed', exit_code: 1, command: 'run_code: Check', output: 'Error: missing' });
+  assert.equal(sem.toolFailed(trace), true);
+  assert.equal(sem.shellExitCode(trace), 1);
+  assert.equal(sem.toolFailed({ ...trace, backgroundResult: false }), false);
+  assert.equal(sem.toolFailed({ ...trace, exit_code: 0 }), false);
+});
+
+test('saved tools retain script ownership, source and gate status', () => {
+  const m = merge();
+  assert.equal(m.persistToolTrace({ name: 'read_file', parent: 'ts_1' }).parent, 'ts_1');
+  const script = m.persistToolTrace({ name: 'run_code', code: 'check()', kind: 'not_run' });
+  assert.equal(script.code, 'check()');
+  assert.equal(script.kind, 'not_run');
+});
+
 test('execution identity, state and pending', () => {
   assert.equal(sem.executionIdentity(null), '');
   assert.equal(sem.executionIdentity({ job_id: 'j', child_id: 'c', command_id: 'cmd' }), 'cmd');

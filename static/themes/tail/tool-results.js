@@ -1,4 +1,4 @@
-import { scriptErrorCodeHtml, scriptErrorParts } from '../../chat/traces/script-error.js';
+import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -344,18 +344,23 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // how it ended on the same line.
     const callsHtml = total ? `<span class="chat-console-codecount"><b>${total}</b> ${noun(total)}:</span> ${what}` : `<span class="chat-console-codecount">No calls ran</span>`;
     const notRun = deps.ccNotRun(trace);
-    const errorLine = String(notRun || trace.error || "run_code failed").split("\n").find((line) => line.trim()) || "run_code failed";
+    const out = parts.result.trim();
+    const errorLine = String(notRun || trace.error || out || "run_code failed").split("\n").find((line) => line.trim()) || "run_code failed";
     // One the step gate held back never started: it says only that.
     // The calls give way to how it ended on a narrow row (CSS), not the reverse.
     const ended = (cls, text) => `${total ? `<span class="chat-console-codesum">${callsHtml}</span>` : ""}<span class="chat-console-codeerr${cls}">${text}</span>`;
+    const failures = calls.filter(({ trace: call }) => {
+      const p = deps.toolPresentation(call, live);
+      return call.kind !== "not_run" && (p.failed || (p.warning && call.name === "run_terminal_command" && deps.ccExitMeaning(deps.displayCommand(call), deps.shellExitCode(call)).isError));
+    });
     const statusHtml = notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
-      : failed ? ended("", `failed: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
+      : failed ? ended("", deps.escapeHtml(codeErrorShort(errorLine)))
       : interrupted ? ended(" is-stopped", "stopped")
       // A run moved to the background goes on after its turn; its result comes as a delivery of its own.
       : running && deps.toolBackground(trace) && !trace.backgroundResult
         ? `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`
       : running ? (total ? `Running, <b>${total}</b> ${noun(total)} so far` : "Running…")
-      : total ? callsHtml : "No calls";
+      : failures.length ? ended("", `${failures.length} failed`) : total ? callsHtml : "No calls";
     const row = (rowKey, branch, head, body, state, tool, title = "") => {
       const open = Boolean(body) && deps.stepOpenAt(openMap, rowKey);
       const tip = title ? ` title="${deps.escapeHtml(title)}"` : "";
@@ -371,26 +376,25 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const callRow = (c) => {
       const p = deps.toolPresentation(c.trace, live);
       const exit = deps.shellExitCode(c.trace);
-      const meta = p.running ? "running…" : c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p).replace(/^timed_out$/, "Timed out");
+      const failure = failures.includes(c) || deps.ccNotRun(c.trace) ? consoleFold(c.trace, p, false) : null;
+      const meta = p.running ? "running…" : failure?.status || (c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p).replace(/^timed_out$/, "Timed out"));
       // As on a call's own row: a finished edit's line is its size.
       const counts = p.state === "done" && ["search_replace", "write_file"].includes(c.trace.name) ? consoleEditCounts(c.trace) : null;
       const stat = counts && (counts.added || counts.removed)
         ? `<span class="tail-plus">+${counts.added}</span>${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
       const head = `${deps.consoleCallHtml({ ...c.trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${stat || consoleStatusHtml(meta)}</span>` : ""}`;
       const command = c.trace.name === "run_terminal_command" ? deps.displayCommand(c.trace) : "";
-      // A failed command opens to its output: its line already says how it failed.
-      const detail = consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, command ? false : p.failed, p.running);
-      const body = (command ? consoleCommandHtml(c.trace) : "") + (p.failed && !command ? detail.replace(/^<pre class="[^"]*">([\s\S]*)<\/pre>$/, '<div class="chat-console-lines is-error">$1</div>') : detail);
-      return { key: c.key, head, body, state: p.state, tool: c.trace.name, title: command || c.trace.path || "" };
+      const detail = failure?.full || consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, command ? false : p.failed, p.running);
+      const body = (command ? consoleCommandHtml(c.trace) : "") + detail;
+      return { key: c.key, head, body, state: failure ? "error" : p.state, tool: c.trace.name, title: command || c.trace.path || "" };
     };
     const items = [];
     // In the order they happened: the code, the calls it made, then what it
     // returned (or its error).
     // The script's own error (no call under it failed) is not one of its
     // calls: the source row names it, and opens to it under the line that threw.
-    const out = parts.result.trim();
-    const callFailed = failed && calls.some((c) => ["error", "warning"].includes(deps.toolPresentation(c.trace, live).state));
-    const own = failed && !callFailed && out && parts.code ? scriptErrorParts(out, parts.code) : null;
+    const failure = failed && !notRun ? scriptFailure(trace, parts, failures.map((c) => c.trace)) : null;
+    const own = failure?.child ? null : failure;
     if (parts.code) {
       const n = parts.code.split("\n").length;
       const said = own ? `<span class="chat-console-dim chat-console-codemeta">${own.line ? `line ${own.line}: ` : ""}${deps.escapeHtml(own.message)}</span>` : "";
@@ -425,7 +429,11 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">returned</span><span class="chat-console-val">${deps.escapeHtml(said)}</span></span>`,
         body: `<pre class="chat-console-out is-stdout">${deps.escapeHtml(parts.result)}</pre>${consoleTruncationNote(trace)}` });
     }
-    return { status: statusHtml.replace(/<[^>]*>/g, ""), statusHtml, preview: "", full: items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "" };
+    const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");
+    const extra = failure?.child ? failure.rest : !failed && !parts.code && trace.backgroundResult ? out : "";
+    const full = (items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "") +
+      (detail || extra ? `<pre class="chat-console-out is-stdout${detail ? " is-error" : ""}">${deps.escapeHtml(detail || extra)}</pre>${consoleTruncationNote(trace)}` : "");
+    return { status: statusHtml.replace(/<[^>]*>/g, ""), statusHtml, preview: "", full, errorDetail: failed || failures.length > 0 };
   }
 
 function consoleStatusHtml(text) {

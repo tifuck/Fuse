@@ -131,6 +131,7 @@ function ccToolClass(trace) {
     if (name === "read_file") return ccImageRead(trace) ? { kind: "read", image: true } : { kind: "read" };
     if (name === "grep" || name === "glob") return { kind: "search" };
     if (name === "list_dir") return { kind: "list" };
+    if ((name === "search_tools" || name === "todo_write") && ["error", "failed"].includes(trace.status)) return null;
     if (name === "search_tools") return { kind: "silent" };
     if (name === "todo_write") return { kind: "silent" };
     if (name === "run_terminal_command") {

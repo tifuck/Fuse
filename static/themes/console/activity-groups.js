@@ -423,9 +423,9 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       }
       flush();
       // Console: skills loaded together print as one block, a line per skill.
-      if (entry.trace.name === "load_skill" && !entry.trace.path) {
+      if (entry.trace.name === "load_skill" && !entry.trace.path && !deps.toolPresentation(entry.trace, live).failed) {
         const skills = [{ entry, key }];
-        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.name === "load_skill" && !entries[i].trace.path) {
+        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.name === "load_skill" && !entries[i].trace.path && !deps.toolPresentation(entries[i].trace, live).failed) {
           const next = entries[i++];
           skills.push({ entry: next, key: deps.toolKey(next.trace, next.index) });
         }
