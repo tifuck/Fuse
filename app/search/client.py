@@ -21,9 +21,9 @@ PROVIDER_BODY_MAX = 1_048_576
 # and compressed bodies, which httpx would otherwise inflate without limit.
 TRANSPORT_BODY_MAX = 1_048_576
 
-# (user id, host id) -> (search client, page client) over that connector, so
-# cookies an engine sets stay with the IP it set them for.
-_connector_clients: dict[tuple[int, int], tuple[httpx.AsyncClient, httpx.AsyncClient]] = {}
+# Replace the pair rather than clearing its jar: outstanding requests still
+# belong to the old exit and may receive more cookies.
+_connector_clients: dict[tuple[int, int], tuple[httpx.AsyncClient, httpx.AsyncClient, str]] = {}
 CONNECTOR_CLIENTS_MAX = 256
 
 
@@ -50,11 +50,18 @@ class _CappedStream(httpx.AsyncByteStream):
     async def __aiter__(self):
         sent = received = 0
         first = True
+        prefix = b""
         async for chunk in self._inner:
             received += len(chunk)
             if self._decoder is not None and received > self._max:
                 raise httpx.DecodingError("compressed response exceeds byte limit")
             if self._decoder is not None:
+                if first and self._deflate:
+                    # zlib needs two bytes to reject a raw deflate stream.
+                    chunk = prefix + chunk
+                    if len(chunk) < 2:
+                        prefix = chunk
+                        continue
                 try:
                     # max_length bounds the inflated output of this chunk.
                     chunk = self._decoder.decompress(chunk, self._max - sent + 1)
@@ -138,17 +145,19 @@ def _new_fetch_client(inner=None) -> httpx.AsyncClient:
 
 def _connector(via: tuple[int, int]) -> tuple[httpx.AsyncClient, httpx.AsyncClient]:
     pair = _connector_clients.get(via)
-    if pair is None:
+    key = egress.key()
+    if pair is None or pair[2] != key:
         from .extract import PDF_MAX_BYTES
 
-        if len(_connector_clients) >= CONNECTOR_CLIENTS_MAX:
+        if pair is None and len(_connector_clients) >= CONNECTOR_CLIENTS_MAX:
             # No sockets behind these clients: dropping one needs no aclose.
             _connector_clients.pop(next(iter(_connector_clients)))
         pair = _connector_clients[via] = (
             _new_client(cookies=httpx.Cookies(), inner=egress.ConnectorTransport(*via, TRANSPORT_BODY_MAX)),
             _new_fetch_client(egress.ConnectorTransport(*via, PDF_MAX_BYTES + 1)),
+            key,
         )
-    return pair
+    return pair[0], pair[1]
 
 
 def _via() -> tuple[int, int]:

@@ -20,9 +20,9 @@ logger = logging.getLogger(__name__)
 
 BATCH_S = 0.2
 MATCH_TIMEOUT_S = 0.05
-# Total matching time one feed() may spend on the event loop. The per-line
-# timeout alone let N slow lines stall the loop for N x MATCH_TIMEOUT_S.
+# One worker turn shares this budget, even for a burst of tiny chunks.
 FEED_MATCH_BUDGET_S = 0.1
+MAX_QUEUED_CHARS = 262_144
 DEFAULT_TIMEOUT_MS = 300_000
 MAX_TIMEOUT_MS = 1_800_000
 DEFAULT_MAX_EVENTS = 1
@@ -145,8 +145,7 @@ def _match_start(line: str, pattern) -> int | None:
         return None
     if pattern is None:
         return 0
-    # Model-supplied patterns run on the event loop; a backtracking blowup
-    # must not stall every other request.
+    # Bound backtracking even on a single line.
     try:
         match = pattern.search(text, timeout=MATCH_TIMEOUT_S)
         return match.start() if match else None
@@ -253,19 +252,71 @@ class LineBatcher:
         self.overlong = False
         self.nonempty = False
         self.pending: list[str] = []
-        self.task: asyncio.Task | None = None
         self.pattern = rec.get("_pattern")
         self.line_chars = min(MAX_LINE_CHARS, MAX_MATCH_TEXT // max_events(rec.get("max_events")))
         self.closed = False
         self.stamps: list[float] = []
-        self.overflow = 0
-        self.skipped = 0
+        self.overflow = self.skipped = 0
+        self.discarding = False
+        self.frozen = False
+        self._chunks: list[str] = []
+        self._queued = self._missed = 0
+        self._ready = asyncio.Event()
+        self._timer: asyncio.TimerHandle | None = None
+        self.task = asyncio.create_task(self._run())
 
     def feed(self, text: str) -> None:
+        """The connector receive loop cannot wait for matching or queue space."""
         if self.closed or not text:
             return
+        if self.discarding:
+            end = text.find("\n")
+            if end < 0:
+                return
+            self.discarding = False
+            text = text[end + 1:]
+        room = MAX_QUEUED_CHARS - self._queued
+        if room and text:
+            self._chunks.append(text[:room])
+            self._queued += len(self._chunks[-1])
+        if len(text) > room:
+            # Count unchecked lines and discard through the next newline. Never
+            # turn the two sides of a gap into a match, even across a restart.
+            self.discarding = not text.endswith("\n")
+            self._missed += text.count("\n", room) + int(self.discarding)
+        self._ready.set()
+
+    async def _run(self) -> None:
+        """One scan in flight. Timers, pending batches and callbacks stay on the loop."""
+        while True:
+            if self._chunks:
+                chunks, missed = self._chunks, self._missed
+                self._chunks = []
+                self._queued = self._missed = 0
+            elif self.closed:
+                if self.frozen or not self.nonempty:
+                    return
+                chunks, missed = ["\n"], 0  # EOF completes a partial line
+            else:
+                self._ready.clear()
+                await self._ready.wait()
+                continue
+            lines, overflow, skipped = await asyncio.to_thread(self._scan, chunks)
+            del chunks
+            if missed:
+                self.buf = ""
+                self.overlong = self.nonempty = False
+            room = max(0, MAX_BATCH_LINES - len(self.pending))
+            self.pending.extend(lines[:room])
+            self.overflow += overflow + max(0, len(lines) - room)
+            self.skipped += skipped + missed
+            self._arm()
+
+    def _scan(self, chunks: list[str]) -> tuple[list[str], int, int]:
+        lines = []
+        overflow = skipped = 0
         budget_end = time.monotonic() + FEED_MATCH_BUDGET_S
-        parts = text.split("\n")
+        parts = "".join(chunks).split("\n")
         for i, part in enumerate(parts):
             room = MAX_MATCH_LINE_CHARS - len(self.buf)
             self.buf += part[:room]
@@ -273,51 +324,43 @@ class LineBatcher:
             self.nonempty |= bool(part.strip())
             if i < len(parts) - 1:
                 if self.nonempty:
-                    self._add(self.buf.rstrip("\r"), budget_end, overlong=self.overlong)
+                    if self.pattern is not None and (self.overlong or time.monotonic() > budget_end):
+                        skipped += 1
+                    elif (line := self._match(self.buf.rstrip("\r"))) is not None:
+                        if len(lines) < MAX_BATCH_LINES:
+                            lines.append(line)
+                        else:
+                            overflow += 1
                 self.buf = ""
                 self.overlong = self.nonempty = False
-        if (self.pending or self.skipped) and self.task is None and not self.closed:
-            self.task = asyncio.create_task(self._flush())
+        return lines, overflow, skipped
 
-    def _add(self, line: str, budget_end: float | None = None, *, overlong: bool = False) -> None:
-        if self.pattern is not None and (overlong or (budget_end is not None and time.monotonic() > budget_end)):
-            self.skipped += 1
-            return
-        if overlong:
+    def _match(self, line: str) -> str | None:
+        if self.overlong:
             line += "…"
         # Match the whole line (match_line has its own timeout); only the
         # kept copy is cut, or a match past the cut is never seen.
         start = _match_start(line, self.pattern)
-        if start is not None:
-            if len(line) > self.line_chars:
-                # Show what triggered the watch even deep inside a long log line.
-                left = min(max(0, start - self.line_chars // 4), len(line) - self.line_chars)
-                right = left + self.line_chars
-                line = ("…" if left else "") + line[left:right] + ("…" if right < len(line) else "")
-            if is_batch_note(line):
-                line = " " + line  # literal stdout, not our bookkeeping
-            # Only the shown lines are kept; the rest is a count, so a
-            # firehose cannot grow pending without limit.
-            if len(self.pending) < MAX_BATCH_LINES:
-                self.pending.append(line)
-            else:
-                self.overflow += 1
+        if start is None:
+            return None
+        if len(line) > self.line_chars:
+            # Show what triggered the watch even deep inside a long log line.
+            left = min(max(0, start - self.line_chars // 4), len(line) - self.line_chars)
+            right = left + self.line_chars
+            line = ("…" if left else "") + line[left:right] + ("…" if right < len(line) else "")
+        return " " + line if is_batch_note(line) else line  # literal stdout, not our bookkeeping
 
     def firehose(self) -> bool:
         now = time.monotonic()
         self.stamps = [t for t in self.stamps if now - t <= FIREHOSE_WINDOW_S]
         return len(self.stamps) >= FIREHOSE_MAX
 
-    async def _flush(self) -> None:
-        try:
-            await asyncio.sleep(BATCH_S)
-        except asyncio.CancelledError:
-            return
-        finally:
-            self.task = None
-        self._emit()
+    def _arm(self) -> None:
+        if not self.closed and self._timer is None and (self.pending or self.skipped):
+            self._timer = asyncio.get_running_loop().call_later(BATCH_S, self._emit)
 
     def _emit(self) -> None:
+        self._timer = None
         if not self.pending and not self.skipped:
             return
         lines = self.pending
@@ -335,7 +378,8 @@ class LineBatcher:
         except Exception:
             logger.exception("monitor batch delivery failed")
 
-    _HELD = {"buf": str, "overlong": bool, "nonempty": bool, "pending": list, "overflow": int, "skipped": int}
+    _HELD = {"buf": str, "overlong": bool, "nonempty": bool, "discarding": bool,
+             "pending": list, "overflow": int, "skipped": int}
 
     @classmethod
     def checked(cls, held: dict) -> dict:
@@ -345,36 +389,30 @@ class LineBatcher:
             held["pending"] = [line for line in held["pending"] if isinstance(line, str)]
         return held
 
-    def freeze(self) -> dict:
-        """Stop without emitting. restore() goes on from what this returns."""
+    async def _drain(self) -> None:
         self.closed = True
-        if self.task is not None:
-            self.task.cancel()
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        self._ready.set()
+        await asyncio.shield(self.task)
+
+    async def freeze(self) -> dict:
+        """Drain without emitting. restore() goes on from what this returns."""
+        self.frozen = True
+        await self._drain()
         return {name: getattr(self, name) for name in self._HELD}
 
     def restore(self, held: dict) -> None:
         for name in self._HELD:
             if name in held:
                 setattr(self, name, held[name])
-        if self.pending or self.skipped:
-            self.task = asyncio.create_task(self._flush())
+        self._arm()
 
     async def close(self) -> None:
-        if self.closed:
-            return
-        self.closed = True
-        task = self.task
-        self.task = None
-        if task is not None and not task.done():
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
-        if self.nonempty:
-            self._add(self.buf.rstrip("\r"), overlong=self.overlong)
-        self.buf = ""
-        self._emit()
+        if not self.frozen:
+            await self._drain()
+            self._emit()
 
 
 # A terminal monitor keeps its stderr tail beside the label, never in stdout

@@ -873,6 +873,21 @@ the connector queues its output meanwhile.
 
 ## Connector releases
 
+The server gates the following extensions on the **live** connector version
+(1.19.0 or newer). Older servers omit the flags; older agents still get the
+original request and response shapes.
+
+- `read` with `page` returns JSON in `out`: `text`, byte `cursor`, file
+  `identity` and `eof`. Pass the cursor and identity together for subsequent
+  pages. A changed file fails the read; never concatenate different versions.
+- `write` and `replace` with `receipt` return JSON in `out`: `existed` and
+  `old_size`, or `count` and a bounded `sample` for the diff. A missing
+  receipt is never permission to repeat a mutation.
+- `http` with `keep` permits short-lived TLS reuse for bodyless GETs. The
+  server still resolves and vets the destination and parses the response.
+  Only a complete, unambiguous HTTP/1.1 response with a known length can
+  return a socket to the same session, hostname, pinned address and proxy.
+
 Bump `agent/VERSION`, then `make -C agent dist` builds every SKU into
 `agent/dist`, which Fuse serves: Linux amd64, Linux arm64 (needs
 `gcc-aarch64-linux-gnu` and a static aarch64 OpenSSL via `OPENSSL_ARM64`),

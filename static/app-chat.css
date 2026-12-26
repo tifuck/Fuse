@@ -25,30 +25,16 @@
 }
 .chat [data-opening-chat]:not([hidden]) {
   position: absolute;
-  inset: var(--chat-bar-h, 2.5rem) 0 var(--dock-h, 4rem);
+  inset: var(--chat-bar-h, 2.5rem) 0 auto;
   z-index: 5;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: 1rem;
-  padding: 1.5rem;
-  overflow: hidden;
-  background: var(--ink);
-  color: var(--mute);
-  font-size: .875rem;
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--brass), transparent);
 }
-.chat [data-opening-chat] > span {
-  max-width: 100%;
-  white-space: nowrap;
+.chat [data-opening-chat] > * {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chat [data-opening-chat] > div:not(:empty) {
-  width: min(100%, 68ch);
-  overflow: hidden;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--mist);
-  line-height: 1.55;
 }

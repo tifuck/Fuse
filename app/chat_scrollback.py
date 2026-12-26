@@ -68,6 +68,18 @@ def _key(user_id, pk, token):
     return db.connect(), user_id, pk, token
 
 
+def open_size(rows, size):
+    """Keep the newest turn intact, but don't open megabytes of older tool logs."""
+    remaining = 256_000
+    for count, msg in enumerate(reversed(rows[-size:])):
+        remaining -= len(msg.get('content') or '') + len(msg.get('reasoning') or '')
+        for tool in msg.get('tools') or ():
+            remaining -= sum(len(v) for v in tool.values() if isinstance(v, str))
+        if remaining < 0 and count >= 2:
+            return count
+    return size
+
+
 def window(conn, user_id, pk, view, size, raw):
     """Detach the prefix before settlement mutates the displayed rows."""
     from . import chat_views

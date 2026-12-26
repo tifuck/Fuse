@@ -1005,30 +1005,28 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # stall, compact, or hit the wall clock. max_completions 0 / omitted /
         # the legacy 16–24 default means unlimited.
         completion_limit = _coding_completion_limit(agent)
-    project_agents = ""
-    project_agents_name = ""
-    # Connector (fuse-agent) hosts need no vault; SSH hosts fail gracefully inside
-    # the loader (VaultLocked -> short negative cache), so always attempt the load.
-    if project_session and bound_host_id and bound_cwd:
+
+    async def project_instructions():
+        if not (project_session and bound_host_id and bound_cwd):
+            return "", ""
         try:
             from . import workspace as workspace_mod
 
-            project_agents_name, project_agents = await asyncio.wait_for(
+            return await asyncio.wait_for(
                 workspace_mod.load_project_agents(user["id"], bound_host_id, bound_cwd),
                 timeout=4.0,
             )
         except Exception:
             # A slow host must not blank a block the provider already cached:
             # serve the last good body until a read confirms otherwise.
-            project_agents_name, project_agents = workspace_mod.last_project_agents(
+            return workspace_mod.last_project_agents(
                 user["id"], bound_host_id, bound_cwd
             )
-    secrets_noted = False
-    env_secrets: list[str] = []
-    if coding:
-        from . import secret_guard as secret_guard_mod, secret_scan as secret_scan_mod
 
-        if bound_host_id and bound_cwd and not is_child:
+    async def scan_secrets():
+        if coding and bound_host_id and bound_cwd and not is_child:
+            from . import secret_scan as secret_scan_mod
+
             # Find this folder's env files before the first request, so their
             # values can be offered for protection (never raises). A chat's
             # first turn always looks: the files may have changed since
@@ -1036,6 +1034,12 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             first_turn = not any(isinstance(m, dict) and m.get("role") == "assistant" for m in messages)
             with contextlib.suppress(Exception):
                 await secret_scan_mod.ensure_within(user["id"], bound_host_id, bound_cwd, force=first_turn)
+
+    (project_agents_name, project_agents), _ = await asyncio.gather(project_instructions(), scan_secrets())
+    secrets_noted = False
+    env_secrets: list[str] = []
+    if coding:
+        from . import secret_guard as secret_guard_mod, secret_scan as secret_scan_mod
         secrets_noted = await asyncio.to_thread(secret_guard_mod.noted, user["id"])
         env_secrets = await asyncio.to_thread(secret_guard_mod.env_names, user["id"])
     ssh_any = False

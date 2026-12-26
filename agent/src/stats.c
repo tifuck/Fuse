@@ -7,11 +7,19 @@
 #include "outq.h"
 #include "stats.h"
 
-static int s_on = 0;
+#define STATS_PREFIX "{\"v\":1,\"t\":\"stats\","
+
+/* Only the session schedules ticks. The sampler takes the latest request;
+ * a blocked probe never queues a backlog or spawns a second sampler. */
 static int s_interval_ms = 2000;
-static int64_t s_due_ms = 0;
-static int s_have_prev = 0;
-static struct stats_sample s_prev;
+static int64_t s_due_ms;
+static pthread_mutex_t s_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_changed = PTHREAD_COND_INITIALIZER;
+static int s_running, s_on, s_pending;
+static int64_t s_start_ms, s_tick_ms;
+static uint64_t s_generation;
+
+/* Sampler thread only, including descriptor close on reset. */
 static int s_fd_cpu = -1, s_fd_mem = -1, s_fd_net = -1, s_fd_disk = -1;
 static char s_nets[STATS_MAX_DEVS][32];
 static int s_n_nets = 0;
@@ -99,7 +107,7 @@ int stats_format(char *dst, size_t cap, const struct stats_sample *a, const stru
     uint64_t dt = delta(a->cpu_total, b->cpu_total);
     double cpu = dt ? 100.0 * (double)delta(a->cpu_busy, b->cpu_busy) / (double)dt : 0;
     if (cpu > 100) cpu = 100;
-    int n = snprintf(dst, cap, "{\"v\":1,\"t\":\"stats\",\"cpu\":%.1f,\"mem\":[%llu,%llu],\"net\":[%.0f,%.0f]",
+    int n = snprintf(dst, cap, STATS_PREFIX "\"cpu\":%.1f,\"mem\":[%llu,%llu],\"net\":[%.0f,%.0f]",
                      cpu, (unsigned long long)b->mem_used, (unsigned long long)b->mem_total,
                      (double)delta(a->net_rx, b->net_rx) / secs, (double)delta(a->net_tx, b->net_tx) / secs);
     if (b->n_disks > 0 && n > 0 && (size_t)n < cap) {
@@ -136,6 +144,17 @@ static int list_devices(const char *dir, char names[][32]) {
     return n;
 }
 
+int (*g_stats_devices_hook)(const char *, char [][32]);
+
+static int refresh_devices(const char *dir, char names[][32], int *count) {
+    char fresh[STATS_MAX_DEVS][32] = {0};
+    int n = (g_stats_devices_hook ? g_stats_devices_hook : list_devices)(dir, fresh);
+    if (*count == n && memcmp(names, fresh, n * sizeof(*fresh)) == 0) return 0;
+    *count = n;
+    memcpy(names, fresh, n * sizeof(*fresh));
+    return 1;
+}
+
 static void close_fd(int *fd) {
     if (*fd >= 0) close(*fd);
     *fd = -1;
@@ -164,35 +183,124 @@ static void sample(struct stats_sample *s, int64_t now_ms) {
         stats_parse_disk(b, s_disks, s_n_disks, &s->disk_r, &s->disk_w, s->disk_io_ms);
 }
 
+static int sample_frame(struct stats_sample *prev, int64_t *refresh, int64_t now_ms, char *frame, size_t cap) {
+    int changed = 0;
+    if (now_ms >= *refresh) {
+        changed = refresh_devices("/sys/class/net", s_nets, &s_n_nets);
+        changed |= refresh_devices("/sys/block", s_disks, &s_n_disks);
+        *refresh = now_ms + 60000;
+    }
+    struct stats_sample cur;
+    sample(&cur, now_ms);
+    int n = 0;
+    /* A different device set (or order) has no comparable baseline. */
+    if (!changed && prev->at_ms < now_ms) {
+        uint64_t vol_used = 0, vol_total = 0;
+        struct statvfs v;
+        /* shortcut: the root volume only; per-project volumes need the path from the server. */
+        if (statvfs("/", &v) == 0) {
+            vol_total = (uint64_t)v.f_blocks * v.f_frsize;
+            vol_used = (uint64_t)(v.f_blocks - v.f_bfree) * v.f_frsize;
+        }
+        n = stats_format(frame, cap, prev, &cur, vol_used, vol_total);
+    }
+    *prev = cur;
+    return n;
+}
+
+static void *sampler(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&s_mu);
+    while (s_on) {
+        uint64_t gen = s_generation;
+        int64_t start = s_start_ms, refresh = start;
+        pthread_mutex_unlock(&s_mu);
+        s_fd_cpu = open("/proc/stat", O_RDONLY | O_CLOEXEC);
+        s_fd_mem = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+        s_fd_net = open("/proc/net/dev", O_RDONLY | O_CLOEXEC);
+        s_fd_disk = open("/proc/diskstats", O_RDONLY | O_CLOEXEC);
+        struct stats_sample prev = {.at_ms = start};
+        char frame[512];
+        sample_frame(&prev, &refresh, start, frame, sizeof(frame));
+        pthread_mutex_lock(&s_mu);
+        while (gen == s_generation) {
+            if (!s_pending) {
+                pthread_cond_wait(&s_changed, &s_mu);
+                continue;
+            }
+            int64_t tick = s_tick_ms;
+            s_pending = 0;
+            pthread_mutex_unlock(&s_mu);
+            int n = sample_frame(&prev, &refresh, tick, frame, sizeof(frame));
+            pthread_mutex_lock(&s_mu);
+            /* Reset and publication are ordered. No old probe can publish
+             * after unsubscribe or into a new connection. */
+            if (gen == s_generation && n > 0 && out_has_room())
+                out_enqueue(1, (const unsigned char *)frame, (size_t)n);
+        }
+        pthread_mutex_unlock(&s_mu);
+        close_fd(&s_fd_cpu);
+        close_fd(&s_fd_mem);
+        close_fd(&s_fd_net);
+        close_fd(&s_fd_disk);
+        pthread_mutex_lock(&s_mu);
+    }
+    s_running = 0;
+    pthread_mutex_unlock(&s_mu);
+    return NULL;
+}
+
+static void stop_sampling(void) {
+    pthread_mutex_lock(&s_mu);
+    s_generation++;
+    s_on = s_pending = 0;
+    pthread_cond_signal(&s_changed);
+    pthread_mutex_unlock(&s_mu);
+}
+
 void stats_reset(void) {
-    s_on = 0;
-    s_have_prev = 0;
-    close_fd(&s_fd_cpu);
-    close_fd(&s_fd_mem);
-    close_fd(&s_fd_net);
-    close_fd(&s_fd_disk);
+    stop_sampling();
+    /* The socket loop is the only consumer. Unlike job results, a sample
+     * queued before a failed flush must not replay after a reconnect. */
+    pthread_mutex_lock(&g_out_mu);
+    int kept = 0;
+    for (int i = 0; i < g_out_n; i++) {
+        struct out_frame *f = &g_outq[(g_out_head + i) % OUT_QMAX];
+        if (!f->id[0] && f->n >= sizeof(STATS_PREFIX) - 1 && !memcmp(f->data, STATS_PREFIX, sizeof(STATS_PREFIX) - 1))
+            free(f->data);
+        else g_outq[(g_out_head + kept++) % OUT_QMAX] = *f;
+    }
+    if (kept != g_out_n) {
+        for (int i = kept; i < g_out_n; i++) g_outq[(g_out_head + i) % OUT_QMAX].data = NULL;
+        g_out_n = kept;
+        g_out_tail = (g_out_head + kept) % OUT_QMAX;
+        pthread_cond_broadcast(&g_out_space);
+    }
+    pthread_mutex_unlock(&g_out_mu);
 }
 
 void stats_set(int on, int interval_ms, int64_t now_ms) {
     if (!on) {
-        stats_reset();
+        stop_sampling();
         return;
     }
     if (interval_ms < 1000) interval_ms = 1000;
     if (interval_ms > 10000) interval_ms = 10000;
     s_interval_ms = interval_ms;
     if (s_on) return;
+    pthread_mutex_lock(&s_mu);
     s_on = 1;
-    s_fd_cpu = open("/proc/stat", O_RDONLY | O_CLOEXEC);
-    s_fd_mem = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
-    s_fd_net = open("/proc/net/dev", O_RDONLY | O_CLOEXEC);
-    s_fd_disk = open("/proc/diskstats", O_RDONLY | O_CLOEXEC);
-    s_n_nets = list_devices("/sys/class/net", s_nets);
-    s_n_disks = list_devices("/sys/block", s_disks);
-    sample(&s_prev, now_ms);
-    s_have_prev = 1;
+    s_start_ms = now_ms;
     /* The first frame comes a second after the baseline, not a whole interval. */
     s_due_ms = now_ms + 1000;
+    if (!s_running) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, sampler, NULL) == 0) {
+            s_running = 1;
+            pthread_detach(th);
+        } else s_on = 0;
+    }
+    pthread_mutex_unlock(&s_mu);
 }
 
 int stats_wait_ms(int64_t now_ms, int cap) {
@@ -205,21 +313,9 @@ int stats_wait_ms(int64_t now_ms, int cap) {
 void stats_tick(int64_t now_ms) {
     if (!s_on || now_ms < s_due_ms) return;
     s_due_ms = now_ms + s_interval_ms;
-    struct stats_sample cur;
-    sample(&cur, now_ms);
-    if (s_have_prev) {
-        uint64_t vol_used = 0, vol_total = 0;
-        struct statvfs v;
-        /* shortcut: the root volume only; per-project volumes need the path from the server. */
-        if (statvfs("/", &v) == 0) {
-            vol_total = (uint64_t)v.f_blocks * v.f_frsize;
-            vol_used = (uint64_t)(v.f_blocks - v.f_bfree) * v.f_frsize;
-        }
-        char frame[512];
-        int n = stats_format(frame, sizeof(frame), &s_prev, &cur, vol_used, vol_total);
-        /* Lossy: never take the room results and job output need. */
-        if (n > 0 && out_has_room()) out_enqueue(1, (const unsigned char *)frame, (size_t)n);
-    }
-    s_prev = cur;
-    s_have_prev = 1;
+    pthread_mutex_lock(&s_mu);
+    s_tick_ms = now_ms;
+    s_pending = 1;
+    pthread_cond_signal(&s_changed);
+    pthread_mutex_unlock(&s_mu);
 }

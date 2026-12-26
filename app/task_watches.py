@@ -358,7 +358,8 @@ async def _check(item, fire):
         elif why := permissions.check_probe_command(watch.get("command") or "", windows=workspace._is_windows_row(host), cwd=cwd):
             error = f"check command refused: {why}"
         else:
-            result = await probe(user_id, int(host["id"]), watch["command"], cwd)
+            with workspace.host_scope(host):
+                result = await probe(user_id, int(host["id"]), watch["command"], cwd)
             error = result["error"]
     mode = item.get("_assistant")
     mask = None

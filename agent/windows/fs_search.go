@@ -2,17 +2,20 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	slashpath "path"
 	"path/filepath"
 	"regexp"
 	"regexp/syntax"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,7 +26,7 @@ import (
 
 // decodeUTF16 returns UTF-16 text with a BOM (Windows PowerShell's > and
 // Out-File default) as UTF-8; anything else comes back unchanged.
-func decodeUTF16(data []byte) []byte {
+func decodeUTF16(data []byte, stopped func() bool) []byte {
 	var order binary.ByteOrder
 	switch {
 	case len(data) >= 2 && data[0] == 0xff && data[1] == 0xfe:
@@ -33,11 +36,25 @@ func decodeUTF16(data []byte) []byte {
 	default:
 		return data
 	}
-	units := make([]uint16, (len(data)-2)/2)
-	for i := range units {
-		units[i] = order.Uint16(data[2+2*i:])
+	data = data[2:]
+	out := make([]byte, 0, 3*(len(data)/2))
+	units := make([]uint16, min(len(data), grepBlock)/2)
+	for len(data) >= 2 {
+		if stopped != nil && stopped() {
+			return nil
+		}
+		n := min(len(units), len(data)/2)
+		for i := range units[:n] {
+			units[i] = order.Uint16(data[2*i:])
+		}
+		// Keep a surrogate pair together across blocks.
+		if len(data) >= 2*n+2 && 0xd800 <= units[n-1] && units[n-1] <= 0xdbff {
+			n--
+		}
+		out = append(out, string(utf16.Decode(units[:n]))...)
+		data = data[2*n:]
 	}
-	return []byte(string(utf16.Decode(units)))
+	return out
 }
 
 // searchLimit bounds a native directory walk by Fuse's time budget for the
@@ -245,6 +262,9 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 	if err != nil {
 		return "", false, err
 	}
+	if limit.reached() {
+		return "", true, nil
+	}
 	ignores := newIgnoreWalk(root, limit.noIgnore)
 	walk := func(p string, d os.DirEntry, err error) error {
 		if limit.reached() {
@@ -288,7 +308,11 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 		}
 		return nil
 	}
-	for _, start := range globStarts(root, alts) {
+	for _, start := range globStarts(root, alts, limit.walkEnters) {
+		if limit.reached() {
+			err = errSearchStopped
+			break
+		}
 		if err = filepath.WalkDir(start, walk); err != nil {
 			break
 		}
@@ -318,50 +342,50 @@ func globDirSearch(root, pattern, order string, limit searchLimit) (out string, 
 // alone. Every step must be one the walk from root takes under exactly that
 // name (see walkEnters); starts inside another start are dropped and the rest
 // keep the walk's order, so the globScanMax cut keeps the same matches.
-func globStarts(root string, alts []string) []string {
+func globStarts(root string, alts []string, enters func(string, map[string][]string) bool) []string {
 	// A link as root is not followed by the walk, so nothing below it is.
 	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
 		return []string{root}
 	}
-	var starts []string
-	for _, alt := range alts {
+	patterns := make([]string, len(alts))
+	for i, alt := range alts {
 		if strings.ContainsAny(alt, "{}") {
 			// An unmatched brace fails at the first file of the whole walk.
 			return []string{root}
 		}
-		parts := strings.Split(strings.ReplaceAll(alt, `\`, "/"), "/")
-		start := root
-		for _, name := range parts[:len(parts)-1] {
-			if !walkEnters(start, name) {
-				break
+		patterns[i] = strings.ReplaceAll(alt, `\`, "/")
+	}
+	// Group all requests for a prefix before reading it. Only the requested
+	// names (at most braceMax) are kept, even for very wide directories.
+	var starts []string
+	var visit func(string, []string)
+	visit = func(dir string, patterns []string) {
+		children := make(map[string][]string)
+		for _, pattern := range patterns {
+			name, rest, ok := strings.Cut(pattern, "/")
+			_, skip := searchSkipDirs[name]
+			if !ok || skip || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "*?[]") {
+				starts = append(starts, dir)
+				return
 			}
-			start = filepath.Join(start, name)
+			children[name] = append(children[name], rest)
 		}
-		if start == root {
-			return []string{root}
+		if !enters(dir, children) {
+			starts = append(starts, dir)
+			return
 		}
-		starts = append(starts, start)
-	}
-	walkOrder := func(p string) string { return strings.ReplaceAll(p, string(filepath.Separator), "\x00") }
-	sort.Slice(starts, func(i, j int) bool { return walkOrder(starts[i]) < walkOrder(starts[j]) })
-	kept := starts[:1]
-	for _, s := range starts[1:] {
-		if last := kept[len(kept)-1]; s != last && !strings.HasPrefix(s, last+string(filepath.Separator)) {
-			kept = append(kept, s)
+		for _, name := range slices.Sorted(maps.Keys(children)) {
+			visit(filepath.Join(dir, name), children[name])
 		}
 	}
-	return kept
+	visit(root, patterns)
+	return starts
 }
 
-// walkEnters reports whether a walk of dir descends into the literal pattern
-// segment name: dir lists a real directory (not a link) spelled exactly name,
-// so a case-insensitive or short-name lookup never stands in for the
-// case-sensitive match, and skipSearchDir does not skip it.
-func walkEnters(dir, name string) bool {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "*?[]") {
-		return false
-	}
-	if _, skip := searchSkipDirs[name]; skip {
+// walkEnters checks that every requested child is a real directory (not a
+// link) listed under its exact name, never a case-insensitive or short alias.
+func (l searchLimit) walkEnters(dir string, children map[string][]string) bool {
+	if l.reached() {
 		return false
 	}
 	f, err := os.Open(dir)
@@ -369,10 +393,19 @@ func walkEnters(dir, name string) bool {
 		return false
 	}
 	defer f.Close()
-	entries, _ := f.ReadDir(-1)
-	for _, e := range entries {
-		if e.Name() == name {
-			return e.IsDir()
+	found := make(map[string]bool, len(children))
+	for !l.reached() {
+		entries, err := f.ReadDir(128)
+		for _, e := range entries {
+			if _, wanted := children[e.Name()]; wanted && e.IsDir() {
+				found[e.Name()] = true
+				if len(found) == len(children) {
+					return true
+				}
+			}
+		}
+		if err != nil {
+			break
 		}
 	}
 	return false
@@ -467,6 +500,7 @@ func grepDirSearch(root, pattern, include string, maxMatches int, opt grepOpts) 
 // searchMaxColumns caps each printed line, as rg --max-columns does on Linux:
 // the output cap is checked per line, so one huge line grew it unbounded.
 const searchMaxColumns = 1000
+const grepContextMax = 10
 
 func clipSearchLine(s string) string {
 	if len(s) <= searchMaxColumns {
@@ -493,8 +527,8 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 	if opt.context < 0 {
 		opt.context = 0
 	}
-	if opt.context > 10 {
-		opt.context = 10
+	if opt.context > grepContextMax {
+		opt.context = grepContextMax
 	}
 	root = expandHome(root)
 	if maxMatches < 1 || maxMatches > 200 {
@@ -537,15 +571,7 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 		go func() {
 			defer workers.Done()
 			for f := range files {
-				select {
-				case <-scan.stop:
-				default:
-					if opt.limit.reached() {
-						f.err = errSearchStopped
-					} else {
-						f.hits = scan.hits(f)
-					}
-				}
+				f.hits = scan.hits(f)
 				close(f.done)
 			}
 		}()
@@ -555,6 +581,11 @@ func grepDirWalk(root, pattern, include string, maxMatches int, opt grepOpts) (s
 		defer close(queue)
 		defer close(files)
 		walkErr := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			select {
+			case <-scan.stop:
+				return io.EOF
+			default:
+			}
 			if opt.limit.reached() {
 				return errSearchStopped
 			}
@@ -676,10 +707,60 @@ type grepScan struct {
 	stop       chan struct{}
 }
 
+// Check the walk's stop signal between disk reads and during long regex
+// matches. MatchReader preserves anchors and matches spanning blocks.
+const grepBlock = 64 << 10
+
+type grepReader struct {
+	r       io.Reader
+	stopped func() bool
+}
+
+func (r grepReader) Read(p []byte) (int, error) {
+	if r.stopped() {
+		return 0, errSearchStopped
+	}
+	return r.r.Read(p[:min(len(p), grepBlock)])
+}
+
+func (s *grepScan) acquireBig(file *grepFile) bool {
+	var deadline <-chan time.Time
+	if d := s.opt.limit.deadline; !d.IsZero() {
+		timer := time.NewTimer(time.Until(d))
+		defer timer.Stop()
+		deadline = timer.C
+	}
+	select {
+	case s.big <- struct{}{}:
+		return true
+	case <-s.stop:
+		return false
+	case <-s.opt.limit.cancel:
+	case <-deadline:
+	}
+	file.err = errSearchStopped
+	return false
+}
+
 // hits searches one file and returns what the walk prints for it: one entry
 // per match, or one for the file in files and count modes. It stops at
 // maxMatches entries or 64 KiB, past which the walk prints nothing more.
 func (s *grepScan) hits(file *grepFile) []string {
+	stopped := func() bool {
+		select {
+		case <-s.stop:
+			return true // the ordered result is complete, not a timeout
+		default:
+		}
+		if s.opt.limit.reached() {
+			file.err = errSearchStopped
+			return true
+		}
+		return false
+	}
+	if stopped() {
+		return nil
+	}
 	p := file.path
 	tooLarge := func(size int64) bool {
 		if size <= file.max {
@@ -700,87 +781,138 @@ func (s *grepScan) hits(file *grepFile) []string {
 		return nil
 	}
 	if info.Size() > grepWalkFileMax {
-		select {
-		case s.big <- struct{}{}:
-			defer func() { <-s.big }()
-		case <-s.stop:
+		if !s.acquireBig(file) {
 			f.Close()
 			return nil
 		}
+		defer func() { <-s.big }()
+	}
+	if stopped() {
+		f.Close()
+		return nil
 	}
 	buf := bytes.NewBuffer(make([]byte, 0, info.Size()+bytes.MinRead))
-	_, err = buf.ReadFrom(io.LimitReader(f, file.max+1))
+	_, err = buf.ReadFrom(io.LimitReader(grepReader{f, stopped}, file.max+1))
 	f.Close()
 	if err != nil || tooLarge(int64(buf.Len())) {
 		return nil
 	}
-	data := decodeUTF16(buf.Bytes())
-	if len(data) == 0 || !utf8.Valid(data) || !bytes.Contains(data, s.literal) {
+	data := decodeUTF16(buf.Bytes(), stopped)
+	// Validate the entire file before emitting any hits. Don't split a rune
+	// at the block boundary; overlap the literal check across it.
+	found := len(s.literal) == 0
+	for i := 0; i < len(data); {
+		if stopped() {
+			return nil
+		}
+		end := min(i+grepBlock, len(data))
+		if end < len(data) {
+			for end > i+grepBlock-utf8.UTFMax && !utf8.RuneStart(data[end]) {
+				end--
+			}
+		}
+		if !utf8.Valid(data[i:end]) {
+			return nil
+		}
+		if !found {
+			found = bytes.Contains(data[max(0, i-len(s.literal)+1):end], s.literal)
+		}
+		i = end
+	}
+	if !found {
 		return nil
 	}
-	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	return s.matchLines(p, data, stopped)
+}
+
+// Scan one line at a time, retaining only the requested context. Splitting
+// the whole file up front can allocate millions of lines after a stop.
+func (s *grepScan) matchLines(p string, data []byte, stopped func() bool) []string {
 	var b strings.Builder
 	var hits []string
-	switch s.opt.mode {
-	case "files", "count":
-		c := 0
-		for _, line := range lines {
-			if s.re.MatchString(strings.TrimSuffix(line, "\r")) {
-				c++
-				if s.opt.mode == "files" {
-					break
-				}
-			}
-		}
-		if c > 0 {
-			if s.opt.mode == "files" {
-				fmt.Fprintf(&b, "%s\n", p)
-			} else {
-				fmt.Fprintf(&b, "%s:%d\n", p, c)
-			}
-			hits = append(hits, b.String())
-		}
-		return hits
-	}
-	size := 0
+	size, count := 0, 0
 	lastPrinted := -1
-	for i, line := range lines {
-		if !s.re.MatchString(strings.TrimSuffix(line, "\r")) {
-			continue
-		}
-		lo, hi := i-s.opt.context, i+s.opt.context
-		if lo < 0 {
-			lo = 0
-		}
-		if hi >= len(lines) {
-			hi = len(lines) - 1
-		}
-		if lastPrinted >= 0 && lo > lastPrinted+1 && s.opt.context > 0 {
-			b.WriteString("--\n")
-		}
-		if lo <= lastPrinted {
-			lo = lastPrinted + 1
-		}
-		for k := lo; k <= hi; k++ {
-			sep := "-"
-			if k == i || (k > i && s.re.MatchString(strings.TrimSuffix(lines[k], "\r"))) {
-				sep = ":"
-			}
-			if k > i && sep == ":" {
-				// a later match inside this window is printed by its own turn
-				hi = k - 1
-				break
-			}
-			fmt.Fprintf(&b, "%s%s%d%s%s\n", p, sep, k+1, sep, clipSearchLine(strings.TrimSuffix(lines[k], "\r")))
-			lastPrinted = k
+	var before [grepContextMax][]byte
+	printLine := func(i int, sep string, line []byte) {
+		text := string(line[:min(len(line), searchMaxColumns+1)])
+		fmt.Fprintf(&b, "%s%s%d%s%s\n", p, sep, i+1, sep, clipSearchLine(text))
+		lastPrinted = i
+	}
+	flush := func() bool {
+		if b.Len() == 0 {
+			return false
 		}
 		hits = append(hits, b.String())
 		size += b.Len()
 		b.Reset()
-		if len(hits) >= s.maxMatches || size >= 65536 {
-			break
+		return len(hits) >= s.maxMatches || size >= 65536
+	}
+	after := 0
+	for i := 0; len(data) > 0; i++ {
+		if stopped() {
+			return nil
+		}
+		line := data
+		for off := 0; ; off += grepBlock {
+			end := min(len(data), off+grepBlock)
+			if n := bytes.IndexByte(data[off:end], '\n'); n >= 0 {
+				line, data = data[:off+n], data[off+n+1:]
+				break
+			}
+			if end == len(data) {
+				data = nil
+				break
+			}
+			if stopped() {
+				return nil
+			}
+		}
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		var match bool
+		if len(line) > grepBlock {
+			match = s.re.MatchReader(bufio.NewReader(grepReader{bytes.NewReader(line), stopped}))
+			if stopped() { // a stopped reader looks like EOF to regexp
+				return nil
+			}
+		} else {
+			match = s.re.Match(line)
+		}
+		if match {
+			switch s.opt.mode {
+			case "files":
+				return []string{p + "\n"}
+			case "count":
+				count++
+				continue
+			}
+			// A later match ends the previous hit's trailing context.
+			if flush() {
+				return hits
+			}
+			lo := max(i-s.opt.context, lastPrinted+1)
+			if lastPrinted >= 0 && lo > lastPrinted+1 && s.opt.context > 0 {
+				b.WriteString("--\n")
+			}
+			for k := lo; k < i; k++ {
+				printLine(k, "-", before[k%len(before)])
+			}
+			printLine(i, ":", line)
+			after = s.opt.context
+		} else if after > 0 {
+			printLine(i, "-", line)
+			after--
+		} else {
+			before[i%len(before)] = line
+			continue
+		}
+		if after == 0 && flush() {
+			return hits
 		}
 	}
+	if count > 0 {
+		return []string{fmt.Sprintf("%s:%d\n", p, count)}
+	}
+	flush()
 	return hits
 }
 

@@ -151,7 +151,7 @@ static int temp_at(int dfd, char *name, size_t cap) {
     return -1;
 }
 
-int write_file_atomic_limit(const char *path, const char *content, long max, const struct stat *expected) {
+int write_file_atomic_info(const char *path, const char *content, long max, const struct stat *expected, off_t *old_size) {
     if (content && (long)strlen(content) > max) { errno = EFBIG; return -1; }
     char expanded[PATH_MAX];
     if (expand_home(path, expanded, sizeof(expanded)) != 0) return -1;
@@ -241,10 +241,15 @@ int write_file_atomic_limit(const char *path, const char *content, long max, con
     (void)fsync(dfd);
     rc = 0;
 out:;
+    if (!rc && old_size) *old_size = exists ? st.st_size : -1;
     int e = errno;
     close(dfd);
     errno = e;
     return rc;
+}
+
+int write_file_atomic_limit(const char *path, const char *content, long max, const struct stat *expected) {
+    return write_file_atomic_info(path, content, max, expected, NULL);
 }
 
 int write_file_atomic(const char *path, const char *content) {

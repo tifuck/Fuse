@@ -188,8 +188,8 @@ async def stats(ws: WebSocket, host_id: int):
     if not uid or not await asyncio.to_thread(accounts.session_user, ws.session):
         await ws.close(code=4401)
         return
-    host = await asyncio.to_thread(hosts.get_host, uid, host_id)
-    if not host or host["kind"] != "agent" or host["disabled"]:
+    host = await asyncio.to_thread(hosts.host_access, uid, host_id)
+    if not host or host["auth_type"] != "agent" or host["disabled"]:
         await ws.close(code=4404)
         return
     if not _reserve(_stat_sockets, uid):

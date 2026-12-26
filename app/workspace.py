@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import codecs
 import contextlib
 import functools
@@ -738,11 +737,17 @@ _call_host: ContextVar[dict | None] = ContextVar("fuse_workspace_call_host", def
 
 
 async def execute(name: str, arguments: str, *, user_id: int, bound_host_id=None, bound_cwd="", run_id: str = "", thread_id: int | None = None, on_started=None, on_output=None, gate=None, raw: bool = False) -> tuple[str, dict]:
-    token = _call_host.set(None)
-    try:
+    with host_scope(None):
         return await _execute(name, arguments, user_id=user_id, bound_host_id=bound_host_id, bound_cwd=bound_cwd,
                               run_id=run_id, thread_id=thread_id, on_started=on_started, on_output=on_output,
                               gate=gate, raw=raw)
+
+
+@contextlib.contextmanager
+def host_scope(row):
+    token = _call_host.set(row)
+    try:
+        yield
     finally:
         _call_host.reset(token)
 
@@ -773,7 +778,7 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
         msg = "permission mode is read_only"
         return msg, _error_rec(name, msg, kind="not_allowed")
     if name == "kill_command":
-        return _job_kill(user_id, args, thread_id=thread_id)
+        return await _job_kill(user_id, args, thread_id=thread_id)
     if args.get("host") is not None and not isinstance(args.get("host"), str):
         # The tool runner splits a valid run_terminal_command list into one
         # call per host; whatever reaches here would otherwise fall back to
@@ -854,7 +859,7 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
     env_names: list[str] = []
     if name in ("run_terminal_command", "monitor") and args.get("env"):
         env_names, refusal = await asyncio.to_thread(secret_guard.env_request, user_id, args["env"])
-        if not refusal and _is_agent(user_id, host_id) and _agent_version(user_id, host_id) < CONNECTOR_ENV_VERSION:
+        if not refusal and await _is_agent(user_id, host_id) and await _agent_version(user_id, host_id) < CONNECTOR_ENV_VERSION:
             refusal = ("[Fuse] Not run: environment secrets need connector "
                        f"{'.'.join(map(str, CONNECTOR_ENV_VERSION))} or newer on {alias}. It updates itself when idle.")
         if refusal:
@@ -1007,7 +1012,8 @@ async def read_text_file(path: str, *, host: str | None, user_id: int, bound_hos
             _relax_paths(args, root, windows, "read_file")
             root = verdict.root
     try:
-        body, rec = await _read_raw(user_id, host_id, alias, args, root, windows=windows, max_chars=max_chars)
+        with host_scope(row):
+            body, rec = await _read_raw(user_id, host_id, alias, args, root, windows=windows, max_chars=max_chars)
     except VaultLocked:
         raise WorkspaceError("vault locked") from None
     if len(body) > max_chars:
@@ -1025,18 +1031,23 @@ async def read_env_files(user_id, host_id, root: str, *, pick, depth: int, max_c
     if row is None:
         raise WorkspaceError("unknown host")
     alias, windows = _row_alias(row), _is_windows_row(row)
-    if known is None:
-        names, _more = await _list_tree(user_id, host_id, root, depth, windows=windows)
-        known = pick(names)
-    out = []
-    for name in known:
+    slots = asyncio.Semaphore(4)
+
+    async def read(name):
         try:
-            body, _rec = await _read_raw(user_id, host_id, alias, {"path": name}, root, windows=windows, max_chars=max_chars)
+            async with slots:
+                body, _ = await _read_raw(user_id, host_id, alias, {"path": name}, root, windows=windows, max_chars=max_chars)
         except (WorkspaceError, VaultLocked):
-            continue
-        if len(body) <= max_chars:
-            out.append((name.replace("\\", "/"), body))
-    return alias, out
+            return None
+        return (name.replace("\\", "/"), body) if len(body) <= max_chars else None
+
+    with host_scope(row):
+        if known is None:
+            names, _more = await _list_tree(user_id, host_id, root, depth, windows=windows)
+            known = pick(names)
+        async with asyncio.TaskGroup() as group:
+            reads = [group.create_task(read(name)) for name in known]
+    return alias, [task.result() for task in reads if task.result() is not None]
 
 
 # Line-read refusals that a byte read can still answer as text.
@@ -1051,11 +1062,12 @@ async def _read_raw(user_id, host_id, alias, args, root, *, windows: bool, max_c
     limited = args.get("limit") is not None
     left = _int_arg(args, "limit", _READ_MAX_LINES, 1, _READ_MAX_LINES) if limited else None
     body, rec = "", {}
+    page_limit = left or _READ_MAX_LINES
     while len(body) <= max_chars:
         try:
             labeled, rec = await _read(
-                user_id, host_id, alias, {"path": args["path"], "offset": offset, "limit": left or _READ_MAX_LINES}, root,
-                windows=windows, max_chars=max_chars + 1, raw=True,
+                user_id, host_id, alias, {"path": args["path"], "offset": offset, "limit": page_limit}, root,
+                windows=windows, max_chars=max_chars + 1, raw=True, continuation=rec.get("continuation"),
             )
         except WorkspaceError as exc:
             # A file of exactly N full pages: the page after it is EOF.
@@ -1082,10 +1094,12 @@ async def _read_raw(user_id, host_id, alias, args, root, *, windows: bool, max_c
         next_offset = rec.get("next_offset") if isinstance(rec, dict) else None
         if next_offset is None:
             break
+        page_limit = rec.get("page_limit", page_limit)
         if limited:
             left -= next_offset - offset
             if left <= 0:
                 break
+            page_limit = min(left, page_limit)
         offset = next_offset
     return body, rec
 
@@ -1199,7 +1213,7 @@ async def _remote_group_kill(user_id, host_id, token: str) -> bool:
     return result.exit_status == 0
 
 
-def _host_fields(user_id, host_id):
+async def _host_fields(user_id, host_id):
     """auth_type and agent_version of a host: the call's own row when it is
     that host, else one read."""
     row = _call_host.get()
@@ -1207,11 +1221,12 @@ def _host_fields(user_id, host_id):
         return row
     from . import db
 
-    return db.fetchone("SELECT auth_type, agent_version FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
+    return await asyncio.to_thread(
+        db.fetchone, "SELECT id, user_id, auth_type, agent_version, agent_os FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
 
 
-def _is_agent(user_id, host_id) -> bool:
-    row = _host_fields(user_id, host_id)
+async def _is_agent(user_id, host_id) -> bool:
+    row = await _host_fields(user_id, host_id)
     return bool(row) and row["auth_type"] == "agent"
 
 
@@ -1222,6 +1237,7 @@ CONNECTOR_FEATURES_VERSION = (1, 4, 0)
 # First connector that takes "env" on exec: an older one would run the
 # command without it.
 CONNECTOR_ENV_VERSION = (1, 10, 0)
+CONNECTOR_FILE_VERSION = (1, 19, 0)
 
 
 def _parse_version(text: str) -> tuple[int, ...]:
@@ -1229,17 +1245,23 @@ def _parse_version(text: str) -> tuple[int, ...]:
     return tuple(int(p) for p in parts) + (0,) * (3 - len(parts)) if parts else (0, 0, 0)
 
 
-def _agent_version(user_id, host_id) -> tuple[int, ...]:
-    row = _host_fields(user_id, host_id)
+def _file_protocol(user_id, host_id) -> bool:
+    from . import agent_hub
+
+    return _parse_version(agent_hub.connector_version(user_id, host_id)) >= CONNECTOR_FILE_VERSION
+
+
+async def _agent_version(user_id, host_id) -> tuple[int, ...]:
+    row = await _host_fields(user_id, host_id)
     return _parse_version(row["agent_version"] if row else "")
 
 
-def _connector_supports(user_id, host_id, feature: str) -> bool:
-    return _agent_version(user_id, host_id) >= CONNECTOR_FEATURES_VERSION
+async def _connector_supports(user_id, host_id, feature: str) -> bool:
+    return await _agent_version(user_id, host_id) >= CONNECTOR_FEATURES_VERSION
 
 
-def _outdated_connector(user_id, host_id, feature: str) -> WorkspaceError:
-    have = ".".join(str(n) for n in _agent_version(user_id, host_id)) or "unknown"
+async def _outdated_connector(user_id, host_id, feature: str) -> WorkspaceError:
+    have = ".".join(str(n) for n in (await _agent_version(user_id, host_id))) or "unknown"
     need = ".".join(str(n) for n in CONNECTOR_FEATURES_VERSION)
     return WorkspaceError(
         f"{feature} needs connector {need} or newer; this host runs {have}. The connector updates "
@@ -1347,7 +1369,6 @@ foreach ($b in @(__PATHS__)) {
 async def _realpaths(user_id, host_id, paths: list[str]) -> list[str | None]:
     """Where each path really points on the host (symlinks followed), one
     round trip; None where it cannot be resolved. Never raises."""
-    from . import db
     from .permissions import expand_temp
 
     valid = [p for p in paths if "\r" not in p and "\n" not in p]
@@ -1364,13 +1385,13 @@ async def _realpaths(user_id, host_id, paths: list[str]) -> list[str | None]:
         for p in valid
     )
     try:
-        row = await asyncio.to_thread(
-            db.fetchone, "SELECT agent_os FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
+        row = await _host_fields(user_id, host_id)
         if row and _is_windows_row(row):
             data = ",".join(
                 "'" + base64.b64encode(expand_temp(p, True).encode("utf-8")).decode("ascii") + "'" for p in valid)
             script = _WIN_REALPATH_PS.replace("__MARKER__", marker).replace("__PATHS__", data)
-        res = await _run_remote(user_id, host_id, script, "", 10, rate=False, login=False)
+        with host_scope(row):
+            res = await _run_remote(user_id, host_id, script, "", 10, rate=False, login=False)
         out = str(res.stdout or "").replace("\r\n", "\n")
         # Login shells may print banners first; only what follows the marker counts.
         lines = out.split(marker + "\n", 1)[1].split("\n") if marker + "\n" in out else []
@@ -1387,7 +1408,7 @@ async def _run_remote(user_id, host_id, command: str, cwd: str, seconds: int, *,
     rate=False for Fuse's own bookkeeping, which must not spend the model's
     per-host exec budget. login=False skips the login profile on SSH (a
     helper that needs only coreutils need not pay for nvm/conda startup)."""
-    if _is_agent(user_id, host_id):
+    if await _is_agent(user_id, host_id):
         if rate:
             _rate_ok(user_id, host_id)
         data = await _agent_call(
@@ -1821,7 +1842,7 @@ async def _shell(user_id, host_id, alias, args, root, *, windows: bool = False, 
     await _ensure_fuse_temp(user_id, host_id, cwd, windows=windows)
     background = _as_bool(args.get("background"))
     timeout_ms, wait_ms = _command_timeouts(args, background)
-    if _is_agent(user_id, host_id):
+    if await _is_agent(user_id, host_id):
         runner = _make_agent_runner(user_id, host_id, _unbuffered(command, windows), cwd, timeout_ms, env)
     else:
         runner = _make_ssh_runner(user_id, host_id, command, cwd, timeout_ms, env)
@@ -1853,7 +1874,7 @@ async def _shell(user_id, host_id, alias, args, root, *, windows: bool = False, 
     try:
         text, trace = await command_jobs.join(rec["id"], user_id, wait_ms / 1000, run_id=run_id or None)
     except asyncio.CancelledError:
-        command_jobs.kill(rec["id"], user_id)
+        await command_jobs.kill_async(rec["id"], user_id)
         raise
     finally:
         if live:
@@ -1864,7 +1885,7 @@ async def _shell(user_id, host_id, alias, args, root, *, windows: bool = False, 
         # the result arrives on its own. A bare `sleep` stops instead: it was
         # only a wait, and an arrival is what it was waiting for.
         if _is_sleep_command(command):
-            command_jobs.kill(rec["id"], user_id)
+            await command_jobs.kill_async(rec["id"], user_id)
             text, trace = command_jobs.render(rec)
             if early:
                 from .run_inbox import EARLY_RETURN_NOTE
@@ -2116,7 +2137,7 @@ async def _monitor(user_id, host_id, alias, args, root, *, windows: bool = False
     max_events = monitor_mod.max_events(args.get("max_events"))
     if url:
         runner = _make_ws_runner(url, timeout_ms)
-    elif _is_agent(user_id, host_id):
+    elif await _is_agent(user_id, host_id):
         runner = _make_monitor_agent_runner(user_id, host_id, _unbuffered(command, windows), cwd, timeout_ms, env)
     else:
         runner = _make_monitor_ssh_runner(user_id, host_id, command, cwd, timeout_ms, env)
@@ -2160,11 +2181,11 @@ async def _job_output(user_id: int, args: dict, *, thread_id: int | None = None,
     return text, trace
 
 
-def _job_kill(user_id: int, args: dict, *, thread_id: int | None = None) -> tuple[str, dict]:
+async def _job_kill(user_id: int, args: dict, *, thread_id: int | None = None) -> tuple[str, dict]:
     from . import command_jobs
 
     job_id = str(args.get("id") or args.get("child_id") or "")
-    return command_jobs.kill(job_id, user_id, thread_id=thread_id)
+    return await command_jobs.kill_async(job_id, user_id, thread_id=thread_id)
 
 
 def _browse_view(path: str, parent: str, home: str, entries: list) -> dict:
@@ -2218,7 +2239,8 @@ async def browse(user_id: int, host_id: int, path: str = "") -> dict:
     if len(raw) > 400 or any(ord(ch) < 32 for ch in raw):
         raise WorkspaceError("invalid path")
     needle = raw.strip() or "~"
-    if await asyncio.to_thread(_is_agent, user_id, host_id):
+    row = await _host_fields(user_id, host_id)
+    if row and row["auth_type"] == "agent":
         data = await _agent_call(user_id, host_id, "browse", {"path": needle}, 20)
         if data.get("ok") and (data.get("out") or "").lstrip().startswith("{"):
             try:
@@ -2235,14 +2257,6 @@ async def browse(user_id: int, host_id: int, path: str = "") -> dict:
         err = (data.get("error") or "").lower()
         if "unknown" not in err and not data.get("ok"):
             raise _agent_error(data, "browse failed")
-        row = None
-        try:
-            from . import db as _db
-
-            row = await asyncio.to_thread(
-                _db.fetchone, "SELECT * FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
-        except Exception:
-            row = None
         if _is_windows_row(row):
             raise _agent_error(data, "browse failed")
         listing = await _agent_call(
@@ -2292,10 +2306,8 @@ async def make_folder(user_id: int, host_id: int, parent: str, name: str) -> Non
     if not name or len(name) > 255 or name in (".", "..") or any(ch in name for ch in '/\\') or any(ord(ch) < 32 for ch in name):
         raise WorkspaceError("invalid folder name")
     cwd = parent.strip() or "~"
-    if _is_agent(user_id, host_id):
-        from . import db as _db
-
-        row = _db.fetchone("SELECT * FROM user_hosts WHERE id=? AND user_id=?", (host_id, user_id))
+    row = await _host_fields(user_id, host_id)
+    if row and row["auth_type"] == "agent":
         cmd = (f"New-Item -ItemType Directory -Path {_ps_literal(name)} -ErrorAction Stop | Out-Null"
                if _is_windows_row(row) else f"mkdir -- {shlex.quote(name)}")
         data = await _agent_call(user_id, host_id, "exec", {"cwd": cwd, "cmd": cmd, "timeout_ms": 10000}, 14)
@@ -2722,6 +2734,33 @@ def _agent_read_clipped(data: dict, source: str) -> bool:
     )
 
 
+async def _connector_page(user_id, host_id, path, offset, limit, continuation):
+    args = {"path": path, "offset": offset, "limit": limit, "page": True}
+    if continuation:
+        args["cursor"], args["identity"] = continuation
+    data = await _agent_call(user_id, host_id, "read", args, 30)
+    if not data.get("ok"):
+        if not continuation and "directory" in _exec_text(data).lower():
+            raise WorkspaceError("path is a directory; use list_dir to list it")
+        raise _agent_error(data, "read failed")
+    try:
+        page = json.loads(data["out"])
+        text, cursor, identity, eof = page["text"], page["cursor"], page["identity"], page["eof"]
+        if (not isinstance(text, str) or type(cursor) is not int or not 0 <= cursor <= 64 * 1024 * 1024
+                or not isinstance(identity, str) or not 0 < len(identity) <= 512 or type(eof) is not bool
+                or (not eof and not text.endswith("\n")) or "\x00" in text
+                or text.count("\n") + int(bool(text) and not text.endswith("\n")) > limit):
+            raise ValueError
+        if continuation and identity != continuation[1]:
+            raise WorkspaceError("file changed while it was being read; retry read_file")
+        start = cursor - len(text.encode("utf-8"))
+        if start < 0 or (continuation and start != continuation[0]) or (offset == 1 and start != 0):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, RecursionError):
+        raise WorkspaceError("invalid connector read response") from None
+    return text, None if eof else (cursor, identity)
+
+
 async def _agent_read_ahead(user_id, host_id, path: str, offset: int, limit: int) -> tuple[str, bool] | None:
     """One read of limit+1 lines: (the first `limit` lines, whether more
     follow). None when the connector caps the page below limit+1 or the read
@@ -2836,15 +2875,15 @@ async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=Fals
     from . import file_images
 
     payload = bytearray()
-    if _is_agent(user_id, host_id):
+    if await _is_agent(user_id, host_id):
         from . import agent_hub
 
-        identity = None
-        size = None
+        from .workspace_ops.copy import binary_tail, decode_binary
         chunk_max = _binary_chunk(agent_hub.connector_version(user_id, host_id))
-        while True:
+
+        async def read(offset, limit):
             data = await _agent_call(user_id, host_id, "read_binary", {
-                "path": path, "offset": len(payload), "limit": chunk_max,
+                "path": path, "offset": offset, "limit": limit,
             }, 30)
             if not data.get("ok"):
                 raise _image_read_error(data)
@@ -2855,35 +2894,23 @@ async def _image_read_bounded(user_id, host_id, alias, path, args, *, probe=Fals
                     raise ValueError
                 if not data.get("ok"):
                     raise _image_read_error(data)
-                if not isinstance(data["data"], str) or len(data["data"]) > 4 * ((chunk_max + 2) // 3):
-                    raise ValueError
-                chunk = base64.b64decode(data["data"], validate=True)
-                current_size = data["size"]
-                current_identity = data["identity"]
-                eof = data["eof"]
-                if (type(current_size) is not int or current_size < 0 or not current_identity
-                        or type(eof) is not bool or len(chunk) > chunk_max):
-                    raise ValueError
-            except (KeyError, TypeError, ValueError, binascii.Error):
+                return decode_binary(data, limit)
+            except (TypeError, ValueError):
                 raise WorkspaceError("invalid connector binary response") from None
-            if identity is None:
-                _image_arguments(args, file_images.image_magic(chunk))
-                if probe and not file_images.image_magic(chunk):
-                    return None
-                identity, size = current_identity, current_size
-                if size > file_images.MAX_SOURCE:
-                    raise WorkspaceError("file exceeds 20 MiB; read part of it with grep or run_terminal_command")
-            elif identity != current_identity or size != current_size:
-                raise WorkspaceError("image changed while it was being read; retry read_file")
-            payload.extend(chunk)
-            if len(payload) > file_images.MAX_SOURCE or len(payload) > size:
-                raise WorkspaceError("invalid connector image size")
-            if eof:
-                if len(payload) != size:
-                    raise WorkspaceError("incomplete connector image read")
-                break
-            if not chunk or len(payload) == size:
-                raise WorkspaceError("incomplete connector image read")
+
+        first, size, identity, eof = await read(0, chunk_max)
+        _image_arguments(args, file_images.image_magic(first))
+        if probe and not file_images.image_magic(first):
+            return None
+        if size > file_images.MAX_SOURCE:
+            raise WorkspaceError("file exceeds 20 MiB; read part of it with grep or run_terminal_command")
+        if len(first) != min(size, chunk_max) or eof != (len(first) == size):
+            raise WorkspaceError("incomplete connector image read")
+        payload.extend(first)
+        changed = "image changed while it was being read; retry read_file"
+        async with contextlib.aclosing(binary_tail(read, chunk_max, first, size, identity, changed)) as tail:
+            async for chunk in tail:
+                payload.extend(chunk)
     else:
         lease = await _sftp(user_id, host_id)
         async with lease as sftp:
@@ -2953,7 +2980,8 @@ def _image_args(args: dict) -> bool:
     return posixpath.splitext(str(args.get("path") or ""))[1].lower() in file_images.EXTENSIONS or "frame" in args
 
 
-async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, max_chars: int | None = None, raw: bool = False):
+async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, max_chars: int | None = None,
+                raw: bool = False, continuation=None):
     path = _confine(str(args.get("path") or ""), root, windows=windows)
     from . import file_images
 
@@ -2964,10 +2992,16 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
     offset = _int_arg(args, "offset", 1, 1, 10_000_000)
     limit = _int_arg(args, "limit", _READ_DEFAULT_LIMIT, 1, _READ_MAX_LINES)
     chars = _READ_MAX_CHARS if max_chars is None else max_chars
-    if _is_agent(user_id, host_id):
+    if await _is_agent(user_id, host_id):
         limit = min(limit, _READ_MAX_LINES)
         try:
-            ahead = None if raw else await _agent_read_ahead(user_id, host_id, path, offset, limit)
+            if _file_protocol(user_id, host_id):
+                source, continuation = await _connector_page(user_id, host_id, path, offset, limit, continuation)
+                ahead = (source, continuation is not None)
+            elif continuation:
+                raise WorkspaceError("connector changed while reading; retry read_file")
+            else:
+                ahead = None if raw else await _agent_read_ahead(user_id, host_id, path, offset, limit)
             if ahead is not None:
                 source, got_limit = ahead[0], limit
             else:
@@ -2993,13 +3027,15 @@ async def _read(user_id, host_id, alias, args, root, *, windows: bool = False, m
             raise WorkspaceError(f"offset {offset} is beyond the end of the file")
         if raw:
             body = source[:chars]
+            more = ahead[1] if ahead is not None else len(chunk) >= got_limit
             return _label(alias, body), {
                 "name": "read_file",
                 "status": "done",
                 "host": alias,
                 "path": path,
                 "preview": body[:800],
-                "next_offset": offset + len(chunk) if len(chunk) >= got_limit else None,
+                "next_offset": offset + len(chunk) if more else None,
+                "continuation": continuation, "page_limit": got_limit,
             }
         more = False
         total = None
@@ -3104,12 +3140,12 @@ async def _list_tree(user_id, host_id, path: str, depth: int, *, windows: bool) 
     """Recursive listing to `depth` levels. Returns (relative names, more)."""
     names: list[str] = []
     more = False
-    if _is_agent(user_id, host_id):
+    if await _is_agent(user_id, host_id):
         if windows:
             # Native walk (connector 1.4.0+): PowerShell recursion is not a
             # dependable listing primitive across Windows hosts.
-            if not _connector_supports(user_id, host_id, "list_depth"):
-                raise _outdated_connector(user_id, host_id, "list_dir depth")
+            if not await _connector_supports(user_id, host_id, "list_depth"):
+                raise await _outdated_connector(user_id, host_id, "list_dir depth")
             data = await _agent_call(user_id, host_id, "list", {"path": path, "depth": depth}, 18)
             if not data.get("ok"):
                 raise _agent_error(data, "list failed")
@@ -3189,7 +3225,7 @@ async def _list(user_id, host_id, alias, args, root, *, windows: bool = False, r
         return _label(alias, listing), {"name": "list_dir", "status": "done", "host": alias, "path": path, "preview": listing[:800]}
     names: list[str] = []
     more = False
-    if _is_agent(user_id, host_id):
+    if await _is_agent(user_id, host_id):
         out = ""
         got = False
         truncated = False
@@ -3280,7 +3316,7 @@ async def _tool_exec(user_id, host_id, cmd: str, cwd: str, seconds: int) -> dict
     """Run a bounded, read-only tool command (grep/glob/list) on either
     transport. Returns {exit, out, err, timed_out}; never raises on a
     timeout — partial stdout is kept."""
-    if _is_agent(user_id, host_id):
+    if await _is_agent(user_id, host_id):
         data = await _agent_call(
             user_id,
             host_id,
@@ -3331,7 +3367,7 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
         regex = "".join(_ere_char(c) for c in pattern)
     include = _grep_include_arg(args)
     # The native Windows walk stops at 200 hits even when run_code asks for more.
-    native = windows and _is_agent(user_id, host_id)
+    native = windows and await _is_agent(user_id, host_id)
     ceiling = _CODE_GREP_MAX_MATCHES if code and not native else _GREP_MAX_MATCHES
     max_matches = _grep_max_matches(args, ceiling)
     ignore_case = _as_bool(args.get("case_insensitive"))
@@ -3350,8 +3386,8 @@ async def _grep(user_id, host_id, alias, args, root, *, windows: bool = False, c
         include = _scope_glob(include, path, _search_target(path, root, windows=True)[1], windows=True)
         req = {"path": path, "pattern": ("(?i)" + regex) if ignore_case else regex, "include": include, "max_matches": max_matches, "no_ignore": no_ignore}
         if mode != "content" or context:
-            if not _connector_supports(user_id, host_id, "grep_modes"):
-                raise _outdated_connector(user_id, host_id, "grep output_mode/context")
+            if not await _connector_supports(user_id, host_id, "grep_modes"):
+                raise await _outdated_connector(user_id, host_id, "grep output_mode/context")
             req.update(mode={"files_with_matches": "files", "count": "count"}.get(mode, "content"), context=context)
         # timeout_s: connectors that know it stop the walk there and send what
         # they found, flagged timeout, instead of outliving Fuse's wait.
@@ -3433,7 +3469,7 @@ async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False, c
     no_ignore = _as_bool(args.get("no_ignore"))
     order = _glob_order_arg(args)
     # The native Windows walk only returns the first 400 paths.
-    native = windows and _is_agent(user_id, host_id)
+    native = windows and await _is_agent(user_id, host_id)
     limit = _CODE_GLOB_MAX_PATHS if code and not native else _GLOB_MAX_PATHS
     notes: list[str] = []
     if native:
@@ -3441,7 +3477,7 @@ async def _glob(user_id, host_id, alias, args, root, *, windows: bool = False, c
         req = {"path": path, "pattern": pattern, "no_ignore": no_ignore}
         native_order = "path"
         if order == "modified":
-            if _connector_supports(user_id, host_id, "glob_sort"):
+            if await _connector_supports(user_id, host_id, "glob_sort"):
                 req["sort"] = native_order = "modified"
             else:
                 notes.append("(sorted by path: this connector version cannot sort by modification time yet)")
@@ -3538,7 +3574,7 @@ def _serialize_file_mutation(fn):
     async def wrapped(user_id, host_id, alias, args, root, *, windows=False, **kwargs):
         path = _confine(str(args.get("path") or ""), root, windows=windows)
         async with _mutation_lock(user_id, host_id, path, windows=windows):
-            budget = None if _is_agent(user_id, host_id) else _SFTP_MUTATION_S
+            budget = None if await _is_agent(user_id, host_id) else _SFTP_MUTATION_S
             try:
                 async with asyncio.timeout(budget):
                     return await fn(user_id, host_id, alias, args, root, windows=windows, **kwargs)
@@ -3579,6 +3615,15 @@ def _write_receipt(path: str, size: int, *, existed: bool | None, old_size=None)
     return f"{'overwrote' if existed else 'wrote'} {path} ({size} bytes)"
 
 
+def _mutation_receipt(data):
+    # A bad or legacy receipt is not a failed mutation. Never retry it.
+    try:
+        receipt = json.loads(data.get("out") or "")
+    except (ValueError, TypeError, RecursionError):
+        return {}
+    return receipt if isinstance(receipt, dict) else {}
+
+
 @_serialize_file_mutation
 async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
     _require(args, "path", "content")
@@ -3593,11 +3638,17 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
     size = len(content.encode("utf-8"))
     if size > 400_000:
         raise WorkspaceError("content exceeds 400000 UTF-8 bytes; split the write")
-    if _is_agent(user_id, host_id):
+    if await _is_agent(user_id, host_id):
         existed = old_size = None
-        # One read-only stat: refuse a directory, report an overwrite, and
-        # create a missing parent directory up front instead of failing.
-        info = await _agent_probe_file(user_id, host_id, path, windows=windows)
+        from .permissions import in_fuse_temp
+
+        receipt_requested = _file_protocol(user_id, host_id)
+        payload = {"path": path, "content": content}
+        if receipt_requested:
+            payload["receipt"] = True
+        # Fuse temp directories still need the private-parent ownership checks.
+        probe = not receipt_requested or in_fuse_temp(path, windows)
+        info = await _agent_probe_file(user_id, host_id, path, windows=windows) if probe else None
         if info is not None:
             if info.get("kind") == "dir":
                 raise WorkspaceError(f"{path} is a directory, not a file. Pass a file path.")
@@ -3608,7 +3659,7 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
 
         async def attempt() -> dict:
             try:
-                return await _agent_call(user_id, host_id, "write", {"path": path, "content": content}, 45)
+                return await _agent_call(user_id, host_id, "write", payload, 45)
             except WorkspaceError as exc:
                 if exc.detail == "payload too large":
                     raise WorkspaceError(
@@ -3633,6 +3684,11 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
                     )
             else:
                 raise refined
+        if receipt_requested:
+            result = _mutation_receipt(data)
+            if type(result.get("existed")) is bool:
+                existed = result["existed"]
+                old_size = result.get("old_size") if type(result.get("old_size")) is int else None
         receipt = _write_receipt(path, size, existed=existed, old_size=old_size)
         return _label(alias, receipt), {"name": "write_file", "status": "done", "host": alias, "path": path}
     lease = await _sftp(user_id, host_id)
@@ -3718,10 +3774,12 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
     kept = [n for n in range(1, total + 1) if n not in skipped]
     skip_note = (f"\n(Skipped edit{'s' if len(skipped) > 1 else ''} {', '.join(map(str, skipped))} of {total}: "
                  "its old_string and new_string are identical.)" if skipped else "")
-    if _is_agent(user_id, host_id):
-        if multi and len(edits) > 1 and not _connector_supports(user_id, host_id, "multi_edit"):
-            raise _outdated_connector(user_id, host_id, "Several edits in one call")
+    if await _is_agent(user_id, host_id):
+        if multi and len(edits) > 1 and not await _connector_supports(user_id, host_id, "multi_edit"):
+            raise await _outdated_connector(user_id, host_id, "Several edits in one call")
         payload: dict = {"path": path}
+        if _file_protocol(user_id, host_id):
+            payload["receipt"] = True
         if multi and len(edits) > 1:
             payload["edits"] = [{"old_string": o, "new_string": n, "replace_all": a} for o, n, a in edits]
         else:
@@ -3738,7 +3796,7 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
                 ) from exc
             raise
         error = str(data.get("error") or "").strip().lower()
-        if "edits" not in payload:
+        if "edits" not in payload and not payload.get("receipt"):
             old, new, replace_all = edits[0]
             if not data.get("ok") and "not found" in error and "\r" not in old and "\n" in old:
                 # Legacy connectors match bytes exactly while read_file strips \r,
@@ -3762,15 +3820,16 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
                     error = str(data.get("error") or "").strip().lower()
         if data.get("ok"):
             count = len(edits)
-            out = str(data.get("out") or "")
-            match = re.search(r"(\d+)\s+replacement", out)
-            if match:
-                count = int(match.group(1))
-            # The connector applies the edit remotely; fetch the first page of
-            # the edited file so the result carries real line numbers, like the
-            # SSH path. A missing sample (large file, legacy connector) just
-            # drops the numbered snippet and the @@ headers.
-            fresh = await _agent_read_sample(user_id, host_id, path)
+            if payload.get("receipt"):
+                result = _mutation_receipt(data)
+                if type(result.get("count")) is int and result["count"] > 0:
+                    count = result["count"]
+                fresh = result.get("sample") if isinstance(result.get("sample"), str) else ""
+            else:
+                match = re.search(r"(\d+)\s+replacement", str(data.get("out") or ""))
+                if match:
+                    count = int(match.group(1))
+                fresh = await _agent_read_sample(user_id, host_id, path)
             starts: list[int | None] = []
             snippet = ""
             for _o, n, _a in edits:
@@ -3869,14 +3928,20 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
 
 async def _probe_instruction_names(user_id, host_id, root, windows):
     """A capped listing cannot rule out any higher-priority instruction file."""
-    if _is_agent(user_id, host_id):
-        for name in AGENTS_FILENAMES:
-            path = (ntpath if windows else posixpath).join(root or "~", name)
-            info = await _agent_probe_file(user_id, host_id, path, windows=windows)
-            if not info:
-                raise WorkspaceError("could not verify project instructions")
-            if info["kind"] not in ("missing", "dir"):
-                return name
+    if await _is_agent(user_id, host_id):
+        # Probe in priority order in a single shell, without reading any file.
+        if windows:
+            names = ",".join(map(_ps_literal, AGENTS_FILENAMES))
+            cmd = (f"foreach ($n in @({names})) {{ "
+                   "if (Test-Path -LiteralPath $n -PathType Leaf -ErrorAction Stop) { $n; exit 0 } }; 'missing'")
+        else:
+            names = shlex.join(AGENTS_FILENAMES)
+            cmd = f'for n in {names}; do if [ -f "$n" ]; then echo "$n"; exit 0; fi; done; echo missing'
+        result = await _agent_call(user_id, host_id, "exec", {"cwd": _agent_cwd(root), "cmd": cmd, "timeout_ms": 8000}, 12)
+        name = str(result.get("out") or "").strip()
+        if not result.get("ok") or name not in (*AGENTS_FILENAMES, "missing"):
+            raise WorkspaceError("could not verify project instructions")
+        return "" if name == "missing" else name
     else:
         async with await _sftp(user_id, host_id) as sftp:
             folder = await _sftp_expand_home(sftp, root or "~", int(host_id))
@@ -3914,10 +3979,12 @@ async def load_project_agents(user_id, bound_host_id, bound_cwd: str = "", repor
         if report is not None:
             report["reason"] = reason
         return _agents_fail(key, now, reason)
-    alias = _row_alias(row)
-    host_id = _row_id(row)
-    root = host_root(row, bound_host_id, bound_cwd)
-    windows = _is_windows_row(row)
+    with host_scope(row):
+        return await _load_instructions(user_id, row, host_root(row, bound_host_id, bound_cwd), key, now, report)
+
+
+async def _load_instructions(user_id, row, root, key, now, report):
+    alias, host_id, windows = _row_alias(row), _row_id(row), _is_windows_row(row)
     try:
         async with asyncio.timeout(15):
             listing, rec = await _list(user_id, host_id, alias, {"path": "."}, root, windows=windows)
@@ -3964,13 +4031,14 @@ async def load_project_agents(user_id, bound_host_id, bound_cwd: str = "", repor
         return "", ""
     body = ""
     offset = 1
+    rec = {}
     try:
         # Read one extra character to detect truncation.
         while len(body) <= AGENTS_MAX:
             try:
                 labeled, rec = await _read(
                     user_id, host_id, alias, {"path": chosen, "offset": offset, "limit": _READ_MAX_LINES}, root,
-                    windows=windows, max_chars=AGENTS_MAX + 1, raw=True,
+                    windows=windows, max_chars=AGENTS_MAX + 1, raw=True, continuation=rec.get("continuation"),
                 )
                 if isinstance(rec, dict) and rec.get("status") == "error":
                     raise WorkspaceError(rec.get("error") or "read failed")

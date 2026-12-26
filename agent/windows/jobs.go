@@ -388,18 +388,40 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 		}
 		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: string(out), TerminationConfirmed: true})
 	case "read":
-		out, err := readFileSlice(jsonStr(msg, "path", ""), jsonInt(msg, "offset", 1), jsonInt(msg, "limit", 200))
+		path := jsonStr(msg, "path", "")
+		offset, limit := jsonInt(msg, "offset", 1), jsonInt(msg, "limit", 200)
+		var out string
+		var err error
+		if jsonFlag(msg, "page") {
+			cursor, valid := binaryInt(msg, "cursor", 0, 1, textScanMax)
+			identity, _ := msg["identity"].(string)
+			_, hasID := msg["identity"]
+			if !valid || (cursor == 0 && hasID) || (cursor != 0 && identity == "") {
+				s.sendRes(id, false, 1, "", "", "invalid read cursor or identity")
+				return
+			}
+			out, err = readFilePage(path, offset, limit, cursor, identity)
+		} else {
+			out, err = readFileSlice(path, offset, limit)
+		}
 		if err != nil {
 			s.sendRes(id, false, 1, "", "", err.Error())
 			return
 		}
-		s.sendRes(id, true, 0, out, "", "")
+		// As with read_binary, never clip encoded JSON at outCap.
+		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: out, TerminationConfirmed: true})
 	case "write":
-		if err := writeFileAtomic(jsonStr(msg, "path", ""), jsonStr(msg, "content", "")); err != nil {
+		var receipt writeReceipt
+		if err := writeFileAtomicInfo(jsonStr(msg, "path", ""), jsonStr(msg, "content", ""), writeFileMax, nil, &receipt); err != nil {
 			s.sendRes(id, false, 1, "", err.Error(), "write failed")
 			return
 		}
-		s.sendRes(id, true, 0, "wrote", "", "")
+		out := "wrote"
+		if jsonFlag(msg, "receipt") {
+			js, _ := json.Marshal(receipt)
+			out = string(js)
+		}
+		s.sendRes(id, true, 0, out, "", "")
 	case "list":
 		out, err := listTree(jsonStr(msg, "path", "."), jsonInt(msg, "depth", 1))
 		if err != nil {
@@ -449,10 +471,9 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 		}
 		s.sendResFull(id, true, 0, out, "", "", partial, true)
 	case "replace":
-		var msgOut string
-		var err error
+		var edits []fileEdit
 		if raw, ok := msg["edits"].([]any); ok {
-			edits := make([]fileEdit, 0, len(raw))
+			edits = make([]fileEdit, 0, len(raw))
 			for _, item := range raw {
 				m, _ := item.(map[string]any)
 				if m == nil {
@@ -460,15 +481,15 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 				}
 				edits = append(edits, fileEdit{jsonStr(m, "old_string", ""), jsonStr(m, "new_string", ""), jsonBool(m)})
 			}
-			msgOut, err = replaceEdits(jsonStr(msg, "path", ""), edits)
 		} else {
-			msgOut, err = replaceFile(jsonStr(msg, "path", ""), jsonStr(msg, "old", ""), jsonStr(msg, "new", ""), jsonBool(msg))
+			edits = []fileEdit{{jsonStr(msg, "old", ""), jsonStr(msg, "new", ""), jsonBool(msg)}}
 		}
+		msgOut, err := replaceEditsResult(jsonStr(msg, "path", ""), edits, jsonFlag(msg, "receipt"))
 		if err != nil {
 			s.sendRes(id, false, 1, "", "", err.Error())
 			return
 		}
-		s.sendRes(id, true, 0, msgOut, "", "")
+		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: msgOut, TerminationConfirmed: true})
 	default:
 		// op=kill is intentionally gone: it read its target from "id", which is
 		// the job's own id - it could only ever cancel itself. Cancellation

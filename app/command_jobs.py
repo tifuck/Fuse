@@ -430,7 +430,7 @@ def _abandon_launch(job_id: str) -> None:
     with db.tx() as conn:
         conn.execute(
             "UPDATE command_jobs SET status='cancelled', error='cancelled before start', finished_at=?,"
-            " termination_confirmed=1 WHERE id=? AND status='running'",
+            " termination_confirmed=1, notify=0 WHERE id=? AND status='running'",
             (db.now(), job_id),
         )
 
@@ -444,8 +444,8 @@ def _insert_job_row(
         conn.execute(
             "INSERT INTO command_jobs (id,user_id,host_id,host,thread_id,run_id,command,cwd,"
             "background,timeout_ms,status,created_at,started_at,kind,source,url,pattern,event_count,"
-            "max_events,delivered_event_seq,description)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "max_events,delivered_event_seq,description,notify)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 job_id,
                 int(user_id),
@@ -468,6 +468,7 @@ def _insert_job_row(
                 int(max_events),
                 0,
                 clean_description(description),
+                int(kind in _NOTIFIED),
             ),
         )
         if thread_id:
@@ -537,11 +538,6 @@ def _start_rec(
 _NOTIFIED = ("monitor", "code")
 
 
-def _set_monitor_notify(job_id: str) -> None:
-    with db.tx() as conn:
-        conn.execute("UPDATE command_jobs SET notify=1 WHERE id=?", (job_id,))
-
-
 def _normalize_launch(
     *, kind: str, url: str, command: str, background: bool, max_events: int,
 ) -> tuple[str, str, bool, int]:
@@ -585,8 +581,6 @@ def launch(
         now=now, kind=kind, source=source, url=url, pattern=pattern, max_events=max_events,
         description=description,
     )
-    if kind in _NOTIFIED:
-        _set_monitor_notify(job_id)
     return _start_rec(
         runner=runner, job_id=job_id, user_id=user_id, host_id=host_id, host=host,
         thread_id=thread_id, run_id=run_id, command=command, cwd=cwd, background=background,
@@ -601,7 +595,6 @@ async def launch_async(**kwargs) -> dict:
     Same admission order (caps, then the durable row, then the supervisor
     task); the INSERT is an admitted write, so it drains on cancellation.
     """
-    ensure_schema()
     kind, source, background, max_events = _normalize_launch(
         kind=kwargs.get("kind", "command"), url=kwargs.get("url", ""),
         command=kwargs.get("command", ""), background=kwargs.get("background", False),
@@ -620,6 +613,7 @@ async def launch_async(**kwargs) -> dict:
         # Flag from inside the drained write: a cancellation raised after the
         # INSERT committed must still close the row.
         nonlocal inserted
+        ensure_schema()
         _insert_job_row(**row)
         inserted = True
 
@@ -633,8 +627,6 @@ async def launch_async(**kwargs) -> dict:
             url=kwargs.get("url", ""), pattern=kwargs.get("pattern", ""), max_events=max_events,
             description=kwargs.get("description", ""),
         )
-        if kind in _NOTIFIED:
-            await durable_call(_set_monitor_notify, job_id)
     except BaseException:
         if inserted:
             # Cancelled between the INSERT and the supervisor: nothing will
@@ -740,9 +732,8 @@ def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
     rec["_last_event"] = envelope
     rec["_last_event_lines"] = list(lines)
     rec["_last_event_at"] = time.monotonic()
-    # Sink callbacks run synchronously on the event loop (SSH drain tasks,
-    # connector chunk frames). Persistence and delivery are ordered through
-    # the per-job writer task instead of blocking the loop here.
+    # Batches return to the loop in order. The per-job writer keeps that
+    # order through persistence and delivery without blocking the loop.
     queue = rec.get("_write_queue")
     if queue is not None:
         queue.put_nowait((envelope, seq, int(rec["event_count"])))
@@ -882,8 +873,6 @@ async def _supervise(rec: dict, runner) -> None:
         async with asyncio.timeout(outer) as deadline:
             rec["_deadline"] = deadline  # arm_background may move it earlier
             result = await runner(sink)
-        if batcher is not None:
-            await batcher.close()
         code = getattr(result, "exit_status", None)
         code = int(code) if isinstance(code, int) else None
         combined = str(getattr(result, "output", "") or "")
@@ -891,7 +880,8 @@ async def _supervise(rec: dict, runner) -> None:
             _append_out(rec, combined)
             if batcher is not None:
                 batcher.feed(combined)
-                await batcher.close()
+        if batcher is not None:
+            await batcher.close()
         # An automatic stop ends the watch, not necessarily the remote command.
         if rec.get("_firehose") or rec.get("_max_events_hit"):
             rec["termination_confirmed"] = code is not None and code >= 0
@@ -916,7 +906,7 @@ async def _supervise(rec: dict, runner) -> None:
         )
     except agent_hub.Released:
         # detach(): no terminal state, the job goes on without this process.
-        rec["_held_lines"] = batcher.freeze() if batcher is not None else {}
+        rec["_held_lines"] = await batcher.freeze() if batcher is not None else {}
         await drain_writer()
         try:
             await asyncio.to_thread(_save_detached, rec)
@@ -1494,6 +1484,13 @@ def _get_scoped(job_id: str, user_id: int, thread_id=None) -> dict | None:
     return rec
 
 
+async def _get_scoped_async(job_id: str, user_id: int, thread_id=None) -> dict | None:
+    job_id = str(job_id or "")
+    if job_id in _live:
+        return _get_scoped(job_id, user_id, thread_id)
+    return await asyncio.to_thread(_get_scoped, job_id, user_id, thread_id)
+
+
 def mark_notified(rec: dict) -> None:
     """The running envelope reached the model: terminal results must be delivered.
 
@@ -1559,6 +1556,10 @@ def arm_background(rec: dict, limit_ms: int = BACKGROUND_DEFAULT_MS) -> None:
 _NOT_FOUND = "job not found (command jobs only; if this is a subagent id, use get_subagent_output)"
 
 
+def _not_found(tool: str, job_id: str) -> tuple[str, dict]:
+    return _NOT_FOUND, {"name": tool, "status": "error", "error": "not found", "child_id": str(job_id or "")}
+
+
 def _acknowledge(rec: dict) -> None:
     """An inline terminal receipt supersedes automatic delivery."""
     if not rec.get("notify"):
@@ -1582,14 +1583,9 @@ async def join(job_id: str, user_id: int, wait_s: float, *, thread_id=None, run_
     inbox (run_inbox): the trace then carries early_return so the caller can
     say why it is still running.
     """
-    rec = _get_scoped(str(job_id or ""), int(user_id), thread_id)
+    rec = await _get_scoped_async(job_id, user_id, thread_id)
     if rec is None:
-        return _NOT_FOUND, {
-            "name": "get_command_output",
-            "status": "error",
-            "error": "not found",
-            "child_id": str(job_id or ""),
-        }
+        return _not_found("get_command_output", job_id)
     inspect_only = _is_monitor(rec) and rec.get("status") not in TERMINAL
     wait_for = 0.0 if inspect_only else wait_s
     arrival = ""
@@ -1623,14 +1619,20 @@ async def join(job_id: str, user_id: int, wait_s: float, *, thread_id=None, run_
 def kill(job_id: str, user_id: int, *, thread_id=None) -> tuple[str, dict]:
     rec = _get_scoped(str(job_id or ""), int(user_id), thread_id)
     if rec is None:
-        return _NOT_FOUND, {
-            "name": "kill_command",
-            "status": "error",
-            "error": "not found",
-            "child_id": str(job_id or ""),
-        }
+        return _not_found("kill_command", job_id)
     if rec.get("status") in TERMINAL:
         _acknowledge(rec)
+        return render(rec, tool="kill_command")
+    return _kill(rec)
+
+
+async def kill_async(job_id: str, user_id: int, *, thread_id=None) -> tuple[str, dict]:
+    """Cancel on the owning loop; lookups and terminal receipts may need SQL."""
+    rec = await _get_scoped_async(job_id, user_id, thread_id)
+    if rec is None:
+        return _not_found("kill_command", job_id)
+    if rec.get("status") in TERMINAL:
+        await _withdraw_delivery(rec)
         return render(rec, tool="kill_command")
     return _kill(rec)
 
@@ -1835,11 +1837,13 @@ def is_running(user_id: int, job_id: str) -> bool:
     return bool(rec and rec.get("user_id") == int(user_id) and rec.get("background") and rec.get("status") == "running")
 
 
-def _kill_logged(job_id: str, user_id: int) -> None:
+def _kill_logged(rec: dict) -> None:
     try:
-        kill(job_id, user_id)
+        # A stop that raced completion isn't a receipt for the result.
+        if rec.get("status") not in TERMINAL:
+            _kill(rec)
     except Exception:
-        logger.exception("Failed to cancel command job %s", job_id)
+        logger.exception("Failed to cancel command job %s", rec["id"])
 
 
 def _kill_from_anywhere(rec: dict) -> None:
@@ -1854,10 +1858,10 @@ def _kill_from_anywhere(rec: dict) -> None:
     except RuntimeError:
         here = None
     if loop is None or here is loop:
-        _kill_logged(str(rec["id"]), int(rec["user_id"]))
+        _kill_logged(rec)
         return
     try:
-        loop.call_soon_threadsafe(_kill_logged, str(rec["id"]), int(rec["user_id"]))
+        loop.call_soon_threadsafe(_kill_logged, rec)
     except RuntimeError:
         pass  # loop closed: shutdown has already cancelled its jobs
 

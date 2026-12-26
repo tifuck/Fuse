@@ -45,19 +45,25 @@ const (
 )
 
 type statsProbe struct {
-	disks []windows.Handle
-	vol   *uint16
+	disks   [32]windows.Handle
+	refresh time.Time
+	vol     *uint16
+}
+
+func (p *statsProbe) refreshDisks(now time.Time) {
+	p.close()
+	p.refresh = now.Add(time.Minute)
+	for i := range p.disks {
+		name, _ := windows.UTF16PtrFromString(fmt.Sprintf(`\\.\PhysicalDrive%d`, i))
+		h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+		if err == nil {
+			p.disks[i] = h
+		}
+	}
 }
 
 func openStatsProbe() *statsProbe {
 	p := &statsProbe{}
-	for i := range 32 {
-		name, _ := windows.UTF16PtrFromString(fmt.Sprintf(`\\.\PhysicalDrive%d`, i))
-		h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
-		if err == nil {
-			p.disks = append(p.disks, h)
-		}
-	}
 	drive := os.Getenv("SystemDrive")
 	if drive == "" {
 		drive = "C:"
@@ -94,9 +100,13 @@ func (p *statsProbe) sample(s *statsSample) bool {
 		}
 		windows.FreeMibTable(unsafe.Pointer(table))
 	}
-	s.diskBusy = make([]uint64, len(p.disks))
-	s.diskTime = make([]uint64, len(p.disks))
+	if !s.at.Before(p.refresh) {
+		p.refreshDisks(s.at)
+	}
 	for i, h := range p.disks {
+		if h == 0 {
+			continue
+		}
 		var d diskPerformance
 		var n uint32
 		if windows.DeviceIoControl(h, ioctlDiskPerformance, nil, 0, (*byte)(unsafe.Pointer(&d)), uint32(unsafe.Sizeof(d)), &n, nil) != nil {
@@ -104,8 +114,9 @@ func (p *statsProbe) sample(s *statsSample) bool {
 		}
 		s.diskR += uint64(d.BytesRead)
 		s.diskW += uint64(d.BytesWritten)
-		s.diskTime[i] = uint64(d.QueryTime)
-		s.diskBusy[i] = statsDelta(uint64(d.IdleTime), uint64(d.QueryTime))
+		s.diskMask |= 1 << i
+		s.diskTime = append(s.diskTime, uint64(d.QueryTime))
+		s.diskBusy = append(s.diskBusy, statsDelta(uint64(d.IdleTime), uint64(d.QueryTime)))
 	}
 	var free, total, totalFree uint64
 	if p.vol != nil && windows.GetDiskFreeSpaceEx(p.vol, &free, &total, &totalFree) == nil {
@@ -115,8 +126,10 @@ func (p *statsProbe) sample(s *statsSample) bool {
 }
 
 func (p *statsProbe) close() {
-	for _, h := range p.disks {
-		windows.CloseHandle(h)
+	for i, h := range p.disks {
+		if h != 0 {
+			windows.CloseHandle(h)
+			p.disks[i] = 0
+		}
 	}
-	p.disks = nil
 }

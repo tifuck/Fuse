@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -147,6 +148,21 @@ func readBinary(path string, offset int64, limit int) (map[string]any, error) {
 		"identity": fmt.Sprintf("stat:%s:%d:%d", id, size, opened.ModTime().UnixNano()), "eof": offset+int64(n) >= size}, nil
 }
 
+const (
+	textScanMax = 64 << 20
+	textPageMax = 60 << 10
+)
+
+func openText(path string) (*os.File, error) {
+	// Devices (CON) and pipes would block a job on read.
+	if st, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("read target must be a regular file")
+	}
+	return os.Open(path)
+}
+
 func readFileSlice(path string, offset, limit int) (string, error) {
 	path = expandHome(path)
 	if offset < 1 {
@@ -158,13 +174,7 @@ func readFileSlice(path string, offset, limit int) (string, error) {
 	if limit > 2000 {
 		limit = 2000
 	}
-	// Devices (CON) and pipes would block a job on read.
-	if st, err := os.Stat(path); err != nil {
-		return "", err
-	} else if !st.Mode().IsRegular() {
-		return "", fmt.Errorf("read target must be a regular file")
-	}
-	f, err := os.Open(path)
+	f, err := openText(path)
 	if err != nil {
 		return "", err
 	}
@@ -175,7 +185,7 @@ func readFileSlice(path string, offset, limit int) (string, error) {
 	for line < offset+limit {
 		part, readErr := r.ReadSlice('\n')
 		scanned += len(part)
-		if scanned > 64<<20 {
+		if scanned > textScanMax {
 			return "", fmt.Errorf("read scan exceeds 64 MiB; use grep")
 		}
 		if line >= offset {
@@ -199,6 +209,116 @@ func readFileSlice(path string, offset, limit int) (string, error) {
 		return "", fmt.Errorf("file is not UTF-8 text")
 	}
 	return text, nil
+}
+
+// textPrefix keeps whole lines. Byte-limited edit samples are omitted.
+func textPrefix(text string, limit int, sample bool) string {
+	if limit < 1 || limit > 2000 {
+		limit = 2000
+	}
+	complete, encoded := 0, 0
+	for i := 0; i < len(text); i++ {
+		// Leave space under the hub's 262144-character clip even for
+		// control-heavy text. wireJSON escapes other bytes at most 2:1.
+		c := text[i]
+		if c < 0x20 && c != '\t' && c != '\r' && c != '\n' {
+			encoded += 6
+		} else {
+			encoded += 2
+		}
+		if i == textPageMax || encoded > 262144-256 {
+			if sample {
+				return ""
+			}
+			return text[:complete]
+		}
+		if c == '\n' {
+			complete = i + 1
+			limit--
+			if limit == 0 {
+				return text[:complete]
+			}
+		}
+	}
+	return text
+}
+
+func readFilePage(path string, offset, limit int, cursor int64, expected string) (string, error) {
+	path = expandHome(path)
+	f, err := openText(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() {
+		return "", fmt.Errorf("read target must be a regular file")
+	}
+	id, err := binaryFileID(f)
+	if err != nil {
+		return "", err
+	}
+	identity := fmt.Sprintf("stat:%s:%d:%d", id, opened.Size(), opened.ModTime().UnixNano())
+	r := bufio.NewReaderSize(f, 8192)
+	if expected != "" {
+		if expected != identity {
+			return "", fmt.Errorf("file changed during read; read it again")
+		}
+		if cursor <= 0 || cursor > textScanMax || cursor > opened.Size() {
+			return "", fmt.Errorf("invalid read cursor")
+		}
+		if _, err := f.Seek(cursor-1, io.SeekStart); err != nil {
+			return "", err
+		}
+		if prev, err := r.ReadByte(); err != nil || prev != '\n' {
+			return "", fmt.Errorf("invalid read cursor")
+		}
+	} else {
+		// Only the first page scans to a line number.
+		cursor = 0
+		for offset > 1 {
+			part, err := r.ReadSlice('\n')
+			cursor += int64(len(part))
+			if cursor > textScanMax {
+				return "", fmt.Errorf("read scan exceeds 64 MiB; use grep")
+			}
+			if bytes.IndexByte(part, 0) >= 0 {
+				return "", fmt.Errorf("file is not UTF-8 text")
+			}
+			if err == io.EOF {
+				break
+			}
+			if err == nil {
+				offset--
+			} else if err != bufio.ErrBufferFull {
+				return "", err
+			}
+		}
+	}
+	// One byte of lookahead distinguishes a full final line from a cut.
+	buf := make([]byte, min(textPageMax, textScanMax-cursor)+1)
+	n, err := io.ReadFull(r, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return "", err
+	}
+	text := textPrefix(string(buf[:n]), limit, false)
+	if text == "" && n > 0 {
+		return "", fmt.Errorf("line exceeds the connector read frame")
+	}
+	cursor += int64(len(text))
+	if cursor > textScanMax {
+		return "", fmt.Errorf("read scan exceeds 64 MiB; use grep")
+	}
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		return "", fmt.Errorf("file is not UTF-8 text")
+	}
+	endID, idErr := binaryFileID(f)
+	current, err := os.Stat(path)
+	if idErr != nil || id != endID || err != nil || !sameVersion(opened, current) {
+		return "", fmt.Errorf("file changed during read; read it again")
+	}
+	js, err := wireJSON(map[string]any{"text": text, "cursor": cursor, "identity": identity, "eof": len(text) == n})
+	return string(js), err
 }
 
 const listScanMax = 1500

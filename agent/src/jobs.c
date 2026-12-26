@@ -362,7 +362,31 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
     }
     if (strcmp(op, "read") == 0) {
         const char *path = json_cstr(msg, "path", "");
-        if (read_file_slice(path, json_int(msg, "offset", 1), json_int(msg, "limit", 200), out, sizeof(out)) != 0) {
+        int offset = json_int(msg, "offset", 1), limit = json_int(msg, "limit", 200);
+        if (json_bool(msg, "page")) {
+            int64_t cursor = 0;
+            int has_cursor = json_int64(msg, "cursor", 1, TEXT_SCAN_MAX, &cursor);
+            const char *expected = json_cstr(msg, "identity", "");
+            if (has_cursor < 0 || (has_cursor ? !*expected : cJSON_HasObjectItem(msg, "identity"))) {
+                send_res(t, id, 0, 1, "", "", "invalid read cursor or identity");
+                return;
+            }
+            char *js = read_file_page(path, offset, limit, cursor, has_cursor ? expected : NULL);
+            if (js) {
+                send_res(t, id, 1, 0, js, "", "");
+                free(js);
+            } else {
+                const char *why = errno == EFBIG ? "line exceeds the connector read frame" :
+                                  errno == EOVERFLOW ? "read scan exceeds 64 MiB; narrow the offset or use grep" :
+                                  errno == EILSEQ ? "file is not UTF-8 text" :
+                                  errno == EINVAL ? "read target must be a regular file" :
+                                  errno == ERANGE ? "invalid read cursor" :
+                                  errno == ESTALE ? "file changed during read; read it again" : strerror(errno);
+                send_res(t, id, 0, 1, "", "", why);
+            }
+            return;
+        }
+        if (read_file_slice(path, offset, limit, out, sizeof(out)) != 0) {
             const char *why;
             if (errno == EINVAL)
                 why = "file is not UTF-8 text (contains NUL bytes)";
@@ -381,7 +405,8 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
     if (strcmp(op, "write") == 0) {
         const char *path = json_cstr(msg, "path", "");
         const char *content = json_cstr(msg, "content", "");
-        int wr = write_file_atomic(path, content);
+        off_t old_size;
+        int wr = write_file_atomic_info(path, content, WRITE_FILE_MAX, NULL, &old_size);
         if (wr != 0) {
             char why[256];
             if (wr == -2)
@@ -394,8 +419,11 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
             else
                 snprintf(why, sizeof(why), "write failed: %s", strerror(errno));
             send_res(t, id, 0, 1, "", why, "write failed");
-        }
-        else send_res(t, id, 1, 0, "wrote", "", "");
+        } else if (json_bool(msg, "receipt")) {
+            snprintf(out, sizeof(out), "{\"existed\":%s,\"old_size\":%jd}", old_size >= 0 ? "true" : "false",
+                     old_size >= 0 ? (intmax_t)old_size : 0);
+            send_res(t, id, 1, 0, out, "", "");
+        } else send_res(t, id, 1, 0, "wrote", "", "");
         return;
     }
     if (strcmp(op, "list") == 0) {
@@ -487,6 +515,20 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
             total += reps;
         }
         int wr = write_file_atomic_limit(path, buf, EDIT_FILE_MAX, &before);
+        if (!wr && json_bool(msg, "receipt")) {
+            int n = text_prefix(buf, len, 2000, 1);
+            buf[n < 0 ? 0 : n] = 0;
+            cJSON *result = cJSON_CreateObject();
+            cJSON_AddNumberToObject(result, "count", total);
+            cJSON_AddStringToObject(result, "sample", buf);
+            char *js = cJSON_PrintUnformatted(result);
+            cJSON_Delete(result);
+            free(buf);
+            snprintf(out, sizeof(out), "{\"count\":%ld,\"sample\":\"\"}", total);
+            send_res(t, id, 1, 0, js ? js : out, "", "");
+            free(js);
+            return;
+        }
         free(buf);
         if (wr == -1 && errno == ESTALE) {
             send_res(t, id, 0, 1, "", "", "file changed during edit; read it again");
