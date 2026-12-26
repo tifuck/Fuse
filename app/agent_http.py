@@ -1,9 +1,13 @@
 """Public connector endpoints: install script, binaries, agent WebSocket. No cookies."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
+import os
 import re
+import stat
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket
@@ -43,26 +47,31 @@ def agent_version() -> str:
 # new VERSION or skipping one platform's build cannot relabel a previous build.
 RELEASE = agent_version()
 DIST = ROOT / "agent" / "dist" / RELEASE
-_SHA_CACHE: dict[tuple[str, int, int, int], str] = {}
+# A manifest and a checksum request can miss together. Keep one digest and
+# one worker lock per binary so other platforms can still be served.
+_SHA_LOCKS = {name: threading.Lock() for name in BINARIES.values()}
+_SHA_CACHE: dict[str, tuple[tuple[Path, int, int, int], str]] = {}
 
 
-def _sha256(path: Path) -> str:
-    st = path.stat()
-    key = (str(path), st.st_size, st.st_mtime_ns, st.st_ino)
-    hit = _SHA_CACHE.get(key)
-    if hit is not None:
-        return hit
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            digest.update(chunk)
-    out = digest.hexdigest()
-    # Bound the cache: dist holds a handful of binaries; stale keys die with
-    # the (size, mtime) tuple.
-    if len(_SHA_CACHE) > 64:
-        _SHA_CACHE.clear()
-    _SHA_CACHE[key] = out
-    return out
+def _binary_stat(path: Path) -> os.stat_result | None:
+    try:
+        st = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return st if stat.S_ISREG(st.st_mode) else None
+
+
+def _sha256(path: Path, st: os.stat_result | None = None) -> str:
+    with _SHA_LOCKS[path.name]:
+        st = st or path.stat()
+        key = (path, st.st_size, st.st_mtime_ns, st.st_ino)
+        hit = _SHA_CACHE.get(path.name)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        with path.open("rb") as fh:
+            digest = hashlib.file_digest(fh, "sha256").hexdigest()
+        _SHA_CACHE[path.name] = (key, digest)
+        return digest
 
 
 def _origin() -> str:
@@ -76,13 +85,14 @@ def manifest_payload() -> dict:
     binaries = {}
     for key, name in BINARIES.items():
         path = DIST / name
-        if not path.is_file():
+        st = _binary_stat(path)
+        if st is None:
             continue
         binaries[key] = {
             "path": f"/agent/dist/{name}",
             "url": f"{origin}/agent/dist/{name}" if origin else f"/agent/dist/{name}",
-            "sha256": _sha256(path),
-            "size": path.stat().st_size,
+            "sha256": _sha256(path, st),
+            "size": st.st_size,
         }
     return {"version": RELEASE, "binaries": binaries}
 
@@ -228,7 +238,8 @@ try {{
 async def manifest(request: Request):
     if not limiter.allow(f"agent-manifest:{client_ip(request)}", 30, 60):
         raise HTTPException(429, "Too many requests")
-    return JSONResponse(manifest_payload(), headers={"Cache-Control": "no-store"})
+    payload = await asyncio.to_thread(manifest_payload)
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/agent/dist/{name}")
@@ -238,17 +249,20 @@ async def dist_file(name: str, request: Request):
     # Generous: whole fleets behind one NAT IP update at once.
     if not limiter.allow(f"agent-dist:{client_ip(request)}", 120, 60):
         raise HTTPException(429, "Too many requests")
-    path = DIST / name
-    if name.endswith(".sha256"):
-        bin_path = DIST / name[:-7]
-        if not bin_path.is_file():
-            raise HTTPException(404, "not found")
-        digest = _sha256(bin_path)
-        return PlainTextResponse(f"{digest}  {bin_path.name}\n", media_type="text/plain")
-    if not path.is_file():
+    return await asyncio.to_thread(_dist_response, name)
+
+
+def _dist_response(name: str):
+    path = DIST / name.removesuffix(".sha256")
+    st = _binary_stat(path)
+    if st is None:
         raise HTTPException(404, "not found")
+    if name.endswith(".sha256"):
+        digest = _sha256(path, st)
+        return PlainTextResponse(f"{digest}  {path.name}\n", media_type="text/plain")
     return FileResponse(
         path,
+        stat_result=st,
         media_type="application/octet-stream",
         filename=name,
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},

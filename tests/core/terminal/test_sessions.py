@@ -6,10 +6,12 @@ socket on the real hub. Nothing executes.
 """
 import asyncio
 import json
+import threading
+from unittest.mock import patch
 
 import pytest
 
-from app import agent_hub, chats, terminal
+from app import agent_hub, chats, ssh_pool, terminal
 from app.web import terminal as routes
 from tests.core.agents._support import agent_host
 from tests.core.helpers import quick_user, run_async, wait_until_async
@@ -208,6 +210,75 @@ def test_attaching_to_a_session_that_just_ended_sends_the_exit(ssh_ptys):
     s, client = run_async(body())
     assert list(client.items) == [{"t": "exit", "code": 3, "reason": "exit"}]
     assert (client.close_code, client.drain) == (4410, True) and s.client is None
+
+
+def test_terminal_opens_while_audit_insert_is_pending_but_close_waits_for_it(ssh_ptys, monkeypatch):
+    uid = quick_user()
+    hid = make_host(uid)
+    started, release = threading.Event(), threading.Event()
+    insert = terminal._audit_open
+
+    def held(s):
+        started.set()
+        release.wait(5)
+        insert(s)
+
+    monkeypatch.setattr(terminal, "_audit_open", held)
+
+    async def body():
+        try:
+            s = await terminal.open_session(uid, "login", host_id=hid)
+            await wait_until_async(started.is_set)
+            assert s.alive and audit(s.id) is None
+            await s.close("closed")
+            await _settle()
+            assert ssh_ptys[0].closed
+        finally:
+            release.set()
+        await terminal.drain()
+        return s.id
+
+    sid = run_async(body())
+    terminal.recover()
+    assert audit(sid)["close_reason"] == "closed"
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "error", "logout"])
+def test_interrupted_terminal_open_releases_the_slot_and_records_one_close(monkeypatch, outcome):
+    uid = quick_user()
+    hid = make_host(uid)
+    opening, fail = asyncio.Event(), asyncio.Event()
+
+    async def open_pty(*args, **kwargs):
+        opening.set()
+        await fail.wait()
+        raise terminal.HostError("unavailable", 409)
+
+    monkeypatch.setattr(ssh_pool, "open_pty", open_pty)
+
+    async def body():
+        task = asyncio.create_task(terminal.open_session(uid, "login", host_id=hid))
+        await wait_until_async(opening.is_set)
+        sid = terminal.list_for(uid)[0]["id"]
+        if outcome == "cancel":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            if outcome == "logout":
+                assert await terminal.close_where(uid, "logout") == 1
+            fail.set()
+            with pytest.raises(terminal.TerminalError, match="unavailable") as exc:
+                await task
+            assert exc.value.status_code == 409
+        assert not terminal.list_for(uid)
+        await terminal.drain()
+        return sid
+
+    with patch.object(terminal, "_audit_close", wraps=terminal._audit_close) as close:
+        row = audit(run_async(body()))
+    close.assert_called_once()
+    assert row["closed_at"] and row["close_reason"] == ("logout" if outcome == "logout" else "error")
 
 
 def test_the_audit_row_holds_metadata_and_never_the_bytes(ssh_ptys):

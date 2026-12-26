@@ -1,8 +1,12 @@
 """The host bundle's project lists, read in two queries for every host, and a
 project's sessions moved with it in one statement."""
-import pytest
+from unittest.mock import patch
 
-from app import chats, db, hosts
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+from app import agent_hub, chats, db, host_events, hosts
+from tests.core.auth._support import sign_in, web_client
 from tests.core.helpers import quick_user
 
 from ._support import make_host, unlock_vault
@@ -39,6 +43,49 @@ def test_each_host_lists_only_its_own_projects_in_name_order_with_their_counts(u
     assert listed["beta"]["projects"][0]["last_active_at"] == chats.get_thread(uid, newest["id"])["updated_at"]
     for host_id, alias in ((first, "alpha"), (second, "beta")):
         assert hosts.get_host(uid, host_id) == listed[alias]
+
+
+def test_connector_test_returns_the_published_host_and_reads_projects_once(uid):
+    hid = make_host(uid)
+    hosts.add_project(uid, hid, {"name": "api", "remote_path": "/srv/api"})
+    db.execute("UPDATE user_hosts SET agent_version='1.2.3' WHERE id=?", (hid,))
+    with web_client() as client:
+        sign_in(client, uid)
+        with (patch.object(agent_hub, "call", return_value={"ok": True, "exit": 0, "out": "ok"}),
+              patch.object(hosts, "_projects_by_host", wraps=hosts._projects_by_host) as projects,
+              patch.object(host_events, "publish") as publish):
+            response = client.post(f"/hosts/{hid}/test")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["agent_version"] == "1.2.3" and result["host"]["last_ok_at"]
+    assert [p["name"] for p in result["host"]["projects"]] == ["api"]
+    projects.assert_called_once()
+    publish.assert_called_once_with(uid, {"type": "host", "host": result["host"]})
+
+
+def test_connector_test_does_not_return_a_host_removed_during_the_call(uid):
+    hid = make_host(uid)
+
+    async def removed(*args):
+        assert hosts.delete_host(uid, hid)
+        return {"ok": True, "exit": 0, "out": "ok"}
+
+    with web_client() as client, patch.object(agent_hub, "call", removed):
+        sign_in(client, uid)
+        assert client.post(f"/hosts/{hid}/test").status_code == 404
+
+
+def test_stats_authorizes_only_connectors_without_reading_projects(uid):
+    agent, ssh = make_host(uid), make_host(uid, "ssh", auth_type="key")
+    with web_client() as client:
+        sign_in(client, uid)
+        with (patch.object(hosts, "_projects_by_host", side_effect=AssertionError),
+              patch.dict(host_events._stat_sockets, {uid: host_events.MAX_CONNECTIONS_PER_USER})):
+            for hid, code in ((agent, 4429), (ssh, 4404)):
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    with client.websocket_connect(f"/hosts/{hid}/stats", headers={"origin": "http://testserver"}) as ws:
+                        ws.receive_json()
+                assert closed.value.code == code
 
 
 def test_machines_list_in_the_saved_order_and_new_ones_first(uid):
