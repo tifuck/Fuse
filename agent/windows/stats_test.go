@@ -43,6 +43,20 @@ func mustBuild(t *testing.T, a, b *statsSample) statsFrame {
 	return f
 }
 
+func TestStatsRebaselineChangedDiskSet(t *testing.T) {
+	a := statsSample{at: time.Unix(100, 0), diskMask: 1, diskBusy: []uint64{10}, diskTime: []uint64{100}}
+	b := statsSample{at: a.at.Add(time.Second), diskMask: 2, diskBusy: []uint64{900}, diskTime: []uint64{1000}, diskR: 9999999}
+	if f := mustBuild(t, &a, &b); f.Disk != nil {
+		t.Fatalf("compared different disks: %v", f.Disk)
+	}
+	c := b
+	c.at = b.at.Add(time.Second)
+	c.diskR += 42
+	if f := mustBuild(t, &b, &c); len(f.Disk) != 3 || f.Disk[1] != 42 {
+		t.Fatalf("new counters not used: %v", f.Disk)
+	}
+}
+
 func TestStatsLoopOnOff(t *testing.T) {
 	var l statsLoop
 	send := func(any) error { return nil }

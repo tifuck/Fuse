@@ -307,7 +307,7 @@ func TestWriteBinaryVerifiesThePart(t *testing.T) {
 	for _, truncate := range []bool{false, true} {
 		xferOK(t, "open", xferID, map[string]any{"path": target, "size": 3})
 		xferOK(t, "chunk", xferID, xferChunkArgs(0, []byte("abc")))
-		x := xferLock(nil, xferID)
+		x := xferLock(nil, xferID, xferEpoch(nil))
 		var err error
 		want := "sha256 mismatch: the written file does not match the source"
 		if truncate {
@@ -442,6 +442,52 @@ func TestWriteBinaryRefusesQueuedOpenAfterSessionEnd(t *testing.T) {
 	}
 	xferOK(t, "open", xferID, map[string]any{"path": filepath.Join(dir, "queued"), "size": 1})
 	xferOK(t, "abort", xferID, nil)
+}
+
+func TestDisconnectRetiresBusyTransferOnce(t *testing.T) {
+	s := &session{jobs: newJobHub()}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "file")
+	gen := xferEpoch(s)
+	if _, err := writeBinary(s, gen, map[string]any{"action": "open", "transfer": xferID, "path": target, "size": 0}); err != nil {
+		t.Fatal(err)
+	}
+	x := xferLock(s, xferID, gen) // WriteAt or Sync still owns the slot
+	if x == nil {
+		t.Fatal("not open")
+	}
+	done := make(chan struct{})
+	go func() {
+		xferDisconnect(s)
+		first := x.cleanup
+		for range 10 {
+			xferDisconnect(s)
+		}
+		if first == nil || first != x.cleanup {
+			t.Error("reconnects did not share one cleanup")
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		x.mu.Unlock()
+		t.Fatal("reconnect waited for transfer I/O")
+	}
+	if xferEpoch(s) == gen || s.idleForUpdate() {
+		t.Error("transfer not invalidated or slot released too soon")
+	}
+	if _, err := writeBinary(s, xferEpoch(s), map[string]any{"action": "commit", "transfer": xferID}); err == nil {
+		t.Error("new session committed the old part")
+	}
+	x.mu.Unlock()
+	s.shutdown()
+	if partExists(dir, xferID) || xferActive(s) {
+		t.Fatal("shutdown did not drain deferred cleanup")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatal("old commit landed")
+	}
 }
 
 func TestWriteBinaryDispatch(t *testing.T) {

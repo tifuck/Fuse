@@ -18,6 +18,7 @@ type statsSample struct {
 	memUsed, memTotal  uint64
 	netRx, netTx       uint64
 	diskR, diskW       uint64
+	diskMask           uint32   // physical drives whose counters were read this tick
 	diskBusy, diskTime []uint64 // per disk: time busy and time elapsed, same unit
 	volUsed, volTotal  uint64
 }
@@ -59,7 +60,7 @@ func statsBuild(a, b *statsSample) (statsFrame, bool) {
 		Mem: [2]uint64{b.memUsed, b.memTotal},
 		Net: [2]float64{rate(a.netRx, b.netRx), rate(a.netTx, b.netTx)},
 	}
-	if n := len(b.diskBusy); n > 0 && n == len(a.diskBusy) && n == len(b.diskTime) && n == len(a.diskTime) {
+	if n := len(b.diskBusy); n > 0 && a.diskMask == b.diskMask && n == len(a.diskBusy) && n == len(b.diskTime) && n == len(a.diskTime) {
 		busy := 0.0
 		for i := range n {
 			busy = math.Max(busy, statsPct(statsDelta(a.diskBusy[i], b.diskBusy[i]), statsDelta(a.diskTime[i], b.diskTime[i])))
@@ -115,7 +116,7 @@ func (l *statsLoop) run(quit chan struct{}, send func(any) error) {
 		prev = cur
 		// One frame at a time: a slow link delays the next sample instead of
 		// queueing stats.
-		if ok {
+		if ok && !isStopped(quit) {
 			_ = send(f)
 		}
 	}

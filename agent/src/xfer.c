@@ -20,10 +20,12 @@
 int64_t g_xfer_idle_ms = 300000;
 int64_t g_xfer_wait_ms = 30000;
 void (*g_xfer_open_hook)(void);
+void (*g_xfer_drop_hook)(void);
 
 /* used and id change under g_xfer_mu, with the slot's mu held when the
  * transfer is dropped; everything else belongs to the holder of mu. Lock
  * order: a slot's mu, then g_xfer_mu. */
+enum { XFER_OPEN = 1, XFER_REAPING };
 struct xfer {
     pthread_mutex_t mu;
     pthread_cond_t moved; /* written advanced, or the transfer was dropped */
@@ -37,6 +39,8 @@ struct xfer {
     EVP_MD_CTX *sha;
     int existed;
     struct stat old;
+    dev_t part_dev;
+    ino_t part_ino;
 };
 
 static pthread_mutex_t g_xfer_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -45,6 +49,8 @@ static pthread_mutex_t g_xfer_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_xfer_gen;
 static struct xfer g_xfers[XFER_MAX];
 static pthread_once_t g_xfer_once = PTHREAD_ONCE_INIT;
+static pthread_cond_t g_reaped = PTHREAD_COND_INITIALIZER;
+static int g_reaper;
 
 uint64_t xfer_generation(void) {
     pthread_mutex_lock(&g_xfer_mu);
@@ -80,29 +86,30 @@ static struct xfer *xfer_lock(const char *id, uint64_t gen) {
     for (int i = 0; i < XFER_MAX; i++) {
         struct xfer *x = &g_xfers[i];
         pthread_mutex_lock(&g_xfer_mu);
-        int hit = x->used && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, id) == 0;
+        int hit = x->used == XFER_OPEN && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, id) == 0;
         pthread_mutex_unlock(&g_xfer_mu);
         if (!hit) continue;
         pthread_mutex_lock(&x->mu);
         pthread_mutex_lock(&g_xfer_mu);
-        hit = x->used && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, id) == 0;
-        int ended = x->used && x->gen != g_xfer_gen;
+        hit = x->used == XFER_OPEN && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, id) == 0;
+        int ended = x->used == XFER_OPEN && x->gen != g_xfer_gen;
         if (!hit && !ended) pthread_mutex_unlock(&x->mu);
         pthread_mutex_unlock(&g_xfer_mu);
         if (hit) return x;
-        if (ended) {
-            xfer_drop(x, 1);
-            pthread_mutex_unlock(&x->mu);
-        }
+        if (ended) xfer_drop(x, 1);
     }
     return NULL;
 }
 
-/* Caller holds x->mu. The slot is freed last, so an open cannot refill it
- * while its files are still being closed. */
+/* Takes ownership of x->mu. Release it before making the slot available
+ * so the next disconnect cannot mistake a new transfer for a busy one. */
 static void xfer_drop(struct xfer *x, int unlink_tmp) {
     if (x->fd >= 0) close(x->fd);
-    if (unlink_tmp) unlinkat(x->dfd, x->tmp, 0);
+    /* A deferred drop may find an unrelated file at the part name. */
+    struct stat current;
+    if (unlink_tmp && fstatat(x->dfd, x->tmp, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+        current.st_dev == x->part_dev && current.st_ino == x->part_ino)
+        unlinkat(x->dfd, x->tmp, 0);
     close(x->dfd);
     EVP_MD_CTX_free(x->sha);
     x->fd = x->dfd = -1;
@@ -110,8 +117,9 @@ static void xfer_drop(struct xfer *x, int unlink_tmp) {
     pthread_mutex_lock(&g_xfer_mu);
     x->used = 0;
     x->id[0] = 0;
-    pthread_mutex_unlock(&g_xfer_mu);
     pthread_cond_broadcast(&x->moved);
+    pthread_mutex_unlock(&x->mu);
+    pthread_mutex_unlock(&g_xfer_mu);
 }
 
 /* Caller holds g_xfer_mu: -1 when id is already open, else the open count. */
@@ -187,6 +195,14 @@ static int xfer_open(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, char
         close(dfd);
         return -1;
     }
+    struct stat part;
+    if (fstat(fd, &part) != 0) {
+        fail(why, cap, strerror(errno));
+        close(fd);
+        unlinkat(dfd, tmp, 0);
+        close(dfd);
+        return -1;
+    }
     EVP_MD_CTX *sha = EVP_MD_CTX_new();
     struct xfer *x = NULL;
     int ended = 0;
@@ -198,8 +214,10 @@ static int xfer_open(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, char
         for (int i = 0; !ended && open_n >= 0 && open_n < XFER_MAX && i < XFER_MAX && !x; i++) {
             if (g_xfers[i].used) continue;
             x = &g_xfers[i];
-            x->used = 1;
+            x->used = XFER_OPEN;
             x->gen = gen;
+            x->part_dev = part.st_dev;
+            x->part_ino = part.st_ino;
             snprintf(x->id, sizeof(x->id), "%s", tid);
             x->fd = fd;
             x->dfd = dfd;
@@ -283,7 +301,7 @@ static int xfer_chunk(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, cha
         while (!rc && !timed_out && offset > x->written) {
             timed_out = pthread_cond_timedwait(&x->moved, &x->mu, &until) == ETIMEDOUT;
             pthread_mutex_lock(&g_xfer_mu);
-            int ours = x->used && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, tid) == 0; /* aborted, reaped or the session ended */
+            int ours = x->used == XFER_OPEN && x->gen == gen && gen == g_xfer_gen && strcmp(x->id, tid) == 0; /* aborted, reaped or the session ended */
             pthread_mutex_unlock(&g_xfer_mu);
             if (!ours) rc = fail(why, cap, "transfer not found");
         }
@@ -312,12 +330,11 @@ static int xfer_chunk(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, cha
     /* Hand off under the generation lock: either the sweep can take mu,
      * or this worker owns cleanup after an in-flight write. */
     pthread_mutex_lock(&g_xfer_mu);
-    int ended = x->used && x->gen == gen && gen != g_xfer_gen && strcmp(x->id, tid) == 0;
+    int ended = x->used == XFER_OPEN && x->gen == gen && gen != g_xfer_gen && strcmp(x->id, tid) == 0;
     if (!ended) pthread_mutex_unlock(&x->mu);
     pthread_mutex_unlock(&g_xfer_mu);
     if (ended) {
         xfer_drop(x, 1);
-        pthread_mutex_unlock(&x->mu);
         rc = fail(why, cap, "transfer not found");
     }
     free(buf);
@@ -394,15 +411,12 @@ static int xfer_commit(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, ch
         fail(why, cap, strerror(errno));
         goto out;
     }
-    pthread_mutex_lock(&g_xfer_mu);
-    int ended = x->gen != g_xfer_gen;
-    pthread_mutex_unlock(&g_xfer_mu);
-    if (ended) {
-        fail(why, cap, "transfer not found");
-        goto out;
-    }
     if (!file_version_matches_at(x->dfd, x->tmp, &part)) {
         fail(why, cap, "staged file changed during verification");
+        goto out;
+    }
+    if (gen != xfer_generation()) {
+        fail(why, cap, "transfer not found");
         goto out;
     }
     if (renameat(x->dfd, x->tmp, x->dfd, x->base) != 0) {
@@ -415,7 +429,6 @@ static int xfer_commit(cJSON *msg, const char *tid, uint64_t gen, cJSON *res, ch
     rc = 0;
 out:
     xfer_drop(x, rc != 0);
-    pthread_mutex_unlock(&x->mu);
     return rc;
 }
 
@@ -435,10 +448,7 @@ void write_binary_op(struct tls *t, const char *id, cJSON *msg, uint64_t gen) {
     else if (strcmp(action, "abort") == 0) {
         /* Idempotent: an unknown transfer is already gone. */
         struct xfer *x = xfer_lock(tid, gen);
-        if (x) {
-            xfer_drop(x, 1);
-            pthread_mutex_unlock(&x->mu);
-        }
+        if (x) xfer_drop(x, 1);
         rc = 0;
     } else rc = fail(why, sizeof(why), "unknown write_binary action");
     char *js = rc == 0 ? cJSON_PrintUnformatted(res) : NULL;
@@ -449,28 +459,74 @@ void write_binary_op(struct tls *t, const char *id, cJSON *msg, uint64_t gen) {
     free(js);
 }
 
+/* The slots themselves are the bounded queue. A retired slot stays busy
+ * and reserves its ID until the single collector has closed and unlinked it. */
+static struct xfer *next_retired(void) {
+    for (int i = 0; i < XFER_MAX; i++)
+        if (g_xfers[i].used == XFER_REAPING) return &g_xfers[i];
+    return NULL;
+}
+
+static void *collect(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&g_xfer_mu);
+    struct xfer *x;
+    while ((x = next_retired())) {
+        pthread_mutex_unlock(&g_xfer_mu);
+        pthread_mutex_lock(&x->mu);
+        if (g_xfer_drop_hook) g_xfer_drop_hook();
+        xfer_drop(x, 1);
+        pthread_mutex_lock(&g_xfer_mu);
+    }
+    g_reaper = 0;
+    pthread_cond_broadcast(&g_reaped);
+    pthread_mutex_unlock(&g_xfer_mu);
+    return NULL;
+}
+
 static void xfer_sweep(int64_t now_ms, int all) {
     pthread_once(&g_xfer_once, xfer_init);
-    if (all) {
-        pthread_mutex_lock(&g_xfer_mu);
-        g_xfer_gen++;
-        pthread_mutex_unlock(&g_xfer_mu);
-    }
+    pthread_mutex_lock(&g_xfer_mu);
+    if (all) g_xfer_gen++;
     for (int i = 0; i < XFER_MAX; i++) {
         struct xfer *x = &g_xfers[i];
-        if (pthread_mutex_trylock(&x->mu) != 0) continue; /* the holder handles an ended transfer */
-        pthread_mutex_lock(&g_xfer_mu);
-        int drop = x->used && (x->gen != g_xfer_gen || (!all && now_ms - x->last_ms > g_xfer_idle_ms));
-        pthread_mutex_unlock(&g_xfer_mu);
-        if (drop) xfer_drop(x, 1);
+        /* Never wait in reverse lock order. A busy holder sees the new
+         * generation and owns its drop; idle sweeps retry skipped slots. */
+        if (x->used != XFER_OPEN || pthread_mutex_trylock(&x->mu) != 0) continue;
+        if (x->gen != g_xfer_gen || now_ms - x->last_ms > g_xfer_idle_ms) {
+            x->used = XFER_REAPING;
+            pthread_cond_broadcast(&x->moved);
+        }
         pthread_mutex_unlock(&x->mu);
     }
+    if (!g_reaper && next_retired()) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, collect, NULL) == 0) {
+            g_reaper = 1;
+            pthread_detach(th);
+        } /* On resource exhaustion the next sweep retries. */
+    }
+    pthread_mutex_unlock(&g_xfer_mu);
 }
 
 void xfer_reap(int64_t now_ms) {
     xfer_sweep(now_ms, 0);
 }
 
-void xfer_abort_all(void) {
+void xfer_disconnect(void) {
     xfer_sweep(0, 1);
+}
+
+void xfer_wait_cleanup(void) {
+    pthread_mutex_lock(&g_xfer_mu);
+    while (g_reaper) pthread_cond_wait(&g_reaped, &g_xfer_mu);
+    int retry = next_retired() != NULL;
+    if (retry) g_reaper = 1;
+    pthread_mutex_unlock(&g_xfer_mu);
+    if (retry) collect(NULL); /* thread creation failed */
+}
+
+void xfer_abort_all(void) {
+    xfer_disconnect();
+    xfer_wait_cleanup();
 }

@@ -28,7 +28,14 @@ static void abort_all_hook(void) {
     xfer_abort_all();
 }
 
-static pthread_barrier_t opening;
+static pthread_barrier_t opening, cleaning;
+static pthread_t session_thread;
+
+static void slow_cleanup(void) {
+    assert(!pthread_equal(pthread_self(), session_thread));
+    pthread_barrier_wait(&cleaning);
+    pthread_barrier_wait(&cleaning);
+}
 
 /* Hold the open worker between temp creation and registration until the
  * last session frees the full queue. Only that worker can clean up. */
@@ -345,8 +352,35 @@ int main(void) {
     g_xfer_idle_ms = 0;
     xfer_reap(now_mono_ms() + 1);
     g_xfer_idle_ms = saved;
+    xfer_wait_cleanup();
     assert(!part_exists(t1));
     expect_error("chunk", t1, "\"offset\":0,\"data\":\"AA==\"", "transfer not found");
+
+    /* Disconnect and idle retirement reserve the slot until slow cleanup
+     * finishes. No later generation may commit or delete a replacement. */
+    session_thread = pthread_self();
+    assert(!pthread_barrier_init(&cleaning, NULL, 2));
+    g_xfer_drop_hook = slow_cleanup;
+    for (int idle = 0; idle <= 1; idle++) {
+        open_file(t1, "delayed", 0);
+        uint64_t gen = xfer_generation();
+        if (idle) xfer_reap(now_mono_ms() + g_xfer_idle_ms + 1);
+        else xfer_disconnect();
+        pthread_barrier_wait(&cleaning);
+        assert(xfer_busy() && xfer_generation() == gen + !idle);
+        expect_error("commit", t1, "", "transfer not found");
+        xfer_disconnect();
+        snprintf(p, sizeof(p), "%s/.fuse-copy-%.16s.part", dir, t1);
+        assert(!unlink(p));
+        fd = open(p, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        assert(fd >= 0 && !close(fd));
+        pthread_barrier_wait(&cleaning);
+        xfer_wait_cleanup();
+        assert(!xfer_busy() && part_exists(t1));
+        assert(!unlink(p));
+    }
+    g_xfer_drop_hook = NULL;
+    pthread_barrier_destroy(&cleaning);
 
     /* Zero bytes: no chunk, the sha256 of empty input, an empty file. */
     open_file(t1, "zero", 0);

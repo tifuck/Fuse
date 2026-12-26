@@ -3,7 +3,37 @@
 #include "../src/agent.h"
 #include "../src/outq.h"
 #include "../src/stats.h"
+#include "../src/lifecycle.h"
 #include <assert.h>
+#include <poll.h>
+
+static int wakes[2];
+static int discoveries;
+static pthread_barrier_t probing;
+static pthread_t session, worker;
+
+static int devices(const char *dir, char names[][32]) {
+    assert(!pthread_equal(session, pthread_self()));
+    if (strcmp(dir, "/sys/block")) return 0;
+    discoveries++;
+    if (discoveries == 2) worker = pthread_self();
+    if (discoveries >= 3) assert(pthread_equal(worker, pthread_self()));
+    if (discoveries == 3 || discoveries == 4) {
+        pthread_barrier_wait(&probing);
+        pthread_barrier_wait(&probing);
+    }
+    strcpy(names[0], discoveries < 3 ? "sda" : "sdb");
+    return 1;
+}
+
+static void wait_frame(void) {
+    struct pollfd p = {wakes[0], POLLIN, 0};
+    char byte;
+    assert(poll(&p, 1, 5000) == 1 && read(p.fd, &byte, 1) == 1);
+    pthread_mutex_lock(&g_out_mu);
+    assert(g_out_n == 1);
+    pthread_mutex_unlock(&g_out_mu);
+}
 
 static const char *STAT =
     "cpu  100 0 50 800 50 0 0 0 30 0\n"
@@ -76,19 +106,56 @@ int main(void) {
     assert(stats_wait_ms(0, 1000) == 1000);
     stats_tick(5000);
     assert(g_out_n == 0);
+    assert(pipe(wakes) == 0);
+    g_wake_wr = wakes[1];
+    session = pthread_self();
+    g_stats_devices_hook = devices;
+    assert(!pthread_barrier_init(&probing, NULL, 2));
     stats_set(1, 2000, 10000);
     assert(stats_wait_ms(10000, 5000) == 1000);
     stats_tick(10500);
     assert(g_out_n == 0);
     stats_tick(11000);
+    wait_frame();
     assert(g_out_n == 1);
-    assert(strstr((const char *)g_outq[g_out_head].data, "\"t\":\"stats\""));
+    assert(memmem(g_outq[g_out_head].data, g_outq[g_out_head].n, "\"t\":\"stats\"", 11));
     assert(stats_wait_ms(11000, 5000) == 2000);
     stats_set(0, 0, 11000);
     assert(stats_wait_ms(11000, 1000) == 1000);
     stats_tick(20000);
     assert(g_out_n == 1);
 
+    /* A failed flush keeps results across reconnect, but not samples. */
+    assert(send_chunk("job", "out", "x", 1) == 0);
+    stats_reset();
+    assert(g_out_n == 1 && !strcmp(g_outq[g_out_head].id, "job"));
+    free(g_outq[g_out_head].data);
+    g_out_head = g_out_tail;
+    g_out_n = 0;
+    char byte;
+    assert(read(wakes[0], &byte, 1) == 1);
+
+    /* A same-count device swap takes a new baseline; the following tick
+     * is the only frame. A second blocked probe spans a reconnect. */
+    stats_set(1, 2000, 20000);
+    stats_tick(80000);
+    pthread_barrier_wait(&probing);
+    stats_tick(82000);
+    pthread_barrier_wait(&probing);
+    wait_frame();
+    stats_tick(140000);
+    pthread_barrier_wait(&probing);
+    stats_reset();
+    stats_set(1, 2000, 200000);
+    stats_tick(201000);
+    pthread_barrier_wait(&probing);
+    wait_frame();
+    stats_reset();
+    assert(discoveries == 5 && g_out_n == 0);
+    pthread_barrier_destroy(&probing);
+    g_wake_wr = -1;
+    close(wakes[0]);
+    close(wakes[1]);
     puts("test_stats: ok");
     return 0;
 }
