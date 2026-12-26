@@ -191,10 +191,13 @@ def _load_state(row) -> dict:
     on what a row holds."""
     try:
         text = row["resume_state"] or "{}"
-        raw = json.loads(text) if len(text) <= MAX_RESUME_CHARS else {}
+        raw = json.loads(text) if len(text) <= MAX_RESUME_CHARS else None
     except (TypeError, ValueError, RecursionError):
+        raw = None
+    if not isinstance(raw, dict):
+        logger.warning("Cannot read resume state for job %s; pending output may be incomplete",
+                       row["id"] if "id" in row.keys() else "unknown")
         raw = {}
-    raw = raw if isinstance(raw, dict) else {}
     lines, events = raw.get("lines"), raw.get("events")
     blank = {"head": "", "err": "", "err_live": "", "stderr": "", "stderr_len": 0, "seq": 0, "moved": False}
     return {

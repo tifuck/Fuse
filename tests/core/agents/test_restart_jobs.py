@@ -529,7 +529,7 @@ def test_a_damaged_saved_state_does_not_stop_the_start(box, state):
     assert row(run_async(body()))["status"] == "completed"
 
 
-def test_a_deeply_nested_ended_job_does_not_block_other_jobs(box, monkeypatch):
+def test_a_deeply_nested_ended_job_does_not_block_other_jobs(box, monkeypatch, caplog):
     _, tid = new_thread(box.uid)
     monkeypatch.setattr(command_jobs, "MAX_RESUME_CHARS", 100_000)
     good = json.dumps({"events": [{"seq": 1, "envelope": "matched"}]})
@@ -540,6 +540,7 @@ def test_a_deeply_nested_ended_job_does_not_block_other_jobs(box, monkeypatch):
             (name, box.uid, box.hid, tid, db.now(), db.now(), state),
         )
     command_jobs.recover()
+    assert "resume state for job deep" in caplog.text and "resume state for job huge" in caplog.text
     [event] = command_jobs.pending_envelopes(box.uid, tid)
     assert event["id"] == "good:e1" and event["envelope"] == "matched"
 
