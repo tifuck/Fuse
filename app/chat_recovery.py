@@ -277,9 +277,10 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
                 if request.get("history_replay"):
                     run = {**dict(row), "provider_messages": _provider_messages(conn, run_id)}
                 chat_history.finalize(conn, run, request, messages, stored)
+                change, values = chat_snapshots.thread_change(conn, thread, messages)
                 conn.execute(
-                    "UPDATE chat_threads SET messages=?,revision=revision+1,updated_at=? WHERE id=?",
-                    (chat_tx.dumps(messages), db.now(), row["thread_id"]),
+                    f"UPDATE chat_threads SET {change},revision=revision+1,updated_at=? WHERE id=?",
+                    (*values, db.now(), row["thread_id"]),
                 )
                 revision = thread["revision"] + 1
             except Exception:

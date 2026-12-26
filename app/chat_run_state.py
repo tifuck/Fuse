@@ -169,9 +169,10 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None, *, expect
 
             pending[-1]["assistant_clock"] = assistant_clock()
         conn.execute("UPDATE chat_runs SET request=?,updated_at=? WHERE id=?", (chat_tx.dumps(request), db.now(), run["id"]))
+        change, values = chat_snapshots.thread_change(conn, row, messages)
         conn.execute(
-            "UPDATE chat_threads SET messages=?,revision=revision+1,updated_at=? WHERE id=?",
-            (chat_tx.dumps(messages), db.now(), pk),
+            f"UPDATE chat_threads SET {change},revision=revision+1,updated_at=? WHERE id=?",
+            (*values, db.now(), pk),
         )
         chats.unarchive_on_activity(conn, row, db.now())
         chat_tx.remember(conn, user_id, command_id, fingerprint,
@@ -558,8 +559,9 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
 
             schedules.admit_fire(conn, user_id, schedule_id, schedule_slot, schedule_manual,
                                  schedule_snapshot, schedule_fire, thread_id, run_id)
-        conn.execute("""UPDATE chat_threads SET messages=?,title=?,model=?,tools=?,context=?,compaction=?,revision=revision+1,updated_at=? WHERE id=?""",
-                     (chat_tx.dumps(messages), title, request["model"], chat_tx.dumps(request["tools"]), request["thread_context"], ctxmod.dump_state(state), ts, thread_id))
+        change, values = chat_snapshots.thread_change(conn, row, messages)
+        conn.execute(f"""UPDATE chat_threads SET {change},title=?,model=?,tools=?,context=?,compaction=?,revision=revision+1,updated_at=? WHERE id=?""",
+                     (*values, title, request["model"], chat_tx.dumps(request["tools"]), request["thread_context"], ctxmod.dump_state(state), ts, thread_id))
         chats.unarchive_on_activity(conn, row, ts)
         run = {**dict(conn.execute(f"SELECT {chat_views.RUN_HEAD_COLUMNS} FROM chat_runs WHERE id=?", (run_id,)).fetchone()),
                "request": request, "message": assistant}
@@ -1448,9 +1450,10 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
                     chat_tx.after_commit(lambda: assistant_memory.schedule_fold(user_id, thread_id))
             revision = thread["revision"] + 1
             merged_tools = _merge_thread_loaded(thread, row)
+            change, values = chat_snapshots.thread_change(conn, thread, messages)
             conn.execute(
-                "UPDATE chat_threads SET messages=?,loaded_tools=?,revision=revision+1,updated_at=?,unread=1 WHERE id=?",
-                (chat_tx.dumps(messages), chat_tx.dumps(merged_tools), db.now(), row["thread_id"]),
+                f"UPDATE chat_threads SET {change},loaded_tools=?,revision=revision+1,updated_at=?,unread=1 WHERE id=?",
+                (*values, chat_tx.dumps(merged_tools), db.now(), row["thread_id"]),
             )
             if thread["kind"] != "assistant":
                 from . import chat_questions

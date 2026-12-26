@@ -17,6 +17,8 @@ app/config.py                    infra
 scripts/sql/*                    schema
 scripts/init_db.py               schema
 scripts/check_schema.py          schema
+scripts/launch_settings.py       infra
+start.sh                         infra
 scripts/dump_schema.sh           schema
 
 # secret protection
@@ -28,6 +30,7 @@ app/secret_scan.py               secrets
 app/chat_runs.py                 runs
 app/chat_runtime.py              runs
 app/chat_run_state.py            runs
+app/chat_admission.py            runs
 app/chat_recovery.py             runs
 app/chat_checkpoint.py           runs
 app/chat_snapshots.py            runs
@@ -40,6 +43,8 @@ app/context_compact.py           threads
 
 # threads, store, sync, history
 app/chat_threads.py              threads
+app/chat_thread_search.py        threads
+app/chat_scrollback.py           threads
 app/chat_store.py                threads
 app/chats.py                     threads
 app/chat_tx.py                   threads
