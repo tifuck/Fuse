@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import db, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots, memory, run_inbox
+from . import db, chat_admission, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots, memory, run_inbox
 
 logger = logging.getLogger(__name__)
 
@@ -198,10 +198,7 @@ def touch_run(run_id: str) -> None:
         logger.warning("Liveness touch failed for run %s", run_id, exc_info=True)
 
 
-# Root-run admission: the active-run counts are plain reads, so two turns or
-# resumes checked concurrently could both pass the cap. Serialize the
-# check-and-insert like child spawns (_child_admission_lock); one worker.
-_root_admission_lock = threading.Lock()
+_root_admission_lock = chat_admission.threads
 
 
 def start_turn(user_id, thread_id, *args, reply=None, **kwargs):
@@ -210,20 +207,19 @@ def start_turn(user_id, thread_id, *args, reply=None, **kwargs):
     "tail": chat_views.turn_view, taken in the turn's transaction (a retry
     gets the full view)."""
     pinned: list[tuple[int, str]] = []
-    with _root_admission_lock:
-        try:
-            result = _start_turn(user_id, thread_id, *args, _pinned=pinned, _tail=reply == "tail", **kwargs)
-        except BaseException:
-            # Covers the COMMIT too, which runs after _start_turn's body: a pin
-            # for a run that never committed would keep the vault unlocked.
-            from .vault import unpin_run
+    try:
+        result = _start_turn(user_id, thread_id, *args, _pinned=pinned, _tail=reply == "tail", **kwargs)
+    except BaseException:
+        # Covers the COMMIT too, which runs after _start_turn's body: a pin
+        # for a run that never committed would keep the vault unlocked.
+        from .vault import unpin_run
 
-            for user_id, run_id in pinned:
-                try:
-                    unpin_run(user_id, run_id)
-                except Exception:
-                    logger.exception("Failed to unpin vault after failed turn commit for %s", run_id)
-            raise
+        for user_id, run_id in pinned:
+            try:
+                unpin_run(user_id, run_id)
+            except Exception:
+                logger.exception("Failed to unpin vault after failed turn commit for %s", run_id)
+        raise
     # Outside the lock and the transaction: built inside them, a long
     # transcript's view held up every user's turn start.
     if reply and result["thread"] is None:
@@ -256,8 +252,9 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             raise chats.ChatValidationError("replace_from must be a non-negative integer")
         if expected_revision is None:
             raise chats.ChatValidationError("expected_revision is required for replacement")
-    with chat_tx.transaction() as conn:
-        pk = chats.resolve_thread_pk(user_id, thread_id, conn)
+    pk = chats.resolve_thread_pk(user_id, thread_id)
+    run_id = str(uuid4())
+    with _root_admission_lock.thread(pk), chat_admission.reserve(user_id, run_id) as refusal, chat_tx.transaction() as conn:
         attachment_identity = [{k: att[k] for k in ("name", "mime", "kind", "data")} for att in attachments]
         legacy = ["turn", thread_id, text, expected_revision, model, tools, context, attachment_identity, reasoning_effort, invoke_skill]
         identity = ["turn_v2", pk if pk is not None else thread_id, text, model, tools, context, attachment_identity, reasoning_effort, invoke_skill]
@@ -279,35 +276,24 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if row is None:
             raise chats.ChatValidationError("chat not found", 404)
         chat_tx.check_revision(row["revision"], expected_revision)
+        # Lock this chat's existing runs by primary key before the thread.
+        # A locking range scan also locks the empty gaps for other new chats,
+        # deadlocking their INSERTs. No admission can add a run here until
+        # commit; status, Stop and purge decisions use the locked values.
+        with db.snapshot_reads(conn):
+            ids = [r[0] for r in conn.execute("SELECT id FROM chat_runs WHERE thread_id=? AND user_id=?", (thread_id, user_id))]
+        runs = _rows_by_id(conn, "parent_run_id,message_id,status,wake_pending,cancel_requested,"
+                                 "cancel_requested_at,updated_at,created_at", ids).values()
+        roots = [r for r in runs if r["parent_run_id"] is None]
         if (auto and not (scheduled and schedule_id is not None)
-                and automatic_stop_guard(conn, user_id, thread_id, resumed_at=auto_resumed_at)):
+                and automatic_stop_guard(conn, user_id, thread_id, resumed_at=auto_resumed_at, roots=roots)):
             raise chats.ChatValidationError("conversation stopped; explicit resume required", 409)
-        if replace_from is not None and conn.execute(
-            "SELECT 1 FROM chat_runs WHERE thread_id=? AND status IN ('queued','running')", (thread_id,)
-        ).fetchone():
+        if replace_from is not None and any(r["status"] in chat_tx.ACTIVE for r in runs):
             raise chats.ChatValidationError("cannot replace messages during an active run", 409)
-        if conn.execute(
-            """SELECT 1 FROM chat_runs WHERE thread_id=? AND status IN ('queued','running')
-               AND parent_run_id IS NULL""",
-            (thread_id,),
-        ).fetchone():
+        if any(r["status"] in chat_tx.ACTIVE for r in roots):
             raise chats.ChatValidationError("chat already has an active run", 409)
-        if conn.execute(
-            "SELECT COUNT(*) FROM chat_runs WHERE user_id=? AND active_parent_thread IS NOT NULL",
-            (user_id,),
-        ).fetchone()[0] >= 20:
-            raise chats.ChatValidationError("maximum of 20 active runs reached", 409)
-        # active_parent_thread (generated) is set exactly on live root runs.
-        from . import chat_children
-
-        if conn.execute(
-            "SELECT COUNT(*) FROM chat_runs WHERE active_parent_thread IS NOT NULL"
-        ).fetchone()[0] >= chat_children.LIVE_ROOT_RUNS:
-            raise chats.ChatValidationError("chat generation capacity reached; try again shortly", 429)
-        # This thread's runs, then the thread row: the order every finalizer
-        # locks them in (run, thread, cursor). purge_orphan_subagents below
-        # reads (on MariaDB, locks) them all.
-        conn.execute("SELECT id FROM chat_runs WHERE thread_id=?", (thread_id,)).fetchall()
+        if refusal:
+            raise refusal
         # The read above may predate a run that finalized while this waited
         # on its lock; build the new transcript from the current row.
         row = chat_tx.lock_thread(conn, thread_id, user_id)
@@ -348,7 +334,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
 
             # Subagents whose spawn an Undo or edit removed: this turn commits
             # to the branch. The assistant thread trims kept turns away.
-            chat_children.purge_orphan_subagents(conn, user_id, thread_id, messages)
+            chat_children.purge_orphan_subagents(conn, user_id, thread_id, messages, rows=runs)
         if len(messages) + 2 > chats.MSG_MAX:
             raise chats.ChatValidationError("chat message limit reached", 413)
         incoming = {"role": "user", "content": text}
@@ -458,7 +444,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if auto_title and (row["title_state"] if "title_state" in row.keys() else "") == "" \
                 and chats.is_placeholder_title(title, project_name=project_name):
             title = chats.provisional_title(messages)
-        run_id, ts = str(uuid4()), db.now()
+        ts = db.now()
         request["run_id"] = run_id
         from .vault import VaultLocked, get_dek, pin_run, unpin_run
 
@@ -877,7 +863,7 @@ def settle_wake_children(run_id, child_ids):
                               {"run_id": cid, "child_id": cid, "status": crow["status"], "wake_state": "delivered"})
 
 
-def automatic_stop_guard(conn, user_id, thread_id, *, parent_run_id=None, resumed_at=""):
+def automatic_stop_guard(conn, user_id, thread_id, *, parent_run_id=None, resumed_at="", roots=None):
     """Durable Stop intent, checked inside the caller's admission transaction.
 
     A thread is stopped when its latest root run carries a user Stop (the
@@ -887,10 +873,11 @@ def automatic_stop_guard(conn, user_id, thread_id, *, parent_run_id=None, resume
     intent and lifts the guard. The chat_runs reads lock those rows on
     MariaDB, so this cannot interleave with a concurrent Stop on them.
     """
-    roots = conn.execute(
-        "SELECT id,message_id,status,cancel_requested,cancel_requested_at,updated_at,created_at FROM chat_runs WHERE thread_id=? AND user_id=? AND parent_run_id IS NULL",
-        (thread_id, user_id),
-    ).fetchall()
+    if roots is None:
+        roots = conn.execute(
+            "SELECT id,message_id,status,cancel_requested,cancel_requested_at,updated_at,created_at FROM chat_runs WHERE thread_id=? AND user_id=? AND parent_run_id IS NULL",
+            (thread_id, user_id),
+        ).fetchall()
     if roots:
         thread = conn.execute("SELECT messages FROM chat_threads WHERE id=? AND user_id=?", (thread_id, user_id)).fetchone()
         try:
