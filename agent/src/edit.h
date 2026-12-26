@@ -12,6 +12,8 @@
 /* 0 on success, -1 on failure with the file unchanged, -2 when an in-place
  * rewrite failed and the file may now be partially written. errno is set. */
 int write_file_atomic(const char *path, const char *content);
+/* On success old_size is the previous byte count, or -1 for a new target. */
+int write_file_atomic_info(const char *path, const char *content, long max, const struct stat *expected, off_t *old_size);
 /* expected is the version read by replace, or NULL for a whole-file write. */
 int write_file_atomic_limit(const char *path, const char *content, long max, const struct stat *expected);
 int file_version_matches_at(int dfd, const char *name, const struct stat *expected);

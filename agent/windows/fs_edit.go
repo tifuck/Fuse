@@ -35,7 +35,16 @@ func checkEditVersion(path string, expected os.FileInfo) error {
 	return nil
 }
 
+type writeReceipt struct {
+	Existed bool  `json:"existed"`
+	OldSize int64 `json:"old_size"`
+}
+
 func writeFileAtomicLimit(path, content string, max int, expected os.FileInfo) error {
+	return writeFileAtomicInfo(path, content, max, expected, nil)
+}
+
+func writeFileAtomicInfo(path, content string, max int, expected os.FileInfo, receipt *writeReceipt) error {
 	if len(content) > max || !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
 		return fmt.Errorf("content must be UTF-8 text without NUL, maximum %d bytes", max)
 	}
@@ -50,6 +59,9 @@ func writeFileAtomicLimit(path, content string, max int, expected os.FileInfo) e
 		}
 		mode = st.Mode().Perm()
 		original = st
+		if receipt != nil {
+			*receipt = writeReceipt{Existed: true, OldSize: st.Size()}
+		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -372,6 +384,10 @@ func applyEdit(text string, e fileEdit) (string, int, error) {
 }
 
 func replaceEdits(path string, edits []fileEdit) (string, error) {
+	return replaceEditsResult(path, edits, false)
+}
+
+func replaceEditsResult(path string, edits []fileEdit, receipt bool) (string, error) {
 	if len(edits) < 1 || len(edits) > 100 {
 		return "", fmt.Errorf("edits must contain 1 to 100 items")
 	}
@@ -426,6 +442,10 @@ func replaceEdits(path string, edits []fileEdit) (string, error) {
 	}
 	if err := writeFileAtomicLimit(path, text, editFileMax, opened); err != nil {
 		return "", err
+	}
+	if receipt {
+		js, err := wireJSON(map[string]any{"count": total, "sample": textPrefix(text, 2000, true)})
+		return string(js), err
 	}
 	return fmt.Sprintf("%d replacement(s)", total), nil
 }

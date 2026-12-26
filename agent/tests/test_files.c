@@ -57,6 +57,84 @@ static void *run_job(void *msg) {
     return NULL;
 }
 
+static cJSON *file_job(const char *path, const char *args, const char *identity, const char *failure) {
+    cJSON *msg = cJSON_Parse(args);
+    assert(msg);
+    cJSON_AddStringToObject(msg, "id", "file-page");
+    cJSON_AddStringToObject(msg, "path", path);
+    if (identity) cJSON_AddStringToObject(msg, "identity", identity);
+    int at = g_out_tail;
+    handle_job(NULL, msg);
+    cJSON_Delete(msg);
+    assert(g_out_tail == (at + 1) % OUT_QMAX);
+    cJSON *res = cJSON_ParseWithLength((char *)g_outq[at].data, g_outq[at].n);
+    assert(res && !json_bool(res, "truncated"));
+    const char *out = json_cstr(res, "out", "");
+    cJSON *payload = NULL;
+    if (failure) {
+        assert(!json_bool(res, "ok") && !*out && strstr(json_cstr(res, "error", ""), failure));
+    } else {
+        assert(json_bool(res, "ok") && strlen(out) <= 262144);
+        payload = cJSON_Parse(out);
+        assert(payload);
+    }
+    cJSON_Delete(res);
+    return payload;
+}
+
+static void read_pages(const char *path) {
+    char line[TEXT_PAGE_MAX + 1];
+    memset(line, '"', TEXT_PAGE_MAX - 2);
+    strcpy(line + TEXT_PAGE_MAX - 2, "\r\n");
+    FILE *f = fopen(path, "wb");
+    assert(f && fputs("é\n", f) >= 0 && fputs(line, f) >= 0 && fputs("tail", f) >= 0 && !fclose(f));
+    cJSON *first = file_job(path, "{\"op\":\"read\",\"page\":true,\"offset\":2}", NULL, NULL);
+    const char *identity = json_cstr(first, "identity", "");
+    assert(*identity && !json_bool(first, "eof") && !strcmp(json_cstr(first, "text", ""), line));
+    int cursor = json_int(first, "cursor", -1);
+    assert(cursor == TEXT_PAGE_MAX + 3);
+    char next[128];
+    snprintf(next, sizeof(next), "{\"op\":\"read\",\"page\":true,\"offset\":3,\"cursor\":%d}", cursor);
+    cJSON *last = file_job(path, next, identity, NULL);
+    assert(!strcmp(identity, json_cstr(last, "identity", "")) && json_bool(last, "eof"));
+    assert(!strcmp(json_cstr(last, "text", ""), "tail") && json_int(last, "cursor", -1) == cursor + 4);
+    cJSON_Delete(last);
+    file_job(path, next, NULL, "cursor");
+    file_job(path, "{\"op\":\"read\",\"page\":true,\"cursor\":1}", identity, "cursor");
+    file_job(path, "{\"op\":\"read\",\"page\":true,\"cursor\":3.5}", identity, "cursor");
+    file_job(path, "{\"op\":\"read\",\"page\":true,\"cursor\":67108865}", identity, "cursor");
+    assert(write_file_atomic(path, "changed") == 0);
+    file_job(path, next, identity, "changed");
+    cJSON_Delete(first);
+    f = fopen(path, "wb");
+    assert(f && fputs("x", f) >= 0 && fputs(line, f) >= 0 && !fclose(f));
+    file_job(path, "{\"op\":\"read\",\"page\":true}", NULL, "read frame");
+    cJSON *receipt = file_job(path, "{\"op\":\"replace\",\"old\":\"x\",\"new\":\"z\",\"receipt\":true}", NULL, NULL);
+    assert(json_int(receipt, "count", -1) == 1 && !strcmp(json_cstr(receipt, "sample", "missing"), ""));
+    cJSON_Delete(receipt);
+    assert(write_file_atomic(path, "bad\xff") == 0);
+    file_job(path, "{\"op\":\"read\",\"page\":true}", NULL, "not UTF-8");
+    assert(!unlink(path));
+}
+
+static void mutation_receipts(const char *dir) {
+    char sub[PATH_MAX], path[PATH_MAX + 8];
+    snprintf(sub, sizeof(sub), "%s/new", dir);
+    snprintf(path, sizeof(path), "%s/file", sub);
+    cJSON *r = file_job(path, "{\"op\":\"write\",\"receipt\":true,\"content\":\"é\"}", NULL, NULL);
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(r, "existed")) && json_int(r, "old_size", -1) == 0);
+    cJSON_Delete(r);
+    r = file_job(path, "{\"op\":\"write\",\"receipt\":true,\"content\":\"a\\r\\na\\r\\n\"}", NULL, NULL);
+    assert(json_bool(r, "existed") && json_int(r, "old_size", -1) == 2);
+    cJSON_Delete(r);
+    const char *edit = "{\"op\":\"replace\",\"receipt\":true,\"old\":\"a\",\"new\":\"x\\ny\",\"replace_all\":true}";
+    r = file_job(path, edit, NULL, NULL);
+    assert(json_int(r, "count", -1) == 2 && !strcmp(json_cstr(r, "sample", ""), "x\r\ny\r\nx\r\ny\r\n"));
+    cJSON_Delete(r);
+    file_job(path, edit, NULL, "not found");
+    assert(!unlink(path) && !rmdir(sub));
+}
+
 static void linked_edits(const char *dir) {
     char a[PATH_MAX], b[PATH_MAX], out[128];
     snprintf(a, sizeof(a), "%s/link-a", dir);
@@ -86,6 +164,8 @@ int main(void) {
     char path[PATH_MAX], link[PATH_MAX], out[65536];
     snprintf(path, sizeof(path), "%s/file", dir);
     snprintf(link, sizeof(link), "%s/link", dir);
+    read_pages(path);
+    mutation_receipts(dir);
     assert(write_file_atomic(path, "original") == 0);
     struct stat original;
     assert(lstat(path, &original) == 0);
@@ -156,6 +236,7 @@ int main(void) {
     size_t len = 0;
     assert(load_whole(path, &whole, &len) != 0);
     assert(read_file_slice(path, 1, 10, out, sizeof(out)) != 0);
+    file_job(path, "{\"op\":\"read\",\"page\":true}", NULL, "not UTF-8");
     /* File jobs release their reservation, including cancelled queued writes. */
     cJSON *msg = cJSON_CreateObject();
     cJSON_AddStringToObject(msg, "id", "filejob");
@@ -389,6 +470,7 @@ int main(void) {
         snprintf(fifo, sizeof(fifo), "%s/fifo", dir);
         assert(mkfifo(fifo, 0600) == 0);
         assert(read_file_slice(fifo, 1, 10, out, sizeof(out)) != 0);
+        file_job(fifo, "{\"op\":\"read\",\"page\":true}", NULL, "regular file");
         char *buf = NULL;
         size_t blen = 0;
         assert(load_whole(fifo, &buf, &blen) != 0);
