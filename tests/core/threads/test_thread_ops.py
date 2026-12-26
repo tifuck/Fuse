@@ -204,14 +204,25 @@ def test_a_finished_turn_badges_the_chat_until_it_is_viewed(fresh_db):
     assert [(e["type"], e["payload"]["unread"]) for e in events(uid, cursor)] == [("thread.updated", False)]
 
 
-def test_an_unreadable_transcript_is_never_overwritten(fresh_db):
-    from app.chat_schema import UNREADABLE_TRANSCRIPT
+@pytest.mark.parametrize("damage", ["invalid JSON", "bad row", "clipped text", "too many rows", "lost attachment"])
+def test_an_unreadable_transcript_is_never_overwritten(fresh_db, damage):
+    from app.chat_schema import CONTENT_MAX, MSG_MAX, UNREADABLE_TRANSCRIPT
 
     uid = make_user()
     thread = chats.create_thread(uid, model="offline")
     run = chat_store.start_turn(uid, thread["id"], "hello", thread["revision"], None)["run"]
     numeric = pk(uid, thread["id"])
-    db.execute("UPDATE chat_threads SET messages='{not json' WHERE id=?", (numeric,))
+    rows = chats.get_thread(uid, thread["id"])["messages"]
+    if damage == "bad row":
+        rows.insert(1, {"role": "user", "content": None})
+    elif damage == "clipped text":
+        rows[0]["content"] = "x" * (CONTENT_MAX + 1)
+    elif damage == "too many rows":
+        rows.extend({"role": "user", "content": "more"} for _ in range(MSG_MAX + 1 - len(rows)))
+    elif damage == "lost attachment":
+        rows[0]["attachments"] = [{"kind": "text", "data": None}]
+    damaged = "{not json" if damage == "invalid JSON" else json.dumps(rows)
+    db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (damaged, numeric))
 
     # The run's reply stays on the run row instead of replacing the transcript.
     chat_store.finish_run(run["id"], {"content": "reply"}, "completed")
@@ -222,7 +233,21 @@ def test_an_unreadable_transcript_is_never_overwritten(fresh_db):
                             expected_revision=revision)
     assert (refused.value.status_code, refused.value.detail) == (409, UNREADABLE_TRANSCRIPT)
 
-    assert db.fetchone("SELECT messages FROM chat_threads WHERE id=?", (numeric,))["messages"] == "{not json"
+    with pytest.raises(ChatValidationError) as refused:
+        chat_store.start_turn(uid, thread["id"], "next", revision, None)
+    assert (refused.value.status_code, refused.value.detail) == (409, UNREADABLE_TRANSCRIPT)
+    assert db.fetchone("SELECT messages FROM chat_threads WHERE id=?", (numeric,))["messages"] == damaged
+
+
+def test_legacy_rows_and_server_only_steer_fields_allow_continuation(fresh_db):
+    uid = quick_user()
+    thread = chats.create_thread(uid, model="offline")
+    rows = [{"role": "user", "content": "question"},
+            {"role": "assistant", "content": "prefix", "status": "done", "tools_live": False, "usage": None}]
+    db.execute("UPDATE chat_threads SET messages=? WHERE public_id=?", (json.dumps(rows), thread["id"]))
+    chat_store.start_turn(uid, thread["id"], "continue", thread["revision"], None)
+    saved = chats.get_thread(uid, thread["id"])
+    assert [m["content"] for m in saved["messages"]] == ["question", "prefix", "continue", ""]
 
 
 def test_other_accounts_cannot_see_or_change_a_thread(fresh_db):

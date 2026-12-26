@@ -65,7 +65,7 @@ def test_deleting_on_the_old_host_after_a_move_changes_no_session(fresh_db_fk, m
     assert hosts.get_project(uid, new, project) is not None
 
 
-@pytest.mark.parametrize("adoption", ["pin", "draft", "queue", "background", "continued"])
+@pytest.mark.parametrize("adoption", ["pin", "draft", "queue", "background", "continued", "damaged follow-up"])
 def test_schedule_trim_detaches_adopted_chats_without_losing_work(fresh_db_fk, adoption):
     uid = quick_user()
     sid = make_schedule(uid)["id"]
@@ -83,6 +83,10 @@ def test_schedule_trim_detaches_adopted_chats_without_losing_work(fresh_db_fk, a
         chat_queue.hold(uid, tid)
     elif adoption == "background":
         _background(uid, tid)
+    elif adoption == "damaged follow-up":
+        rows = chats.get_thread(uid, token)["messages"]
+        damaged = json.dumps([*rows, {"role": "user", "content": ["follow-up"]}])
+        db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (damaged, tid))
     else:
         followup = chat_store.start_turn(uid, tid, "follow-up", None, None)["run"]
         chat_store.finish_run(followup["id"], {"content": "answer"}, "completed")
@@ -95,6 +99,8 @@ def test_schedule_trim_detaches_adopted_chats_without_losing_work(fresh_db_fk, a
     assert after["schedule_id"] is None and after["revision"] == before["revision"] + 1
     assert after["messages"] == before["messages"] and chat_store.get_run(uid, run["id"])
     assert [e["type"] for e in events(uid, cursor)] == ["thread.updated"]
+    if adoption == "damaged follow-up":
+        assert db.fetchone("SELECT messages FROM chat_threads WHERE id=?", (tid,))["messages"] == damaged
     if adoption == "draft":
         assert chat_drafts.list_drafts(uid) == {token: "typing"}
     if adoption == "queue":
