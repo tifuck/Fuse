@@ -99,7 +99,7 @@ def _agent_wake_state(agent, status, stopped_at: str = "", cancel_requested=0):
     return "retrying"
 
 
-def steer_turn(user_id, thread_id, text, command_id, attachments=None, *, expected_run_id=None):
+def steer_turn(user_id, thread_id, text, command_id, attachments=None):
     """Atomically accept, display, and stage an idempotent mid-run user message."""
     from . import chats
 
@@ -116,8 +116,6 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None, *, expect
             identity.append([{k: a[k] for k in ("name", "mime", "kind", "data")} for a in attachments])
         fingerprint, previous = chat_tx.command(conn, user_id, command_id, identity)
         if previous is not None:
-            if expected_run_id is not None and previous.get("run_id") != expected_run_id:
-                raise chats.ChatValidationError("the running turn changed; ask again", 409)
             return {"idempotent": True, "thread": chat_views.thread_view(conn, user_id, pk)}
         run = conn.execute(f"SELECT {chat_views.RUN_COLUMNS} FROM chat_runs WHERE thread_id=? AND user_id=? AND status IN ('queued','running') AND parent_run_id IS NULL",
                            (pk, user_id)).fetchone()
@@ -129,15 +127,6 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None, *, expect
         request = json.loads(run["request"] or "{}")
         agent = request.get("agent") if isinstance(request.get("agent"), dict) else {}
         request["agent"] = agent
-        if expected_run_id is not None:
-            from . import assistant_actions
-
-            if run["id"] != expected_run_id or run["agent_depth"] != 0 or attachments:
-                raise chats.ChatValidationError("the running turn changed; ask again", 409)
-            project = assistant_actions.admit_handoff(conn, user_id, row, command_id.removesuffix(":turn"), text)
-            if (bool(agent.get("project_session")) != bool(project) or agent.get("bound_host_id") != row["host_id"]
-                    or (agent.get("bound_cwd") or "") != (project["remote_path"] if project else "")):
-                raise chats.ChatValidationError("the running turn's project changed; ask again", 409)
         # Acceptance can race the last provider response. finish_run atomically
         # requeues accepted work if this worker has already closed its window.
         agent["steer_closed"] = False
@@ -164,10 +153,6 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None, *, expect
             raise chats.ChatValidationError("Active message is missing; reload the conversation.", 409)
         messages = [part for msg in messages for part in (replacement if msg.get("id") == run["message_id"] else [msg])]
         pending.append({"id": command_id, "text": text, **({"attachments": attachments} if attachments else {})})
-        if row["kind"] == "assistant":
-            from .chat_generation.messages import assistant_clock
-
-            pending[-1]["assistant_clock"] = assistant_clock()
         conn.execute("UPDATE chat_runs SET request=?,updated_at=? WHERE id=?", (chat_tx.dumps(request), db.now(), run["id"]))
         change, values = chat_snapshots.thread_change(conn, row, messages)
         conn.execute(
@@ -234,7 +219,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 attachments=None, reasoning_effort=None, auto_title=False, invoke_skill=None, auto=False,
                 scheduled=False, coding_override=None, command_receipt_ids=None, replace_from=None,
                 schedule_id=None, schedule_manual=False, schedule_slot=None, auto_resumed_at="", wake=None, _pinned=None,
-                _tail=False, schedule_snapshot=None, schedule_fire=None, queued_id=None, assistant_start=None):
+                _tail=False, schedule_snapshot=None, schedule_fire=None, queued_id=None):
     from . import chats
 
     text = chats._text(text if text is not None else "", "text", chats.AUTO_CONTENT_MAX if auto else chats.CONTENT_MAX)
@@ -303,16 +288,8 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         if queued_id is not None:
             from . import chat_queue
 
-            if queued_id.startswith("as-") and command_id != chat_queue.command_id(queued_id):
-                raise chats.ChatValidationError("the queued handoff changed; ask again", 409)
-            selected = {"text": text, "attachments": attachments, "model": model, "tools": tools,
-                        "context": context, "reasoning_effort": reasoning_effort}
-            if not chat_queue.eligible(conn, user_id, row, queued_id, selected):
+            if not chat_queue.eligible(conn, user_id, thread_id, queued_id):
                 return {"thread": None, "run": None, "skipped": True}
-        if assistant_start is not None:
-            from . import assistant_actions
-
-            assistant_actions.admit_handoff(conn, user_id, row, command_id.removesuffix(":turn"), text, first=assistant_start)
         from . import chat_questions
 
         # Any new turn answers or supersedes the chat's open question.
@@ -326,16 +303,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             if replace_from >= len(messages) or messages[replace_from].get("role") != "user":
                 raise chats.ChatValidationError("replace_from must target an existing user message")
             messages = messages[:replace_from]
-            if row["kind"] == "assistant":
-                from . import assistant_memory
+        from . import chat_children
 
-                assistant_memory.invalidate_edited(conn, user_id, thread_id, original_messages, messages)
-        if (row["kind"] if "kind" in row.keys() else "") != "assistant":
-            from . import chat_children
-
-            # Subagents whose spawn an Undo or edit removed: this turn commits
-            # to the branch. The assistant thread trims kept turns away.
-            chat_children.purge_orphan_subagents(conn, user_id, thread_id, messages, rows=runs)
+        # This turn commits to the branch: discard subagents whose spawn an Undo or edit removed.
+        chat_children.purge_orphan_subagents(conn, user_id, thread_id, messages, rows=runs)
         if len(messages) + 2 > chats.MSG_MAX:
             raise chats.ChatValidationError("chat message limit reached", 413)
         incoming = {"role": "user", "content": text}
@@ -384,8 +355,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         from . import chat_history
         history_cutoffs = []
         request_messages, history_info = chat_history.build(conn, user_id, thread_id, messages, state, retained=row["retained_history"],
-                                                             cutoffs_out=history_cutoffs,
-                                                             kind=row["kind"] if "kind" in row.keys() else None)
+                                                             cutoffs_out=history_cutoffs)
         # The request is stored and re-read on every progress save: large
         # images go to chat_images once instead of riding along inline.
         request_messages = chat_images.store(conn, thread_id, user_id, request_messages)
@@ -412,8 +382,7 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 chat_off=bool(row["memory_off"]) if "memory_off" in row.keys() else False,
                 unattended=bool(scheduled),
             ),
-            # A wake keeps the chat's tool list (a different one would miss the
-            # prompt cache) but may only read memory: nobody is watching it.
+            # A wake may only read memory: nobody is watching it.
             "memory_readonly": bool(auto),
             "history_replay": True,
             "history_info": history_info,
@@ -421,10 +390,6 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             "history_start_anchor": chat_history.anchors(messages[:-1]),
             "history_cutoffs": history_cutoffs,
         }
-        if row["kind"] == "assistant":
-            from .chat_generation.messages import assistant_clock
-
-            request["assistant_clock"] = assistant_clock()
         if prompt_snapshot:
             request["prompt_snapshot"] = prompt_snapshot
         if reasoning_effort is not None:
@@ -487,8 +452,6 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 "spawns_used": 0,
                 "vault_unlocked": vault_ok,
             }
-            if auto or scheduled:
-                request["agent"]["auto"] = True
             if scheduled:
                 request["agent"]["scheduled"] = True
             from .skill_parse import SkillError
@@ -519,7 +482,6 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 "max_completions": 0,
                 "spawns_used": 0,
                 "vault_unlocked": True,
-                "auto": True,
                 "scheduled": True,
             }
         else:
@@ -534,6 +496,8 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
                 raise chats.ChatValidationError(exc.detail, exc.status_code) from exc
             if parsed_invoke:
                 raise chats.ChatValidationError("skills require coding chat", 400)
+        if auto or scheduled:
+            request.setdefault("agent", {})["auto"] = True
         # Pin only once every raise-style validation has passed, so a rejected
         # turn can never leak a pin for a run id that was never committed.
         if coding and vault_ok:
@@ -1430,7 +1394,6 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
         message = projected[row["message_id"]]
         thread = chat_tx.lock_thread(conn, row["thread_id"], row["user_id"])
         revision = None
-        trimmed = 0
         messages = chat_schema.stored_messages(thread["messages"]) if thread else None
         if thread and messages is None:
             # The reply stays on the run row; never overwrite the transcript.
@@ -1438,16 +1401,6 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
             thread = None
         if thread:
             messages = chat_views._project_thread_messages(messages, projected, request)
-            if thread["kind"] == "assistant":
-                # Its endless thread: archive the turn, keep the blob bounded,
-                # fold in the background (docs/assistant.md › Memory).
-                from . import assistant_memory
-
-                messages, trimmed, fold_due = assistant_memory.settle(
-                    conn, row["user_id"], row["thread_id"], messages, trim=status == "completed")
-                if fold_due:
-                    user_id, thread_id = row["user_id"], row["thread_id"]
-                    chat_tx.after_commit(lambda: assistant_memory.schedule_fold(user_id, thread_id))
             revision = thread["revision"] + 1
             merged_tools = _merge_thread_loaded(thread, row)
             change, values = chat_snapshots.thread_change(conn, thread, messages)
@@ -1459,8 +1412,7 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
             run = row
             if request.get("history_replay"):
                 run = {**dict(row), "provider_messages": _provider_messages(conn, run_id)}
-            final_request = assistant_memory.shift_cutoffs(request, trimmed) if trimmed else request
-            chat_history.finalize(conn, run, final_request, messages, aggregate_message)
+            chat_history.finalize(conn, run, request, messages, aggregate_message)
         payload = {"run_id": run_id, "message_id": row["message_id"], "message": message, "status": status, "revision": revision}
         if status == "completed":
             # A turn that leaves subagents or background commands working, or
@@ -1475,8 +1427,7 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
             # event reconciles against an unchanged watermark. A steer's parts
             # are inserted or dropped here (_project_thread_messages), which the
             # run event does not carry: that reconcile must read the thread.
-            # A trim dropped rows the page still shows: it must read the thread too.
-            chat_tx.thread_event(conn, row["user_id"], row["thread_id"], watermark=bool(agent.get("display_parts") or trimmed))
+            chat_tx.thread_event(conn, row["user_id"], row["thread_id"], watermark=bool(agent.get("display_parts")))
 
 
 def _provider_messages(conn, run_id):
@@ -1515,8 +1466,6 @@ def request_cancel(user_id, run_id):
             )
             if flagged and row["status"] in chat_tx.ACTIVE:
                 chat_tx.event(conn, user_id, "run.cancel_requested", row["thread_id"], _cancel_event_payload(row))
-            elif flagged:
-                chat_tx._board_changed(user_id)
             # Only the turn stops: chat_runs.cancel_wait flags the foreground
             # subagents it waits on, and background subagents keep running.
             return True

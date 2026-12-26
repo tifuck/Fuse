@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app import assistant, chat_store, chats, db
+from app import chat_store, chats, db
 from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, text_frames, tool_call_frames
 
 from ._support import split_frames
@@ -38,7 +38,6 @@ def test_ask_user_is_not_offered_and_stale_calls_do_not_end_the_turn(fresh_db, c
     assert reply["tools"] and all(t["status"] == "error" and t["kind"] == "unknown_tool" and not t.get("ends_turn")
                                   for t in reply["tools"])
     assert _questions(uid) == []
-    assert not any(i["kind"] == "question" for i in assistant.board(uid)["needs"])
 
 
 def test_next_turn_clears_a_legacy_question(fresh_db):
@@ -51,9 +50,7 @@ def test_next_turn_clears_a_legacy_question(fresh_db):
     with db.tx() as conn:
         chat_questions.settle(conn, uid, tid, message)
     [row] = _questions(uid)
-    assert row["question"] == ASK["question"] and json.loads(row["options"]) == ASK["options"]
-    [item] = [i for i in assistant.board(uid)["needs"] if i["kind"] == "question"]
-    assert item["public_id"] == thread["id"] and item["options"] == ASK["options"] and item["detail"] == ASK["question"]
+    assert row["thread_id"] == tid and row["question"] == ASK["question"] and json.loads(row["options"]) == ASK["options"]
     chat_store.start_turn(uid, thread["id"], "Fix them too", thread["revision"], None)
     assert _questions(uid) == []
 

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app import chat_checkpoint, chat_recovery, chat_runs, chat_store, chats, db
+from app import chat_checkpoint, chat_queue, chat_recovery, chat_runs, chat_store, chats, db
 from app.chat_run_state import INTERRUPT_NOTICE, MAX_RESUME_ATTEMPTS
 from app.chats import ChatValidationError
 from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, text_frames, tool_call_frames
@@ -123,6 +123,52 @@ def test_a_never_started_turn_stays_queued_and_then_runs(fresh_db):
     with fake_provider(text_frames("hi there")):
         run_async(boot())
     assert run_row(run["id"])["status"] == "completed"
+
+
+def test_retired_handoffs_do_not_start_on_restart(fresh_db):
+    uid = quick_user()
+    target, summary = [chats.create_thread(uid, model="offline") for _ in range(2)]
+    work = chat_store.start_turn(uid, target["id"], "old task", None, "as-old:turn")["run"]
+    report = chat_store.start_turn(uid, summary["id"], "old report", None, "report", auto=True,
+                                   wake=([], {"assistant_summary": "old"}))["run"]
+
+    async def boot():
+        await chat_runs.resume_queued()
+        await settle()
+
+    with fake_provider() as provider:
+        run_async(boot())
+    assert not provider.bodies
+    assert [run_row(r["id"])["status"] for r in (work, report)] == ["cancelled", "cancelled"]
+
+
+def test_retired_queue_rows_neither_wake_nor_block_an_ordinary_message(fresh_db):
+    uid = quick_user()
+    tid = chats.resolve_thread_pk(uid, chats.create_thread(uid, model="offline")["id"])
+    db.execute("INSERT INTO chat_queue(thread_id,id,user_id,body,priority,updated_at) VALUES(?,?,?,?,?,?)",
+               (tid, "as-old", uid, json.dumps({"text": "retired"}), 10, db.now()))
+    assert chat_queue.pending_threads() == [] and chat_queue.next_item(uid, tid) is None
+    chat_queue.put(uid, tid, {"id": "new", "text": "hello"})
+    assert chat_queue.next_item(uid, tid)["id"] == "new"
+
+
+def test_restart_replaces_a_retired_frozen_prompt(fresh_db):
+    uid = quick_user()
+    _, run = _crashed_run(uid)
+    old = {"system": "retired prompt", "context": {"assistant": "old"}, "tools": []}
+    chat_checkpoint.save_turn_progress(run["id"], _transcript(), extra={"prompt_snapshot": old})
+    chat_recovery.recover_runs()
+
+    async def boot():
+        await chat_runs.resume_queued(uid)
+        await settle()
+
+    with fake_provider(text_frames("done")) as provider:
+        run_async(boot())
+    assert run_row(run["id"])["status"] == "completed"
+    [body] = provider.bodies
+    assert "retired prompt" not in str(body)
+    assert "search_chats" in {tool["function"]["name"] for tool in body["tools"]}
 
 
 def test_an_unreadable_queued_run_fails_and_frees_its_thread_while_the_rest_start(fresh_db):
