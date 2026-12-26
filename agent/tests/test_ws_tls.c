@@ -10,6 +10,7 @@
  * leaves the session loop's wake pipe alone and gives up on a stop before
  * its timeout. Built with IO_TIMEOUT_MS=300. */
 #include "../src/agent.h"
+#include "../src/jobs.h"
 #include "../src/lifecycle.h"
 #include "../src/net.h"
 #include "../src/outq.h"
@@ -22,6 +23,8 @@
 
 const char *tls_load_ca(SSL_CTX *ctx, const char *const *files);
 #include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -190,6 +193,145 @@ static void check_bg_wait(SSL_CTX *sctx, SSL_CTX *cctx) {
     g_stop_main = 0;
 }
 
+const char *session_connected(struct tls *t, int64_t *next_update_ms, int64_t *next_exec_ms, int *got_frame);
+
+static void server_frame(SSL *s, int first, const char *text) {
+    unsigned char b[127];
+    size_t n = strlen(text);
+    assert(n <= 125);
+    b[0] = (unsigned char)first;
+    b[1] = (unsigned char)n;
+    memcpy(b + 2, text, n);
+    assert(SSL_write(s, b, (int)n + 2) == (int)n + 2);
+}
+
+/* Read only the start of a large chunk. The cancel (fragmented around a
+ * ping) and bye must arrive before the write can make any more progress. */
+static void *blocked_output(void *arg) {
+    SSL *s = arg;
+    assert(SSL_accept(s) == 1);
+    unsigned char h[2];
+    read_n(s, h, 2);
+    assert(h[0] == 0x81 && h[1] == 0xff);
+    server_frame(s, 0x01, "{\"t\":\"can");
+    server_frame(s, 0x89, "still here");
+    server_frame(s, 0x80, "cel\",\"id\":\"live\"}");
+    server_frame(s, 0x81, "{\"t\":\"bye\"}");
+    return NULL;
+}
+
+static char *parked[2];
+
+static void expect_text(SSL *s, const char *text) {
+    unsigned char h[14];
+    read_n(s, h, 2);
+    assert(h[0] == 0x81 && (h[1] & 128));
+    size_t n = h[1] & 127, ext = n == 127 ? 8 : n == 126 ? 2 : 0;
+    read_n(s, h + 2, ext + 4);
+    if (ext) {
+        n = 0;
+        for (size_t i = 0; i < ext; i++) n = n << 8 | h[2 + i];
+    }
+    assert(n == strlen(text));
+    unsigned char *buf = malloc(n);
+    read_n(s, buf, n);
+    for (size_t i = 0; i < n; i++) assert((buf[i] ^ h[2 + ext + (i & 3)]) == (unsigned char)text[i]);
+    free(buf);
+}
+
+/* A partial server message in the handshake stash must not block the
+ * replay. Finish it only after the whole chunk and then its result arrive. */
+static void *blocked_input(void *arg) {
+    SSL *s = arg;
+    assert(SSL_accept(s) == 1);
+    expect_text(s, parked[0]);
+    expect_text(s, parked[1]);
+    assert(SSL_write(s, "\"ping\"}", 7) == 7);
+    expect_text(s, "{\"v\":1,\"t\":\"pong\"}");
+    server_frame(s, 0x81, "{\"t\":\"bye\"}");
+    return NULL;
+}
+
+static void run_live(SSL_CTX *sctx, SSL_CTX *cctx, void *(*srv)(void *)) {
+    int sv[2], small = 4096;
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    assert(setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small)) == 0);
+    struct timeval timeout = {.tv_sec = 3};
+    assert(setsockopt(sv[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+    SSL *ss = SSL_new(sctx);
+    SSL_set_fd(ss, sv[1]);
+    pthread_t th;
+    assert(pthread_create(&th, NULL, srv, ss) == 0);
+    struct tls t = {.fd = sv[0], .ssl = SSL_new(cctx)};
+    SSL_set_fd(t.ssl, t.fd);
+    assert(SSL_connect(t.ssl) == 1);
+    assert(fcntl(t.fd, F_SETFL, fcntl(t.fd, F_GETFL) | O_NONBLOCK) == 0);
+    if (srv == blocked_input) {
+        static const unsigned char partial[] = {0x81, 12, '{', '"', 't', '"', ':'};
+        memcpy(t.pb, partial, sizeof(partial));
+        t.pb_len = sizeof(partial);
+    }
+    int64_t update = INT64_MAX, exec = INT64_MAX;
+    int got = 0;
+    assert(!strcmp(session_connected(&t, &update, &exec, &got), "server bye") && got);
+    pthread_join(th, NULL);
+    tls_close(&t);
+    SSL_free(ss);
+    close(sv[1]);
+}
+
+static void check_duplex(SSL_CTX *sctx, SSL_CTX *cctx) {
+    struct job *job = job_reserve("live");
+    static char bulk[SLOW_FRAME];
+    memset(bulk, 'x', sizeof(bulk));
+    assert(job && send_chunk("parked", "out", bulk, sizeof(bulk)) == 0);
+    send_res(NULL, "parked", 1, 0, "", "", "");
+    run_live(sctx, cctx, blocked_output);
+    assert(job_cancelled(job) && g_out_n == 2);
+    for (int i = 0; i < 2; i++) {
+        struct out_frame *f = &g_outq[(g_out_head + i) % OUT_QMAX];
+        assert(f->chunk == !i && !strcmp(f->id, "parked"));
+        parked[i] = strndup((const char *)f->data, f->n);
+    }
+    run_live(sctx, cctx, blocked_input);
+    assert(!g_out_n);
+    free(parked[0]);
+    free(parked[1]);
+}
+
+static void check_dial_race(void) {
+    /* Linux allows one completed connection with backlog zero. Fill it so
+     * the next SYN stays pending, without contacting an external address. */
+    int listeners[2];
+    struct sockaddr_in sa[2] = {0};
+    struct addrinfo addr[2] = {0};
+    for (int i = 0; i < 2; i++) {
+        listeners[i] = socket(AF_INET, SOCK_STREAM, 0);
+        sa[i].sin_family = AF_INET;
+        sa[i].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t len = sizeof(sa[i]);
+        assert(bind(listeners[i], (struct sockaddr *)&sa[i], len) == 0 && listen(listeners[i], 0) == 0);
+        assert(getsockname(listeners[i], (struct sockaddr *)&sa[i], &len) == 0);
+        addr[i].ai_family = AF_INET;
+        addr[i].ai_addr = (struct sockaddr *)&sa[i];
+        addr[i].ai_addrlen = len;
+    }
+    addr[0].ai_next = &addr[1];
+    int fill = socket(AF_INET, SOCK_STREAM, 0);
+    assert(connect(fill, addr[0].ai_addr, addr[0].ai_addrlen) == 0);
+    assert(tcp_race(addr, 0, now_mono_ms() + 50) == -1);
+    int64_t start = now_mono_ms();
+    int fd = tcp_race(addr, 0, start + 2000);
+    assert(fd >= 0 && now_mono_ms() - start >= CONNECT_STAGGER_MS);
+    struct sockaddr_in peer;
+    socklen_t len = sizeof(peer);
+    assert(getpeername(fd, (struct sockaddr *)&peer, &len) == 0 && peer.sin_port == sa[1].sin_port);
+    close(fd);
+    close(fill);
+    close(listeners[0]);
+    close(listeners[1]);
+}
+
 static int store_count(SSL_CTX *ctx) {
     return sk_X509_OBJECT_num(X509_STORE_get0_objects(SSL_CTX_get_cert_store(ctx)));
 }
@@ -275,6 +417,8 @@ int main(void) {
     pthread_join(th, NULL);
     check_slow_write(sctx, cctx, slow_server, 0);
     check_slow_write(sctx, cctx, stalled_server, -1);
+    check_duplex(sctx, cctx);
+    check_dial_race();
     check_bg_wait(sctx, cctx);
     puts("test_ws_tls: OK");
     return 0;

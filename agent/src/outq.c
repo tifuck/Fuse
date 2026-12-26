@@ -249,18 +249,14 @@ void send_res_tmo_len(struct tls *t, const char *id, int ok, int exit_code,
     /* Reported from the operation that produced the output. Matching the
      * marker text instead would flag any file that mentions it. */
     cJSON_AddBoolToObject(o, "truncated", clipped);
-     char *s = cJSON_PrintUnformatted(o);
-     cJSON_Delete(o);
-     if (s) {
-         /* Only the network thread supplies t (intake rejection). It must
-          * never wait for itself to drain the outbound queue. Workers retain
-          * their slot until their terminal result has bounded queue space. */
-         /* A refusal lost to a dead socket is queued (never waiting) for the
-          * next session; dropped, the server would wait on a job that never ran. */
-         if (!t) out_push(1, (unsigned char *)s, strlen(s), 1, 0, id);
-         else if (ws_send_text(t, s) != 0) out_push(1, (unsigned char *)s, strlen(s), 0, 0, id);
-         else free(s);
-     }
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    /* An intake refusal (t != NULL) may arrive midway through a write. Never
+     * splice it into that frame or wait for our own queue. If even the reserve
+     * is full, disconnect rather than silently strand a job on a live session.
+     * Workers retain their slot until their result has bounded queue space. */
+    if (s && out_push(1, (unsigned char *)s, strlen(s), !t, 0, id) != 0 && t && t->ssl)
+        shutdown(t->fd, SHUT_RDWR);
 }
 
 void send_res_tmo(struct tls *t, const char *id, int ok, int exit_code, const char *out, const char *err, const char *error, int timed_out, int clipped) {

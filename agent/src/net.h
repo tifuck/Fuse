@@ -21,6 +21,7 @@ struct tls {
     unsigned char pb[512];
     size_t pb_len;
     size_t pb_off;
+    struct ws_live *live; /* session thread only, after hello_ok */
     int bg;     /* opened by tls_connect_bg */
     int pinned; /* opened by tls_connect_ip: its session goes to the http op cache */
 };
@@ -31,6 +32,8 @@ struct tls {
 int parse_url(const char *raw, struct url *u);
 void url_host_header(const struct url *u, char *out, size_t cap);
 int url_join_path(struct url *u, const char *suffix);
+struct addrinfo;
+int tcp_race(const struct addrinfo *res, int bg, int64_t deadline);
 int tls_connect(struct tls *t, const struct url *u);
 /* tls_connect for a thread other than the session loop (the self-update
  * fetch): its waits poll the socket alone, never the session's wake and stop
@@ -72,5 +75,14 @@ int ws_handshake(struct tls *t, const struct url *u);
 int ws_send(struct tls *t, int opcode, const unsigned char *data, size_t n);
 int ws_send_text(struct tls *t, const char *s);
 char *ws_read_text(struct tls *t, int *opcode_out, size_t *n_out);
+
+/* Live session: one owner, one borrowed masked batch at a time. Each step
+ * polls both directions and the wake/stop pipes, returning a complete frame
+ * in *msg (caller frees) or NULL. 1 while the batch still needs writing,
+ * 0 when flushed or idle, -1 on failure. tls_close discards partial state. */
+int ws_live_open(struct tls *t);
+int ws_live_partial(const struct tls *t);
+void ws_live_write(struct tls *t, const unsigned char *buf, size_t n);
+int ws_live_step(struct tls *t, int wait_ms, char **msg, int *opcode, size_t *len);
 
 #endif
