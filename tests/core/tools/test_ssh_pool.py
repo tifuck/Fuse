@@ -190,6 +190,39 @@ def dialed(monkeypatch):
     return calls, calls_errors
 
 
+def test_cancelled_pty_open_does_not_hold_the_connect_gate_on_a_stalled_close(dialed, monkeypatch):
+    import asyncssh
+
+    conn = Conn()
+    opening = asyncio.Event()
+
+    async def connect(**kwargs):
+        return conn
+
+    async def run(*args, **kwargs):
+        opening.set()
+        await asyncio.Event().wait()
+
+    conn.get_extra_info = lambda name: None
+    conn.get_server_host_key = lambda: SimpleNamespace(export_public_key=lambda: b"key")
+    conn.run = run
+    conn.wait_closed = asyncio.Event().wait
+    monkeypatch.setattr(asyncssh, "connect", connect)
+    monkeypatch.setattr(ssh_pool, "_key_id", lambda key: ("ssh-ed25519", "f" * 64))
+    monkeypatch.setattr(ssh_pool, "CONNECT_CLOSE_SECONDS", 0)
+
+    async def body():
+        task = asyncio.create_task(ssh_pool.open_pty(1, 2, cols=80, rows=24))
+        await opening.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(1):
+                await task
+        assert conn.closed and not ssh_pool._connect_gate((1, 2)).locked()
+
+    asyncio.run(body())
+
+
 def test_a_probe_offers_no_credential_of_the_server_and_reads_no_ssh_config(dialed):
     calls, errors = dialed
     errors.append(ConnectionRefusedError())

@@ -89,6 +89,50 @@ def test_same_size_edit_with_unchanged_attributes_is_not_lost(ssh_host, monkeypa
     assert h.fs.read(path) == b"two"
 
 
+@pytest.mark.parametrize("reply", [None, _support.Reply(code=1), _support.Reply("0\n"), _support.Reply("?\n")])
+def test_unknown_link_count_never_splits_a_file(ssh_host, monkeypatch, reply):
+    h = ssh_host
+    path = h.fs.write(f"{h.root}/file", "original")
+    h.fs.link(path, f"{h.root}/alias")
+
+    def stat(script):
+        if reply is None:
+            raise TimeoutError
+        return reply
+
+    monkeypatch.setattr(h.shell, "_helper", stat)
+    text, rec = asyncio.run(invoke(h, "write_file", path="file", content="replacement"))
+    assert rec["status"] == "error" and "link count" in text
+    assert h.fs.nlink(path) == 2 and h.fs.read(path) == b"original"
+
+
+@pytest.mark.parametrize("stage", ["open", "write", "close"])
+def test_only_denied_temp_creation_allows_in_place_write(ssh_host, monkeypatch, stage):
+    h = ssh_host
+    path = h.fs.write(f"{h.root}/file", "original")
+    enter = _support._Open.__aenter__
+
+    async def denied(*args):
+        raise PermissionError
+
+    async def open_file(request):
+        if request.mode == "xb" and stage == "open":
+            raise PermissionError
+        handle = await enter(request)
+        if request.mode == "xb":
+            setattr(handle, stage, denied)
+        return handle
+
+    monkeypatch.setattr(_support._Open, "__aenter__", open_file)
+    text, rec = asyncio.run(invoke(h, "write_file", path="file", content="replacement"))
+    if stage == "open":
+        assert rec["status"] == "done" and h.fs.read(path) == b"replacement"
+    else:
+        assert rec["status"] == "error" and "permission denied" in text
+        assert h.fs.read(path) == b"original"
+    assert not any(".fuse-tmp." in name for name in h.fs.nodes)
+
+
 def test_failed_recovery_after_stop_reports_truncation(ssh_host, monkeypatch):
     h = ssh_host
     path = h.fs.write(f"{h.root}/file", "original")
@@ -130,6 +174,46 @@ def test_stalled_in_place_write_and_restore_both_have_deadlines(ssh_host, monkey
     assert attempted == [b"replacement", b"original"]
     assert rec["status"] == "error" and "recovery failed" in text
     assert not ssh_pool._sftp_leases.get(h.conn)
+
+
+@pytest.mark.parametrize("size", [None, -1, False, "0"])
+def test_copy_requires_a_valid_ssh_source_size_before_opening_destinations(lab, monkeypatch, size):
+    path = lab.box.fs.write(f"{ROOT}/file", b"data")
+    lab.pc.fs.write(path, b"original")
+    stat = _support._Handle.stat
+
+    async def invalid_size(handle):
+        attrs = await stat(handle)
+        attrs.size, attrs.mtime_ns = size, 1
+        return attrs
+
+    monkeypatch.setattr(_support._Handle, "stat", invalid_size)
+    text, rec = copy(lab, lab.box, path="file", to_host="pc")
+    assert rec["status"] == "error" and "size" in text
+    assert lab.pc.fs.read(path) == b"original" and not parts(lab.pc.fs)
+    assert not any(op == "write_binary" for op, _ in lab.pc.connector.calls)
+    assert not ssh_pool._sftp_leases.get(lab.box.conn)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_connector_copy_reports_only_the_destination_state_at_open(lab, monkeypatch, existing):
+    path = lab.box.fs.write(f"{ROOT}/file", b"new")
+    if existing:
+        lab.pc.fs.write(path, b"original")
+    write = lab.pc.connector.op_write_binary
+
+    async def race(args, on_chunk):
+        if args["action"] == "commit":
+            lab.pc.fs.write(path, b"concurrent write")
+        return await write(args, on_chunk)
+
+    monkeypatch.setattr(lab.pc.connector, "op_write_binary", race)
+    text, rec = copy(lab, lab.box, path="file", to_host="pc")
+    assert rec["status"] == "done" and lab.pc.fs.read(path) == b"new"
+    dest, = rec["dests"]
+    assert "at open" in text and dest["existed_at_open"] is existing
+    assert dest.get("size_at_open") == (8 if existing else None)
+    assert "existed" not in dest and "old_size" not in dest
 
 
 def test_copy_detects_same_second_same_size_change_to_ssh_destination(lab, monkeypatch):

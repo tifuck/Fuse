@@ -117,6 +117,37 @@ def test_ssh_forwards_control_keys_and_resize_without_echoing_input(web, ssh_pty
         assert bytes(terminal.get(sid).ring) == b"[sudo] password for dev: "
 
 
+@pytest.mark.parametrize("stage", ["write", "drain"])
+def test_failed_ssh_input_closes_the_socket_without_replaying_or_counting_it(web, ssh_ptys, stage):
+    uid = quick_user()
+    sign_in(web, uid)
+    sid = _open(web, host_id=make_host(uid)).json()["id"]
+    pty = ssh_ptys[0]
+
+    def failed_write(data):
+        pty.input.extend(data[:1])
+        raise BrokenPipeError
+
+    async def failed_drain():
+        raise TimeoutError
+
+    if stage == "write":
+        pty.stdin.write = failed_write
+    else:
+        pty.stdin.drain = failed_drain
+    with web.websocket_connect(SOCKET, headers=ORIGIN) as ws:
+        assert _attach(ws, sid)["t"] == "ready"
+        ws.send_bytes(b"paste")
+        wait_until(lambda: pty.closed)
+        assert ws.receive_json() == {"t": "exit", "code": None, "reason": "offline"}
+        with pytest.raises(WebSocketDisconnect) as ended:
+            ws.receive_json()
+        assert ended.value.code == 4410
+    assert pty.closed and pty.input == (b"p" if stage == "write" else b"paste")
+    wait_until(lambda: (audit(sid) or {}).get("closed_at"))
+    assert audit(sid)["bytes_in"] == 0 and audit(sid)["close_reason"] == "offline"
+
+
 def test_an_old_connector_gets_409_and_an_offline_one_too(web):
     uid = quick_user()
     sign_in(web, uid)
@@ -176,6 +207,29 @@ def test_the_host_list_names_shells_and_leaves_out_disabled_hosts_and_this_serve
     assert hosts["win"]["default_shell"] == "powershell"
     assert _open(web, host_id=ssh, shell="cmd").status_code == 400
     assert _open(web, host_id=gone).status_code == 404
+
+
+@pytest.mark.parametrize("shells", [[], ["unsupported"]])
+def test_windows_without_a_compatible_shell_is_unavailable(web, shells):
+    uid = quick_user()
+    sign_in(web, uid)
+    other = make_host(uid, "other")
+    host, token = agent_host(uid, os="windows")
+    ws = PtyConnector(token, os="windows", shells=shells)
+    web.portal.start_task_soon(agent_hub.handle_socket, ws)
+    try:
+        wait_until(lambda: agent_hub.is_online(uid, host["id"]))
+        hosts = {h["id"]: h for h in web.get("/terminal/hosts").json()["hosts"]}
+        assert hosts[other]["default_shell"] == "login"
+        win = hosts[host["id"]]
+        assert not win["online"] and win["shells"] == [] and not win["default_shell"]
+        for shell in (None, "cmd"):
+            reply = _open(web, host_id=host["id"], shell=shell)
+            assert reply.status_code == 409 and "shell" in reply.json()["detail"]
+        assert ws.opens() == [] and not terminal.list_for(uid)
+    finally:
+        web.portal.call(ws.drop)
+        wait_until(lambda: not agent_hub.is_online(uid, host["id"]))
 
 
 def test_disabling_or_deleting_a_host_closes_its_terminals(web, ssh_ptys):
