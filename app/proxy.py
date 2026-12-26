@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import math
 import re
 from collections.abc import AsyncIterator
@@ -399,7 +400,9 @@ async def read_rejection(resp: httpx.Response) -> bytes:
     try:
         async with asyncio.timeout(10):
             return await read_error_body(resp)
-    except (httpx.HTTPError, OSError, EOFError):
+    except (httpx.HTTPError, OSError, EOFError) as exc:
+        logging.getLogger(__name__).warning("Could not read upstream HTTP %s rejection body (%s)",
+                                            resp.status_code, type(exc).__name__)
         return b""
 
 

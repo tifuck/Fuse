@@ -347,7 +347,7 @@ def test_done_stops_the_adapter_and_tap_without_waiting_for_eof(upstream, owner)
 
 @pytest.mark.parametrize("stream", [True, False])
 @pytest.mark.parametrize("status,exc", [(400, httpx.ReadError), (429, httpx.ReadTimeout)])
-def test_broken_error_body_keeps_http_rejection(upstream, stream, status, exc):
+def test_broken_error_body_keeps_http_rejection(upstream, stream, status, exc, caplog):
     class Broken(_Body):
         async def __aiter__(self):
             yield b'{"error":'
@@ -358,6 +358,7 @@ def test_broken_error_body_keeps_http_rejection(upstream, stream, status, exc):
                 headers={"retry-after": "5", "x-ratelimit-reset-requests": "6m0s"}))
     got, obj, _, _, headers = _call({"model": "m", "stream": stream, "messages": []})
     assert got == status and body.closed and headers == {"Retry-After": "5"}
+    assert f"HTTP {status} rejection body ({exc.__name__})" in caplog.text
     assert obj["_fuse_headers"] == {"x-ratelimit-reset-requests": "6m0s"}
     assert str(status) in obj["error"]["message"]
 
