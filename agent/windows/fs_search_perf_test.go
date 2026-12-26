@@ -229,9 +229,26 @@ func TestGlobStartsAtTheLiteralPrefix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.Join(globStarts(dir, alts), ","); got != want {
+		if got := strings.Join(globStarts(dir, alts, searchLimit{}.walkEnters), ","); got != want {
 			t.Errorf("%q: starts %s, want %s", pattern, got, want)
 		}
+	}
+}
+
+func TestGlobReadsSharedPrefixesOnce(t *testing.T) {
+	dir := globTree(t)
+	alts := expandBraces("src/{a,b}/{x,y,z}.{go,md}")
+	var checked []string
+	starts := globStarts(dir, alts, func(p string, children map[string][]string) bool {
+		checked = append(checked, p)
+		return searchLimit{}.walkEnters(p, children)
+	})
+	src := filepath.Join(dir, "src")
+	if len(checked) != 2 || checked[0] != dir || checked[1] != src {
+		t.Fatalf("expected one prefix check each for root and src, got %v", checked)
+	}
+	if len(starts) != 2 || starts[0] != filepath.Join(src, "a") || starts[1] != filepath.Join(src, "b") {
+		t.Fatalf("wrong walk starts: %v", starts)
 	}
 }
 
@@ -407,7 +424,7 @@ func serialGrepDirWalk(root, pattern, include string, maxMatches int, opt grepOp
 		if err != nil {
 			return nil
 		}
-		if data = decodeUTF16(data); !utf8.Valid(data) {
+		if data = decodeUTF16(data, nil); !utf8.Valid(data) {
 			return nil
 		}
 		lines := strings.Split(string(data), "\n")
