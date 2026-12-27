@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import hashlib
+import json
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -135,8 +136,6 @@ def test_routerplus_relink_does_not_transfer_a_retired_accounts_history(linked_b
 
 
 def test_routerplus_price_cards_use_native_units_alongside_token_prices(fresh_db):
-    import json
-
     db.save_model_price("routerplus", "text-model", 300_000, 6000, 1_200_000, None, origin="routerplus")
     card = [{"unit": "second", "billable": "output_video", "cost_usd": "0.02", "variant": "720p"}]
     saved = {"synced_at": db.now(), "models": {"video-model": card}}
@@ -178,3 +177,34 @@ def test_routerplus_key_lists_only_its_models_and_streams_through_v1(linked_brow
     web.headers["authorization"] = "Bearer " + accounts.create_api_key(quick_user("other@core.test"), "test")
     assert web.get("/v1/models").json()["data"] == []
     assert KEY not in proxy.scrub_secrets("Rejected " + KEY)
+
+
+def test_routerplus_zero_debit_requires_a_confirmed_pass_and_eligible_charge(linked_browser, upstream):
+    web, uid = linked_browser
+    upstream.on("GET", MODELS, httpx.Response(200, json={"data": []}))
+    web.post("/sources/keys/routerplus/add", data={"api_key": KEY}, follow_redirects=False)
+    cred = db.fetchone("SELECT id FROM credentials WHERE donated_by=?", (uid,))["id"]
+    mid = routerplus.PASS_MODEL
+
+    def record(model=mid, **fields):
+        use = proxy.usage_from_obj({"usage": {"prompt_tokens": 1002, "cost": 0, **fields}})
+        db.record_usage(uid, None, cred, model, use, provider="routerplus")
+
+    record()  # No subscription selected.
+    catalog.save_plan(plan_id=None, provider="routerplus", tier="pass", label="Pass", alias_list=[],
+                      price_micros=5_000_000, currency="USD", usd_rate=1, published_json={"30d": 125}, confirmed=True)
+    plan = db.fetchone("SELECT id FROM sub_plans WHERE provider='routerplus'")
+    assert web.post(f"/plans/account/{cred}", json={"plan_id": plan["id"]}).status_code == 200
+    record("deepseek/deepseek-v4.1-flash-1017")
+    record(billing_source="byok")
+    record(cost="0.0000001")
+    record(cost=None)
+    record(cost=0.03)
+    record()
+    assert [r["source_type"] for r in events()] == ["routerplus:paid"] * 6 + ["routerplus:subscription"]
+    assert events()[-1]["reported_cost_micros"] == 300  # RouterPlus rounds down, not up.
+    assert web.post(f"/plans/account/{cred}", json={"plan_id": None}).status_code == 200
+    record()
+    assert events()[-1]["source_type"] == "routerplus:paid"
+    summary = web.get("/usage.json?provider=routerplus&billing=sub").json()["summary"]
+    assert (summary["requests"], summary["subscription_cost"], summary["paid_cost"]) == (1, 300, 0)

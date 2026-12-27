@@ -42,7 +42,7 @@ def pass_value(conn, credential_id: int | None, model: str, usage: dict, at: str
     prompt = tokens("prompt_tokens")
     cached = min(prompt, tokens("cached_tokens"))
     output = tokens("output_tokens") or max(tokens("completion_tokens"), tokens("reasoning_tokens"))
-    return min(db.SQLITE_INT_MAX, ((prompt - cached) * 300 + cached * 6 + output * 1200 + 500) // 1000)
+    return min(db.SQLITE_INT_MAX, ((prompt - cached) * 300_000 + cached * 6_000 + output * 1_200_000) // 1_000_000)
 
 
 def start_login(redirect_uri: str) -> dict:
