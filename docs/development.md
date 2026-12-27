@@ -206,15 +206,24 @@ complete and pins routing with a golden table.
   History also require ≥20 requests over ≥3 days for high confidence.
   On a single weekly or longer cycle, distinct same-day observations of ≥5
   points each can support medium confidence before the next reset. Keep the
-  whole-cycle rate. Sample days and the fraction of observed quota matched
-  to requests stay private (admins for tiers, owners for their own account).
-  More than 20% uncertain or less than 80% clean quota movement, or a >2×
-  spread forces low. Model fits have extra error checks. For each group
-  grade the tightest monthly limit and any weaker estimate that could bind
-  within its observed spread or uncertainty (at least 2× for low and 1.25×
-  for medium). Stress a measured gap by the ratio of observed to certain
-  movement. Unknown coverage, ambiguous billing and inseparable mixes do not
-  have a safe margin. Explanations never name private meters.
+  whole-cycle rate. Days, matched quota and the uncertain fraction of that
+  match stay private (admins for tiers, owners for their own account).
+  Less than 80% matched movement or a >2× spread forces low. Above 20%
+  uncertain, a directly measured window can still reach medium if otherwise
+  well sampled and independently confirmed: removing partly uncertain parts
+  leaves ≥3 days of ≥5-point samples, ≥20 requests and ≥20 points, with both
+  dollars and tokens per window within 1.25× of the full estimate. Never use
+  this check for fitted models. Unknown coverage still forces low.
+  For each group grade the tightest monthly limit and any weaker estimate
+  that could bind. Stress the pooled rate down to the lowest observed rate
+  and by observed versus certain movement (at least 2× for low, 1.25× for
+  medium). An unusually high sample is not a downside. If ≥95% of spend
+  overlaps, also check the lower of the direct and fitted rates, discounted
+  by overlap and stressed at least 2×. This cross-check cannot override
+  the amount, a family/model cap, unknown coverage or ambiguous billing.
+  Expect meters on contributing accounts only; known model-specific limits
+  apply only to workloads that include those models. Each model gets its
+  own monthly grade. Report binding windows without naming private meters.
   The lowest token estimate
   needs two clean cycles of ≥20 points without unexplained or unmetered
   usage; it isn't a floor. `≈` flags uncertain or historical estimates, not

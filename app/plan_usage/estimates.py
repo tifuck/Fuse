@@ -89,26 +89,41 @@ def _solve(a: list[list[float]]) -> list[list[float]] | None:
     return [row[n:] for row in m]
 
 
-def _confidence(pct: float, each: list, *, reasons=None) -> str:
+def _confidence(pct: float, each: list, *, reasons=None, uncertain=0) -> str:
     sparse = len(each) < 4 or pct < 150
     variable = bool(each) and max(each) > _HIGH_SPREAD * min(each)
     if reasons is not None:
         if sparse:
             reasons.add("sparse")
+        elif pct - uncertain < 150:
+            reasons.add("uncertain")
         if variable:
             reasons.add("variable")
-    if len(each) < 2 or pct < 20 or min(each) <= 0:
+    if len(each) < 2 or pct - uncertain < 20 or min(each) <= 0:
         return "low"
-    return "medium" if sparse or variable else "high"
+    return "medium" if sparse or variable or pct - uncertain < 150 else "high"
 
 
-def _quality(pct, each, parts, *, observed=None, untrusted=False):
+def _confirmed(parts):
+    """Does removing every partly uncertain day still give the same window?"""
+    clear = [p for p in parts if p["pct"] >= MIN_CLEAN_PCT and not p.get("uncertain_pct")]
+    if (len({p["day"] for p in clear}) < 3 or sum(p.get("requests", 0) for p in clear) < 20
+            or sum(p["pct"] for p in clear) < 20):
+        return False
+    full, sample = _per_window(parts), _per_window(clear)
+    for a, b in ((full["usd"], sample["usd"]), (sum(full["tokens"].values()), sum(sample["tokens"].values()))):
+        if min(a, b) <= 0 or max(a, b) > _HIGH_SPREAD * min(a, b):
+            return False
+    return True
+
+
+def _quality(pct, each, parts, *, rate, observed=None, untrusted=False):
     # Only the affected rise is uncertain, not every reading on that day.
     # For a mixed fit it could all belong to the model being estimated.
     uncertain = sum(p.get("uncertain_pct") or 0 for p in parts)
     requests = sum(p.get("requests", 0) for p in parts)
     reasons = set()
-    grade = _confidence(pct - uncertain, each, reasons=reasons)
+    grade = _confidence(pct, each, reasons=reasons, uncertain=uncertain)
     if (requests < 20 or len({p.get("day") for p in parts}) < 3
             or len({p.get("cycle", i) for i, p in enumerate(parts)}) < 3):
         reasons.add("sparse")
@@ -116,20 +131,28 @@ def _quality(pct, each, parts, *, observed=None, untrusted=False):
         reasons.add("uncertain")
     if any(p.get("mixed") for p in parts):
         reasons.add("mixed")
-    if observed is None:
+    window = observed is not None
+    if not window:
         observed = pct + sum(p.get("excluded_pct", 0) for p in parts)
     unknown = untrusted or any(p.get("untrusted") or (p.get("uncertain") and p.get("uncertain_pct") is None) for p in parts)
     if unknown or pct < 0.8 * observed:
         reasons.add("coverage")
     spread = max(each) / min(each) if each and min(each) > 0 else 1
-    if requests < 5 or "coverage" in reasons or uncertain > 0.2 * pct or spread > _MAX_SPREAD:
+    if requests < 5 or "coverage" in reasons or spread > _MAX_SPREAD:
         grade = "low"
+    elif uncertain > 0.2 * pct:
+        # A directly measured workload can be checked against its clean days.
+        # A fitted model's share of those days isn't independently observed.
+        grade = "medium" if window and reasons <= {"uncertain", "variable"} and _confirmed(parts) else "low"
     elif grade == "high" and reasons:
         grade = "medium"
-    # Stress a possible bottleneck by all observed movement, including excluded rises.
-    spread = math.inf if unknown or pct <= uncertain else max(spread, observed / (pct - uncertain))
-    return {"confidence": grade, "reasons": reasons, "scatter": spread,
-            "matched_share": pct / observed if observed and not unknown else None}
+    # Only a fall from the pooled rate can make another limit bind. A high
+    # outlier affects this window's own grade, not the size of that fall.
+    downside = rate / min(each) if each and min(each) > 0 else 1
+    scatter = math.inf if unknown or pct <= uncertain else max(downside, observed / (pct - uncertain))
+    return {"confidence": grade, "reasons": reasons, "scatter": scatter,
+            "matched_share": pct / observed if observed and not unknown else None,
+            "uncertain_share": min(1, uncertain / pct) if pct and not unknown else None}
 
 
 def _fit(rows, n):
@@ -181,7 +204,7 @@ def model_values(parts: list[dict], *, detail=False) -> dict[str, dict]:
             # number of rows (one appearance can have zero residual).
             each = [sum(v * fit[j][0] for j, v in enumerate(x)) / p["pct"]
                     for x, p in rows if x[i] >= _TRACE * p["cost"] and min(rate * x[i], p["pct"]) >= MIN_CLEAN_PCT]
-            quality = _quality(pct, each, mine)
+            quality = _quality(pct, each, mine, rate=1)
             if len(rows) - len(names) <= 1 or error > 0.1:
                 quality["confidence"] = "low"
                 quality["reasons"].add("mix")
@@ -192,7 +215,7 @@ def model_values(parts: list[dict], *, detail=False) -> dict[str, dict]:
                 continue
             rate = pct / sum(p["cost"] for p in mine)
             each = [p["cost"] / p["pct"] for p in mine if p["pct"] >= MIN_CLEAN_PCT]
-            quality = _quality(pct, each, mine)
+            quality = _quality(pct, each, mine, rate=1 / rate)
         if pct >= MIN_CLEAN_PCT:
             micros, tokens = map(sum, zip(*(p["mix"][model] for p in mine)))
             out[model] = {"usd": round(1e-4 / rate, 4), "tokens": round(100 / rate * tokens / micros),
@@ -217,7 +240,8 @@ def _window_quality(cycles, good, parts):
         if len(daily) >= 2:
             samples = daily
     observed = sum(max(c.get("pct_total", 0), c["pct_clean"]) for c in cycles)
-    quality = _quality(pct, samples, parts, observed=observed, untrusted=any(_untrusted(c) for c in cycles))
+    rate = 100 * sum(c["cost_clean"] for c in good) / pct if pct else 0
+    quality = _quality(pct, samples, parts, rate=rate, observed=observed, untrusted=any(_untrusted(c) for c in cycles))
     if sum(c.get("events", 0) for c in good) < 5:
         quality["confidence"] = "low"
         quality["reasons"].add("sparse")
@@ -250,6 +274,7 @@ def capacity(cycles: list) -> dict | None:
         "units": round(sum(c["used_clean"] for c in metered) * 100 / metered_pct, 1) if metered_pct else None,
         "pct_measured": round(pct, 1),
         "matched_share": quality["matched_share"],
+        "uncertain_share": quality["uncertain_share"],
         "sample_days": len({p["day"] for p in parts if p["pct"] > 0}),
         "cycles": len(good),
         "confidence": confidence,
@@ -302,7 +327,7 @@ def _spans(cycles: list) -> dict[str, float]:
     return {k: round(s / moved[k], 3) for k, s in seconds.items()}
 
 
-def _monthly(limits, spans, expected=(), *, reasons=None):
+def _monthly(limits, spans, expected=(), *, reasons=None, binding=None):
     """Only a fixed week or longer establishes a budget. The tightest
     limit sets the amount; a possible bottleneck can lower its grade."""
     if reasons is None:
@@ -316,7 +341,7 @@ def _monthly(limits, spans, expected=(), *, reasons=None):
         if not k.startswith("m:") and span >= _WEEK and not cap.get("rolling"):
             anchored.add(group)
         value = cap["usd"] * 1e6 * MONTH / span
-        groups.setdefault(group, []).append((value, cap, MONTH / span))
+        groups.setdefault(group, []).append((value, cap, MONTH / span, k))
     incomplete = not anchored or not (set(expected) | set(groups)) <= anchored
     if incomplete:
         reasons.add("missing")
@@ -326,15 +351,19 @@ def _monthly(limits, spans, expected=(), *, reasons=None):
     confidence = "low" if incomplete else "high"
     total = 0
     for group in anchored:
-        value, cap, resets = min(groups[group], key=lambda item: item[0])
+        value, cap, resets, _ = min(groups[group], key=lambda item: item[0])
         total += round(value)
-        for other, limit, _ in groups[group]:
+        for other, limit, scale, k in groups[group]:
+            if binding is not None and other == value:
+                binding.add("model" if k.startswith("m:") else split_key(k)[1])
             grade = limit.get("confidence", "low")
             if grade == "high":
                 continue
             why = limit.get("reasons", set())
+            if other > value and limit.get("observed_floor", 0) * 1e6 * scale > value:
+                continue
             # Stress a weaker rate by the next grade's spread allowance or
-            # its actual scatter, whichever is wider. Unknowns have no bound.
+            # its observed downside, whichever is wider. Unknowns have no bound.
             if other > value and why.isdisjoint({"mix", "mixed"}) and math.isfinite(limit.get("scatter", 1)):
                 margin = _MAX_SPREAD if grade == "low" else _HIGH_SPREAD
                 if other > value * max(margin, limit.get("scatter", 1)):
@@ -366,7 +395,22 @@ def _matches(provider, k, model):
     return _belongs(provider, _meter(provider, k), model)
 
 
-def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -> list[dict]:
+def _monthly_grade(confidence, reasons, binding):
+    return {"confidence": confidence, "limited": bool(reasons & {"missing", "mix", "mixed", "coverage"}),
+            "reasons": sorted(reasons), "binding": sorted(binding)}
+
+
+def _missing(provider, keys, measured, models):
+    for k in set(keys) - measured.keys():
+        meter = _meter(provider, k)
+        if not models or meter == "m:unknown" or (not k.startswith("m:") and (provider, meter) not in GROUP_MODELS):
+            return True
+        if any(_matches(provider, k, model) for model in models):
+            return True
+    return False
+
+
+def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str, *, expected_keys=()) -> list[dict]:
     """Raw window rates, usable amounts for one model, and monthly limits.
     A model meter is already a limit, not another pool or another discount."""
     from .views import window_label
@@ -382,7 +426,7 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
     for model, groups in models.items():
         share = rules.model_share(provider, tier, model)
         limits, windows = [], {}
-        incomplete = False
+        incomplete = _missing(provider, expected_keys, fits, {model})
         for k, values in fits.items():
             specific = k.startswith("m:")
             if specific and _meter(provider, k) == "m:unknown":
@@ -400,7 +444,8 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
             targets = groups if specific else (split_key(k)[0],)
             limits.extend((group, k, cap) for group in targets)
         reasons = {"missing"} if incomplete else set()
-        usd, tokens, confidence = _monthly(limits, spans, reasons=reasons)
+        binding = set()
+        usd, tokens, confidence = _monthly(limits, spans, reasons=reasons, binding=binding)
         for group, k, cap in limits:
             value = fits[k][model]
             peers = [c for g, key, c in limits if g == group and spans.get(k) and spans.get(key) == spans[k]]
@@ -410,7 +455,7 @@ def _by_model(cycles: list, spans: dict[str, float], provider: str, tier: str) -
                           "usable_usd": round(usable["usd"], 4), "usable_tokens": round(usable["tokens"]["all"])}
         if windows:
             out.append({"model": model, "share": share, "possible_usd": _usd(usd), "possible_tokens": tokens["all"] if tokens else None,
-                        "confidence": "low" if incomplete else confidence, "reasons": sorted(reasons), "windows": windows})
+                        **_monthly_grade("low" if incomplete else confidence, reasons, binding), "windows": windows})
     return sorted(out, key=lambda m: -(m["possible_usd"] or 0))
 
 
@@ -473,7 +518,7 @@ def _blend(cap, anchor, weights, parts, shares):
 
 
 def project(cycles: list, caps: dict, spans: dict, provider: str, tier: str, *,
-            reasons: set[str] | None = None) -> tuple[int | None, dict | None, str]:
+            reasons: set[str] | None = None, expected_keys=(), binding=None) -> tuple[int | None, dict | None, str]:
     """Monthly USD micros, tokens and confidence. Hold the observed mix of
     each group's longest fixed meter constant across its other limits.
     Add public reason codes for the monthly grade to reasons if supplied."""
@@ -487,6 +532,9 @@ def project(cycles: list, caps: dict, spans: dict, provider: str, tier: str, *,
         expected.add(group)
         if (spans.get(k) or 0) >= _WEEK and not cap.get("rolling"):
             anchors[group] = max(anchors.get(group, k), k, key=lambda key: (spans[key], caps[key].get("pct_measured", 0), key))
+    workload = {m for key in anchors.values() for m in _weights(caps[key])}
+    if _missing(provider, expected_keys, caps, workload):
+        gaps.add("missing")
     limits = []
     parts = None
     for group, key in anchors.items():
@@ -517,16 +565,26 @@ def project(cycles: list, caps: dict, spans: dict, provider: str, tier: str, *,
                 parts = _window_parts(cycles)
             rows = (parts or {}).get(k, [])
             limit = _blend(cap, anchor, weights, rows, shares)
+            downside = 1
             if weak:
                 mine = [c for c in cycles if c["k"] == k]
                 _, _, quality = _window_quality(mine, [c for c in mine if _good(c)], rows)
                 limit["reasons"].update(quality["reasons"])
-                limit["scatter"] = max(limit["scatter"], quality["scatter"])
+                downside = quality["scatter"]
+                limit["scatter"] = max(limit["scatter"], downside)
+            # A tiny shift in mix can leave a trace model impossible to fit.
+            # Check the directly measured workload as well, never replacing
+            # the fitted price, family cap or a dedicated model limit.
+            if k != key and not specific and min(shares.values(), default=1) == 1 and "mixed" not in limit["reasons"]:
+                observed = _weights(cap)
+                overlap = sum(min(v, observed.get(m, 0)) for m, v in weights.items())
+                if overlap >= _ALONE:
+                    limit["observed_floor"] = min(cap["usd"], limit["usd"]) * overlap / max(_MAX_SPREAD, downside)
             limits.append((group, k, limit))
     if expected - anchors.keys():
         for key in anchors.values():
             caps[key]["limited"] = True
-    total, tokens, confidence = _monthly(limits, spans, expected, reasons=reasons)
+    total, tokens, confidence = _monthly(limits, spans, expected, reasons=reasons, binding=binding)
     if reasons is not None:
         reasons.update(gaps)
     return total, tokens, "low" if gaps else confidence

@@ -19,7 +19,7 @@ from . import catalog, changes, fetch, ledger, reports, rules
 from .capture import HEARTBEAT
 from .cycles import KEEP_DAYS, iso, ts
 from .estimates import (
-    MIN_CLEAN_PCT, MONTH, _ALONE, _CONFIDENCE, _TRACE, _by_model, _confidence,
+    MIN_CLEAN_PCT, MONTH, _ALONE, _CONFIDENCE, _TRACE, _by_model, _confidence, _monthly_grade,
     _parts, _per_window, _possible, _solve, _spans, _untrusted, by_window, capacity, model_values, project,
 )
 from .windows import num, observations, same_plan, split_key
@@ -123,12 +123,10 @@ def _projection(measured, caps, spans, provider, tier, expected):
     if provider == "routerplus":
         return None, None, {"confidence": None, "limited": False, "reasons": []}
     # Compare includes private meters. Only generic reasons can leave this scope.
-    reasons = set()
-    possible, tokens, confidence = project(measured, caps, spans, provider, tier, reasons=reasons)
-    if possible is None or any(k not in caps for k in expected):
-        reasons.add("missing")
-    limited = bool(reasons & {"missing", "mixed", "coverage"})
-    return possible, tokens, {"confidence": confidence, "limited": limited, "reasons": sorted(reasons)}
+    reasons, binding = set(), set()
+    possible, tokens, confidence = project(measured, caps, spans, provider, tier, reasons=reasons,
+                                           expected_keys=expected, binding=binding)
+    return possible, tokens, _monthly_grade(confidence, reasons, binding)
 
 
 def _offered(cycles: list) -> int:
@@ -714,8 +712,9 @@ def page(user_id: int, is_admin: bool, days: int = 30, *, compare_only: bool = F
         cost = catalog.monthly_cost(None, plan)
         spans = _spans(evidence)
         historical = through is not None
-        expected = set() if historical else {k for cid, current in account_plans.items()
-                                             if current["plan_id"] == plan_id for k in epochs.get(cid, {})}
+        contributing = {c["credential_id"] for c in evidence if _measured(c)}
+        expected = set() if historical else {k for cid in contributing if cid in account_plans
+                                             and account_plans[cid]["plan_id"] == plan_id for k in epochs.get(cid, {})}
         possible, possible_tokens, quality = _projection(evidence, caps, spans, plan["provider"], plan["tier"], expected)
         if historical:
             quality["limited"] = True
@@ -733,10 +732,10 @@ def page(user_id: int, is_admin: bool, days: int = 30, *, compare_only: bool = F
             "plan_id": plan_id, "provider": plan["provider"], "provider_label": PROVIDER_LABELS.get(plan["provider"], plan["provider"]),
             "tier": plan["tier"], "label": plan["label"],
             "monthly_usd": _usd(cost), "confirmed": bool(plan["confirmed"]),
-            "accounts": len({c["credential_id"] for c in evidence if c["credential_id"] is not None and _measured(c)}),
+            "accounts": len(contributing - {None}),
             "windows": {k: {**cap, "label": window_label(k), "span": spans.get(k)} for k, cap in caps.items()},
             "by_window": by_window(caps),
-            "models": _by_model(visible, visible_spans, plan["provider"], plan["tier"]),
+            "models": _by_model(visible, visible_spans, plan["provider"], plan["tier"], expected_keys=expected),
             "peak_factor": rules.PEAK[plan["provider"]][1] if plan["provider"] in rules.PEAK else None,
             "possible_usd": _usd(possible), "possible_tokens": possible_tokens, "value_per_dollar": _ratio(possible, cost),
             "published": catalog.published(plan), "measured_through": through,
