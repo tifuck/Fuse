@@ -1,11 +1,14 @@
     <article class="panel">
       <div class="section-heading">
         <h2>{% if pane.partial or pane['keys']|length > 1 %}<img class="provider-logo" src="{{ provider_logo_url(p.id) }}" alt="" aria-hidden="true">{{ p.label }}{% else %}API key{% endif %}{% if p.group == 'subscription' %} <span class="badge">Subscription</span>{% endif %}{% if p.site and (p['keys'] or pane.partial or pane['keys']|length > 1) %} <span class="badge on" title="An admin opened a site key to you">Site key</span>{% endif %}</h2>
-        <button type="button" class="btn sm{% if p['keys'] %} ghost{% endif %}" data-dialog-open="key-{{ p.id }}-dialog" aria-haspopup="dialog">{% if p['keys'] %}Replace key{% else %}Add key{% endif %}</button>
+        <button type="button" class="btn sm{% if p['keys'] %} ghost{% endif %}" data-dialog-open="key-{{ p.id }}-dialog" aria-haspopup="dialog">{% if p['keys'] %}Replace key{% elif p.id == 'routerplus' and routerplus_oauth %}Connect{% else %}Add key{% endif %}</button>
       </div>
+      {% if p.id == 'routerplus' and not p['keys'] %}
+      <p class="sources-note">{% if routerplus_oauth %}Sign in with RouterPlus or paste a personal API key.{% else %}Paste an API key or open Fuse in a browser over HTTPS to sign in with RouterPlus.{% endif %}</p>
+      {% endif %}
       {% for k in p['keys'] %}
       <div class="section-heading">
-        <p class="facts"><span>{{ k.label }}</span>{% if k.method %}<span class="dim">{{ k.method }}</span>{% endif %}{% if k.region %}<span class="dim">{{ k.region }}</span>{% endif %}</p>
+        <p class="facts"><span>{{ k.label }}</span>{% if p.id == 'routerplus' %}<a href="/plans?account={{ k.id }}">Manage plan</a>{% endif %}{% if k.method %}<span class="dim">{{ k.method }}</span>{% endif %}{% if k.region %}<span class="dim">{{ k.region }}</span>{% endif %}</p>
         <form method="post" action="/sources/keys/{{ p.id }}/{{ k.id }}/revoke" data-confirm="Remove your {{ p.label }} key? Other users are not affected.">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="btn danger sm">Remove</button>

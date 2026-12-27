@@ -1,7 +1,7 @@
 <dialog class="modal" id="key-{{ p.id }}-dialog" aria-labelledby="key-{{ p.id }}-title"{% if keys_flash_kind == 'err' and keys_flash_provider == p.id %} data-auto-open{% endif %}>
   <div class="modal-shell">
     <header class="modal-head">
-      <h2 id="key-{{ p.id }}-title">Add your {{ p.label }} key</h2>
+      <h2 id="key-{{ p.id }}-title">{% if p.id == 'routerplus' %}Connect RouterPlus{% else %}Add your {{ p.label }} key{% endif %}</h2>
       <button type="button" class="btn ghost sm" data-dialog-close aria-label="Close {{ p.label }} key dialog">Close</button>
     </header>
     <p class="aside">Requests bill this key. Only you use it. Fuse stores it encrypted and never shows it again.</p>
@@ -10,6 +10,23 @@
     {% endif %}
     <form method="post" action="/sources/keys/{{ p.id }}/add" class="stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if p.id == 'routerplus' %}
+      {% if not p['keys'] %}
+      <label>Plan (monthly allowance)
+        <select name="pass_tier" id="routerplus-tier">
+          <option value="">Pay as you go or BYOK</option>
+          {% for tier in routerplus_passes %}<option value="{{ tier.tier }}">{{ tier.label }} ${{ '%g'|format(tier.price) }}/mo{% if tier.allowance %} (${{ '{:,.0f}'.format(tier.allowance) }}){% endif %}</option>{% endfor %}
+        </select>
+      </label>
+      <p class="usage-note">Select your existing Pass for DeepSeek V4.1 Flash 1214. For credit-only or BYOK keys, leave Pay as you go selected.</p>
+      {% else %}
+      <p class="usage-note">Replacing your key keeps your plan. Change it under <a href="/plans?account={{ p['keys'][0].id }}">Plans</a>.</p>
+      {% endif %}
+      {% if routerplus_oauth %}
+      <a class="btn" href="/sources/routerplus/start" data-post-link data-post-select="routerplus-tier">Sign in with RouterPlus</a>
+      <p class="usage-note">Sign-in creates a key in your RouterPlus workspace. If sign-in isn’t available in your region, paste a key below.</p>
+      {% endif %}
+      {% endif %}
       {% if p.methods|length > 1 %}
       <label>Key type
         <select name="method">{% for m in p.methods %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}</select>
@@ -27,7 +44,7 @@
       <label>Label (optional)
         <input name="label" maxlength="80" placeholder="{{ p.label }} key">
       </label>
-      <button type="submit" class="btn">Save key</button>
+      <button type="submit" class="btn{% if p.id == 'routerplus' and routerplus_oauth %} ghost{% endif %}">Save key</button>
     </form>
   </div>
 </dialog>

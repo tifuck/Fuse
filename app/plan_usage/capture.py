@@ -96,6 +96,8 @@ def _capture(conn, row, before: dict, after: dict) -> None:
         return
     cred_id = int(row["id"])
     provider = _provider(conn, int(row["source_id"]))
+    if provider == "routerplus":
+        return  # Neither the tier nor the Pass balance is reported.
     now = db.now()
     plan = catalog.reading_plan(conn, cred_id, provider, plan, now)
     if not windows:

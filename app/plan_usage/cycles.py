@@ -67,6 +67,7 @@ GROUP_MODELS = {
 }
 CAPPED = 99.5
 MAX_UNMETERED = 0.05
+MIXED_BILLING = ("nanogpt", "opencode_go", "lyber")
 SAME_RESET = 120
 # A cycle's day is measured on its own once it moved this many points: most
 # providers round to whole percents, so a smaller step says little.
@@ -78,11 +79,14 @@ REBUILD_PREFIX = "plan-rebuild:"
 _UPSERT = "INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
 # Legacy events have no routing lane. A positive NanoGPT bill still
 # identifies paid usage, even if today's catalog includes that model.
-PLAN_USAGE = ("(source_type NOT IN ('nanogpt:paid','opencode_go:paid') "
+PLAN_USAGE = ("(source_type NOT IN ('nanogpt:paid','opencode_go:paid','routerplus','routerplus:paid') "
               "AND (source_type <> 'nanogpt' OR COALESCE(reported_cost_micros, 0)=0))")
+# Pass events carry the fixed allowance debit even before the first price sync.
+PASS_VALUE = "(source_type='routerplus:subscription' AND reported_cost_micros IS NOT NULL)"
 # Go reports the request's list price, including off-peak discounts that a
 # generic auto price misses. An explicit price still wins.
-PLAN_COST = """CASE WHEN source_type IN ('opencode_go','opencode_go:subscription')
+PLAN_COST = f"""CASE WHEN {PASS_VALUE} THEN reported_cost_micros
+               WHEN source_type IN ('opencode_go','opencode_go:subscription')
                     AND pricing_known=1 AND reported_cost_micros>0
                     AND EXISTS (SELECT 1 FROM model_prices p WHERE p.provider='opencode_go'
                                 AND p.model=usage_events.model AND p.origin='auto')
@@ -493,7 +497,7 @@ def build(cred_id: int, *, full: bool = False) -> int | None:
     measure_since = since
     period_start = None
     # Mixed sources can have unmarked paid traffic in their history.
-    if current and current["plan_id"] and provider not in ("nanogpt", "opencode_go", "lyber"):
+    if current and current["plan_id"] and provider not in MIXED_BILLING:
         period_start = ts(current["started_at"])
         # Ten daily samples plus two days of freshness fit the readings
         # already loaded. Only the usual range goes back to quota_cycles.
@@ -530,7 +534,7 @@ def build(cred_id: int, *, full: bool = False) -> int | None:
         hi = max(c["points"][-1].t for c in cycles)
         cost = PLAN_COST if provider == "opencode_go" else "estimated_cost_micros"
         events = db.fetchall(
-            f"""SELECT created_at, model, prompt_tokens, cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
+            f"""SELECT created_at, model, source_type, prompt_tokens, cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
                       total_tokens, {cost} AS estimated_cost_micros, pricing_known, count_request, usage_status, request_status
                FROM usage_events WHERE credential_id=? AND created_at>=? AND created_at<=? AND {PLAN_USAGE} ORDER BY created_at""",
             (cred_id, iso(lo), iso(hi)),
@@ -610,7 +614,7 @@ def build_due() -> int:
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = f"v10:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
+    prices_at = f"v11:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
     now = time.time()

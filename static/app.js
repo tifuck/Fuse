@@ -1433,8 +1433,11 @@ document.querySelectorAll("a[data-post-link]").forEach((link) => {
     link.dataset.busy = "1";
     let url = "";
     try {
+      // Send only the selected plan, never other fields such as a pasted key.
+      const select = link.dataset.postSelect && document.getElementById(link.dataset.postSelect);
       const r = await fetch(link.getAttribute("href"), {
         method: "POST",
+        body: select ? new URLSearchParams({ [select.name]: select.value }) : undefined,
         headers: { Accept: "application/json", "X-CSRF-Token": csrfToken() },
       });
       if ((r.headers.get("content-type") || "").includes("application/json")) url = (await r.json()).url || "";

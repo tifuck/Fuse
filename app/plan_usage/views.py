@@ -26,7 +26,6 @@ from .windows import num, observations, same_plan, split_key
 
 _BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
 _PUBLIC_CAP = ("usd", "tokens", "min_tokens", "units", "confidence", "rolling", "long_share", "limited")
-_MIXED = ("nanogpt", "opencode_go", "lyber")
 _DISPLAY_PCT = 10.0
 
 
@@ -102,7 +101,8 @@ def _clip(c, since: str, end: str):
               for i, key in enumerate(("tok_in", "tok_cache_read", "tok_cache_write", "tok_out"))}
     pct = round(sum(p["pct"] for p in parts), 3)
     total = c["pct_total"] * pct / c["pct_clean"] if c["pct_clean"] else 0
-    return {**c, **tokens, "parts": json.dumps(parts), "model_mix": json.dumps(mix),
+    # Reconcile whole-cycle counters before clipping away their matching requests.
+    return {**c, **tokens, "untrusted": _untrusted(c), "parts": json.dumps(parts), "model_mix": json.dumps(mix),
             "clean": bool(c["clean"] and c["pct_clean"] > 0 and c["cost_clean"] > 0),
             "pct_total": total, "pct_clean": pct, "cost_clean": sum(p["cost"] for p in parts),
             "cost_offer": sum(p.get("offer", 0) for p in parts), "used_clean": None,
@@ -120,13 +120,13 @@ def _caps(cycles: list) -> dict:
 
 
 def _projection(measured, caps, spans, provider, tier, expected):
+    if provider == "routerplus":
+        return None, None, {"confidence": None, "limited": False, "reasons": []}
     # Compare includes private meters. Only generic reasons can leave this scope.
     reasons = set()
     possible, tokens, confidence = project(measured, caps, spans, provider, tier, reasons=reasons)
     if possible is None or any(k not in caps for k in expected):
         reasons.add("missing")
-    if provider in _MIXED:
-        reasons.add("mixed")
     limited = bool(reasons & {"missing", "mixed", "coverage"})
     return possible, tokens, {"confidence": confidence, "limited": limited, "reasons": sorted(reasons)}
 
@@ -228,13 +228,15 @@ def _trend(daily: dict[str, list]) -> dict:
             for model, (micros, _) in p["mix"].items():
                 mix[model] = mix.get(model, 0) + micros / cost
         uncertain = sum(p.get("uncertain_pct", p["pct"] if p.get("uncertain") else 0) for p in group)
+        observed = pct + sum(p.get("excluded_pct", 0) for p in group)
         long = None if any(p.get("long_cost") is None for p in group) else sum(p["long_cost"] for p in group) / cost
         return {"usd": cost / 1e4 / pct, "tokens": tokens * 100 / pct, "mix": mix, "long": long, "dates": dates,
                 "weights": weights, "trend_only": any(p["trend_only"] for p in group),
                 "cache": sum(p["tok"][1] for p in group) / tokens if tokens else 0,
                 "sparse": len(dates) < 3 or pct < 20 or sum(p.get("requests", 0) for p in group) < changes.MIN_REQUESTS,
                 "open": any(p["open"] for p in group), "visible": all(p["visible"] for p in group),
-                "uncertain": not tokens or long is None or uncertain > pct * 0.2 or any(p["untrusted"] for p in group)}
+                "uncertain": not tokens or long is None or uncertain > pct * 0.2 or pct < 0.8 * observed
+                or any(p["untrusted"] or p.get("mixed") for p in group)}
 
     a, b = sample(earlier), sample(recent)
     if not a or not b:
@@ -331,7 +333,7 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
         if c["pct_clean"] < MIN_CLEAN_PCT:
             small[regime] = small.get(regime, 0) + c["pct_clean"]
         mine = _parts(c)
-        untrusted = c["provider"] in _MIXED or not c["credential_id"] or _untrusted(c)
+        untrusted = not c["credential_id"] or _untrusted(c)
         for p in mine:
             if p["pct"] <= 0 and p["cost"] <= 0:
                 continue
@@ -348,7 +350,7 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
     if not parts:
         return []
     rows = measured or rows
-    if not measured or rows[0]["provider"] in _MIXED or any(_untrusted(c) for c in rows):
+    if not measured or any(_untrusted(c) for c in rows):
         confidence = "low"
     elif all(not c["events"] and not json.loads(c["parts"] or "[]") for c in rows):
         # Original summaries had no request counts or dated evidence.
@@ -540,10 +542,11 @@ def page(user_id: int, is_admin: bool, days: int = 30, *, compare_only: bool = F
     cycles = db.fetchall(f"SELECT {_CYCLE_COLUMNS} FROM quota_cycles WHERE end_at>=? AND end_at<?", (since, end))
     latest_by_id, epochs, _ = _readings(now)
     plans = {int(p["id"]): p for p in catalog.plans()}
+    allowances = {pid: catalog.published(p).get("30d") for pid, p in plans.items() if p["provider"] == "routerplus"}
     extra_column = "" if compare_only else "c.extra,"
     rows = db.fetchall(
         f"""SELECT c.id, c.label, c.disabled, c.donated_by, {extra_column} c.created_at, s.type FROM credentials c JOIN sources s ON s.id=c.source_id
-           WHERE (? OR c.donated_by=?) AND (c.id IN (SELECT credential_id FROM credential_plans)
+           WHERE (? OR c.donated_by=?) AND (s.type='routerplus' OR c.id IN (SELECT credential_id FROM credential_plans)
               OR c.id IN (SELECT DISTINCT credential_id FROM quota_readings)
               OR c.id IN (SELECT credential_id FROM quota_cycles WHERE credential_id IS NOT NULL))
            ORDER BY s.type, c.id""", (int(is_admin), user_id)
@@ -598,6 +601,8 @@ def page(user_id: int, is_admin: bool, days: int = 30, *, compare_only: bool = F
             "label": plan["label"] if plan else None,
             "detected": account_plan["detected"] if account_plan is not None else "",
         }
+        if row["type"] == "routerplus":
+            identity["published_monthly_usd"] = allowances.get(identity["plan_id"])
         if compare_only:
             out_accounts.append({**summary, "name": _account_name(row, {}), "plan": identity})
             continue
@@ -637,7 +642,8 @@ def page(user_id: int, is_admin: bool, days: int = 30, *, compare_only: bool = F
         if period_start and period_start > since:
             elapsed = max(1, now - start)
         scale = MONTH / elapsed
-        used_month = round(current * scale) if current is not None else None
+        # RouterPlus reports no billing window. Show the observed Pass debit, not a monthly pace.
+        used_month = round(current * scale) if current is not None and row["type"] != "routerplus" else None
         resets, bonus = _bonus(own_cycles, caps, spans, since)
         offered = _offered(own_cycles)
         # Bonus quota could be used on top of the plan's own.
@@ -665,8 +671,10 @@ def page(user_id: int, is_admin: bool, days: int = 30, *, compare_only: bool = F
             "fuse_only": bool(account_plan["fuse_only"]) if account_plan is not None else False,
             "windows": windows,
             "month": {
-                **quality, "unpriced": int(use["unpriced"] or 0), "current_usd": _usd(current),
-                "realized_usd": _usd(used), "cost_usd": _usd(cost), "possible_usd": _usd(possible),
+                **quality, "unpriced": int(use["unpriced"] or 0),
+                "current_usd": ledger.usd(current) if current is not None else None,
+                "realized_usd": ledger.usd(used) if used is not None else None,
+                "cost_usd": _usd(cost), "possible_usd": _usd(possible),
                 "value_per_dollar": _ratio(possible, cost), "realized_month_usd": _usd(used_month),
                 "realized_per_dollar": _ratio(used_month, cost), "utilization": _ratio(used_month, available),
                 "available_usd": _usd(available), "bonus_resets": resets, "bonus_usd": _usd(bonus), "offer_usd": _usd(offered),
@@ -746,7 +754,8 @@ def page(user_id: int, is_admin: bool, days: int = 30, *, compare_only: bool = F
         "accounts": out_accounts,
         "tiers": sorted(tiers.values(), key=lambda t: (t["provider"], t["monthly_usd"] or 0)),
         "catalog": [{"id": int(p["id"]), "provider": p["provider"], "tier": p["tier"], "label": p["label"],
-                     "monthly_usd": _usd(catalog.monthly_cost(None, p)), "confirmed": bool(p["confirmed"])}
+                     "monthly_usd": _usd(catalog.monthly_cost(None, p)), "confirmed": bool(p["confirmed"]),
+                     "published_monthly_usd": allowances.get(p["id"])}
                     for p in plans.values()],
     }
     if compare_only:
@@ -760,9 +769,11 @@ def page(user_id: int, is_admin: bool, days: int = 30, *, compare_only: bool = F
     tracked = [a for a in priced if a["month"]["realized_month_usd"] is not None]
     utilized = [a for a in measured if a["month"]["realized_month_usd"] is not None]
     cost_all = sum(a["month"]["cost_usd"] for a in priced)
+    included = sum(realized[a["id"]]["cost"] for a in out_accounts if a["month"]["realized_usd"] is not None)
     result["totals"] = {
         "cost_usd": round(cost_all, 2),
-        "realized_usd": round(sum(a["month"]["realized_usd"] or 0 for a in out_accounts), 2),
+        "realized_usd": ledger.usd(included),
+        "published_monthly_usd": sum(a["plan"].get("published_monthly_usd") or 0 for a in active) or None,
         "possible_usd": round(sum(a["month"]["possible_usd"] for a in measured), 2) if measured else None,
         "value_per_dollar": _ratio(sum(a["month"]["possible_usd"] for a in both),
                                    sum(a["month"]["cost_usd"] for a in both)),

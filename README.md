@@ -186,8 +186,13 @@ a new chat in it with one click.
 
 - **Model sources**: local inference servers (llama.cpp, vLLM, Ollama; each
   with its own address, key and custom headers), any OpenAI-compatible endpoint
-  (with key rotation), Ollama Cloud, and per-user OpenRouter and Experiential Labs
-  keys.
+  (with key rotation), Ollama Cloud, and per-user OpenRouter, RouterPlus and
+  Experiential Labs keys.
+- **RouterPlus**: under **Sources › Add source › RouterPlus**, sign in or paste
+  an API key. Pick your Pass tier if the key uses a subscription. Update it in
+  **Plans › Accounts** if it changes. Fuse tracks included DeepSeek requests
+  separately from prepaid usage; it cannot read your organization’s remaining
+  allowance. Model IDs start with `routerplus/`. Rates refresh daily.
 - **User endpoints** (optional): users add their own llama.cpp, Ollama, vLLM,
   LM Studio or other OpenAI-compatible server over https. An admin approves
   each one before anyone else can use it; owners then share it with picked

@@ -593,11 +593,11 @@ def _cache_savings(models: list[dict], go_peak: Counter) -> tuple[int, bool]:
         rate = rates.get((model["provider"], model["name"]))
         if not model["cached"]:
             continue
-        # OpenRouter's catalog quotes one endpoint, not necessarily the one
-        # billed. A total charge alone can't recover the cache discount.
+        # Router catalogs quote one endpoint, not necessarily the one billed.
+        # A total charge alone can't recover the cache discount.
         if not rate or not rate["cached_input_known"]:
             continue
-        if model["provider"] == "openrouter" and rate["origin"] != "manual":
+        if model["provider"] in ("openrouter", "routerplus") and rate["origin"] != "manual":
             continue
         diff = int(rate["input_micros_per_million"] or 0) - int(rate["cached_input_micros_per_million"] or 0)
         if diff > 0:
@@ -1139,10 +1139,12 @@ def _rate_label(micros) -> str:
     return f"${value / 1_000_000:g}" if value else "$0"
 
 
-_ORIGIN_LABELS = {"openrouter": "OpenRouter", "default": "Built-in", "auto": "Auto"}
+_ORIGIN_LABELS = {"openrouter": "OpenRouter", "routerplus": "RouterPlus", "default": "Built-in", "auto": "Auto"}
 
 
 def pricing_views() -> list[dict]:
+    from .pricing import ROUTERPLUS_PRICE_CARDS
+
     rows = db.fetchall("SELECT * FROM model_prices ORDER BY provider, model")
     out = []
     for row in rows:
@@ -1183,6 +1185,17 @@ def pricing_views() -> list[dict]:
         item["synced_label"] = format_when(row["synced_at"]) if row["synced_at"] else ""
         item["provider_label"] = PROVIDER_LABELS.get(row["provider"], row["provider"])
         out.append(item)
+    # Per-image, per-second and other unit rates aren't token prices.
+    saved = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (ROUTERPLUS_PRICE_CARDS,))
+    if saved:
+        cards = json.loads(saved["value"])
+        known = {r["model"] for r in out if r["provider"] == "routerplus"}
+        for model, rates in cards["models"].items():
+            if model not in known and rates:
+                out.append({"provider": "routerplus", "model": model, "provider_label": "RouterPlus",
+                            "origin": "routerplus", "origin_label": "RouterPlus", "unit_rates": rates,
+                            "synced_label": format_when(cards["synced_at"])})
+        out.sort(key=lambda r: (r["provider"], r["model"]))
     return out
 
 

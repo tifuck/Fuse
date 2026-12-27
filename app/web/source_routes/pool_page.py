@@ -15,7 +15,7 @@ from ...sources import chatgpt as chatgpt_mod
 from ...sources import devin as devin_mod
 from ...sources import openrouter as openrouter_mod
 from ...sources import explabs as explabs_mod
-from ...sources import keyed as keyed_mod
+from ...sources import keyed as keyed_mod, routerplus
 from ...providers import directory
 from ...sources import kimi as kimi_mod
 from ...sources import mimo as mimo_mod
@@ -33,6 +33,7 @@ from ..deps import _pool_flash, render, require_user
 from .context import _pool_batch, _pool_card
 from .nanogpt import _redirect_uri as _nanogpt_redirect_uri, model_rows as _nanogpt_model_rows
 from .openrouter import _openrouter_model_rows
+from .routerplus import redirect_uri as _routerplus_redirect_uri
 
 router = APIRouter()
 
@@ -746,6 +747,8 @@ def user_sources(request: Request):
         openrouter_flash_kind=flash[0] if flash and flash[2] == "openrouter" else "",
         openrouter_flash_msg=flash[1] if flash and flash[2] == "openrouter" else "",
         keyed=keyed,
+        routerplus_oauth=bool(_routerplus_redirect_uri(request)),
+        routerplus_passes=routerplus.pass_options(),
         panes=panes,
         groups=directory.GROUPS,
         keys_flash_kind=key_flash[0] if key_flash else "",

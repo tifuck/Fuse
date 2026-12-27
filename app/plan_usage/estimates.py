@@ -6,7 +6,7 @@ import json
 import math
 
 from . import rules
-from .cycles import GROUP_MODELS, _belongs, _meter
+from .cycles import GROUP_MODELS, MIXED_BILLING, _belongs, _meter
 from .windows import split_key
 
 MIN_CLEAN_PCT = 5.0
@@ -30,23 +30,38 @@ def _usd(micros) -> float | None:
 def _parts(c) -> list[dict]:
     """UTC days, or one observation at the last reading for legacy cycles."""
     parts = json.loads(c.get("parts") or "[]")
-    if parts:
-        return parts
-    tok = [int(c[f] or 0) for f in ("tok_in", "tok_cache_read", "tok_cache_write", "tok_out")]
-    cost = int(c["cost_clean"] or 0)
-    return [{"day": c["end_at"][:10], "pct": c["pct_clean"], "cost": cost, "tok": tok, "uncertain": True,
-             "mix": {m: [v, round(sum(tok) * v / cost)] for m, v in json.loads(c["model_mix"] or "{}").items()} if cost else {}}]
+    if not parts:
+        tok = [int(c[f] or 0) for f in ("tok_in", "tok_cache_read", "tok_cache_write", "tok_out")]
+        cost = int(c["cost_clean"] or 0)
+        parts = [{"day": c["end_at"][:10], "pct": c["pct_clean"], "cost": cost, "tok": tok, "uncertain": True,
+                  "mix": {m: [v, round(sum(tok) * v / cost)] for m, v in json.loads(c["model_mix"] or "{}").items()} if cost else {}}]
+    for p in parts:
+        if c.get("provider") in MIXED_BILLING:
+            p.setdefault("mixed", True)  # Summaries predating billing evidence.
+        # Model fits may use only some days. Keep the cycle's coverage ratio.
+        if c.get("pct_total", 0) > c["pct_clean"] > 0:
+            p["excluded_pct"] = p["pct"] * (c["pct_total"] - c["pct_clean"]) / c["pct_clean"]
+    return parts
 
 
 def _untrusted(c) -> bool:
-    if c.get("offsite_pct"):
+    """Only unexplained losses veto a rate. Excluded rises already reduce coverage."""
+    if "untrusted" in c:
+        return c["untrusted"]
+    if c.get("offsite_pct") and c["offsite_pct"] > round(c.get("pct_total", 0) - c["pct_clean"], 3):
         return True
     missing = c.get("unmetered", 0)
     if not missing:
         return False
-    # Old summaries and clipped-out stretches have no matching movement.
     parts = json.loads(c.get("parts") or "[]")
-    return missing != sum(p.get("accounted_missing", 0) for p in parts if (p.get("uncertain_pct") or 0) > 0)
+    matched = sum(p.get("accounted_missing", 0) for p in parts if (p.get("uncertain_pct") or 0) > 0)
+    if missing == matched:
+        return False
+    # A failed request dropped with its stretch isn't in the retained counts.
+    if "pct_total" not in c or any("requests" not in p for p in parts):
+        return True
+    discarded = c.get("events", 0) - sum(p["requests"] for p in parts)
+    return not 0 < missing - matched <= discarded
 
 
 def _per_window(parts: list[dict]) -> dict:
@@ -87,7 +102,7 @@ def _confidence(pct: float, each: list, *, reasons=None) -> str:
     return "medium" if sparse or variable else "high"
 
 
-def _quality(pct, each, parts):
+def _quality(pct, each, parts, *, observed=None, untrusted=False):
     # Only the affected rise is uncertain, not every reading on that day.
     # For a mixed fit it could all belong to the model being estimated.
     uncertain = sum(p.get("uncertain_pct") or 0 for p in parts)
@@ -99,17 +114,22 @@ def _quality(pct, each, parts):
         reasons.add("sparse")
     if uncertain > 0.05 * pct:
         reasons.add("uncertain")
-    if any(p.get("untrusted") or (p.get("uncertain") and p.get("uncertain_pct") is None) for p in parts):
+    if any(p.get("mixed") for p in parts):
+        reasons.add("mixed")
+    if observed is None:
+        observed = pct + sum(p.get("excluded_pct", 0) for p in parts)
+    unknown = untrusted or any(p.get("untrusted") or (p.get("uncertain") and p.get("uncertain_pct") is None) for p in parts)
+    if unknown or pct < 0.8 * observed:
         reasons.add("coverage")
     spread = max(each) / min(each) if each and min(each) > 0 else 1
     if requests < 5 or "coverage" in reasons or uncertain > 0.2 * pct or spread > _MAX_SPREAD:
         grade = "low"
     elif grade == "high" and reasons:
         grade = "medium"
-    # Stress the rate by discarding the uncertain fraction as well.
-    if uncertain:
-        spread = max(spread, pct / (pct - uncertain)) if pct > uncertain else math.inf
-    return {"confidence": grade, "reasons": reasons, "scatter": spread}
+    # Stress a possible bottleneck by all observed movement, including excluded rises.
+    spread = math.inf if unknown or pct <= uncertain else max(spread, observed / (pct - uncertain))
+    return {"confidence": grade, "reasons": reasons, "scatter": spread,
+            "matched_share": pct / observed if observed and not unknown else None}
 
 
 def _fit(rows, n):
@@ -189,11 +209,15 @@ def _good(c) -> bool:
 def _window_quality(cycles, good, parts):
     pct = sum(c["pct_clean"] for c in good)
     each = sorted(c["cost_clean"] * 100 / c["pct_clean"] for c in good)
-    quality = _quality(pct, each, parts)
-    observed = sum(c.get("pct_total", c["pct_clean"]) for c in cycles)
-    if pct < 0.8 * observed or any(_untrusted(c) for c in cycles):
-        quality["confidence"] = "low"
-        quality["reasons"].add("coverage")
+    samples = each
+    if len(good) == 1 and (good[0].get("span") or 0) >= _WEEK:
+        # A monthly meter can have weeks of independent evidence before its first reset.
+        daily = [p["cost"] * 100 / p["pct"] for p in parts
+                 if p["pct"] >= MIN_CLEAN_PCT and p.get("from_day", p["day"]) == p["day"]]
+        if len(daily) >= 2:
+            samples = daily
+    observed = sum(max(c.get("pct_total", 0), c["pct_clean"]) for c in cycles)
+    quality = _quality(pct, samples, parts, observed=observed, untrusted=any(_untrusted(c) for c in cycles))
     if sum(c.get("events", 0) for c in good) < 5:
         quality["confidence"] = "low"
         quality["reasons"].add("sparse")
@@ -225,9 +249,11 @@ def capacity(cycles: list) -> dict | None:
         "min_tokens": min(lows) if len(lows) >= 2 else None,
         "units": round(sum(c["used_clean"] for c in metered) * 100 / metered_pct, 1) if metered_pct else None,
         "pct_measured": round(pct, 1),
+        "matched_share": quality["matched_share"],
+        "sample_days": len({p["day"] for p in parts if p["pct"] > 0}),
         "cycles": len(good),
         "confidence": confidence,
-        "limited": confidence == "low",
+        "limited": confidence == "low" or "mixed" in quality["reasons"],
         "long_share": long_share,
         "spread": [_usd(each[len(each) // 4]), _usd(each[(3 * len(each)) // 4])] if len(each) >= 4 else None,
         "mix": mix,
@@ -309,7 +335,7 @@ def _monthly(limits, spans, expected=(), *, reasons=None):
             why = limit.get("reasons", set())
             # Stress a weaker rate by the next grade's spread allowance or
             # its actual scatter, whichever is wider. Unknowns have no bound.
-            if other > value and why.isdisjoint({"coverage", "mix"}):
+            if other > value and why.isdisjoint({"mix", "mixed"}) and math.isfinite(limit.get("scatter", 1)):
                 margin = _MAX_SPREAD if grade == "low" else _HIGH_SPREAD
                 if other > value * max(margin, limit.get("scatter", 1)):
                     continue

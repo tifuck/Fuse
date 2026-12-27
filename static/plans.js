@@ -19,15 +19,16 @@
   const RANGES = [7, 30, 90, 180];
   const VIEW_ORDER = ["5h", "1d", "7d", "30d", "plan"];
   const MIXED_BILLING = ["nanogpt", "opencode_go", "lyber"];
+  const isRouterPlus = (a) => a.provider === "routerplus";
   const PRICE_POINTS = [5, 10, 20, 50, 100, 200, 300, 500];
   const TOKEN_KEYS = ["input", "cache_read", "cache_write", "output"];
   const REASONS = {
     ledger: "some usage could not be attributed",
-    mixed: "paid and included usage may overlap",
+    mixed: "unlabeled requests may include paid usage",
     missing: "not all limits measured",
-    coverage: "gaps in quota measurements",
-    uncertain: "some quota use is unexplained",
-    sparse: "too few reliable samples",
+    coverage: "too little quota matched to requests",
+    uncertain: "requests and quota readings don’t always line up",
+    sparse: "limited sample",
     variable: "usage varies across cycles",
     near: "another limit may apply",
     mix: "model rates are hard to separate",
@@ -235,7 +236,7 @@
           <button type="button" data-pl-unit="tokens" aria-pressed="false" title="Input, cache and output tokens">Tokens</button>
         </div>
         <div class="uz-seg" role="group" aria-label="Measure over" data-pl-range>
-          ${RANGES.map((d) => `<button type="button" data-days="${d}" aria-pressed="false" title="Quota cycles of the last ${d} days">${d}d</button>`).join("")}
+          ${RANGES.map((d) => `<button type="button" data-days="${d}" aria-pressed="false" title="Last ${d} days">${d}d</button>`).join("")}
           <button type="button" data-days="0" aria-pressed="false" title="All retained history" hidden>All</button>
         </div>
       </div>
@@ -289,6 +290,10 @@
   function measuredTiers() {
     return (data.tiers || []).filter((t) => Object.keys(t.by_window || {}).length);
   }
+  function passAllowance(plan) {
+    const amount = plan.published_monthly_usd;
+    return `${amount == null ? "" : `Published allowance: ${perMonth(amount)} for `}DeepSeek V4.1 Flash 1214 only.`;
+  }
   // Reported names that mean no subscription: nothing to compare.
   const NO_PLAN = new Set(["free", "pay as you go"]);
   function waitingPlans() {
@@ -298,13 +303,14 @@
       const id = a.plan.plan_id;
       if (!id) {
         // Its provider named no plan Fuse knows: the owner picks it under Accounts.
-        if (NO_PLAN.has(a.plan.detected) || !(data.catalog || []).some((c) => c.provider === a.provider)) return;
+        if (isRouterPlus(a) || NO_PLAN.has(a.plan.detected) || !(data.catalog || []).some((c) => c.provider === a.provider)) return;
         out.push({ plan_id: `account-${a.id}`, provider: a.provider, provider_label: a.provider_label, label: "plan not set", monthly_usd: null, confirmed: true, waiting: true, unset: true });
         return;
       }
       if (measured.has(id) || out.some((t) => t.plan_id === id)) return;
       const c = (data.catalog || []).find((x) => x.id === id);
-      out.push({ plan_id: id, provider: a.provider, provider_label: a.provider_label, label: c ? c.label : a.plan.label, monthly_usd: c ? c.monthly_usd : null, confirmed: c ? c.confirmed : true, waiting: true });
+      out.push({ plan_id: id, provider: a.provider, provider_label: a.provider_label, label: c ? c.label : a.plan.label,
+        monthly_usd: c ? c.monthly_usd : null, published_monthly_usd: a.plan.published_monthly_usd, confirmed: c ? c.confirmed : true, waiting: true });
     });
     return out;
   }
@@ -349,7 +355,7 @@
     return what === "per1" ? ratioText(v) : dollars(v);
   }
   function indirect(t) {
-    return Boolean(t.historical || t.measured_through || MIXED_BILLING.includes(t.provider));
+    return Boolean(t.historical || t.measured_through);
   }
   function weak(w) {
     return w?.confidence !== "high" || w.limited || w.rolling;
@@ -364,12 +370,16 @@
     return Object.keys(REASONS).filter((key) => reasons.includes(key)
       || (["mixed", "missing", "coverage"].includes(key) && t.reasons?.includes(key))).map((key) => REASONS[key]);
   }
-  // Empty for a sound estimate: only the exceptions are marked.
-  function estimateStatus(t) {
+  function estimateStatus(t, detail = false) {
     const grade = (t.selected || t).confidence;
-    const [reason] = estimateReasons(t);
-    if (grade === "high") return reason ? `Partial estimate: ${reason}` : "";
-    return `${capitalize(grade)} confidence${reason ? `: ${reason}` : ""}`;
+    const reasons = estimateReasons(t);
+    if (!detail) {
+      if (grade !== "low" && !t.limited) return "";
+      return reasons.length ? capitalize(reasons[0]) : grade === "low" ? "Low confidence" : "";
+    }
+    if (grade === "high" && !reasons.length) return "";
+    const label = grade === "high" ? "Partial estimate" : `${capitalize(grade)} confidence`;
+    return reasons.length ? `${label}: ${reasons.join("; ")}` : label;
   }
   function groupScaleTop(rows) {
     const values = rows.map((t) => measure(t, "month") || 0);
@@ -419,8 +429,10 @@
     $("[data-pl-count]").textContent = String(nPlans);
     $("[data-pl-count]").hidden = !nPlans;
     const usd = state.unit === "usd";
+    const passOnly = !nPlans && data.accounts.length > 0 && data.accounts.every(isRouterPlus);
+    if (passOnly && state.tab === "compare") $("[data-pl-units]").hidden = true;
     $("[data-plans-status]").textContent = {
-      compare: `Estimated ${usd ? "API value" : "tokens"} per month at full use`,
+      compare: passOnly ? "RouterPlus list prices and published allowances" : `Estimated ${usd ? "API value" : "tokens"} per month at full use`,
       history: `${usd ? "API value" : "Tokens"} per full window, recent against earlier (UTC)`,
       accounts: `Included use at API prices, last ${data.days} days`,
     }[state.tab];
@@ -428,11 +440,11 @@
     if (state.tab === "history") keys.push('<i class="pl-key-dot"></i>Estimate', '<i class="pl-key-dot is-open"></i>Provisional', '<i class="pl-key-avg"></i>Average');
     if (state.tab === "compare" && nPlans) {
       if (usd) keys.push('<i class="pl-key-tick"></i>Monthly list price');
-      if (measuredTiers().some((t) => rough(t, "month"))) keys.push('<i class="pl-key-rough"></i>≈ Limited or variable data');
+      keys.push("≈ Less certain or historical estimate");
     }
     $("[data-pl-keys]").innerHTML = keys.map((key) => `<span class="pl-key">${key}</span>`).join("");
     const how = $("[data-pl-how]");
-    how.hidden = false;
+    how.hidden = passOnly;
     how.querySelector("ul").innerHTML = howLines().map((line) => `<li>${line}</li>`).join("");
   }
 
@@ -442,7 +454,7 @@
     const changes = !data.accounts.length ? [] : [
       `Fuse logs a capacity change when API value and tokens per full window both shift by at least 15% for comparable work on one account, over at least 24 hours.${data.accounts.some((a) => a.changes?.length) ? "" : " None confirmed yet."}`,
     ];
-    if (mixed) changes.push("NanoGPT, OpenCode Go and Lyber mix paid and included usage. Their estimates may count both, and capacity changes are not checked.");
+    if (mixed) changes.push("Fuse excludes known paid requests. Unlabeled requests on NanoGPT, OpenCode Go or Lyber may include paid usage. Fuse does not check these providers for capacity changes.");
     if (state.tab === "accounts") return [
       "Included use is what Fuse recorded on the plan, at API prices. It is not money saved.",
       "Utilization is the current period’s pace over a month, against what the plan could deliver in one.",
@@ -470,7 +482,8 @@
       "API value is what that use would cost at API prices. It is not money saved. Tokens include cache reads and writes.",
       "“Observed mix” is each plan’s own workload. Models, prompt lengths and caching differ between plans.",
       "Bars share one scale within a group, or across all plans when a model is picked.",
-      "Confidence is about the estimate, not the subscription price.",
+      "Confidence depends on measured use, not subscription age. Fuse excludes unmatched quota from the rate. Matching less than 80% of observed quota use lowers confidence.",
+      "The tightest limit sets the monthly estimate. A less certain limit matters only if it could change that estimate.",
       ...(tiers.some((t) => t.historical || t.measured_through || t.fallback) ? ["Historical figures use earlier measurements, not current ones."] : []),
       ...([...tiers, ...waitingPlans()].some((t) => !t.confirmed) ? ["An admin can confirm or edit list prices in Admin, Pricing."] : []),
       ...changes,
@@ -565,6 +578,8 @@
         ${basis("Tokens read from cache", (w) => { const total = tokenTotal(w.tokens); return total && w.tokens.cache_read != null ? share(w.tokens.cache_read / total) : null; })}
         ${basis("API value from prompts ≥272k", (w) => (w.long_share == null ? null : share(w.long_share)))}
         ${basis("Lowest estimate, not guaranteed", (w) => (w.min_tokens == null ? null : `${compact(w.min_tokens)} tokens`))}
+        ${admin ? basis("Days measured", (w) => w.sample_days ?? null) : ""}
+        ${admin ? basis("Quota matched to requests", (w) => w.matched_share == null ? null : share(w.matched_share)) : ""}
         ${admin ? basis("Quota sampled", (w) => (w.pct_measured == null ? null : `${w.pct_measured}%`)) : ""}
       </tbody>
     </table></div>`;
@@ -573,8 +588,8 @@
   function rowDrawer(t, base, open) {
     const wins = Object.entries(t.windows || {});
     const lines = [];
-    const reasons = estimateReasons(t);
-    if (reasons.length > 1) lines.push(`Estimate limited: ${reasons.join("; ")}.`);
+    const status = estimateStatus(t, true);
+    if (status && measure(t, "month") !== null) lines.push(`${status}.`);
     if (t.peak_factor) lines.push(`Off-peak figures. Peak hours use ${t.peak_factor}× the quota for the same work.`);
     if (!(t.models || []).length) lines.push("No single-model estimate from accounts visible to you.");
     if (t.published && base && base.plan_id !== t.plan_id && base.provider === t.provider) {
@@ -628,9 +643,11 @@
       <b>${esc(showProvider ? planName(t) : t.label)}</b>
       <span class="pl-item-price">${perMonth(t.monthly_usd)}</span>`;
     if (t.waiting) {
+      const note = isRouterPlus(t) ? passAllowance(t) : t.provider === "mimo" ? "Quota estimates not supported"
+        : t.unset ? "Pick its plan under Accounts to compare it" : "Not enough reliable quota data";
       return `<li class="pl-item is-waiting">
         <span class="pl-item-title">${title}</span>
-        <p class="pl-item-wait">${t.provider === "mimo" ? "Quota estimates not supported" : t.unset ? "Pick its plan under Accounts to compare it" : "Not enough reliable quota data"}</p>
+        <p class="pl-item-wait">${esc(note)}</p>
       </li>`;
     }
     const m = measure(t, "month");
@@ -653,23 +670,24 @@
     const priorModel = prior && t.selected && prior.models?.find((model) => model.model === t.selected.model);
     const previous = !prior?.measured_through || m !== null ? null : t.selected
       ? (priorModel ? modelMonth(priorModel) : null) : measure(prior, "month");
+    const status = m === null ? "" : estimateStatus(t);
     const caveats = [
       t.historical || t.measured_through ? `Historical${t.measured_through ? " through " + trendDate(t.measured_through.slice(0, 10)) : ""}` : "",
       !t.confirmed && t.monthly_usd != null ? "Unconfirmed price" : "",
-      m === null ? "No current monthly estimate" : estimateStatus(t),
+      m === null ? "No current monthly estimate" : t.limited ? status : "",
       previous === null ? "" : `Historical ≈${measureText(previous, "month")}/mo through ${trendDate(prior.measured_through.slice(0, 10))}`,
     ].filter(Boolean);
     const cap = t.selected && capped(t.selected) ? `${share(t.selected.share)} weekly cap` : "";
     const per1Text = per1 === null ? "—" : state.unit === "usd" ? ratioText(per1) : compact(per1);
 
-    return `<li class="pl-item${isRough ? " is-rough" : ""}${open ? " is-open" : ""}">
+    return `<li class="pl-item${open ? " is-open" : ""}">
       <button type="button" class="pl-item-btn" data-pl-expand="${t.plan_id}" aria-expanded="${open}" aria-controls="pl-exp-${t.plan_id}">
         <div class="pl-item-id">
           <span class="pl-item-title">${title}</span>
           <span class="pl-item-sub${showProvider ? " has-dot" : ""}">
             ${winChips.join("")}
             ${range ? `<span title="The same quota buys more on some models">${esc(range)}</span>` : ""}
-            ${facts([step, cap])}
+            ${facts([step, cap, t.limited ? "" : status])}
             ${caveats.map((text) => `<span class="pl-flag">${esc(text)}</span>`).join("")}
           </span>
         </div>
@@ -716,6 +734,7 @@
     if (!rows.length) {
       el.innerHTML = `<p class="uz-panel uz-empty">${state.model
         ? `No visible estimate for ${esc(state.model)}. Try another range or Observed mix.`
+        : data.accounts.some(isRouterPlus) ? "If you have a RouterPlus Pass, select it under Accounts."
         : "No plans yet. One appears once Fuse has read a subscription’s quota and seen use on it."}</p>`;
       return;
     }
@@ -726,7 +745,7 @@
       const measuredInGroup = g.rows.filter((t) => !t.waiting && measure(t, "month") !== null);
       const top = scale ?? groupScaleTop(measuredInGroup);
       const base = !byPriceMode ? measuredInGroup[0] || null : null;
-      const head = idx === 0
+      const head = idx === 0 && tiers.length
         ? `<div class="pl-col-labels" aria-hidden="true"><span>${state.unit === "tokens" ? "Tokens" : "API value"} / mo</span><span>Per $1</span><span></span></div>`
         : "";
       return `<section class="uz-panel pl-group-card">
@@ -1007,8 +1026,9 @@
     renderCaption();
     const rows = Object.keys(historyData.tiers).map((id) => historyTier(Number(id))).filter(Boolean);
     if (!rows.length) {
-      historyView.innerHTML = `<p class="uz-panel uz-empty">${state.allHistory
-        ? "No quota measurements yet. A window needs at least 5% of clean quota use."
+      historyView.innerHTML = `<p class="uz-panel uz-empty">${data.accounts.length && data.accounts.every(isRouterPlus)
+        ? "RouterPlus doesn’t report quota windows. See Accounts for Pass usage."
+        : state.allHistory ? "No quota measurements yet. A window needs at least 5% of clean quota use."
         : "No quota measurements in this range. Try All."}</p>`;
       return;
     }
@@ -1067,19 +1087,20 @@
     el.closest(".pl-accounts").hidden = !accounts.length;
     if (!accounts.length) return;
     // Totals leave disabled accounts out; the value used still counts them.
-    const active = accounts.filter((a) => !a.disabled);
+    const active = accounts.filter((a) => !a.disabled && (!isRouterPlus(a) || a.plan.plan_id));
     const priced = active.filter((a) => num(a.month.cost_usd) !== null).length;
     const listPrices = active.filter((a) => a.plan.price_source === "list").length;
     const measured = active.filter((a) => num(a.month.possible_usd) !== null);
     const util = num(t.utilization);
-    const off = accounts.length - active.length;
+    const off = accounts.filter((a) => a.disabled).length;
     const included = accounts.filter((a) => a.month.realized_usd != null);
-    const partial = accounts.some((a) => a.month.unpriced || a.unmetered_share || MIXED_BILLING.includes(a.provider));
+    const partial = accounts.some((a) => a.month.unpriced || a.unmetered_share || a.month.reasons.some((r) => r === "ledger" || r === "mixed"));
     el.innerHTML = [
       stat("Monthly cost", priced ? money(t.cost_usd) : active.length ? "No prices yet" : "No active plans", [
         !active.length ? "" : priced === active.length ? plural(priced, "active account") : `${priced} of ${plural(active.length, "active account")} priced`,
         listPrices ? `${listPrices} at list price` : "",
       ]),
+      t.published_monthly_usd ? stat("Published Pass allowance", perMonth(t.published_monthly_usd), ["Active RouterPlus keys"]) : "",
       measured.length ? stat("Est. monthly API value at full use", money(t.possible_usd), [
         measured.length < active.length ? `${measured.length} of ${active.length} measured` : "",
         util === null ? "" : `${share(util)} est. utilization`,
@@ -1109,6 +1130,7 @@
   }
   function planCell(a) {
     const p = a.plan;
+    if (isRouterPlus(a) && !p.plan_id) return "<span><b>Pay as you go</b></span>";
     const name = p.label || (p.detected ? capitalize(p.detected) : "");
     let source = "no price";
     if (!p.label && p.detected) source = "detected, not in catalog";
@@ -1121,16 +1143,19 @@
     const p = a.plan;
     const plans = (data.catalog || []).filter((c) => c.provider === a.provider);
     const picked = p.confirmed ? p.plan_id : null;
-    const auto = p.detected ? `Auto: ${p.detected}` : "Automatic";
+    const pass = isRouterPlus(a);
+    const fallback = pass ? "Pay as you go" : p.detected ? `Auto: ${p.detected}` : "Automatic";
     const price = p.price_source === "own" && num(p.price_usd) !== null ? String(p.price_usd) : "";
+    const fields = priceFields(price, p.period_months || 1);
     return `<div class="pl-edit-wrap${state.editing === a.id ? " is-open" : ""}" id="pl-edit-${a.id}"${state.editing === a.id ? "" : ' aria-hidden="true" inert'}><div class="pl-edit-inner"><form class="pl-edit" data-pl-form="${a.id}">
-      <label>Plan<select name="plan_id"><option value="">${esc(auto)}</option>${plans
-        .map((c) => `<option value="${c.id}"${c.id === picked ? " selected" : ""}>${esc(c.label)}, ${perMonth(c.monthly_usd)}</option>`)
+      <label>Plan<select name="plan_id"><option value="">${esc(fallback)}</option>${plans
+        .map((c) => `<option value="${c.id}"${c.id === picked ? " selected" : ""}>${esc(c.label)}, ${perMonth(c.monthly_usd)}${c.published_monthly_usd ? ` (${priceShort(c.published_monthly_usd)})` : ""}</option>`)
         .join("")}</select></label>
-      ${priceFields(price, p.period_months || 1)}
-      <label>Plan changed on<input type="date" name="changed_on" max="${new Date().toISOString().slice(0, 10)}"></label>
-      <p class="pl-hint">A date starts a new period, also when a promotion ends on the same plan. Without one, this corrects the current period.</p>
-      <label class="check"><input type="checkbox" name="fuse_only"${a.fuse_only ? " checked" : ""}>Used only through Fuse</label>
+      ${pass ? `<p class="pl-hint">Amounts in parentheses are monthly allowances. Selecting a Pass won’t change your subscription or past usage.</p>
+        <details class="pl-fold"${price ? " open" : ""}><summary>Price paid for Pass</summary>${fields}</details>` : `${fields}
+        <label>Plan changed on<input type="date" name="changed_on" max="${new Date().toISOString().slice(0, 10)}"></label>
+        <p class="pl-hint">A date starts a new period, also when a promotion ends on the same plan. Without one, this corrects the current period.</p>
+        <label class="check"><input type="checkbox" name="fuse_only"${a.fuse_only ? " checked" : ""}>Used only through Fuse</label>`}
       <p class="pl-msg" role="alert" data-pl-msg></p>
       <div class="pl-actions"><button type="submit" class="btn sm">Save plan</button><button type="button" class="btn ghost sm" data-pl-cancel="${a.id}">Cancel</button></div>
     </form></div></div>`;
@@ -1140,8 +1165,11 @@
     const open = state.account === a.id;
     const util = num(m.utilization);
     const owner = admin && !a.own && a.owner && a.owner !== a.name ? `<span>Owner: ${esc(a.owner)}</span>` : "";
-    const meta = a.read_at ? "Updated " + ago(a.read_at) : "No readings yet";
-    const mixed = MIXED_BILLING.includes(a.provider);
+    const pass = isRouterPlus(a);
+    const meta = pass ? (admin && !a.own && !a.owner ? "Site key" : "") : a.read_at ? "Updated " + ago(a.read_at) : "No readings yet";
+    const noMeter = pass ? (a.plan.plan_id ? passAllowance(a.plan) : "Paid requests appear in Usage.")
+      : a.provider === "mimo" ? "MiMo quota readings are not supported." : "No quota reading yet";
+    const mixed = a.provider === "lyber" || m.reasons.includes("mixed");
     const notes = [
       m.current_usd != null && m.current_usd !== m.realized_usd ? `${money(m.current_usd)} included in the current period` : "",
       m.available_usd != null ? `Est. ${m.limited || m.confidence !== "high" ? "≈" : ""}${perMonth(m.available_usd)} available${m.bonus_usd > 0 || m.offer_usd > 0 ? " with bonuses" : ""}` : "",
@@ -1150,9 +1178,9 @@
       m.bonus_resets && m.bonus_usd > 0 ? `${plural(m.bonus_resets, "early reset")} gave back about ${money(m.bonus_usd)}` : "",
       num(m.offer_usd) >= 0.01 ? `Offers covered about ${money(m.offer_usd)}` : "",
       num(a.unmetered_share) > 0 ? `${share(a.unmetered_share)} of requests without token counts` : "",
+      num(a.offsite_share) > 0 ? `${share(a.offsite_share)} of quota used without a matching request` : "",
     ];
     const warnings = [
-      num(a.offsite_share) > 0 ? `${share(a.offsite_share)} of quota use is unexplained. Use outside Fuse can distort estimates.` : "",
       mixed ? "Paid and included usage may overlap, so value and utilization are uncertain." : "",
       m.possible_usd != null && (m.limited || m.confidence === "low") && !mixed ? estimateStatus(m) : "",
       m.unpriced ? `Partial API value: ${plural(m.unpriced, "usage record")} without a price.` : "",
@@ -1165,13 +1193,13 @@
       <div class="pl-acct-top">
         <div class="pl-acct-id">
           <div class="pl-acct-name"><h3 id="pl-acct-${a.id}">${esc(a.name)}</h3>${a.disabled ? '<span class="uz-badge">Disabled</span>' : ""}</div>
-          <p class="pl-acct-meta">${planCell(a)}${owner}<span>${esc(meta)}</span></p>
+          <p class="pl-acct-meta">${planCell(a)}${owner}${facts([meta])}</p>
         </div>
-        <div class="pl-acct-stat"><span>Included</span><b class="pl-val-num">${m.realized_usd == null ? "Unknown" : money(m.realized_usd)}</b></div>
-        <div class="pl-acct-stat"><span>Est. utilization</span><b class="pl-val-num">${util === null ? "—" : share(util)}</b></div>
+        <div class="pl-acct-stat"><span>${pass ? `Pass use (${data.days}d)` : "Included"}</span><b class="pl-val-num">${m.realized_usd == null ? "Unknown" : money(m.realized_usd)}</b></div>
+        ${pass ? "" : `<div class="pl-acct-stat"><span>Est. utilization</span><b class="pl-val-num">${util === null ? "—" : share(util)}</b></div>`}
       </div>
       <div class="pl-acct-body">
-        <div class="pl-acct-quota">${a.windows.length ? [...a.windows].sort((x, y) => quotaGroup(x).localeCompare(quotaGroup(y)) || (num(x.span) || 0) - (num(y.span) || 0)).map(quotaLine).join("") : `<p class="uz-quiet">${a.provider === "mimo" ? "MiMo quota readings are not supported." : "No quota reading yet"}</p>`}</div>
+        <div class="pl-acct-quota">${a.windows.length ? [...a.windows].sort((x, y) => quotaGroup(x).localeCompare(quotaGroup(y)) || (num(x.span) || 0) - (num(y.span) || 0)).map(quotaLine).join("") : `<p class="uz-quiet">${esc(noMeter)}</p>`}</div>
         ${actions}
       </div>
       ${notes.some(Boolean) ? `<p class="pl-note facts">${facts(notes)}</p>` : ""}
@@ -1241,8 +1269,8 @@
       plan_id: field("plan_id").value ? Number(field("plan_id").value) : null,
       price_usd: field("price_usd").value.trim(),
       period_months: Number(field("period_months").value) || 1,
-      fuse_only: field("fuse_only").checked,
-      changed_on: field("changed_on").value || null,
+      fuse_only: field("fuse_only")?.checked,
+      changed_on: field("changed_on")?.value || null,
     };
   }
   async function savePeriodPrice(form) {
@@ -1373,14 +1401,15 @@
     const dates = box.querySelector("[data-pl-dates]");
     dates.elements.namedItem("start").value = detail.start.slice(0, 10);
     dates.elements.namedItem("end").value = lastDay(detail.end);
-    box.querySelector("[data-pl-detail-body]").innerHTML = quotaBlock() + usageBlock() + cyclesBlock() + compareBlock(editable(accountById(detail.id)));
+    const usage = isRouterPlus(detail) ? usageBlock() : quotaBlock() + usageBlock() + cyclesBlock();
+    box.querySelector("[data-pl-detail-body]").innerHTML = usage + compareBlock(editable(accountById(detail.id)));
     drawQuota();
     drawDaily();
   }
 
   /* Quota % per window (stepped lines) over Fuse cost per hour (bars). */
   function usageLabel() {
-    return detail.provider === "lyber" ? "Recorded" : "Included";
+    return isRouterPlus(detail) ? "Pass" : detail.provider === "lyber" ? "Recorded" : "Included";
   }
   function quotaBlock() {
     const legend =
@@ -1571,6 +1600,7 @@
     const u = detail.usage || {};
     const t = u.totals || {};
     const models = u.models || [];
+    if (isRouterPlus(detail) && !models.length) return '<p class="uz-empty">No Pass usage recorded in this range.</p>';
     const tokens = tokenBreakdown(t);
     const row = (m, name) => `<tr>
         <td class="pl-cell-name">${name}</td>
@@ -1589,7 +1619,8 @@
         </table></div>`
       : '<p class="uz-empty">No Fuse usage on this account in this range.</p>';
     return `<section class="pl-block" aria-labelledby="pl-usage-title">
-      <div><h3 id="pl-usage-title">${usageLabel()} usage</h3>${detail.provider === "lyber" ? '<p class="uz-sub">The included share is unknown.</p>' : ""}</div>
+      <div><h3 id="pl-usage-title">${usageLabel()} usage</h3>${detail.provider === "lyber" ? '<p class="uz-sub">The included share is unknown.</p>' : ""}
+        ${isRouterPlus(detail) ? '<p class="uz-sub">Included requests recorded by Fuse, not a live balance. Paid requests are excluded.</p>' : ""}</div>
       <div class="uz-stats pl-usage-stats">
         ${stat("API value", money(t.cost_usd), [t.unpriced ? `${plural(t.unpriced, "request")} unpriced` : ""])}
         ${stat("Requests", intFmt.format(t.requests || 0), [t.requests ? `${intFmt.format(t.ok || 0)} succeeded` : ""])}
@@ -1796,7 +1827,7 @@
     const done = state.fetched;
     state.fetched = "";
     const body = reports.length ? (days.length ? dailyCheck(days) : "") + others.map((r) => reportHtml(r, canEdit)).join("")
-      : '<p class="uz-empty">No provider figures for these dates.</p>';
+      : isRouterPlus(detail) ? "" : '<p class="uz-empty">No provider figures for these dates.</p>';
     return `<section class="pl-block" aria-labelledby="pl-compare-title">
       <div class="pl-block-head">
         <div><h3 id="pl-compare-title">Compare with provider</h3>${reports.length ? '<p class="uz-sub">Reports keep their full dates and may include paid usage. A difference does not prove use outside Fuse.</p>' : ""}</div>

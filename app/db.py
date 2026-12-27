@@ -334,7 +334,7 @@ ROLLUP_MODEL_SQL = "SUBSTR(COALESCE(NULLIF(e.model, ''), 'Unknown'), 1, 512)"
 # Keep the billed lane in the event and hourly key, not the model (the two
 # lanes share a price). Bare provider ids also cover pre-lane history.
 USAGE_LANES = {f"{provider}:{lane}": lane
-               for provider in ("nanogpt", "opencode_go") for lane in ("paid", "subscription")}
+               for provider in ("nanogpt", "opencode_go", "routerplus") for lane in ("paid", "subscription")}
 # Keep the reported TTL through repricing. The ledger has one write count,
 # so it cannot reproduce a mixed-TTL split at a single model rate.
 USAGE_LANES.update({"claude:5m": "subscription", "claude:mixed": "subscription"})
@@ -443,9 +443,16 @@ def record_usage(
         # A model with no price yet keeps the cost its provider reported.
         if reported_cost is not None and price and not _trusts_reported_cost(provider):
             reported_cost = None
-        # Only NanoGPT's positive charge implies paid fallback: OpenCode Go
-        # also reports a positive list price for covered requests.
+        # OpenCode Go can report a positive list price for covered requests.
         lane = "paid" if provider == "nanogpt" and reported_cost else usage.get("billing_lane")
+        if provider == "routerplus":
+            lane = "paid"
+            if reported_cost == 0 and total > 0 and not usage.get("byok") and not usage.get("submicro_charge"):
+                from .sources import routerplus
+
+                value = routerplus.pass_value(conn, credential_id, model, ts, pt, cached, output)
+                if value is not None:
+                    lane, reported_cost = "subscription", value
         short_write = token("cache_write_5m_tokens") if provider == "claude" else 0
         if short_write:
             # A clipped write count no longer describes the reported split.
@@ -598,7 +605,7 @@ def _estimated_cost(
     at: str = "", reported: int | None = None, source_type: str = "", short_write: int = 0,
 ) -> int | None:
     origin = _pget(price, "origin")
-    if source_type == "openrouter" and reported is not None and origin != "manual":
+    if reported is not None and origin != "manual" and usage_provider(source_type) in ("openrouter", "routerplus"):
         return int(reported)
     # Match plan_usage.cycles.PLAN_COST: a balance charge is not list_cost.
     if source_type in ("opencode_go", "opencode_go:subscription") and origin == "auto" and (reported or 0) > 0:
@@ -663,6 +670,9 @@ def _estimated_cost(
         write_cost = (cache_write - short_write) * write_rate + short_write * input_rate * 5 // 4
     reasoning_known = bool(_pget(price, "reasoning_known"))
     reasoning_rate = int(_pget(price, "reasoning_micros_per_million") or 0)
+    if tier and tier.get("reasoning_rate") is not None:
+        reasoning_known = True
+        reasoning_rate = int(tier["reasoning_rate"])
     output = max(int(output or 0), 0)
     # Reasoning is part of output, never extra: overlap with the visible count
     # bills once, at the reasoning rate.
@@ -677,7 +687,28 @@ def _estimated_cost(
         from .pricing import go_multiplier
 
         numerator *= go_multiplier(price["model"], at)
-    return min(SQLITE_INT_MAX, max(0, (numerator + 500_000) // 1_000_000))
+    # RouterPlus rounds settlement down to whole microdollars.
+    rounding = 0 if origin == "routerplus" else 500_000
+    return min(SQLITE_INT_MAX, max(0, (numerator + rounding) // 1_000_000))
+
+
+def price_tiers_json(tiers: list[dict] | None) -> str:
+    """Use the same serialized rates for a price save and a sync comparison."""
+    rows = []
+    for t in tiers or []:
+        if not isinstance(t, dict) or int(t.get("min_prompt_tokens") or 0) <= 0:
+            continue
+        row = {
+            "min_prompt_tokens": int(t["min_prompt_tokens"]),
+            "input_rate": t.get("input_rate"),
+            "cached_rate": t.get("cached_rate"),
+            "cache_write_rate": t.get("cache_write_rate"),
+            "output_rate": t.get("output_rate"),
+        }
+        if t.get("reasoning_rate") is not None:
+            row["reasoning_rate"] = t["reasoning_rate"]
+        rows.append(row)
+    return json.dumps(rows)
 
 
 def save_model_price(
@@ -700,8 +731,8 @@ def save_model_price(
 ) -> None:
     """Upsert a price row and reprice matching estimated history.
 
-    Manual rows win: an 'openrouter'-origin sync never overwrites a row whose
-    current origin is 'manual'. The dashboard documents that contract.
+    Manual rows win: a sync never overwrites a row whose current origin is
+    'manual'. The dashboard documents that contract.
 
     keep_long_context leaves an existing row's tiers and long_* columns as
     stored (the pricing page edits base rates only); the passed values then
@@ -709,19 +740,7 @@ def save_model_price(
     """
     ts = now()
     current = "model_prices" if keep_long_context else "excluded"
-    tiers_json = json.dumps(
-        [
-            {
-                "min_prompt_tokens": int(t.get("min_prompt_tokens") or 0),
-                "input_rate": t.get("input_rate"),
-                "cached_rate": t.get("cached_rate"),
-                "cache_write_rate": t.get("cache_write_rate"),
-                "output_rate": t.get("output_rate"),
-            }
-            for t in (tiers or [])
-            if isinstance(t, dict) and int(t.get("min_prompt_tokens") or 0) > 0
-        ]
-    )
+    tiers_json = price_tiers_json(tiers)
     # The upsert commits on its own, before the walk: it waited for every
     # record_usage holding a shared lock on the row, so each event priced at
     # the old rate has committed and every window's later snapshot sees it.
@@ -765,7 +784,7 @@ def save_model_price(
                     1 if reasoning_rate is not None else 0,
                     long_context_threshold, long_input_rate, long_cached_rate, long_output_rate,
                     1 if long_cached_rate is not None else 0, tiers_json,
-                    origin[:32], openrouter_id, ts if origin == "openrouter" else None, ts,
+                    origin[:32], openrouter_id, ts if origin in ("openrouter", "routerplus") else None, ts,
                 ),
             )
             persisted_price = write_conn.execute(
