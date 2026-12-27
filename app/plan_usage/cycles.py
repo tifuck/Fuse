@@ -78,11 +78,14 @@ REBUILD_PREFIX = "plan-rebuild:"
 _UPSERT = "INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
 # Legacy events have no routing lane. A positive NanoGPT bill still
 # identifies paid usage, even if today's catalog includes that model.
-PLAN_USAGE = ("(source_type NOT IN ('nanogpt:paid','opencode_go:paid') "
+PLAN_USAGE = ("(source_type NOT IN ('nanogpt:paid','opencode_go:paid','routerplus','routerplus:paid') "
               "AND (source_type <> 'nanogpt' OR COALESCE(reported_cost_micros, 0)=0))")
+# Pass events carry the fixed allowance debit even before the first price sync.
+PASS_VALUE = "(source_type='routerplus:subscription' AND reported_cost_micros IS NOT NULL)"
 # Go reports the request's list price, including off-peak discounts that a
 # generic auto price misses. An explicit price still wins.
-PLAN_COST = """CASE WHEN source_type IN ('opencode_go','opencode_go:subscription')
+PLAN_COST = f"""CASE WHEN {PASS_VALUE} THEN reported_cost_micros
+               WHEN source_type IN ('opencode_go','opencode_go:subscription')
                     AND pricing_known=1 AND reported_cost_micros>0
                     AND EXISTS (SELECT 1 FROM model_prices p WHERE p.provider='opencode_go'
                                 AND p.model=usage_events.model AND p.origin='auto')

@@ -27,7 +27,7 @@ from .windows import num, same_plan
 # plans are per seat; a provider that reports one name for every seat type
 # matches the standard seat, and a premium seat is the owner's pick.
 # published: each tier's stated allowance per window, in any one unit per
-# provider; only ratios between tiers are used.
+# provider. Compare uses ratios; RouterPlus states the allowance in USD.
 SEED = (
     ("zai", "lite", "Lite", ["lite"], 18, {"5h": 2000, "7d": 10000}),
     ("zai", "pro", "Pro", ["pro"], 80, {"5h": 12000, "7d": 60000}),
@@ -74,6 +74,11 @@ SEED = (
     ("mimo", "max", "Max", [], 100, {}),
     # NanoGPT reports an active plan only as "subscription".
     ("nanogpt", "pro", "Pro", ["subscription"], 12, {}),
+    # https://app.routerplus.com/docs/pricing.md — Pass covers DeepSeek
+    # V4.1 Flash 1214 only. The monthly allowance is not a meter reading.
+    ("routerplus", "pass", "Pass", [], 5, {"30d": 125}),
+    ("routerplus", "pass_plus", "Pass Plus", [], 10, {"30d": 260}),
+    ("routerplus", "pass_max", "Pass Max", [], 50, {"30d": 1500}),
     # Lyber's plans are monthly usage credit, named by their requests per
     # minute (lyber.PLANS); published is each plan's credit in USD.
     ("lyber", "starter", "Starter", [], 15, {"30d": 20}),
@@ -237,7 +242,10 @@ def set_account(cred_id: int, *, plan_id: int | None, price_micros: int | None, 
         if plan_id is None:
             provider = conn.execute("SELECT s.type FROM credentials c JOIN sources s ON s.id=c.source_id WHERE c.id=?",
                                     (cred_id,)).fetchone()
-            plan_id = match(conn, provider["type"] if provider else "", current["detected"])
+            if provider and provider["type"] == "routerplus":
+                price_micros = None  # Pay as you go has no subscription fee.
+            else:
+                plan_id = match(conn, provider["type"] if provider else "", current["detected"])
             confirmed = 0
         else:
             confirmed = 1

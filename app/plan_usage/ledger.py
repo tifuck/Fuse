@@ -115,7 +115,7 @@ _DETAIL = """SUM(count_request) AS requests,
              SUM(prompt_tokens) AS prompt, SUM(cached_tokens) AS cached, SUM(cache_write_tokens) AS written,
              SUM(output_tokens) AS output, SUM(reasoning_tokens) AS reasoning,"""
 _VALUE = f"""SUM(total_tokens) AS total, SUM({cycles.PLAN_COST}) AS cost,
-             SUM(CASE WHEN pricing_known=0 AND total_tokens>0 THEN 1 ELSE 0 END) AS unpriced"""
+             SUM(CASE WHEN pricing_known=0 AND total_tokens>0 AND NOT {cycles.PASS_VALUE} THEN 1 ELSE 0 END) AS unpriced"""
 
 
 _BATCH = 128
@@ -172,6 +172,11 @@ def _groups(ids, start, end, *, bucket=0, detail=False):
         for row in _aggregate(*batch, bucket, detail):
             cid, model = row["cid"], row["model"] or ""
             provider, tier = providers.get(cid), tiers.get((cid, row["period_id"]))
+            if provider == "routerplus":
+                # Require the recorded Pass lane and the full covered model ID, never today's tier.
+                if row["source_type"] == "routerplus:subscription" and model == "deepseek/deepseek-v4.1-flash-1214":
+                    included.append(row)
+                continue
             if rules.outside_plan(provider, tier, model):
                 continue
             # Claude's cache TTL tags are pricing metadata, not billing evidence.
