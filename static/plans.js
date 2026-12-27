@@ -26,10 +26,10 @@
     ledger: "some usage could not be attributed",
     mixed: "unlabeled requests may include paid usage",
     missing: "not all limits measured",
-    coverage: "too little quota matched to requests",
-    uncertain: "requests and quota readings don’t always line up",
+    coverage: "incomplete quota coverage",
+    uncertain: "some request timings or counts are uncertain",
     sparse: "limited sample",
-    variable: "usage varies across cycles",
+    variable: "value per window varies",
     near: "another limit may apply",
     mix: "model rates are hard to separate",
   };
@@ -362,24 +362,20 @@
   }
   function rough(t, what, model = t.selected) {
     if (indirect(t)) return true;
-    if (what === "month") return t.limited || (model || t).confidence !== "high";
+    if (what === "month") return (model || t).limited || (model || t).confidence !== "high";
     return weak((model?.windows || t.by_window)?.[what]);
   }
-  function estimateReasons(t) {
-    const reasons = t.selected ? (t.selected.reasons || []) : (t.reasons || []);
-    return Object.keys(REASONS).filter((key) => reasons.includes(key)
-      || (["mixed", "missing", "coverage"].includes(key) && t.reasons?.includes(key))).map((key) => REASONS[key]);
-  }
   function estimateStatus(t, detail = false) {
-    const grade = (t.selected || t).confidence;
-    const reasons = estimateReasons(t);
+    const { confidence, limited, reasons = [], binding = [] } = t.selected || t;
+    const why = Object.keys(REASONS).filter((key) => reasons.includes(key)).map((key) => REASONS[key]);
     if (!detail) {
-      if (grade !== "low" && !t.limited) return "";
-      return reasons.length ? capitalize(reasons[0]) : grade === "low" ? "Low confidence" : "";
+      if (confidence !== "low" && !limited) return "";
+      return why.length ? capitalize(why[0]) : confidence === "low" ? "Low confidence" : "";
     }
-    if (grade === "high" && !reasons.length) return "";
-    const label = grade === "high" ? "Partial estimate" : `${capitalize(grade)} confidence`;
-    return reasons.length ? `${label}: ${reasons.join("; ")}` : label;
+    const labels = { "5h": "5-hour", "1d": "daily", "7d": "weekly", "30d": "monthly", plan: "plan", model: "model-specific" };
+    const limits = binding.map((key) => labels[key] || key);
+    const basis = limits.length ? `Monthly estimate set by the ${limits.join(" and ")} limit${limits.length > 1 ? "s" : ""}. ` : "";
+    return `${basis}${capitalize(confidence)} confidence${why.length ? ": " + why.join("; ") : ""}`;
   }
   function groupScaleTop(rows) {
     const values = rows.map((t) => measure(t, "month") || 0);
@@ -482,8 +478,8 @@
       "API value is what that use would cost at API prices. It is not money saved. Tokens include cache reads and writes.",
       "“Observed mix” is each plan’s own workload. Models, prompt lengths and caching differ between plans.",
       "Bars share one scale within a group, or across all plans when a model is picked.",
-      "Confidence depends on measured use, not subscription age. Fuse excludes unmatched quota from the rate. Matching less than 80% of observed quota use lowers confidence.",
-      "The tightest limit sets the monthly estimate. A less certain limit matters only if it could change that estimate.",
+      "Confidence is separate for each window. Below 80% matched quota, that window has low confidence. Even matched requests can have uncertain timing or incomplete counts.",
+      "The tightest limit sets the month. A weaker limit affects monthly confidence only if it could change the result. Unused model limits don’t count.",
       ...(tiers.some((t) => t.historical || t.measured_through || t.fallback) ? ["Historical figures use earlier measurements, not current ones."] : []),
       ...([...tiers, ...waitingPlans()].some((t) => !t.confirmed) ? ["An admin can confirm or edit list prices in Admin, Pricing."] : []),
       ...changes,
@@ -526,7 +522,7 @@
   }
   function stepUpNote(base, t) {
     if (!t.selected || !base?.selected || t.selected.model !== base.selected.model || !(t.monthly_usd > base.monthly_usd && base.monthly_usd > 0)) return "";
-    if ([base, t].some((p) => !p.confirmed || rough(p, "month") || p.confidence !== "high" || !modelMonth(p.selected))) return "";
+    if ([base, t].some((p) => !p.confirmed || rough(p, "month") || !modelMonth(p.selected))) return "";
     return `Est. ${ratioText(modelMonth(t.selected) / modelMonth(base.selected))} the volume of ${base.label} for ${ratioText(t.monthly_usd / base.monthly_usd)} the list price`;
   }
 
@@ -561,9 +557,9 @@
       return cell(title, value === null ? "—" : prefix + measureText(value, "month"),
         raw !== null && raw !== value ? `${prefix}${measureText(raw, "month")} uncapped` : "");
     };
-    const basis = (name, read) => {
+    const basis = (name, read, month = "") => {
       const cells = keys.map((k) => (wins[k] ? read(wins[k]) : null));
-      return cells.every((v) => v === null) ? "" : `<tr><th scope="row">${name}</th>${keys.map((k, i) => cell(label(k), cells[i] ?? "—")).join("")}${cell("Month", "")}</tr>`;
+      return cells.every((v) => v === null) ? "" : `<tr><th scope="row">${name}</th>${keys.map((k, i) => cell(label(k), cells[i] ?? "—")).join("")}${cell("Month", month)}</tr>`;
     };
     return `<div class="pl-scroll pl-by-model" role="region" aria-label="Estimates by window and model" tabindex="0"><table class="uz-table">
       <thead><tr><th scope="col">Full window</th>${keys.map((k) => `<th scope="col" class="num">${esc(label(k))}</th>`).join("")}<th scope="col" class="num">Month</th></tr></thead>
@@ -575,12 +571,14 @@
       ${models.map((m) => `<tr><th scope="row">${esc(m.model)}${capped(m) ? `<small>${share(m.share)} weekly cap</small>` : ""}</th>
         ${keys.map((k) => model(label(k), rough(t, k, m), usable(m, k), num(m.windows[k]?.[state.unit]))).join("")}${model("Month", rough(t, "month", m), modelMonth(m))}</tr>`).join("")}</tbody>
       <tbody class="pl-basis">
+        ${basis("Observed mix confidence", (w) => esc(capitalize(w.confidence)), t.possible_usd == null ? "—" : esc(capitalize(t.confidence)))}
         ${basis("Tokens read from cache", (w) => { const total = tokenTotal(w.tokens); return total && w.tokens.cache_read != null ? share(w.tokens.cache_read / total) : null; })}
         ${basis("API value from prompts ≥272k", (w) => (w.long_share == null ? null : share(w.long_share)))}
         ${basis("Lowest estimate, not guaranteed", (w) => (w.min_tokens == null ? null : `${compact(w.min_tokens)} tokens`))}
         ${admin ? basis("Days measured", (w) => w.sample_days ?? null) : ""}
         ${admin ? basis("Quota matched to requests", (w) => w.matched_share == null ? null : share(w.matched_share)) : ""}
-        ${admin ? basis("Quota sampled", (w) => (w.pct_measured == null ? null : `${w.pct_measured}%`)) : ""}
+        ${admin ? basis("Uncertain share of matched quota", (w) => w.uncertain_share == null ? null : share(w.uncertain_share)) : ""}
+        ${admin ? basis("Full windows sampled", (w) => w.pct_measured == null ? null : (w.pct_measured / 100).toFixed(2)) : ""}
       </tbody>
     </table></div>`;
   }
@@ -588,8 +586,7 @@
   function rowDrawer(t, base, open) {
     const wins = Object.entries(t.windows || {});
     const lines = [];
-    const status = estimateStatus(t, true);
-    if (status && measure(t, "month") !== null) lines.push(`${status}.`);
+    const status = measure(t, "month") === null ? "" : estimateStatus(t, true);
     if (t.peak_factor) lines.push(`Off-peak figures. Peak hours use ${t.peak_factor}× the quota for the same work.`);
     if (!(t.models || []).length) lines.push("No single-model estimate from accounts visible to you.");
     if (t.published && base && base.plan_id !== t.plan_id && base.provider === t.provider) {
@@ -626,6 +623,7 @@
     }
 
     return `<div class="pl-exp-wrap" id="pl-exp-${t.plan_id}"${open ? "" : ' aria-hidden="true" inert'}><div class="pl-exp-inner"><div class="pl-exp">
+      ${status ? `<p class="pl-note">${esc(status)}.</p>` : ""}
       ${planTable(t)}
       <div class="pl-exp-foot">
         <div class="pl-exp-meta">
@@ -643,8 +641,9 @@
       <b>${esc(showProvider ? planName(t) : t.label)}</b>
       <span class="pl-item-price">${perMonth(t.monthly_usd)}</span>`;
     if (t.waiting) {
-      const note = isRouterPlus(t) ? passAllowance(t) : t.provider === "mimo" ? "Quota estimates not supported"
-        : t.unset ? "Pick its plan under Accounts to compare it" : "Not enough reliable quota data";
+      const note = isRouterPlus(t) ? passAllowance(t) : t.unset ? "Pick its plan under Accounts to compare it"
+        : t.provider === "lyber" ? "Balance combines included and paid credits"
+        : ["mimo", "devin"].includes(t.provider) ? "No quota meter reported" : "Not enough reliable quota data";
       return `<li class="pl-item is-waiting">
         <span class="pl-item-title">${title}</span>
         <p class="pl-item-wait">${esc(note)}</p>
@@ -671,10 +670,11 @@
     const previous = !prior?.measured_through || m !== null ? null : t.selected
       ? (priorModel ? modelMonth(priorModel) : null) : measure(prior, "month");
     const status = m === null ? "" : estimateStatus(t);
+    const limited = (t.selected || t).limited;
     const caveats = [
       t.historical || t.measured_through ? `Historical${t.measured_through ? " through " + trendDate(t.measured_through.slice(0, 10)) : ""}` : "",
       !t.confirmed && t.monthly_usd != null ? "Unconfirmed price" : "",
-      m === null ? "No current monthly estimate" : t.limited ? status : "",
+      m === null ? "No current monthly estimate" : limited ? status : "",
       previous === null ? "" : `Historical ≈${measureText(previous, "month")}/mo through ${trendDate(prior.measured_through.slice(0, 10))}`,
     ].filter(Boolean);
     const cap = t.selected && capped(t.selected) ? `${share(t.selected.share)} weekly cap` : "";
@@ -687,7 +687,7 @@
           <span class="pl-item-sub${showProvider ? " has-dot" : ""}">
             ${winChips.join("")}
             ${range ? `<span title="The same quota buys more on some models">${esc(range)}</span>` : ""}
-            ${facts([step, cap, t.limited ? "" : status])}
+            ${facts([step, cap, limited ? "" : status])}
             ${caveats.map((text) => `<span class="pl-flag">${esc(text)}</span>`).join("")}
           </span>
         </div>
@@ -1168,7 +1168,7 @@
     const pass = isRouterPlus(a);
     const meta = pass ? (admin && !a.own && !a.owner ? "Site key" : "") : a.read_at ? "Updated " + ago(a.read_at) : "No readings yet";
     const noMeter = pass ? (a.plan.plan_id ? passAllowance(a.plan) : "Paid requests appear in Usage.")
-      : a.provider === "mimo" ? "MiMo quota readings are not supported." : "No quota reading yet";
+      : ["mimo", "devin"].includes(a.provider) ? "No quota meter reported" : "No quota reading yet";
     const mixed = a.provider === "lyber" || m.reasons.includes("mixed");
     const notes = [
       m.current_usd != null && m.current_usd !== m.realized_usd ? `${money(m.current_usd)} included in the current period` : "",
