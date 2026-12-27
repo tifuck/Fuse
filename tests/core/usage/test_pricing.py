@@ -1,6 +1,6 @@
 """Price rows: who may overwrite whom (manual > built-in/synced > auto), the
 built-in defaults, auto-pricing from another spelling or the OpenRouter
-catalog, and the OpenRouter sync. Every save reprices the model's history.
+catalog, and public catalog syncs. Every save reprices the model's history.
 """
 import asyncio
 import json
@@ -251,9 +251,26 @@ def test_an_absurd_catalog_price_is_skipped_and_the_rest_imports(fresh_db):
     assert _price("openrouter", "x-ai/grok-huge") is None
 
 
-def test_the_price_job_imports_each_fetched_catalog_once(fresh_db, monkeypatch):
+@pytest.fixture
+def routerplus_feed(monkeypatch):
+    models, requests = [], []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"models": models})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(respond), **kw))
+    monkeypatch.setattr(pricing, "_routerplus_synced_at", 0.0)
+    monkeypatch.setattr(pricing, "_auto_last_run", 0.0)
+    return models, requests
+
+
+def test_the_price_job_imports_each_fetched_catalog_once(fresh_db, monkeypatch, routerplus_feed):
     from app.sources import openrouter
 
+    models, requests = routerplus_feed
+    models.append({"id": "lab/model", "pricing_usd_per_million": {"prompt": "1", "completion": "2"}})
     fetched = [100.0]
     synced = []
 
@@ -265,12 +282,133 @@ def test_the_price_job_imports_each_fetched_catalog_once(fresh_db, monkeypatch):
     monkeypatch.setattr(pricing, "sync_openrouter_prices", sync)
     monkeypatch.setattr(pricing, "auto_price", lambda catalog, **kwargs: [])
     monkeypatch.setattr(pricing, "_synced_catalog_at", 0.0)
-    for at in (100.0, 100.0, 200.0):
+    for at, elapsed, count in ((100.0, 0, 1), (100.0, 3600, 1), (200.0, 86_400, 2)):
         fetched[0] = at
-        monkeypatch.setattr(pricing, "_auto_last_run", 0.0)
+        monkeypatch.setattr(pricing.time, "time", lambda: 100_000 + elapsed)
         asyncio.run(pricing.auto_price_due())
+        # RouterPlus imports even before any keys or usage, then once a day.
+        assert len(requests) == count
+        assert _price("routerplus", "lab/model")["input_micros_per_million"] == count * 1_000_000
+        models[0]["pricing_usd_per_million"]["prompt"] = "2"
 
     assert len(synced) == 2
+    for request in requests:
+        assert request.method == "GET" and str(request.url) == "https://app.routerplus.com/api/models.json"
+        assert not {"authorization", "x-api-key", "cookie"}.intersection(request.headers)
+
+
+def test_routerplus_imports_exact_ids_and_live_primary_token_prices_only(fresh_db, routerplus_feed):
+    models, _ = routerplus_feed
+    other = {"pricing_usd_per_million": {"prompt": "99", "completion": "9"}}
+    models.extend([
+        {"id": "Lab/M:v1", "providers": [{**other, "scheduled_pricing": [other]}],
+         "pricing_usd_per_million": {"prompt": "0.3", "cached_prompt": "0.006", "cache_write": "0.375",
+                                     "completion": "1.2", "internal_reasoning": "0"}},
+        {"id": "decider", "pricing_usd_per_million": {"prompt": "0", "completion": 0}},
+        {"id": "image", "output_modalities": ["image"], **other},
+        {"id": "no-price", "providers": [other]}, {"id": "off", "enabled": False, **other},
+        {"id": "x" * 513, **other}, {"id": "partial", "pricing_usd_per_million": {"prompt": "1"}},
+        {"id": "huge", "pricing_usd_per_million": {"prompt": "1e999990", "completion": "1"}},
+        {"id": "negative", "pricing_usd_per_million": {"prompt": "1", "completion": "-1"}},
+    ])
+    assert asyncio.run(pricing.sync_routerplus_prices())["models"] == ["Lab/M:v1", "decider", "image"]
+    row = _price("routerplus", "Lab/M:v1")
+    assert row["origin"] == "routerplus" and row["synced_at"] and row["openrouter_id"] is None
+    assert (row["input_micros_per_million"], row["output_micros_per_million"]) == (300_000, 1_200_000)
+    assert (row["cached_input_micros_per_million"], row["cache_write_micros_per_million"]) == (6000, 375_000)
+    assert (row["reasoning_known"], row["reasoning_micros_per_million"]) == (1, 0)
+    _use(user(), "routerplus", "decider", prompt_tokens=100)
+    assert _cost("routerplus:paid", "decider") == (0, 1)
+
+
+def test_routerplus_keeps_valid_render_cards_not_their_dummy_token_rates(fresh_db, routerplus_feed):
+    models, _ = routerplus_feed
+    line = {"unit": "image", "cost_usd": "0.03", "billable": "output_image", "variant": "1K"}
+    free = {"unit": "request", "cost_usd": "0", "billable": "request"}
+    models.append({"id": "lab/render", "billing": "reported_cost",
+                   "pricing_usd_per_million": {"prompt": "0", "completion": "1"},
+                   "price_card": [{**line, "extra": 1}, free, {**line, "cost_usd": "-1"}, {**line, "cost_usd": "NaN"},
+                                  {**line, "variant": "x" * 500}, {**line, "unit": "other"}]})
+    asyncio.run(pricing.sync_routerplus_prices())
+    assert _price("routerplus", "lab/render") is None
+    cards = json.loads(db.fetchone("SELECT value FROM schema_meta WHERE key='routerplus_price_cards'")["value"])
+    assert cards["synced_at"] and cards["models"] == {"lab/render": [line, free]}
+    db.execute("DELETE FROM schema_meta WHERE key='routerplus_price_cards'")
+
+
+def test_routerplus_tiers_include_cache_and_reasoning_and_floor_the_total(fresh_db, routerplus_feed):
+    models, _ = routerplus_feed
+    models.append({"id": "tiered", "pricing_usd_per_million": {
+        "prompt": "2", "cached_prompt": "0.25", "cache_write": "2.5", "completion": "6", "internal_reasoning": "1",
+        "tiers": [{"min_prompt_tokens": 10, "prompt": "3", "cached_prompt": "0", "cache_write": "4",
+                   "completion": "7", "internal_reasoning": "0"}],
+    }})
+    asyncio.run(pricing.sync_routerplus_prices())
+    uid = user()
+    for prompt in (9, 10):
+        _use(uid, "routerplus", "tiered", prompt_tokens=prompt, cached_tokens=3, cache_write_tokens=2,
+             completion_tokens=4, reasoning_tokens=2)
+    assert _costs("routerplus:paid", "tiered") == [27, 37]  # 27.75 below the inclusive tier
+
+
+def test_routerplus_reprices_estimates_but_keeps_reported_charges_including_zero(fresh_db, routerplus_feed):
+    from app.proxy import usage_from_obj
+
+    uid = user()
+    models, _ = routerplus_feed
+    models.append({"id": "lab/m", "pricing_usd_per_million": {"prompt": "2", "completion": "4"}})
+    _use(uid, "routerplus", "lab/m", prompt_tokens=1000, cached_tokens=300, cache_write_tokens=500)
+    for cost in ("0.000123", 0):
+        _use(uid, "routerplus", "lab/m", **usage_from_obj({"usage": {"prompt_tokens": 1000, "cost": cost}}))
+    asyncio.run(pricing.sync_routerplus_prices())
+    _use(uid, "routerplus", "lab/m", prompt_tokens=1000, cost_micros=456)
+    assert _costs("routerplus:paid", "lab/m") == [2000, 123, 0, 456]
+    models[0]["pricing_usd_per_million"]["prompt"] = "3"
+    asyncio.run(pricing.sync_routerplus_prices())
+    assert _costs("routerplus:paid", "lab/m") == [3000, 123, 0, 456]
+    assert db.fetchone("SELECT cost_micros FROM provider_usage WHERE provider='routerplus'")["cost_micros"] == 3579
+    assert rollup_drift() == {}
+
+
+def test_routerplus_skips_manual_prices_and_only_refreshes_sync_time_if_unchanged(fresh_db, routerplus_feed):
+    models, _ = routerplus_feed
+    models.extend({"id": mid, "pricing_usd_per_million": {"prompt": "2", "completion": "4"}} for mid in ("manual", "m"))
+    db.save_model_price("routerplus", "manual", 7_000_000, None, 0, None)
+    asyncio.run(pricing.sync_routerplus_prices())
+    db.execute("UPDATE model_prices SET synced_at='old', updated_at='old' WHERE origin='routerplus'")
+    assert asyncio.run(pricing.sync_routerplus_prices())["models"] == ["m"]
+    manual, synced = _price("routerplus", "manual"), _price("routerplus", "m")
+    assert (manual["origin"], manual["input_micros_per_million"], manual["synced_at"]) == ("manual", 7_000_000, None)
+    assert synced["synced_at"] != "old" and synced["updated_at"] == "old"
+
+
+def test_routerplus_prices_are_never_borrowed_in_either_direction(fresh_db, no_listed_models):
+    uid = user()
+    db.save_model_price("routerplus", "lab/only-here", 1_000_000, None, 0, None, origin="routerplus")
+    db.save_model_price("zai", "only-there", 2_000_000, None, 0, None)
+    _use(uid, "zai", "only-here", prompt_tokens=1000)
+    _use(uid, "routerplus", "lab/only-there", prompt_tokens=1000)
+    assert pricing.auto_price() == []
+    assert _price("zai", "only-here") is None and _price("routerplus", "lab/only-there") is None
+
+
+def test_routerplus_failure_does_not_block_other_pricing(fresh_db, routerplus_feed, no_listed_models, monkeypatch):
+    from app.sources import openai_compat, openrouter
+
+    models, requests = routerplus_feed
+    models.append({"id": "m", "pricing_usd_per_million": {"prompt": "2", "completion": "4"}})
+    db.save_model_price("routerplus", "m", 1_000_000, None, 0, None, origin="routerplus")
+    db.save_model_price("zai", "glm-z", 3_000_000, None, 0, None)
+    _use(user(), "devin", "glm-z", prompt_tokens=1000)
+    monkeypatch.setattr(openrouter, "cached_catalog", dict)
+    monkeypatch.setattr(openai_compat, "CATALOG_BYTES", 1)
+    asyncio.run(pricing.auto_price_due())
+    assert _price("routerplus", "m")["input_micros_per_million"] == 1_000_000
+    assert _cost("devin", "glm-z") == (3000, 1)
+    monkeypatch.setattr(openai_compat, "CATALOG_BYTES", 1000)
+    monkeypatch.setattr(pricing, "_auto_last_run", 0.0)
+    asyncio.run(pricing.auto_price_due())
+    assert len(requests) == 2 and _price("routerplus", "m")["input_micros_per_million"] == 2_000_000
 
 
 def test_openrouter_sync_imports_rates_reprices_and_skips_manual_rows(fresh_db, monkeypatch):

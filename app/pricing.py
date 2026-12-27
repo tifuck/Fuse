@@ -14,6 +14,8 @@ from .providers import registry
 logger = logging.getLogger(__name__)
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+ROUTERPLUS_MODELS_URL = "https://app.routerplus.com/api/models.json"
+ROUTERPLUS_PRICE_CARDS = "routerplus_price_cards"
 
 CHATGPT_PROVIDER = "chatgpt"
 GROK_PROVIDER = "grok"
@@ -28,6 +30,7 @@ NANOGPT_PROVIDER = "nanogpt"
 REFUSELESS_PROVIDER = "refuseless"
 LYBER_PROVIDER = "lyber"
 OPENROUTER_PROVIDER = "openrouter"
+ROUTERPLUS_PROVIDER = "routerplus"
 ANTHROPIC_PROVIDER = "anthropic"
 
 # OpenAI list prices (USD per million tokens) for the ChatGPT pool models:
@@ -432,19 +435,7 @@ def _default_row_matches(existing, *, inp: str, cached: str | None, write: str |
     # call passes tiers alone, so the legacy long_* columns persist as NULL
     # and comparing them made every boot re-save (and reprice) these rows.
     try:
-        want["tiers_json"] = json.dumps(
-            [
-                {
-                    "min_prompt_tokens": int(t.get("min_prompt_tokens") or 0),
-                    "input_rate": t.get("input_rate"),
-                    "cached_rate": t.get("cached_rate"),
-                    "cache_write_rate": t.get("cache_write_rate"),
-                    "output_rate": t.get("output_rate"),
-                }
-                for t in (tiers or [])
-                if isinstance(t, dict) and int(t.get("min_prompt_tokens") or 0) > 0
-            ]
-        )
+        want["tiers_json"] = db.price_tiers_json(tiers)
     except (TypeError, ValueError):
         want["tiers_json"] = "[]"
     for column, expected in want.items():
@@ -549,7 +540,6 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
     """Import OpenRouter's rates. With catalog (openrouter.cached_catalog()),
     read them from it instead of fetching each author's list, and update only
     the rows that price OpenRouter's own usage."""
-    imported: set[str] = set()
     from .sources import chatgpt, chatgpt_catalog, zai
 
     def listed(seeded, cache) -> set[str]:
@@ -600,7 +590,6 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
                 "reasoning_rate": _token_rate(pricing.get("internal_reasoning")),
                 "cache_write_rate": _token_rate(pricing.get("input_cache_write")),
                 "tiers": _long_context_tiers(pricing),
-                "origin": "openrouter",
                 "openrouter_id": model_id,
             }
             # The scheduled import (catalog given) keeps OpenRouter's own rows
@@ -611,9 +600,92 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
             if (not model.endswith(":free") and catalog is None and (allow is None or pool_model in allow)
                     and pool_model not in builtin.get(provider, {})):
                 staged[(provider, pool_model)] = values
-            staged[("openrouter", model_id)] = values
-            imported.add(model_id)
+            staged[(OPENROUTER_PROVIDER, model_id)] = values
+    return await _sync_prices(OPENROUTER_PROVIDER, staged)
 
+
+def _routerplus_rates(skus) -> dict | None:
+    if not isinstance(skus, dict):
+        return None
+    rates = {}
+    for sku, field in (("prompt", "input_rate"), ("completion", "output_rate"), ("cached_prompt", "cached_rate"),
+                       ("cache_write", "cache_write_rate"), ("internal_reasoning", "reasoning_rate")):
+        rates[field] = _nanogpt_rate(skus.get(sku), 1_000_000)
+        if skus.get(sku) is not None and rates[field] is None:
+            return None
+    return rates
+
+
+def _routerplus_card(lines) -> list[dict]:
+    if not isinstance(lines, list) or len(lines) > 128:
+        return []
+    card = []
+    for line in lines:
+        if not isinstance(line, dict) or line.get("unit") not in ("image", "megapixel", "request", "second"):
+            continue
+        cost, billable, variant = line.get("cost_usd"), line.get("billable"), line.get("variant", "")
+        if not (isinstance(cost, str) and re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,12})?", cost)
+                and isinstance(billable, str) and len(billable) <= 64 and billable.strip() and billable.isprintable()
+                and isinstance(variant, str) and len(variant) <= 256 and variant.isprintable()):
+            continue
+        card.append({key: line[key] for key in ("unit", "cost_usd", "billable", "variant") if key in line})
+    return card
+
+
+async def sync_routerplus_prices() -> dict:
+    """Import live primary prices, independent of any key's available models."""
+    from .sources.openai_compat import catalog_json
+
+    async with asyncio.timeout(20), httpx.AsyncClient(timeout=20) as client, client.stream(
+        "GET", ROUTERPLUS_MODELS_URL
+    ) as response:
+        response.raise_for_status()
+        payload = await catalog_json(response)
+    if not isinstance(payload, dict) or payload.get("error") or not isinstance(payload.get("models"), list):
+        raise ValueError("invalid RouterPlus catalog")
+    staged, cards = {}, {}
+    for item in payload["models"]:
+        if not isinstance(item, dict) or item.get("enabled") is False:
+            continue
+        model = item.get("id")
+        if not isinstance(model, str) or not 0 < len(model) <= 512 or not model.strip() or not model.isprintable():
+            continue
+        # reported_cost listings quote ledger units ($0/$1), not token prices.
+        if item.get("billing") == "reported_cost":
+            if card := _routerplus_card(item.get("price_card")):
+                cards[model] = card
+            continue
+        price = item.get("pricing_usd_per_million")
+        values = _routerplus_rates(price)
+        if not values or values["input_rate"] is None or values["output_rate"] is None:
+            continue
+        tiers = []
+        overrides = price.get("tiers") or price.get("overrides") or []
+        if not isinstance(overrides, list):
+            continue
+        for tier in overrides:
+            threshold = tier.get("min_prompt_tokens") if isinstance(tier, dict) else None
+            if type(threshold) is not int or not 0 < threshold <= db.SQLITE_INT_MAX:
+                continue
+            if any(k.endswith("_tokens") and k != "min_prompt_tokens" for k in tier):
+                continue
+            rates = _routerplus_rates(tier.get("pricing_usd_per_million", tier))
+            if rates and any(rate is not None for rate in rates.values()):
+                tiers.append({"min_prompt_tokens": threshold, **rates})
+        values["tiers"] = sorted(tiers, key=lambda t: t["min_prompt_tokens"])
+        staged[(ROUTERPLUS_PROVIDER, model)] = values
+    if not staged and not cards:
+        raise ValueError("RouterPlus catalog has no prices")
+    result = await _sync_prices(ROUTERPLUS_PROVIDER, staged)
+    if cards:
+        await asyncio.to_thread(
+            db.execute, "INSERT INTO schema_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (ROUTERPLUS_PRICE_CARDS, json.dumps({"synced_at": db.now(), "models": cards})),
+        )
+    return result
+
+
+async def _sync_prices(origin: str, staged: dict[tuple[str, str], dict]) -> dict:
     def store() -> set[str]:
         manual_ids: set[str] = set()
         existing = {
@@ -631,28 +703,28 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
             if row is not None and row["origin"] == "manual":
                 # The upsert's manual guard skips this row (and its history is
                 # already priced at it); do not count it as synced.
-                if provider == "openrouter":
+                if provider == origin:
                     manual_ids.add(model)
                 continue
-            if (row is not None and row["origin"] == "openrouter" and row["openrouter_id"] == values["openrouter_id"]
+            if (row is not None and row["origin"] == origin and row["openrouter_id"] == values.get("openrouter_id")
                     and _same_price(row, values)):
                 # A resave would only move synced_at: no reprice needed.
                 unchanged.append((provider, model))
                 continue
-            db.save_model_price(provider, model, **values)
+            db.save_model_price(provider, model, origin=origin, **values)
         ts = db.now()
         for provider in {p for p, _ in unchanged}:
             models = [m for p, m in unchanged if p == provider]
             db.execute(
                 f"""UPDATE model_prices SET synced_at=?
-                    WHERE origin='openrouter' AND provider=? AND model IN ({','.join('?' * len(models))})""",
-                (ts, provider, *models),
+                    WHERE origin=? AND provider=? AND model IN ({','.join('?' * len(models))})""",
+                (ts, origin, provider, *models),
             )
         return manual_ids
 
     # Every save reprices that model's history: run it off the event loop.
     manual_ids = await asyncio.to_thread(store)
-    models = sorted(imported - manual_ids)
+    models = sorted(model for provider, model in staged if provider == origin and model not in manual_ids)
     return {"count": len(models), "models": models}
 
 
@@ -663,11 +735,12 @@ async def sync_openrouter_prices(catalog: dict | None = None) -> dict:
 # row, so its usage records as unpriced. auto_price() writes an exact row for
 # each such model, copied from the closest priced reference, and
 # save_model_price then reprices that model's history. Manual, built-in and
-# OpenRouter-synced rows are never overwritten; auto rows follow their
+# catalog-synced rows are never overwritten; auto rows follow their
 # reference and yield to a built-in default or a sync.
 
 AUTO_ORIGIN = "auto"
 AUTO_PRICE_INTERVAL = 1800.0
+ROUTERPLUS_PRICE_INTERVAL = 24 * 3600
 # Every provider that bills (a pool, an API key, OpenRouter) prices its models
 # automatically: pools their listed models, the others what they served.
 _AUTO_PROVIDERS = tuple(s.id for s in registry.specs() if s.pool or s.group != "local" or s.billing)
@@ -690,6 +763,7 @@ _PRICE_COLUMNS = (
 _auto_last_run = 0.0
 # When the OpenRouter catalog whose rates were last imported was fetched.
 _synced_catalog_at = 0.0
+_routerplus_synced_at = 0.0
 
 
 def price_key(model: str) -> str:
@@ -772,7 +846,7 @@ def _reference_index(rows, catalog: dict | None) -> dict[str, list[tuple[int, st
     live OpenRouter catalog record. Auto rows are never a reference."""
     index: dict[str, list[tuple[int, str, dict]]] = {}
     for row in rows:
-        if row["origin"] == AUTO_ORIGIN:
+        if row["origin"] == AUTO_ORIGIN or row["provider"] == ROUTERPLUS_PROVIDER:
             continue
         values = _row_values(row)
         if values["input_rate"] == 0 and values["output_rate"] == 0:
@@ -961,6 +1035,9 @@ def _with_hour_write(values: dict, catalog: dict | None) -> dict:
 
 
 def _pick_reference(index: dict, provider: str, model: str, catalog: dict | None = None) -> dict | None:
+    if provider == ROUTERPLUS_PROVIDER:
+        # Only exact rows from the daily sync or a manual price apply here.
+        return None
     if provider == OPENROUTER_PROVIDER:
         # The exact id's catalog rate is a fallback when no charge arrived.
         # A retired free id has left the catalog but cost nothing.
@@ -1005,17 +1082,6 @@ def _same_price(row, values: dict) -> bool:
 
 
 def _expected_columns(values: dict) -> dict:
-    tiers = [
-        {
-            "min_prompt_tokens": int(t.get("min_prompt_tokens") or 0),
-            "input_rate": t.get("input_rate"),
-            "cached_rate": t.get("cached_rate"),
-            "cache_write_rate": t.get("cache_write_rate"),
-            "output_rate": t.get("output_rate"),
-        }
-        for t in values.get("tiers") or []
-        if isinstance(t, dict) and int(t.get("min_prompt_tokens") or 0) > 0
-    ]
     return {
         "input_micros_per_million": values["input_rate"],
         "cached_input_micros_per_million": values["cached_rate"] or 0,
@@ -1030,7 +1096,7 @@ def _expected_columns(values: dict) -> dict:
         "long_cached_input_micros_per_million": values.get("long_cached_rate"),
         "long_output_micros_per_million": values.get("long_output_rate"),
         "long_cached_input_known": 1 if values.get("long_cached_rate") is not None else 0,
-        "tiers_json": json.dumps(tiers),
+        "tiers_json": db.price_tiers_json(values.get("tiers")),
     }
 
 
@@ -1100,12 +1166,19 @@ def auto_price(catalog: dict | None = None, *, since_days: int | None = 30) -> l
 
 
 async def auto_price_due() -> None:
-    """Background job, throttled to AUTO_PRICE_INTERVAL. Live rates come from
-    the OpenRouter catalog the refresh loop already reads a few times a day:
-    each new copy is imported once, without another request."""
-    global _auto_last_run, _synced_catalog_at
-    if time.time() - _auto_last_run < AUTO_PRICE_INTERVAL:
+    """Import RouterPlus daily and each new copy of the cached OpenRouter
+    catalog once. A failed RouterPlus read retries on the next pricing pass."""
+    global _auto_last_run, _synced_catalog_at, _routerplus_synced_at
+    now = time.time()
+    if now - _auto_last_run < AUTO_PRICE_INTERVAL:
         return
+    if not _routerplus_synced_at or now - _routerplus_synced_at >= ROUTERPLUS_PRICE_INTERVAL:
+        try:
+            await sync_routerplus_prices()
+        except Exception:
+            logger.warning("Could not sync RouterPlus prices", exc_info=True)
+        else:
+            _routerplus_synced_at = now
     from .sources import openrouter as openrouter_mod
 
     catalog = openrouter_mod.cached_catalog()
