@@ -26,7 +26,6 @@ from .windows import num, observations, same_plan, split_key
 
 _BASE_LABELS = {"5h": "5-hour", "7d": "Weekly", "1d": "Daily", "30d": "Monthly", "plan": "Plan"}
 _PUBLIC_CAP = ("usd", "tokens", "min_tokens", "units", "confidence", "rolling", "long_share", "limited")
-_MIXED = ("nanogpt", "opencode_go", "lyber")
 _DISPLAY_PCT = 10.0
 
 
@@ -102,7 +101,8 @@ def _clip(c, since: str, end: str):
               for i, key in enumerate(("tok_in", "tok_cache_read", "tok_cache_write", "tok_out"))}
     pct = round(sum(p["pct"] for p in parts), 3)
     total = c["pct_total"] * pct / c["pct_clean"] if c["pct_clean"] else 0
-    return {**c, **tokens, "parts": json.dumps(parts), "model_mix": json.dumps(mix),
+    # Reconcile whole-cycle counters before clipping away their matching requests.
+    return {**c, **tokens, "untrusted": _untrusted(c), "parts": json.dumps(parts), "model_mix": json.dumps(mix),
             "clean": bool(c["clean"] and c["pct_clean"] > 0 and c["cost_clean"] > 0),
             "pct_total": total, "pct_clean": pct, "cost_clean": sum(p["cost"] for p in parts),
             "cost_offer": sum(p.get("offer", 0) for p in parts), "used_clean": None,
@@ -127,8 +127,6 @@ def _projection(measured, caps, spans, provider, tier, expected):
     possible, tokens, confidence = project(measured, caps, spans, provider, tier, reasons=reasons)
     if possible is None or any(k not in caps for k in expected):
         reasons.add("missing")
-    if provider in _MIXED:
-        reasons.add("mixed")
     limited = bool(reasons & {"missing", "mixed", "coverage"})
     return possible, tokens, {"confidence": confidence, "limited": limited, "reasons": sorted(reasons)}
 
@@ -230,13 +228,15 @@ def _trend(daily: dict[str, list]) -> dict:
             for model, (micros, _) in p["mix"].items():
                 mix[model] = mix.get(model, 0) + micros / cost
         uncertain = sum(p.get("uncertain_pct", p["pct"] if p.get("uncertain") else 0) for p in group)
+        observed = pct + sum(p.get("excluded_pct", 0) for p in group)
         long = None if any(p.get("long_cost") is None for p in group) else sum(p["long_cost"] for p in group) / cost
         return {"usd": cost / 1e4 / pct, "tokens": tokens * 100 / pct, "mix": mix, "long": long, "dates": dates,
                 "weights": weights, "trend_only": any(p["trend_only"] for p in group),
                 "cache": sum(p["tok"][1] for p in group) / tokens if tokens else 0,
                 "sparse": len(dates) < 3 or pct < 20 or sum(p.get("requests", 0) for p in group) < changes.MIN_REQUESTS,
                 "open": any(p["open"] for p in group), "visible": all(p["visible"] for p in group),
-                "uncertain": not tokens or long is None or uncertain > pct * 0.2 or any(p["untrusted"] for p in group)}
+                "uncertain": not tokens or long is None or uncertain > pct * 0.2 or pct < 0.8 * observed
+                or any(p["untrusted"] or p.get("mixed") for p in group)}
 
     a, b = sample(earlier), sample(recent)
     if not a or not b:
@@ -333,7 +333,7 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
         if c["pct_clean"] < MIN_CLEAN_PCT:
             small[regime] = small.get(regime, 0) + c["pct_clean"]
         mine = _parts(c)
-        untrusted = c["provider"] in _MIXED or not c["credential_id"] or _untrusted(c)
+        untrusted = not c["credential_id"] or _untrusted(c)
         for p in mine:
             if p["pct"] <= 0 and p["cost"] <= 0:
                 continue
@@ -350,7 +350,7 @@ def _history_series(rows: list, *, private: bool = False) -> list[dict]:
     if not parts:
         return []
     rows = measured or rows
-    if not measured or rows[0]["provider"] in _MIXED or any(_untrusted(c) for c in rows):
+    if not measured or any(_untrusted(c) for c in rows):
         confidence = "low"
     elif all(not c["events"] and not json.loads(c["parts"] or "[]") for c in rows):
         # Original summaries had no request counts or dated evidence.

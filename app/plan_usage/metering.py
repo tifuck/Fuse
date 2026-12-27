@@ -198,6 +198,8 @@ def measure(cycle: dict, events: list, times: list[float], provider: str) -> dic
                         "cost": 0.0, "tok": [0.0] * 4, "mix": {}, "offer": 0.0,
                         "factor": factor, "long_cost": 0.0, "requests": 0, "accounted_missing": 0}
                 parts[from_day, day] = part
+            if provider in c.MIXED_BILLING:
+                part["mixed"] = part.get("mixed", False) or ev.get("source_type") != f"{provider}:subscription"
             reasoning += _charge(part, ev, micros, factor, multiplier)
         part["pct"] += rise
         if pending_uncertain or from_day != day:

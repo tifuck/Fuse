@@ -67,6 +67,7 @@ GROUP_MODELS = {
 }
 CAPPED = 99.5
 MAX_UNMETERED = 0.05
+MIXED_BILLING = ("nanogpt", "opencode_go", "lyber")
 SAME_RESET = 120
 # A cycle's day is measured on its own once it moved this many points: most
 # providers round to whole percents, so a smaller step says little.
@@ -496,7 +497,7 @@ def build(cred_id: int, *, full: bool = False) -> int | None:
     measure_since = since
     period_start = None
     # Mixed sources can have unmarked paid traffic in their history.
-    if current and current["plan_id"] and provider not in ("nanogpt", "opencode_go", "lyber"):
+    if current and current["plan_id"] and provider not in MIXED_BILLING:
         period_start = ts(current["started_at"])
         # Ten daily samples plus two days of freshness fit the readings
         # already loaded. Only the usual range goes back to quota_cycles.
@@ -533,7 +534,7 @@ def build(cred_id: int, *, full: bool = False) -> int | None:
         hi = max(c["points"][-1].t for c in cycles)
         cost = PLAN_COST if provider == "opencode_go" else "estimated_cost_micros"
         events = db.fetchall(
-            f"""SELECT created_at, model, prompt_tokens, cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
+            f"""SELECT created_at, model, source_type, prompt_tokens, cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens,
                       total_tokens, {cost} AS estimated_cost_micros, pricing_known, count_request, usage_status, request_status
                FROM usage_events WHERE credential_id=? AND created_at>=? AND created_at<=? AND {PLAN_USAGE} ORDER BY created_at""",
             (cred_id, iso(lo), iso(hi)),
@@ -613,7 +614,7 @@ def build_due() -> int:
     readings past KEEP_DAYS. Cycles are kept for good."""
     global _last_id
     prices = db.fetchone("SELECT value FROM schema_meta WHERE key='reprice_completed'")
-    prices_at = f"v10:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
+    prices_at = f"v11:{prices['value'] if prices else ''}:{rules.digest(rules.offers())}"
     seen = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (PRICES_KEY,))
     full = seen is None or seen["value"] != prices_at
     now = time.time()

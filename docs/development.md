@@ -137,9 +137,11 @@ complete and pins routing with a golden table.
   after another quiet poll on the same UTC day if invocation counts match
   complete, priced requests and there are no gaps or resets. It still
   cannot establish a capacity change. `accounted_missing` tracks incomplete
-  requests tied to quantified uncertain movement. Unmatched counts or
-  evidence of outside traffic remain untrusted. Concurrent traffic outside
-  Fuse can look like Fuse usage and bias estimates.
+  requests tied to quantified uncertain movement. Check the remaining
+  counts against discarded requests, and outside use against excluded quota,
+  before clipping a cycle to dates. Excluded rises reduce coverage once;
+  losses that don't reconcile still make the estimate unreliable. Concurrent
+  traffic outside Fuse can look like Fuse usage and bias estimates.
   Count uncached input, cache reads, cache writes and output once; reasoning
   is part of output. Use the served model when known (e.g. borrowed ChatGPT
   requests lose Fast). Retries consume quota without extra logical requests.
@@ -157,8 +159,10 @@ complete and pins routing with a golden table.
   lanes, positive NanoGPT charges and out-of-plan models at the event's tier.
   Go's reported list cost overrides automatic, not manual pricing. Without
   lane evidence, a persistent full account meter with no progress suggests
-  overage; missing follow-up alone doesn't prove it. NanoGPT, OpenCode Go
-  and Lyber can mix paid and included work; unpriced usage leaves gaps.
+  overage; missing follow-up alone doesn't prove it. On NanoGPT, OpenCode Go
+  and Lyber, mark a measured part `mixed` only if it includes work without a
+  subscription billing label. Older parts without the flag remain ambiguous.
+  Check account totals separately: they can include work outside those parts.
 - **Offers** (`/admin/pricing#offers`): give only documented factors.
   `rules.gain` checks the credential, then each request's UTC time, tier,
   meter and model (exact id or `family:` prefix; bare Claude families work).
@@ -200,12 +204,17 @@ complete and pins routing with a golden table.
   points is low. High requires ≥4 samples, ≥150 points and a highest rate
   at most 1.25× the lowest; otherwise medium. Compare and current-format
   History also require ≥20 requests over ≥3 days for high confidence.
+  On a single weekly or longer cycle, distinct same-day observations of ≥5
+  points each can support medium confidence before the next reset. Keep the
+  whole-cycle rate. Sample days and the fraction of observed quota matched
+  to requests stay private (admins for tiers, owners for their own account).
   More than 20% uncertain or less than 80% clean quota movement, or a >2×
   spread forces low. Model fits have extra error checks. For each group
   grade the tightest monthly limit and any weaker estimate that could bind
   within its observed spread or uncertainty (at least 2× for low and 1.25×
-  for medium). Unknown coverage and inseparable mixes do not have a safe
-  margin. Explanations use generic reason codes, never private meter names.
+  for medium). Stress a measured gap by the ratio of observed to certain
+  movement. Unknown coverage, ambiguous billing and inseparable mixes do not
+  have a safe margin. Explanations never name private meters.
   The lowest token estimate
   needs two clean cycles of ≥20 points without unexplained or unmetered
   usage; it isn't a floor. `≈` flags uncertain or historical estimates, not

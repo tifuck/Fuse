@@ -24,11 +24,11 @@
   const TOKEN_KEYS = ["input", "cache_read", "cache_write", "output"];
   const REASONS = {
     ledger: "some usage could not be attributed",
-    mixed: "paid and included usage may overlap",
+    mixed: "unlabeled requests may include paid usage",
     missing: "not all limits measured",
-    coverage: "gaps in quota measurements",
-    uncertain: "some quota use is unexplained",
-    sparse: "too few reliable samples",
+    coverage: "too little quota matched to requests",
+    uncertain: "requests and quota readings don’t always line up",
+    sparse: "limited sample",
     variable: "usage varies across cycles",
     near: "another limit may apply",
     mix: "model rates are hard to separate",
@@ -355,7 +355,7 @@
     return what === "per1" ? ratioText(v) : dollars(v);
   }
   function indirect(t) {
-    return Boolean(t.historical || t.measured_through || MIXED_BILLING.includes(t.provider));
+    return Boolean(t.historical || t.measured_through);
   }
   function weak(w) {
     return w?.confidence !== "high" || w.limited || w.rolling;
@@ -370,12 +370,16 @@
     return Object.keys(REASONS).filter((key) => reasons.includes(key)
       || (["mixed", "missing", "coverage"].includes(key) && t.reasons?.includes(key))).map((key) => REASONS[key]);
   }
-  // Empty for a sound estimate: only the exceptions are marked.
-  function estimateStatus(t) {
+  function estimateStatus(t, detail = false) {
     const grade = (t.selected || t).confidence;
-    const [reason] = estimateReasons(t);
-    if (grade === "high") return reason ? `Partial estimate: ${reason}` : "";
-    return `${capitalize(grade)} confidence${reason ? `: ${reason}` : ""}`;
+    const reasons = estimateReasons(t);
+    if (!detail) {
+      if (grade !== "low" && !t.limited) return "";
+      return reasons.length ? capitalize(reasons[0]) : grade === "low" ? "Low confidence" : "";
+    }
+    if (grade === "high" && !reasons.length) return "";
+    const label = grade === "high" ? "Partial estimate" : `${capitalize(grade)} confidence`;
+    return reasons.length ? `${label}: ${reasons.join("; ")}` : label;
   }
   function groupScaleTop(rows) {
     const values = rows.map((t) => measure(t, "month") || 0);
@@ -436,7 +440,7 @@
     if (state.tab === "history") keys.push('<i class="pl-key-dot"></i>Estimate', '<i class="pl-key-dot is-open"></i>Provisional', '<i class="pl-key-avg"></i>Average');
     if (state.tab === "compare" && nPlans) {
       if (usd) keys.push('<i class="pl-key-tick"></i>Monthly list price');
-      if (measuredTiers().some((t) => rough(t, "month"))) keys.push('<i class="pl-key-rough"></i>≈ Limited or variable data');
+      keys.push("≈ Less certain or historical estimate");
     }
     $("[data-pl-keys]").innerHTML = keys.map((key) => `<span class="pl-key">${key}</span>`).join("");
     const how = $("[data-pl-how]");
@@ -450,7 +454,7 @@
     const changes = !data.accounts.length ? [] : [
       `Fuse logs a capacity change when API value and tokens per full window both shift by at least 15% for comparable work on one account, over at least 24 hours.${data.accounts.some((a) => a.changes?.length) ? "" : " None confirmed yet."}`,
     ];
-    if (mixed) changes.push("NanoGPT, OpenCode Go and Lyber mix paid and included usage. Their estimates may count both, and capacity changes are not checked.");
+    if (mixed) changes.push("Fuse excludes known paid requests. Unlabeled requests on NanoGPT, OpenCode Go or Lyber may include paid usage. Fuse does not check these providers for capacity changes.");
     if (state.tab === "accounts") return [
       "Included use is what Fuse recorded on the plan, at API prices. It is not money saved.",
       "Utilization is the current period’s pace over a month, against what the plan could deliver in one.",
@@ -478,7 +482,8 @@
       "API value is what that use would cost at API prices. It is not money saved. Tokens include cache reads and writes.",
       "“Observed mix” is each plan’s own workload. Models, prompt lengths and caching differ between plans.",
       "Bars share one scale within a group, or across all plans when a model is picked.",
-      "Confidence is about the estimate, not the subscription price.",
+      "Confidence depends on measured use, not subscription age. Fuse excludes unmatched quota from the rate. Matching less than 80% of observed quota use lowers confidence.",
+      "The tightest limit sets the monthly estimate. A less certain limit matters only if it could change that estimate.",
       ...(tiers.some((t) => t.historical || t.measured_through || t.fallback) ? ["Historical figures use earlier measurements, not current ones."] : []),
       ...([...tiers, ...waitingPlans()].some((t) => !t.confirmed) ? ["An admin can confirm or edit list prices in Admin, Pricing."] : []),
       ...changes,
@@ -573,6 +578,8 @@
         ${basis("Tokens read from cache", (w) => { const total = tokenTotal(w.tokens); return total && w.tokens.cache_read != null ? share(w.tokens.cache_read / total) : null; })}
         ${basis("API value from prompts ≥272k", (w) => (w.long_share == null ? null : share(w.long_share)))}
         ${basis("Lowest estimate, not guaranteed", (w) => (w.min_tokens == null ? null : `${compact(w.min_tokens)} tokens`))}
+        ${admin ? basis("Days measured", (w) => w.sample_days ?? null) : ""}
+        ${admin ? basis("Quota matched to requests", (w) => w.matched_share == null ? null : share(w.matched_share)) : ""}
         ${admin ? basis("Quota sampled", (w) => (w.pct_measured == null ? null : `${w.pct_measured}%`)) : ""}
       </tbody>
     </table></div>`;
@@ -581,8 +588,8 @@
   function rowDrawer(t, base, open) {
     const wins = Object.entries(t.windows || {});
     const lines = [];
-    const reasons = estimateReasons(t);
-    if (reasons.length > 1) lines.push(`Estimate limited: ${reasons.join("; ")}.`);
+    const status = estimateStatus(t, true);
+    if (status && measure(t, "month") !== null) lines.push(`${status}.`);
     if (t.peak_factor) lines.push(`Off-peak figures. Peak hours use ${t.peak_factor}× the quota for the same work.`);
     if (!(t.models || []).length) lines.push("No single-model estimate from accounts visible to you.");
     if (t.published && base && base.plan_id !== t.plan_id && base.provider === t.provider) {
@@ -663,23 +670,24 @@
     const priorModel = prior && t.selected && prior.models?.find((model) => model.model === t.selected.model);
     const previous = !prior?.measured_through || m !== null ? null : t.selected
       ? (priorModel ? modelMonth(priorModel) : null) : measure(prior, "month");
+    const status = m === null ? "" : estimateStatus(t);
     const caveats = [
       t.historical || t.measured_through ? `Historical${t.measured_through ? " through " + trendDate(t.measured_through.slice(0, 10)) : ""}` : "",
       !t.confirmed && t.monthly_usd != null ? "Unconfirmed price" : "",
-      m === null ? "No current monthly estimate" : estimateStatus(t),
+      m === null ? "No current monthly estimate" : t.limited ? status : "",
       previous === null ? "" : `Historical ≈${measureText(previous, "month")}/mo through ${trendDate(prior.measured_through.slice(0, 10))}`,
     ].filter(Boolean);
     const cap = t.selected && capped(t.selected) ? `${share(t.selected.share)} weekly cap` : "";
     const per1Text = per1 === null ? "—" : state.unit === "usd" ? ratioText(per1) : compact(per1);
 
-    return `<li class="pl-item${isRough ? " is-rough" : ""}${open ? " is-open" : ""}">
+    return `<li class="pl-item${open ? " is-open" : ""}">
       <button type="button" class="pl-item-btn" data-pl-expand="${t.plan_id}" aria-expanded="${open}" aria-controls="pl-exp-${t.plan_id}">
         <div class="pl-item-id">
           <span class="pl-item-title">${title}</span>
           <span class="pl-item-sub${showProvider ? " has-dot" : ""}">
             ${winChips.join("")}
             ${range ? `<span title="The same quota buys more on some models">${esc(range)}</span>` : ""}
-            ${facts([step, cap])}
+            ${facts([step, cap, t.limited ? "" : status])}
             ${caveats.map((text) => `<span class="pl-flag">${esc(text)}</span>`).join("")}
           </span>
         </div>
@@ -1086,7 +1094,7 @@
     const util = num(t.utilization);
     const off = accounts.filter((a) => a.disabled).length;
     const included = accounts.filter((a) => a.month.realized_usd != null);
-    const partial = accounts.some((a) => a.month.unpriced || a.unmetered_share || MIXED_BILLING.includes(a.provider));
+    const partial = accounts.some((a) => a.month.unpriced || a.unmetered_share || a.month.reasons.some((r) => r === "ledger" || r === "mixed"));
     el.innerHTML = [
       stat("Monthly cost", priced ? money(t.cost_usd) : active.length ? "No prices yet" : "No active plans", [
         !active.length ? "" : priced === active.length ? plural(priced, "active account") : `${priced} of ${plural(active.length, "active account")} priced`,
@@ -1161,7 +1169,7 @@
     const meta = pass ? (admin && !a.own && !a.owner ? "Site key" : "") : a.read_at ? "Updated " + ago(a.read_at) : "No readings yet";
     const noMeter = pass ? (a.plan.plan_id ? passAllowance(a.plan) : "Paid requests appear in Usage.")
       : a.provider === "mimo" ? "MiMo quota readings are not supported." : "No quota reading yet";
-    const mixed = MIXED_BILLING.includes(a.provider);
+    const mixed = a.provider === "lyber" || m.reasons.includes("mixed");
     const notes = [
       m.current_usd != null && m.current_usd !== m.realized_usd ? `${money(m.current_usd)} included in the current period` : "",
       m.available_usd != null ? `Est. ${m.limited || m.confidence !== "high" ? "≈" : ""}${perMonth(m.available_usd)} available${m.bonus_usd > 0 || m.offer_usd > 0 ? " with bonuses" : ""}` : "",
@@ -1170,9 +1178,9 @@
       m.bonus_resets && m.bonus_usd > 0 ? `${plural(m.bonus_resets, "early reset")} gave back about ${money(m.bonus_usd)}` : "",
       num(m.offer_usd) >= 0.01 ? `Offers covered about ${money(m.offer_usd)}` : "",
       num(a.unmetered_share) > 0 ? `${share(a.unmetered_share)} of requests without token counts` : "",
+      num(a.offsite_share) > 0 ? `${share(a.offsite_share)} of quota used without a matching request` : "",
     ];
     const warnings = [
-      num(a.offsite_share) > 0 ? `${share(a.offsite_share)} of quota use is unexplained. Use outside Fuse can distort estimates.` : "",
       mixed ? "Paid and included usage may overlap, so value and utilization are uncertain." : "",
       m.possible_usd != null && (m.limited || m.confidence === "low") && !mixed ? estimateStatus(m) : "",
       m.unpriced ? `Partial API value: ${plural(m.unpriced, "usage record")} without a price.` : "",

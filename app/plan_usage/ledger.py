@@ -182,7 +182,10 @@ def _groups(ids, start, end, *, bucket=0, detail=False):
             if rules.outside_plan(provider, tier, model):
                 continue
             # Claude's cache TTL tags are pricing metadata, not billing evidence.
-            if row["capped"] and row["source_type"] not in ("nanogpt:subscription", "opencode_go:subscription"):
+            tagged = provider in cycles.MIXED_BILLING and row["source_type"] == f"{provider}:subscription"
+            if provider in cycles.MIXED_BILLING and not tagged:
+                uncertain.add(cid)
+            if row["capped"] and not tagged:
                 uncertain.add(cid)
                 if row["capped"] == 2:
                     continue

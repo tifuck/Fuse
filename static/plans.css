@@ -31,7 +31,6 @@
 .pl-how ul { display: grid; gap: 0.3rem; max-width: 85ch; padding: 0.1rem 0 0.6rem; color: var(--uz-sub); font-size: var(--fs-sm); line-height: 1.5; }
 .pl-key { display: inline-flex; align-items: center; gap: 0.4rem; }
 .pl-key-tick { width: 2px; height: 0.85rem; border-radius: 1px; background: color-mix(in srgb, var(--mist) 80%, transparent); }
-.pl-key-rough { width: 1.3rem; height: 0.55rem; border-radius: 2px; background-color: var(--uz-sub); }
 .pl-key-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; }
 .pl-key-dot.is-open { background: none; border: 1.5px solid; }
 .pl-key-avg { width: 1rem; border-top: 1px dashed; }
@@ -120,7 +119,6 @@
 .pl-item:nth-child(2) .pl-fill { animation-delay: 25ms; }
 .pl-item:nth-child(3) .pl-fill { animation-delay: 50ms; }
 .pl-item:nth-child(4) .pl-fill { animation-delay: 75ms; }
-.is-rough .pl-fill, .pl-key-rough { background-image: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--ink) 48%, transparent) 3px 6px); }
 .pl-tick { position: absolute; top: -0.28rem; bottom: -0.28rem; width: 2px; margin-left: -1px; border-radius: 1px; background: color-mix(in srgb, var(--mist) 80%, transparent); }
 
 /* —— Value and return —— */
@@ -432,7 +430,7 @@ body.is-settings .settings-shell .pl .pl-basis th[scope="row"] { color: var(--uz
   .pl .pl-cell-name > span { max-width: 11rem; white-space: normal; overflow-wrap: anywhere; }
   .pl :is(.pl-models, .pl-compare:not(.pl-days)) .pl-cell-name > span { max-width: none; }
   .pl-detail .pl-cell-notes { grid-column: 1 / -1; }
-  .pl-detail .pl-cell-notes.is-empty { display: none; }
+  .pl-detail .pl-cell-notes.is-empty, .pl .pl-basis td.is-empty { display: none; }
 
   .pl-group-card { padding: 1rem 1rem 0.5rem; }
   .pl-usage-stats .uz-stat { padding-inline: 0.7rem; }
