@@ -12,13 +12,13 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if p.id == 'routerplus' %}
       {% if not p['keys'] %}
-      <label>RouterPlus plan
+      <label>Plan (monthly allowance)
         <select name="pass_tier" id="routerplus-tier">
           <option value="">Pay as you go or BYOK</option>
-          {% for tier in routerplus_passes %}<option value="{{ tier.tier }}">{{ tier.label }} · ${{ '%g'|format(tier.price) }}/month{% if tier.allowance %} · ${{ '{:,.0f}'.format(tier.allowance) }} included{% endif %}</option>{% endfor %}
+          {% for tier in routerplus_passes %}<option value="{{ tier.tier }}">{{ tier.label }} ${{ '%g'|format(tier.price) }}/mo{% if tier.allowance %} (${{ '{:,.0f}'.format(tier.allowance) }}){% endif %}</option>{% endfor %}
         </select>
       </label>
-      <p class="usage-note">Choose a Pass only if this key uses it for DeepSeek V4.1 Flash 1214. Fuse can’t read your tier from RouterPlus.</p>
+      <p class="usage-note">Select your existing Pass for DeepSeek V4.1 Flash 1214. For credit-only or BYOK keys, leave Pay as you go selected.</p>
       {% else %}
       <p class="usage-note">Replacing your key keeps your plan. Change it under <a href="/plans?account={{ p['keys'][0].id }}">Plans</a>.</p>
       {% endif %}

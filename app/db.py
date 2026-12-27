@@ -443,17 +443,15 @@ def record_usage(
         # A model with no price yet keeps the cost its provider reported.
         if reported_cost is not None and price and not _trusts_reported_cost(provider):
             reported_cost = None
-        # Only NanoGPT's positive charge implies paid fallback: OpenCode Go
-        # also reports a positive list price for covered requests.
+        # OpenCode Go can report a positive list price for covered requests.
         lane = "paid" if provider == "nanogpt" and reported_cost else usage.get("billing_lane")
         if provider == "routerplus":
             lane = "paid"
-            if reported_cost == 0 and total > 0:
+            if reported_cost == 0 and total > 0 and not usage.get("byok") and not usage.get("submicro_charge"):
                 from .sources import routerplus
 
-                # A zero charge can also be BYOK or a free model, not Pass.
-                value = routerplus.pass_value(conn, credential_id, model, usage, ts)
-                if type(value) is int:
+                value = routerplus.pass_value(conn, credential_id, model, ts, pt, cached, output)
+                if value is not None:
                     lane, reported_cost = "subscription", value
         short_write = token("cache_write_5m_tokens") if provider == "claude" else 0
         if short_write:

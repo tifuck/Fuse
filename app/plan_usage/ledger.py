@@ -173,8 +173,10 @@ def _groups(ids, start, end, *, bucket=0, detail=False):
             cid, model = row["cid"], row["model"] or ""
             provider, tier = providers.get(cid), tiers.get((cid, row["period_id"]))
             if provider == "routerplus":
+                from ..sources.routerplus import PASS_MODEL
+
                 # Require the recorded Pass lane and the full covered model ID, never today's tier.
-                if row["source_type"] == "routerplus:subscription" and model == "deepseek/deepseek-v4.1-flash-1214":
+                if row["source_type"] == "routerplus:subscription" and model == PASS_MODEL:
                     included.append(row)
                 continue
             if rules.outside_plan(provider, tier, model):

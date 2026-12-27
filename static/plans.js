@@ -1141,9 +1141,9 @@
     const fields = priceFields(price, p.period_months || 1);
     return `<div class="pl-edit-wrap${state.editing === a.id ? " is-open" : ""}" id="pl-edit-${a.id}"${state.editing === a.id ? "" : ' aria-hidden="true" inert'}><div class="pl-edit-inner"><form class="pl-edit" data-pl-form="${a.id}">
       <label>Plan<select name="plan_id"><option value="">${esc(fallback)}</option>${plans
-        .map((c) => `<option value="${c.id}"${c.id === picked ? " selected" : ""}>${esc(c.label)}, ${perMonth(c.monthly_usd)}${c.published_monthly_usd ? ` (${priceShort(c.published_monthly_usd)} allowance)` : ""}</option>`)
+        .map((c) => `<option value="${c.id}"${c.id === picked ? " selected" : ""}>${esc(c.label)}, ${perMonth(c.monthly_usd)}${c.published_monthly_usd ? ` (${priceShort(c.published_monthly_usd)})` : ""}</option>`)
         .join("")}</select></label>
-      ${pass ? `<p class="pl-hint">Choose your existing Pass. This won’t change your subscription or past usage.</p>
+      ${pass ? `<p class="pl-hint">Amounts in parentheses are monthly allowances. Selecting a Pass won’t change your subscription or past usage.</p>
         <details class="pl-fold"${price ? " open" : ""}><summary>Price paid for Pass</summary>${fields}</details>` : `${fields}
         <label>Plan changed on<input type="date" name="changed_on" max="${new Date().toISOString().slice(0, 10)}"></label>
         <p class="pl-hint">A date starts a new period, also when a promotion ends on the same plan. Without one, this corrects the current period.</p>
@@ -1158,7 +1158,7 @@
     const util = num(m.utilization);
     const owner = admin && !a.own && a.owner && a.owner !== a.name ? `<span>Owner: ${esc(a.owner)}</span>` : "";
     const pass = isRouterPlus(a);
-    const meta = pass ? (admin && !a.owner ? "Site key" : "") : a.read_at ? "Updated " + ago(a.read_at) : "No readings yet";
+    const meta = pass ? (admin && !a.own && !a.owner ? "Site key" : "") : a.read_at ? "Updated " + ago(a.read_at) : "No readings yet";
     const noMeter = pass ? (a.plan.plan_id ? passAllowance(a.plan) : "Paid requests appear in Usage.")
       : a.provider === "mimo" ? "MiMo quota readings are not supported." : "No quota reading yet";
     const mixed = MIXED_BILLING.includes(a.provider);

@@ -11,7 +11,6 @@ import httpx
 
 from .. import db
 from ..plan_usage import catalog
-from ..providers import creds
 
 PASS_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 PASS_TIERS = ("pass", "pass_plus", "pass_max")
@@ -23,9 +22,9 @@ def pass_options() -> list[dict]:
              "allowance": catalog.published(p).get("30d")} for p in rows if p["tier"] in PASS_TIERS]
 
 
-def pass_value(conn, credential_id: int | None, model: str, usage: dict, at: str) -> int | None:
-    """API value in micros for a zero-debit Pass call. Zero alone can also mean BYOK."""
-    if not credential_id or model != PASS_MODEL or usage.get("byok") or usage.get("submicro_charge"):
+def pass_value(conn, credential_id: int | None, model: str, at: str, prompt: int, cached: int, output: int) -> int | None:
+    """API value in micros for a zero-debit call on a key marked as using a Pass."""
+    if not credential_id or model != PASS_MODEL:
         return None
     plan = conn.execute(
         "SELECT p.tier FROM credential_plans cp JOIN sub_plans p ON p.id=cp.plan_id"
@@ -36,12 +35,6 @@ def pass_value(conn, credential_id: int | None, model: str, usage: dict, at: str
         return None
     # The Pass always draws at DeepSeek peak, not the marketplace's daily rate.
     # https://app.routerplus.com/docs/pricing#routerplus-pass
-    def tokens(name):
-        return max(0, creds.as_int(usage.get(name)) or 0)
-
-    prompt = tokens("prompt_tokens")
-    cached = min(prompt, tokens("cached_tokens"))
-    output = tokens("output_tokens") or max(tokens("completion_tokens"), tokens("reasoning_tokens"))
     return min(db.SQLITE_INT_MAX, ((prompt - cached) * 300_000 + cached * 6_000 + output * 1_200_000) // 1_000_000)
 
 

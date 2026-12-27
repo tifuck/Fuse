@@ -191,9 +191,8 @@ def test_routerplus_zero_debit_requires_a_confirmed_pass_and_eligible_charge(lin
         db.record_usage(uid, None, cred, model, use, provider="routerplus")
 
     record()  # No subscription selected.
-    catalog.save_plan(plan_id=None, provider="routerplus", tier="pass", label="Pass", alias_list=[],
-                      price_micros=5_000_000, currency="USD", usd_rate=1, published_json={"30d": 125}, confirmed=True)
-    plan = db.fetchone("SELECT id FROM sub_plans WHERE provider='routerplus'")
+    catalog.ensure_seed()
+    plan = db.fetchone("SELECT id FROM sub_plans WHERE provider='routerplus' AND tier='pass'")
     assert web.post(f"/plans/account/{cred}", json={"plan_id": plan["id"]}).status_code == 200
     record("deepseek/deepseek-v4.1-flash-1017")
     record(billing_source="byok")
@@ -208,3 +207,39 @@ def test_routerplus_zero_debit_requires_a_confirmed_pass_and_eligible_charge(lin
     assert events()[-1]["source_type"] == "routerplus:paid"
     summary = web.get("/usage.json?provider=routerplus&billing=sub").json()["summary"]
     assert (summary["requests"], summary["subscription_cost"], summary["paid_cost"]) == (1, 300, 0)
+
+
+@pytest.mark.parametrize("use_oauth,tier,monthly", [(True, "pass_plus", 10), (False, "pass_max", 50)])
+def test_routerplus_usage_and_plans_agree_across_prepaid_fallback(linked_browser, upstream, use_oauth, tier, monthly):
+    web, uid = linked_browser
+    catalog.ensure_seed()
+    assert [(p["price"], p["allowance"]) for p in routerplus.pass_options()] == [(5, 125), (10, 260), (50, 1500)]
+    upstream.on("GET", MODELS, httpx.Response(200, json={"data": [{"id": routerplus.PASS_MODEL}]}))
+    if use_oauth:
+        upstream.on("POST", EXCHANGE, httpx.Response(200, json={"key": KEY}))
+        callback = _start(web, pass_tier=tier)["callback_url"]
+        web.get(callback + "&code=once", follow_redirects=False)
+    else:
+        web.post("/sources/keys/routerplus/add", data={"api_key": KEY, "pass_tier": tier}, follow_redirects=False)
+    assert _pool_flash[uid][0] == "ok"
+    web.headers["authorization"] = "Bearer " + accounts.create_api_key(uid, "test")
+    tokens = {"prompt_tokens": 1_000_000, "prompt_tokens_details": {"cached_tokens": 500_000},
+              "completion_tokens": 100_000, "completion_tokens_details": {"reasoning_tokens": 25_000}}
+    upstream.on("POST", CHAT, sse_response(delta("ok"), {"choices": [], "usage": {**tokens, "cost": 0}}),
+                httpx.Response(200, json=completion(usage={**tokens, "cost": 0.0364})))
+    for stream in (True, False):
+        result = web.post("/v1/chat/completions", json={"model": "routerplus/" + routerplus.PASS_MODEL,
+                          "stream": stream, "messages": [{"role": "user", "content": "hello"}]})
+        assert result.status_code == 200
+    # A later catalog update cannot turn either request into a marketplace estimate.
+    db.save_model_price("routerplus", routerplus.PASS_MODEL, 140_000, 6000, 220_000, None, origin="routerplus")
+    usage = web.get("/usage.json?provider=routerplus").json()
+    assert usage["provider_options"] == [{"id": "routerplus", "name": "RouterPlus"}]
+    assert (usage["summary"]["subscription_cost"], usage["summary"]["paid_cost"]) == (273_000, 36_400)
+    only = web.get("/usage.json?provider=routerplus&billing=sub").json()
+    assert only["summary"]["tokens"] == 1_100_000 and len(only["recent"]) == 1
+    (account,) = web.get("/plans.json").json()["accounts"]
+    assert account["plan"]["monthly_usd"] == monthly and account["month"]["realized_usd"] == 0.273
+    totals = web.get(f"/plans/account/{account['id']}").json()["usage"]["totals"]
+    assert (totals["cost_usd"], totals["requests"], totals["cache_read"], totals["output"], totals["reasoning"]) == (
+        0.273, 1, 500_000, 100_000, 25_000)

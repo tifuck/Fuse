@@ -1143,6 +1143,8 @@ _ORIGIN_LABELS = {"openrouter": "OpenRouter", "routerplus": "RouterPlus", "defau
 
 
 def pricing_views() -> list[dict]:
+    from .pricing import ROUTERPLUS_PRICE_CARDS
+
     rows = db.fetchall("SELECT * FROM model_prices ORDER BY provider, model")
     out = []
     for row in rows:
@@ -1184,7 +1186,7 @@ def pricing_views() -> list[dict]:
         item["provider_label"] = PROVIDER_LABELS.get(row["provider"], row["provider"])
         out.append(item)
     # Per-image, per-second and other unit rates aren't token prices.
-    saved = db.fetchone("SELECT value FROM schema_meta WHERE key='routerplus_price_cards'")
+    saved = db.fetchone("SELECT value FROM schema_meta WHERE key=?", (ROUTERPLUS_PRICE_CARDS,))
     if saved:
         cards = json.loads(saved["value"])
         known = {r["model"] for r in out if r["provider"] == "routerplus"}
