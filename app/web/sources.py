@@ -29,6 +29,7 @@ from .source_routes import (
     nanogpt,
     refuseless,
     openrouter,
+    routerplus,
     explabs,
     admin_pages,
     admin_actions,
@@ -105,6 +106,7 @@ router.include_router(cursor.router)
 router.include_router(nanogpt.router)
 router.include_router(refuseless.router)
 router.include_router(openrouter.router)
+router.include_router(routerplus.router)
 router.include_router(explabs.router)
 router.include_router(admin_pages.router)
 router.include_router(admin_actions.router)
@@ -112,5 +114,6 @@ router.include_router(keys.router)
 router.include_router(endpoints.router)
 router.include_router(model_choices.router)
 sign_in.mount({"antigravity": antigravity, "grok": grok, "chatgpt": chatgpt, "zai": zai, "devin": devin,
-               "kimi": kimi, "mimo": mimo, "claude": claude, "cursor": cursor, "nanogpt": nanogpt, "refuseless": refuseless})
+               "kimi": kimi, "mimo": mimo, "claude": claude, "cursor": cursor, "nanogpt": nanogpt,
+               "refuseless": refuseless, "routerplus": routerplus})
 router.include_router(sign_in.router)

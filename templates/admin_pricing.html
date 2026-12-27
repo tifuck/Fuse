@@ -15,7 +15,7 @@
 
   <section class="uz-card" id="rates" aria-labelledby="pricing-rates-title">
     <header class="uz-card-head">
-      <div><h2 id="pricing-rates-title">Rates</h2><p class="uz-sub facts"><span data-rate-count aria-live="polite">{{ pricing|length }} model{{ 's' if pricing|length != 1 else '' }}</span><span>USD per 1M tokens</span></p></div>
+      <div><h2 id="pricing-rates-title">Rates</h2><p class="uz-sub facts"><span data-rate-count aria-live="polite">{{ pricing|length }} model{{ 's' if pricing|length != 1 else '' }}</span><span>USD per 1M tokens unless noted</span></p></div>
       <div class="uz-panel-tools">
         {% if pricing %}<input type="search" placeholder="Filter by provider or model" aria-label="Filter rates" autocomplete="off" data-rate-filter>{% endif %}
         <form method="post" action="/admin/pricing/openrouter">
@@ -24,7 +24,7 @@
         </form>
       </div>
     </header>
-    <p class="uz-note">Syncing or saving a rate reprices past usage. A sync never overwrites a manual rate. With no cache-write rate, writes cost the input rate. Rates without a tag are built in.</p>
+    <p class="uz-note">Syncing or saving a rate reprices past usage. A sync never overwrites a manual rate. With no cache-write rate, writes cost the input rate. Rates without a tag are built in. RouterPlus rates refresh daily.</p>
     <details class="uz-plan">
     <summary><strong>Add or replace a rate</strong></summary>
     <form method="post" action="/admin/pricing" class="uz-price-form">
@@ -43,7 +43,18 @@
     <div class="uz-table-wrap uz-pricing-table">
       <table class="uz-table">
         <thead><tr><th scope="col">Provider</th><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">Cached</th><th scope="col" class="num">Cache write</th><th scope="col" class="num">Output</th><th scope="col" class="num">Reasoning</th><th scope="col">Long-context</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
-        <tbody data-rate-rows>{% for p in pricing %}<tr><td data-label="Provider">{{ p.provider_label }}</td><td data-label="Model" class="mono">{{ p.model }}{% if p.origin != 'default' %} <span class="badge"{% if p.origin == 'openrouter' %} title="Synced {{ p.synced_label }}"{% elif p.origin == 'auto' %} title="Copied from {{ p.openrouter_id or 'a matching priced model' }}"{% endif %}>{{ p.origin_label }}</span>{% endif %}</td><td data-label="Input" class="mono num">{{ p.input_usd }}</td><td data-label="Cached" class="mono num">{{ p.cached_usd }}</td><td data-label="Cache write" class="mono num">{{ p.write_usd }}</td><td data-label="Output" class="mono num">{{ p.output_usd }}</td><td data-label="Reasoning" class="mono num">{{ p.reasoning_usd }}</td><td data-label="Long-context" class="mono">{{ p.long_label }}</td><td><form method="post" action="/admin/pricing/delete" data-confirm="Delete the rate for {{ p.model }}?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="provider" value="{{ p.provider }}"><input type="hidden" name="model" value="{{ p.model }}"><button class="uz-rate-del danger" type="submit" aria-label="Delete the rate for {{ p.provider_label }} {{ p.model }}">Delete</button></form></td></tr>{% endfor %}</tbody>
+        <tbody data-rate-rows>{% for p in pricing %}<tr><td data-label="Provider">{{ p.provider_label }}</td><td data-label="Model" class="mono">{{ p.model }}{% if p.origin != 'default' %} <span class="badge"{% if p.origin in ('openrouter', 'routerplus') %} title="Synced {{ p.synced_label }}"{% elif p.origin == 'auto' %} title="Copied from {{ p.openrouter_id or 'a matching priced model' }}"{% endif %}>{{ p.origin_label }}</span>{% endif %}</td>
+        {% if p.unit_rates %}
+        <td colspan="7" class="uz-unit-rates">
+          {% if p.unit_rates|length > 1 %}<details><summary>{{ p.unit_rates|length }} unit rates</summary>{% endif %}
+          {% for rate in p.unit_rates %}
+          <div><b>${{ rate.cost_usd }} per {{ rate.unit }}</b>{% if rate.billable and rate.billable != rate.unit %} · {{ rate.billable|replace('_', ' ') }}{% endif %}{% if rate.variant %} · {{ rate.variant }}{% endif %}</div>
+          {% endfor %}
+          {% if p.unit_rates|length > 1 %}</details>{% endif %}
+        </td>
+        {% else %}
+        <td data-label="Input" class="mono num">{{ p.input_usd }}</td><td data-label="Cached" class="mono num">{{ p.cached_usd }}</td><td data-label="Cache write" class="mono num">{{ p.write_usd }}</td><td data-label="Output" class="mono num">{{ p.output_usd }}</td><td data-label="Reasoning" class="mono num">{{ p.reasoning_usd }}</td><td data-label="Long-context" class="mono">{{ p.long_label }}</td><td><form method="post" action="/admin/pricing/delete" data-confirm="Delete the rate for {{ p.model }}?"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="provider" value="{{ p.provider }}"><input type="hidden" name="model" value="{{ p.model }}"><button class="uz-rate-del danger" type="submit" aria-label="Delete the rate for {{ p.provider_label }} {{ p.model }}">Delete</button></form></td>
+        {% endif %}</tr>{% endfor %}</tbody>
       </table>
     </div>
     <p class="uz-empty" data-rate-none hidden>No rate matches this filter.</p>

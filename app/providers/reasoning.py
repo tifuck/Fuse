@@ -6,7 +6,7 @@
 _TEXT_ROUTES = frozenset({
     "deepseek", "moonshot", "minimax", "kimi", "mimo", "zai", "refuseless", "nanogpt", "openrouter",
     "opencode_go", "opencode_zen", "lyber", "fireworks", "together", "deepinfra", "huggingface",
-    "explabs", "openai", "endpoint", "llama",
+    "explabs", "routerplus", "openai", "endpoint", "llama",
 })
 
 

@@ -64,6 +64,14 @@ def test_hex_stays_hex_and_digits_stay_digits():
     assert re.fullmatch(r"\d{12}", secret_fakes.make_fake("482915730264"))
 
 
+def test_a_routerplus_stand_in_keeps_the_prefix_and_redraws_the_hex_key():
+    real = "tm_vk_" + HEX[:48]
+    kind, prefix = secret_fakes.match_format(real)
+    assert (kind, prefix) == ("routerplus", 6)
+    fake = secret_fakes.make_fake(real, kind, prefix)
+    assert fake != real and re.fullmatch(r"tm_vk_[0-9a-f]{48}", fake)
+
+
 def test_a_github_stand_in_carries_a_valid_checksum():
     kind, prefix = secret_fakes.match_format(GITHUB)
     fake = secret_fakes.make_fake(GITHUB, kind, prefix)

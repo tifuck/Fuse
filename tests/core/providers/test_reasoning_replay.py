@@ -69,7 +69,7 @@ def test_deepseek_stream_through_two_tool_rounds_and_next_turn(fresh_db, upstrea
             assert rows[0]["reasoning_details"] == thought["reasoning_details"]
 
 
-@pytest.mark.parametrize("provider", ["nanogpt", "refuseless", "deepseek", "opencode_go", "opencode_zen", "lyber"])
+@pytest.mark.parametrize("provider", ["nanogpt", "refuseless", "deepseek", "opencode_go", "opencode_zen", "lyber", "routerplus"])
 def test_deepseek_repairs_projected_history_only_for_thinking_with_tools(provider):
     model = "deepseek-v4.1-flash"
     history = [

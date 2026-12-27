@@ -21,7 +21,7 @@ import httpx
 from ..providers.spec import CATALOG_TTL  # per-key catalogs (presets with per_key)
 from .. import accounts, context_meter as ctxmod, db
 from ..crypto import encrypt
-from ..providers import creds, model_prefs, registry
+from ..providers import creds, logins, model_prefs, registry
 from ..providers.reasoning import replay_mode, replay_text, thinking_off
 from ..proxy import UsageStream, read_rejection
 from . import http_pool
@@ -467,10 +467,13 @@ class KeyedSource(OpenAICompatSource):
 
 def parse_balance(data) -> dict | None:
     """A balance reply as {amount, currency}: DeepSeek's balance_infos (USD
-    first), Moonshot's data.available_balance (USD) or Lyber's
-    available_micro_usdc."""
+    first), Moonshot's data.available_balance (USD), RouterPlus's balance_usd
+    or Lyber's available_micro_usdc."""
     if not isinstance(data, dict):
         return None
+    usd = creds.as_float(data.get("balance_usd"))
+    if usd is not None:
+        return {"amount": usd, "currency": "USD"}
     micro = creds.as_float(data.get("available_micro_usdc"))
     if micro is not None:
         return {"amount": micro / 1e6, "currency": "USD"}
@@ -601,7 +604,7 @@ def _linked_elsewhere(row, user_id: int | None) -> bool:
 
 
 async def store_key(type_id: str, raw: str, *, user_id: int | None, label: str = "", method: str = "",
-                    region: str = "") -> tuple[int | None, str]:
+                    region: str = "", login: dict | None = None) -> tuple[int | None, str]:
     """Validate and save a key: personal for user_id, a site key for None.
     One active personal key per user and method; a re-added key updates its row."""
     p = preset(type_id)
@@ -613,12 +616,20 @@ async def store_key(type_id: str, raw: str, *, user_id: int | None, label: str =
     regions = [r.id for r in p.regions]
     region = region if region in regions else (regions[0] if regions else "")
     sid = ensure_source(type_id)
-    rows = db.fetchall("SELECT * FROM credentials WHERE source_id=? ORDER BY id", (sid,))
+    # A removed RouterPlus key retains its owner's Pass history, not a new link's tier.
+    select = "SELECT * FROM credentials WHERE source_id=?"
+    if type_id == "routerplus":
+        select += " AND disabled=0"
+    select += " ORDER BY id"
+    rows = db.fetchall(select, (sid,))
     if _linked_elsewhere(_same_key(rows, key), user_id):
         return None, "That key is already linked to another account."
     err = await (p.validate(key) if p.validate else validate_key(p, key, region))
     if err:
         return None, err
+    # An OAuth round may have been replaced while checking the key.
+    if login is not None and (not user_id or not logins.claim(user_id, type_id, login)):
+        return None, f"{p.label} sign-in was cancelled or replaced."
     name = (label or "").strip()[:80] or f"{p.label} key"
     extra = {"method": method, "region": region}
     clear_catalogs(sid)
@@ -626,7 +637,7 @@ async def store_key(type_id: str, raw: str, *, user_id: int | None, label: str =
         # The source row lock serializes key saves, so a key submitted twice
         # during its check is decided on rows the other save already wrote.
         conn.execute("SELECT id FROM sources WHERE id=?" + db.for_update(conn), (sid,)).fetchone()
-        rows = conn.execute("SELECT * FROM credentials WHERE source_id=? ORDER BY id", (sid,)).fetchall()
+        rows = conn.execute(select, (sid,)).fetchall()
         same = _same_key(rows, key)
         if _linked_elsewhere(same, user_id):
             return None, "That key is already linked to another account."

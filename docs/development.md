@@ -63,6 +63,9 @@ complete and pins routing with a golden table.
   provider's usage is a subscription (API-equivalent value), paid per token or
   free; /usage can hide the paid part. The price job imports each new copy of
   the OpenRouter catalog once and auto-prices models that served unpriced usage.
+  RouterPlus uses the daily public `models.json` for primary token rates and
+  non-token price cards. Only its per-key `/v1/models` grants visibility.
+  A reported charge takes priority over the catalog estimate.
 - The Plans page (`/plans`, `app/plan_usage/`) estimates what **one
   subscription** delivers, not the Usage page's per-user totals. Compare
   combines measurements by provider and tier, not by price. Published limits
@@ -107,6 +110,14 @@ complete and pins routing with a golden table.
   Z.AI durations, Grok on-demand spend and Lyber's combined plan, banked and
   prepaid balance aren't evidence of subscription capacity. Lyber keeps
   account traffic for audit, not as known included value.
+- **RouterPlus Pass**: OAuth PKCE returns an inference key, not refreshable
+  subscription tokens. The owner chooses Pass, Pass Plus or Pass Max because
+  `/v1/usage` reports prepaid balance, not the Pass tier or quota. For keys
+  marked as using a Pass, count zero-debit `deepseek/deepseek-v4.1-flash-1214`
+  requests at the published Pass rates, not the changing marketplace price.
+  Unmarked keys, other models and paid overflow stay outside Plans. An unmarked
+  BYOK route can also return zero: choose pay as you go for those keys.
+  Only usage observed by Fuse is counted, not a live organization-wide meter.
 - **Cycles** (`cycles.py`): a fixed window can start at 0% at reset minus
   span only if watched then, in the same period. Include the opening second.
   Ignore idle zeroes with no deadline or one that follows the clock. Repeated

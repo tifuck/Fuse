@@ -27,6 +27,7 @@ UPSTREAM_STREAM_ERRORS = (httpx.HTTPError, OSError, EOFError, UpstreamProtocolEr
 
 _SECRET_PATTERNS = (
     (re.compile(r"sk-[A-Za-z0-9_-]{8,}"), "sk-***"),
+    (re.compile(r"tm_vk_[0-9a-fA-F]{48}"), "tm_vk_***"),
     (re.compile(r"(?i:bearer)\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer ***"),
 )
 _URL_CREDENTIALS = re.compile(r"://[^/\s:@]{1,128}:[^@\s]{1,256}@")
@@ -237,6 +238,16 @@ def usage_from_obj(obj: dict, *, reasoning_separate: bool = False) -> dict:
     }
     if source == "balance" or source.startswith("go"):
         usage["billing_lane"] = "paid" if source == "balance" else "subscription"
+    # A rounded-down debit or a BYOK call is not evidence of an included request.
+    if reported_cost == 0:
+        if u.get("billing_source") == "byok":
+            usage["byok"] = True
+        if isinstance(u.get("cost"), (int, float, str)):
+            try:
+                if float(u["cost"]) > 0:
+                    usage["submicro_charge"] = True
+            except (ValueError, OverflowError):
+                pass
     return usage
 
 

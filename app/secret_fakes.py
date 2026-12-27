@@ -25,6 +25,7 @@ _B62 = _DIGITS + _UPPER + _LOWER
 _FORMATS = [
     ("anthropic", "Anthropic key", r"(?P<p>sk-ant-[a-z]{2,8}\d{2}-)[A-Za-z0-9_-]{32,}"),
     ("openrouter", "OpenRouter key", r"(?P<p>sk-or-v1-)[a-f0-9]{64}"),
+    ("routerplus", "RouterPlus key", r"(?P<p>tm_vk_)[a-fA-F0-9]{48}"),
     ("openai", "OpenAI key", r"(?P<p>sk-(?:proj-|svcacct-|admin-)?)[A-Za-z0-9_-]{20,}"),
     ("github", "GitHub token", r"(?P<p>gh[pousr]_)[A-Za-z0-9]{36}"),
     ("github_pat", "GitHub token", r"(?P<p>github_pat_)[A-Za-z0-9_]{70,}"),

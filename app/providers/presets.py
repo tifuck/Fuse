@@ -135,6 +135,10 @@ _MINIMAX_WINDOWS = {mid: 1_000_000 for mid in (
 _LOW_HIGH = ("low", "medium", "high")
 
 PRESETS: tuple[KeyedPreset, ...] = (
+    KeyedPreset("routerplus", "RouterPlus", base_url="https://api.routerplus.com/v1", group="aggregator",
+                catalog="/models?output_modalities=text", per_key=True, session_header="x-session-id",
+                windows="https://app.routerplus.com/api/models.json", windows_key="", balance="/usage",
+                efforts=((r"^(o\d|gpt-[56]|claude-\w+-5)", _LOW_HIGH),), key_url="https://app.routerplus.com/console/keys"),
     KeyedPreset("opencode_zen", "OpenCode Zen", base_url="https://opencode.ai/inference/openai/v1", group="aggregator",
                 types=("chat",), key_url="https://opencode.ai/auth"),
     KeyedPreset("opencode_go", "OpenCode Go", base_url="https://opencode.ai/inference/go/openai/v1",

@@ -462,6 +462,8 @@ html[data-chat-theme="ivory"] .uz {
 .uz-pricing-table form { margin: 0; }
 .uz-pricing-table td { padding-block: 0.2rem; font-size: var(--fs-sm); }
 .uz-pricing-table td:last-child { text-align: right; }
+.uz-pricing-table td.uz-unit-rates { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.uz-unit-rates summary { cursor: pointer; padding-block: 0.3rem; }
 .uz-pricing-table :is(td[data-label="Long-context"], th:nth-child(8)) { padding-left: 1.5rem; }
 /* One per row, so it stays quiet until it is pointed at or focused. */
 .uz-rate-del { padding: 0.1rem 0; color: var(--mute); font-size: var(--fs-sm); }
@@ -821,6 +823,7 @@ html[data-chat-theme="ivory"] .uz {
   .uz-pricing-table td { display: block; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
   .uz-pricing-table td[data-label="Provider"] { grid-column: 1 / -2; color: var(--mute); }
   .uz-pricing-table td:last-child { grid-area: 1 / -2 / auto / -1; }
+  .uz-pricing-table td.uz-unit-rates { grid-area: auto / 1 / auto / -1; }
   .uz-pricing-table td[data-label="Model"] { grid-column: 1 / -1; min-width: 0; }
   .uz-pricing-table td[data-label="Long-context"] { padding-left: 0; }
   .uz-pricing-table td.num { text-align: left; }
