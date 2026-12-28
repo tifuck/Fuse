@@ -1,8 +1,5 @@
 import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
-// Tools that act on a machine: only their rows carry the @host badge.
-const HOST_TOOLS = new Set(["read_file", "write_file", "search_replace", "list_dir", "grep", "glob", "run_terminal_command", "get_command_output", "kill_command", "monitor", "copy_file"]);
-
 export function create(deps) {
 function isSearchTool(name) {
     return name === "web_search" || name === "search";
@@ -80,6 +77,7 @@ function toolSubject(trace) {
     if (Object.hasOwn(lookupVerbs, trace.name)) return lookupSubject(trace);
     const name = trace.name;
     if (name === "monitor") return toolText(trace.url || displayCommand(trace) || deps.executionIdentity(trace) || "watch");
+    if (name === "get_command_output" && trace.description) return toolText(trace.description);
     if (deps.isShellExecTool(name)) return toolText(commandFor(trace) || "command");
     if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
       const range = name === "read_file" && Number.isFinite(trace.offset) ? ` :${trace.offset}${Number.isFinite(trace.limit) ? `–${trace.offset + trace.limit - 1}` : ""}` : "";
@@ -164,7 +162,7 @@ function commandOrigin(trace) {
 function agentSubject(trace) {
     const description = stripPreview(agentDescriptionFor(trace), 60);
     if (description) return description;
-    if (trace && trace.status === "error") return "";
+    if (trace && (trace.status === "error" || trace.name === "get_subagent_output")) return "";
     return stripPreview(trace && trace.preview, 80);
   }
 
@@ -307,8 +305,6 @@ function consoleArgText(value, cap = 90) {
 function consoleCallHtml(trace, presentation, full = false) {
     const name = trace && trace.name;
     const running = Boolean(presentation && presentation.running);
-    const host = HOST_TOOLS.has(name) ? trace.host || "" : "";
-    const hostHtml = host ? `<span class="chat-tool-host" title="Host ${deps.escapeHtml(host)}">${deps.escapeHtml(host)}</span>` : "";
     const clock = (presentation) ? deps.ccCallClockHtml(trace, presentation) : "";
     // Console: a running call reads as Claude Code's live line, one row
     // counting up ("Running npm test | 12s"); it prints as Bash(…) once done.
@@ -316,7 +312,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     // A running call reads like a finished one (Read(path), Bash(description)),
     // its clock ticking and what it is doing on the line under it.
     if ((running) && name === "run_terminal_command" && pending) {
-      return `<span class="chat-console-call is-live">${deps.escapeHtml(/^cancelling$/i.test(presentation.statusLabel) ? "Stopping" : presentation.statusLabel)}</span>${hostHtml}${clock}`;
+      return `<span class="chat-console-call is-live">${deps.escapeHtml(/^cancelling$/i.test(presentation.statusLabel) ? "Stopping" : presentation.statusLabel)}</span>${clock}`;
     }
     let verb = deps.consoleVerb(name, trace);
     let inner = "";
@@ -336,7 +332,7 @@ function consoleCallHtml(trace, presentation, full = false) {
       // Wait and Stop Task name their target: the command's description, else
       // the command itself (an interrupted call carries only the job id).
       const id = trace.command_id || trace.child_id || trace.job_id;
-      const described = name === "kill_command" ? deps.ccFlat(trace.description) : "";
+      const described = deps.ccFlat(trace.description);
       inner = consoleArgText(described || commandOrigin(trace)?.description || commandFor(trace) || (id ? `job ${id}` : "command"), 280);
     } else if (name === "monitor") {
       inner = consoleArgText(trace.description || trace.url || displayCommand(trace) || "watch", 240);
@@ -392,7 +388,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     const call = inner
       ? `<span class="chat-console-call${described ? " is-described" : ""}"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span><span class="chat-console-paren">(</span><span class="chat-console-val">${file ? pathValHtml(inner) : path && !described ? deps.escapeHtml(inner).replace(/\//g, "/<wbr>") : deps.escapeHtml(inner)}</span><span class="chat-console-paren">)</span></span>`
       : `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span></span>`;
-    return call + hostHtml + clock;
+    return call + clock;
   }
 
 function pathValHtml(text) {

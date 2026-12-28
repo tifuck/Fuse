@@ -266,42 +266,25 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-aut
 
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-auto-steps.is-delivery .chat-timeline { padding: 0; }
 
-/* Finished background work. Subagent reports: one card of rows, drawn like
-   the Activity pane's agents. A finished command or monitor: one line,
-   quiet like the activity summaries, that opens its output. */
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step:is(.is-dk-reports, .is-dk-finish) {
-  & { display: block; width: 100%; }
-  & > .chat-step-main, & > .chat-step-main > .chat-step-head { display: block; min-width: 0; }
-}
-
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-dk-reports {
-  & .dk-reports { list-style: none; margin: 4px 0 6px; padding: 0; border: 1px solid var(--dk-card-line); border-radius: var(--dk-row-r); overflow: hidden; }
-  & .dk-report { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; column-gap: 10px; padding: 9px 12px; border-top: 1px solid color-mix(in srgb, var(--dk-card-line) 70%, transparent); }
-  & .dk-report:first-child { border-top: 0; }
-  & .dk-ledger-dot { width: 7px; height: 7px; margin-top: 7px; border-radius: 50%; background: var(--ok); }
-  & .dk-report.is-failed .dk-ledger-dot { background: var(--fault); }
-  & .dk-report.is-stopped .dk-ledger-dot { background: var(--dk-warn); }
-  & .dk-report-text { display: grid; gap: 2px; min-width: 0; }
-  & .dk-report-name { color: var(--dk-text, var(--mist)); font-size: 0.875rem; font-weight: 500; line-height: 1.3125rem; overflow-wrap: anywhere; }
-  & .dk-report-sub { color: var(--dk-mute, var(--mute)); font-size: 0.8125rem; line-height: 1.1875rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
-  & .dk-report-sub b { color: color-mix(in srgb, var(--dk-text, var(--mist)) 82%, transparent); font-weight: 500; }
-  & .dk-report-sub code { font-family: var(--code, "Red Hat Mono", ui-monospace, monospace); font-size: 0.92em; padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--mist) 7%, transparent); }
-  & .dk-report-side { display: flex; align-items: baseline; gap: 10px; font-size: 0.78125rem; line-height: 1.3125rem; white-space: nowrap; }
-  & .dk-report.is-failed .dk-ledger-state { color: var(--fault); }
-  & .dk-report.is-stopped .dk-ledger-state { color: var(--dk-warn); }
-  & .dk-report-side > .chat-step-open { all: unset; cursor: pointer; color: var(--dk-link); font-size: 0.78125rem; }
-  & .dk-report-side > .chat-step-open:is(:hover, :focus-visible) { color: var(--dk-text, var(--mist)); text-decoration: underline; }
-  & .dk-report-side > .chat-step-open:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 3px; }
-}
-
+/* A finished task or command opens its result, not the whole agent. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-dk-finish {
-  & .dk-finish-line { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; margin: 2px 0; font-size: 0.875rem; line-height: 1.375rem; color: color-mix(in srgb, var(--dk-mute, var(--mute)) 62%, transparent); text-align: left; }
+  & { display: block; width: 100%; }
+  & > .chat-step-main { display: block; min-width: 0; }
+  & > .chat-step-main > .chat-step-head { display: flex; min-width: 0; align-items: center; gap: 10px; }
+  & .chat-step-head > .chat-step-open { all: unset; cursor: pointer; color: var(--dk-link); font-size: 0.78125rem; }
+  & .chat-step-head > .chat-step-open:is(:hover, :focus-visible) { color: var(--dk-text, var(--mist)); text-decoration: underline; }
+  & .chat-step-head > .chat-step-open:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 3px; }
+  & .chat-console-report { margin: 4px 0 6px 14px; color: var(--dk-mute, var(--mute)); font-size: 0.875rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+  & .chat-console-report b { color: color-mix(in srgb, var(--dk-text, var(--mist)) 82%, transparent); font-weight: 500; }
+  & .chat-console-report code { font-family: var(--code, "Red Hat Mono", ui-monospace, monospace); font-size: 0.92em; padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--mist) 7%, transparent); }
+  & .dk-finish-line { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; margin: 2px 0; font-size: 0.875rem; line-height: 1.375rem; color: var(--dk-mute, var(--mute)); text-align: left; }
   & button.dk-finish-line { cursor: pointer; }
   & .dk-finish-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
   &.is-failed .dk-finish-dot { background: var(--fault); }
   &.is-stopped .dk-finish-dot { background: var(--dk-warn); }
   & .dk-finish-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dk-mute, var(--mute)); }
   & .dk-finish-verb { flex: none; }
+  & button.dk-finish-line:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 3px; }
   &.is-failed .dk-finish-verb { color: var(--fault); }
   &.is-stopped .dk-finish-verb { color: var(--dk-warn); }
   & .dk-finish-side { flex: none; margin-left: auto; font-size: 0.8125rem; }

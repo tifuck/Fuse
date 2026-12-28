@@ -81,6 +81,19 @@ function transcriptTools(tools) {
   return Array.isArray(tools) ? tools.filter((trace) => trace?.name !== "todo_write") : [];
 }
 
+// The write receipt counts UTF-8 bytes, not lines or the size of the tool output.
+export function writeSize(trace) {
+  const receipt = String(trace.output || trace.preview || "").trim();
+  const size = receipt.match(/^(?:From host [^\n]*:\n)?(?:created|wrote|overwrote) .+ \((\d+) bytes(?:; was \d+ bytes)?\)$/i);
+  if (size) return Number(size[1]);
+  return typeof trace.content === "string" ? new TextEncoder().encode(trace.content).length : null;
+}
+
+export function toolTitle(trace, fallback = "") {
+  const subject = trace.command || trace.path || trace.url || fallback;
+  return [subject, trace.host && `Host: ${trace.host}`].filter(Boolean).join("\n");
+}
+
 function toolKey(trace, index) {
   return `tool-${trace.id || index}`;
 }
@@ -271,7 +284,8 @@ function parseTaskReport(item) {
   const text = item.text;
   const attr = (text.match(/^<task [^>]*\bstate="([^"]*)"/) || [])[1] || "";
   const description = ((text.match(/<summary>([\s\S]*?)<\/summary>/) || [])[1] || "").trim();
-  const body = text.match(/<(task_result|task_error)>\n?([\s\S]*?)\n?<\/\1>/);
+  // A retained wait can end inside the report, before its closing tags.
+  const body = text.match(/<(task_result|task_error)>\n?([\s\S]*?)(?:\n?<\/\1>|$)/);
   // Older envelopes carry the report bare inside <task>.
   const bare = () => text.replace(/^<task [^>]*>/, "").replace(/<\/task>[\s\S]*$/, "")
     .replace(/<(summary|task_generation)>[\s\S]*?<\/\1>/g, "").trim();
@@ -282,7 +296,7 @@ function parseTaskReport(item) {
 function reportStepTrace(report) {
   const state = report.state || "completed";
   const stopped = ["cancelled", "interrupted"].includes(state);
-  const failed = !stopped && (report.failed || state === "error");
+  const failed = !stopped && (report.failed || state === "error" || state === "failed");
   return {
     name: "spawn_subagent",
     agentReport: true,
@@ -294,6 +308,44 @@ function reportStepTrace(report) {
     summary: report.report,
     error: failed ? (report.report.split("\n").find((line) => line.trim()) || "failed").trim() : "",
   };
+}
+
+// A wait is a snapshot. Only a wait that actually received the result takes
+// the place of a delivery. Never infer it from the launch's later state.
+export function waitResult(trace) {
+  const agent = trace.name === "get_subagent_output";
+  if (!agent && trace.name !== "get_command_output") return null;
+  const id = executionIdentity(trace);
+  if (!id || !SETTLED_TOOL_STATUS.has(trace.status) || executionPending(trace) || trace.kind === "not_run") return null;
+  const state = executionState(trace);
+  if (agent) {
+    const text = String(trace.output || "");
+    const start = text.indexOf('<task id="');
+    if (start >= 0 && !text.startsWith(`<task id="${id}"`, start)) return null;
+    const report = start < 0 ? null : parseTaskReport({ id, text: text.slice(start) });
+    if (executionPending(report) || (!report && trace.preview === "still running")) return null;
+    // Older waits have just a summary. A lookup error or interrupted wait
+    // without a child result stays a tool error or interruption.
+    if (!report && !state && (trace.status !== "done" || !trace.summary)) return null;
+    const result = reportStepTrace({ id, state: report?.state || state || "completed", failed: report?.failed,
+      description: trace.description || report?.description, report: report?.report || trace.summary || trace.error || "" });
+    return { ...trace, ...result, preview: "" };
+  }
+  if (!["completed", "done", "failed", "error", "timed_out", "cancelled", "interrupted", "lost"].includes(state)) return null;
+  const monitor = trace.event_count != null || Boolean(trace.source);
+  const code = !monitor && /^run_code: /.test(trace.command || "");
+  return { ...trace, name: monitor ? "monitor" : code ? "run_code" : "run_terminal_command",
+    status: mapAgentToolStatus(state), state, background: true, backgroundResult: true };
+}
+
+export function resultLabel(trace) {
+  if (trace.state === "running") return "resumed";
+  if (trace.status === "interrupted" || (trace.name === "monitor" && trace.state === "timed_out")) return "stopped";
+  if (trace.state === "timed_out") return "timed out";
+  if (trace.status === "error") return "failed";
+  const exit = shellExitCode(trace);
+  if (exit !== null && exit !== 0) return `exit ${exit}`;
+  return trace.name === "monitor" ? "ended" : "finished";
 }
 
 function deliveryItems(text) {

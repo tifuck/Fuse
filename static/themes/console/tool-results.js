@@ -1,3 +1,4 @@
+import { resultLabel, toolTitle, writeSize } from '../../chat/traces/semantics.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
@@ -212,7 +213,7 @@ function consoleFold(trace, presentation, verbose) {
         const added = Number(trace.added ?? trace.lines_added);
         const removed = Number(trace.removed ?? trace.lines_removed);
         const text = consoleChangeText(Number.isFinite(added) ? added : counted.added, Number.isFinite(removed) ? removed : counted.removed);
-        return { status: text || (name === "write_file" ? status : "Updated"), preview: "", full: consoleDiffHtml(diff, { numbers: name !== "search_replace" || /^@@\s+-\d+/.test(diff) }) };
+        return { status: name === "write_file" && status ? status : text || "Updated", preview: "", full: consoleDiffHtml(diff, { numbers: name !== "search_replace" || /^@@\s+-\d+/.test(diff) }) };
       }
       if (name === "search_replace") return { status, preview: "", full: "" };
       const body = typeof trace.content === "string" ? trace.content.replace(/\s+$/, "") : "";
@@ -234,14 +235,15 @@ function consoleFold(trace, presentation, verbose) {
       // output. Its saved state is the command's at that moment: "Still
       // running" only while the command still runs, else what happened then.
       const wait = name === "get_command_output";
-      const origin = wait && deps.executionState(trace) === "running" ? deps.commandOrigin(trace) : null;
+      const pending = wait && deps.executionPending(trace);
+      const origin = pending ? deps.commandOrigin(trace) : null;
       const stillRunning = !origin || deps.executionPending(origin) || deps.toolPresentation(origin, true).running;
       // A failure prints red with its "Error: " mark, like every other family
       // (ccErrorFold); an error that already carries a mark is kept verbatim.
       const reason = failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status;
       const failedHead = failed && !/^(Error|Cancelled|Not run): /.test(reason) ? `Error: ${reason}` : reason;
       const head = nonzero ? `Exit code ${exit}` : failed ? failedHead
-        : wait ? (deps.executionState(trace) !== "running" ? "" : stillRunning ? "Still running" : "Returned while the command was still running")
+        : wait ? (!pending ? "" : stillRunning ? "Still running" : "Was still running")
         : deps.toolBackground(trace) ? status : "";
       if (empty) return { status: head || "(No output)", preview: "", full: "", keep: nonzero };
       // Folded, one line: how it ended, else its newest line of output.
@@ -328,7 +330,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // CSS keeps the trailing tag visible on narrow screens while the call list
     // ellipsizes.
     const ended = (cls, text) => callsHtml
-      ? `<span class="chat-console-codesum">${callsHtml}</span><span class="chat-console-codeend"><span class="chat-console-dim"> / </span><span class="chat-console-codeerr${cls}">${text}</span></span>`
+      ? `<span class="chat-console-codesum">${callsHtml}</span> <span class="chat-console-codeend"><span class="chat-console-codeerr${cls}">${text}</span></span>`
       : `<span class="chat-console-codeerr${cls}">${text}</span>`;
     const row = (rowKey, branch, head, body, state, tool, title = "") =>
       consoleTreeRowHtml({ key: rowKey, branch, head, body, state, tool, title, open: Boolean(body) && deps.stepOpenAt(openMap, rowKey) });
@@ -370,7 +372,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const ownShort = !own ? "" : !ownWhere ? `${ownLabel}: ${deps.escapeHtml(codeErrorShort(errorLine))}`
       : `${ownLabel}${ownWhere}${items.length ? "" : `: ${deps.escapeHtml(deps.toolText(own.message, 60))}`}`;
     const caught = failed || interrupted || running ? 0 : items.filter((item) => item.state === "error").length;
-    const statusHtml = deps.ccStartedOnly(trace, presentation) ? moved
+    const statusHtml = trace.startedOnly ? moved
       : notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
       : failed ? ended("", ownShort || `Error: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
       : interrupted ? ended(" is-stopped", "Stopped")
@@ -381,7 +383,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       // A run that went on past calls that failed says how many did.
       : total ? (caught ? ended("", `${caught} failed`) : callsHtml) : `Returned ${said}`;
     // Folded, the source's line says what it holds; opened, the error is in it.
-    const sourceTag = own ? `<span class="chat-console-codemeta chat-console-codeerr"><span class="chat-console-dim"> / </span>error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
+    const sourceTag = own ? `<span class="chat-console-codemeta chat-console-codeerr">error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
     const sourceBody = own
       ? `${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${consoleTruncationNote(trace)}`
       : `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`;
@@ -445,7 +447,6 @@ function consoleTreeRowHtml({ key, branch = "", head, body, state, tool = "", ti
 // that reached its timeout stopped as asked; started background work whose
 // ending a later row reports reads finished.
 function consoleCallState(trace, presentation) {
-    if (deps.ccStartedOnly(trace, presentation)) return "done";
     if (trace.name === "monitor" && deps.executionState(trace) === "timed_out") return "interrupted";
     if (presentation.state === "warning" && ["run_terminal_command", "get_command_output"].includes(trace.name) &&
         deps.ccExitMeaning(deps.displayCommand(trace), deps.shellExitCode(trace)).isError) return "error";
@@ -466,6 +467,11 @@ function consoleWithTruncNote(trace, html) {
 // on its line, opened or not; the open prints it whole above its output.
 function consoleTreeCall(trace, live) {
     const p = deps.toolPresentation(trace, live);
+    if (trace.agentReport) {
+      const head = deps.consoleCallHtml(trace, p, false) + `<span class="chat-console-dim chat-console-codemeta">${resultLabel(trace)}</span>`;
+      const body = consoleDetailHtml({ ...trace, output: trace.summary }, false, false) + consoleTruncationNote(trace);
+      return { head, body, state: p.state, tool: trace.name, title: trace.description };
+    }
     const state = consoleCallState(trace, p);
     const fold = p.running ? null : consoleFold(trace, p, false);
     const stat = !p.running && !p.failed && !p.interrupted && ["search_replace", "write_file"].includes(trace.name) ? consoleFileStatHtml(fold.status) : "";
@@ -478,7 +484,7 @@ function consoleTreeCall(trace, live) {
     const errorFold = (p.failed || state === "error") && /^(Error|Cancelled|Not run): /.test(fold.status);
     const errorLine = errorFold ? `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(fold.openStatus || fold.status)}</div></div>` : "";
     const errorBody = fold?.errorDetail ? fold.full : !errorFold ? "" : shell ? fold.full + errorLine : errorLine + fold.full;
-    const head = `${deps.consoleCallHtml({ ...trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${metaHtml}</span>` : ""}`;
+    const head = `${deps.consoleCallHtml(trace, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${metaHtml}</span>` : ""}`;
     const command = trace.name === "run_terminal_command" ? deps.displayCommand(trace) : "";
     // A failed command opens to its output: its line already says how it failed.
     const detail = errorBody || consoleDetailHtml(command ? { ...trace, command: "" } : trace, command ? false : p.failed, p.running);
@@ -486,7 +492,7 @@ function consoleTreeCall(trace, live) {
     // line may cut either at any width.
     const output = !errorBody && !command && consoleLooseSame(detail, meta) ? "" : detail;
     const body = consoleWithTruncNote(trace, (command ? consoleCommandHtml(trace) : "") + output);
-    return { head, body, state, tool: trace.name, title: command || trace.path || "" };
+    return { head, body, state, tool: trace.name, title: toolTitle(trace) };
   }
 
 // A summary line's call, opened: one row of its tree. A folded row's output
@@ -512,7 +518,7 @@ function consoleLooseSame(html, text) {
   }
 
 // A finished write or edit's result, short enough for its call's line:
-// "+3 −1", "Created 412 bytes".
+// "+3 −1", "1.4 KB".
 function consoleFileStatHtml(status) {
     const text = String(status || "");
     const edit = text.match(/^(?:Added (\d[\d,]*) lines?)?(?:, )?(?:[Rr]emoved (\d[\d,]*) lines?)?$/);
@@ -667,15 +673,8 @@ function consoleResultLine(trace, presentation) {
       return hosts.length > 1 ? `Copied to ${hosts.length} hosts` : hosts.length ? `Copied to ${hosts[0]}` : "Copied";
     }
     if (name === "write_file") {
-      // The row's own line names the file: this says only what happened to it.
-      const n = typeof trace.content === "string" ? trace.content.replace(/\s+$/, "").split("\n").length : 0;
-      if (n) return `Wrote ${n} line${n === 1 ? "" : "s"}`;
-      // The write receipt says whether the file was created or replaced, and its size.
-      const receipt = typeof trace.output === "string"
-        ? deps.cleanToolOutput(trace, trace.output).trim().match(/^(created|wrote|overwrote) .+ \((\d+) bytes(?:; was (\d+) bytes)?\)$/) : null;
-      if (!receipt) return "";
-      const verb = { created: "Created", wrote: "Wrote", overwrote: "Overwrote" }[receipt[1]];
-      return `${verb} ${deps.ccBytes(Number(receipt[2]))}${receipt[3] ? ` (was ${deps.ccBytes(Number(receipt[3]))})` : ""}`;
+      const bytes = writeSize(trace);
+      return bytes == null ? "" : deps.ccBytes(bytes);
     }
     if (name === "search_replace") {
       const added = Number(trace.added ?? trace.lines_added);

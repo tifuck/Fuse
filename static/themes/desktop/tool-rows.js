@@ -1,3 +1,4 @@
+import { toolTitle } from '../../chat/traces/semantics.js';
 // tool-rows presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function toolImage(trace) {
@@ -153,7 +154,7 @@ function resultHtml(status) {
     }
     return deps.consoleStatusHtml(text.replace(/^(Wrote \d[\d,]* lines?) to .+$/, "$1").replace(/^(Read|Found|Listed|Received|Did|Wrote|Created|Overwrote) (?=\d)/, "").replace(/^Ran (?=in the background)/, "")
       .replace(/^Created .+ \(([^()]+)\)$/, "$1").replace(/^\((No output)\)$/, "$1").replace(/^Exit code (?=\d)/, "exit ")
-      .replace(/^\d+ search(?:es)? in /, "").replace(/^(?:Returned while the command was still running|Still running)$/, "still running")
+      .replace(/^\d+ search(?:es)? in /, "").replace(/^(?:Was still running|Still running)$/, "still running")
       .replace(/^(?:Error: )?artifact is at v\d+, not v\d+: it changed since you read it.*$/, "it changed after it was read")
       .replace(/^(?:Error: )?Unknown tool\b.*$/i, "")
       .replace(/^[a-z]+(?:_[a-z]+)+$/, (state) => state.replace(/_/g, " ")));
@@ -320,7 +321,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const body = opts.lazy && !hangOpen && !verbose ? lazyBodyHtml(live, opts.oneLine) : inner;
       const line = opts.line ?? deps.consoleCallHtml(trace, presentation, verbose) + lineResult;
       const head = deps.toolHeadHtml({
-        ...presentation, line: opts.oneLine ? rowIconHtml(trace) + line + (expandable ? ROW_CHEV : ROW_CHEV_EMPTY) : line, title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
+        ...presentation, line: opts.oneLine ? rowIconHtml(trace) + line + (expandable ? ROW_CHEV : ROW_CHEV_EMPTY) : line, title: toolTitle(trace, label), expandable, open: revealed, openKind, openId,
         contextHost: "",
       });
       const showHang = Boolean((lineResult ? "" : result) || preview || inner);

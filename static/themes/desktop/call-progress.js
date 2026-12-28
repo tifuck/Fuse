@@ -1,3 +1,4 @@
+import { resultLabel, toolKey, toolTitle } from '../../chat/traces/semantics.js';
 import { transcriptTools } from '../../chat/traces/semantics.js';
 
 // call-progress presentation. Dependencies are live getters supplied by index.js.
@@ -14,10 +15,8 @@ function ccCallClockHtml(trace, presentation) {
       const since = deps.ccSince(trace);
       return `<span class="chat-console-took" data-cc-clock="elapsed" data-since="${since}">${deps.ccElapsedText(since)}</span>`;
     }
-    // A settled Await's line already says how long ("Agent "…" finished ·
-    // 41s", or "still running"); a header clock beside it would be a second,
-    // different number.
-    if (name === "get_subagent_output") return "";
+    // A settled file row ends with its size or diff; a report has its own line.
+    if (name === "get_subagent_output" || (presentation.state === "done" && ["search_replace", "write_file"].includes(name))) return "";
     // A Wait's elapsed_ms and duration_ms belong to the command it waited on;
     // its own time is the call's.
     const ms = Number(name === "run_terminal_command"
@@ -149,7 +148,11 @@ function ccAgentDoneText(trace) {
 function consoleOnlyFold(trace, presentation, verbose) {
     const { running, failed, interrupted } = presentation;
     const name = trace && trace.name;
+    if (trace.startedOnly) return { status: name === "monitor" ? "" : "in the background", preview: "", full: "" };
     if (interrupted && !running) return ccInterruptedFold(trace, name === "run_terminal_command");
+    if (name === "get_subagent_output" && (running || (!failed && (deps.executionPending(trace) || trace.preview === "still running")))) {
+      return { status: running ? "Waiting for the agent…" : "Still running", preview: "", full: "" };
+    }
     // Wait (Fuse's get_command_output) blocks on a background command; a terminal
     // agent has no such call, so it reads as what it does.
     if (name === "get_command_output" && running) return { status: "Waiting for output…", preview: "", full: "" };
@@ -341,53 +344,7 @@ function consoleMonitorEventHtml(trace, key) {
     );
   }
 
-// A delivered subagent report, worded as a terminal agent words its notification:
-// Agent "<description>" finished / failed: <error> / was stopped. The first
-// lines of the report sit under it; the rest opens in place, and the name
-// opens the agent's pane.
-function consoleAgentNoticeHtml(trace, key) {
-    const label = deps.ccFlat(trace.description) || "subagent";
-    // A resume notice (the user restarted the child) is not a report.
-    const resumed = trace.state === "running";
-    const stopped = trace.status === "interrupted";
-    const failed = trace.status === "error";
-    const head = resumed ? `Agent “${label}” was resumed`
-      : stopped ? `Agent “${label}” was stopped`
-      : failed ? `Agent “${label}” failed: ${deps.ccClip(deps.providerErrorLine(deps.ccFlat(trace.error)).replace(/^Subagent failed:\s*/i, "") || "Unknown error", 160)}`
-      : `Agent “${label}” finished`;
-    const tone = resumed ? "plain" : stopped ? "gold" : failed ? "red" : "green";
-    const body = failed || resumed ? "" : String(trace.summary || "").replace(/\r\n?/g, "\n").replace(/^\s*\n|\s+$/g, "");
-    const lines = body ? body.split("\n") : [];
-    // The preview is the report's first lines of text; the whole report,
-    // blank lines included, opens in place.
-    const filled = lines.filter((line) => line.trim());
-    const show = filled.length === 3 ? 3 : 2;
-    const hidden = Math.max(0, filled.length - show);
-    const branch = `<span class="chat-console-branch" aria-hidden="true">└</span>`;
-    const text = (rows) => `<div class="chat-console-report">${rows.map((line) => `<div>${deps.escapeHtml(line) || " "}</div>`).join("")}</div>`;
-    const open = trace.child_id
-      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent ↗</span></button>`
-      : "";
-    const headText = `<span class="chat-console-notice-text">${deps.escapeHtml(head)}</span>`;
-    const preview = lines.length
-      ? `<div class="chat-console-hang is-expanded${hidden ? " is-event-preview" : ""}">${branch}<div class="chat-console-hang-body">${text(filled.slice(0, show))}` +
-        (hidden ? `<div class="chat-console-dim is-event-more" data-step-toggle>… +${hidden} ${hidden === 1 ? "line" : "lines"}</div>` : "") + `</div></div>`
-      : "";
-    const headHtml = hidden
-      ? `<div class="chat-step-head"><button type="button" class="chat-step-toggle chat-console-notice-text" data-step-toggle aria-expanded="false">${deps.escapeHtml(head)}</button>${open}</div>`
-      : `<div class="chat-step-head">${headText}${open}</div>`;
-    const reveal = hidden
-      ? `<div class="chat-step-reveal"><div class="chat-step-reveal-inner"><div class="chat-console-hang is-expanded">${branch}<div class="chat-console-hang-body">${text(lines)}</div></div></div></div>`
-      : "";
-    return (
-      `<li class="chat-step is-console-notice is-agent-report is-${tone}${hidden ? " is-event" : ""}" data-agent-report="${deps.escapeHtml(trace.child_id || "")}"${hidden ? ` data-step="${deps.escapeHtml(key)}"` : ""}>` +
-      `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main">${headHtml}${preview}${reveal}</div></li>`
-    );
-  }
-
-// Finished background work: subagent reports share one card, drawn like the
-// Activity pane's rows; each finished command or monitor is one line.
+// Deliveries and completed waits share one expandable line.
 function dkLedgerTone(trace) {
     const state = deps.executionState(trace);
     if (trace.status === "interrupted" || ["cancelled", "interrupted", "lost"].includes(state) || (trace.name === "monitor" && state === "timed_out")) return "stopped";
@@ -396,57 +353,31 @@ function dkLedgerTone(trace) {
     return exit === null || exit === 0 ? "done" : "failed";
   }
 
-// A report's opening lines as one paragraph, with its inline code and bold.
-function dkReportPreview(text) {
-    const flat = String(text || "").split("\n").map((line) => line.trim().replace(/^(#+|[-*]|\d+\.)\s+/, ""))
-      .filter((line) => line && !/^(-{3,}|\*{3,})$/.test(line)).slice(0, 4).join(" ");
-    return deps.escapeHtml(deps.ccClip(flat, 400)).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-  }
-
-function dkReportRowHtml(trace) {
-    const tone = dkLedgerTone(trace);
-    const name = deps.ccFlat(trace.description) || "Subagent";
-    const sub = tone === "failed"
-      ? deps.escapeHtml(deps.providerErrorLine(deps.ccFlat(trace.error)).replace(/^Subagent failed:\s*/i, ""))
-      : dkReportPreview(trace.summary);
-    const state = tone === "stopped" ? "Stopped" : tone === "failed" ? "Failed" : "";
-    const open = trace.child_id
-      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent ${deps.escapeHtml(name)}">Open</button>` : "";
-    return (
-      `<li class="dk-report is-${tone}"><span class="dk-ledger-dot" aria-hidden="true"></span>` +
-      `<div class="dk-report-text"><span class="dk-report-name">${deps.escapeHtml(name)}</span>${sub ? `<span class="dk-report-sub">${sub}</span>` : ""}</div>` +
-      `<span class="dk-report-side">${state ? `<span class="dk-ledger-state">${state}</span>` : ""}${open}</span></li>`
-    );
-  }
-
-function dkReportsHtml(traces) {
-    return (
-      `<li class="chat-step is-dk-reports"><div class="chat-step-main">` +
-      `<ul class="dk-reports" role="list" aria-label="Subagent reports">${traces.map(dkReportRowHtml).join("")}</ul></div></li>`
-    );
-  }
-
 function dkFinishLineHtml(trace, key, open) {
     const tone = dkLedgerTone(trace);
     const monitor = trace.name === "monitor";
-    const name = deps.ccFlat(trace.description) || (monitor ? deps.ccFlat(trace.url) : deps.ccFlat(deps.displayCommand(trace))) || (monitor ? "Monitor" : "Command");
-    const exit = deps.shellExitCode(trace);
-    const took = Number(trace.latency_ms ?? trace.duration_ms);
-    const verb = tone === "stopped" ? "stopped" : tone === "failed" ? "failed" : monitor ? "ended" : "finished";
-    const side = tone === "failed" && exit !== null && exit !== 0 ? `Exit ${exit}`
-      : tone === "done" && Number.isFinite(took) && took > 0 ? deps.ccDuration(Math.max(1000, took)) : "";
-    const output = monitor || typeof trace.output !== "string" ? "" : deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "");
-    const lines = output ? output.split("\n") : tone === "failed" && trace.error ? [trace.error] : [];
+    const agent = trace.agentReport;
+    const name = deps.ccFlat(trace.description) || (agent ? deps.agentSubject(trace) || "Subagent"
+      : (monitor && deps.ccFlat(trace.url)) || deps.ccFlat(deps.displayCommand(trace)) || (monitor ? "Monitor" : "Command"));
+    const took = Number(trace.execution_duration_ms ?? trace.latency_ms ?? trace.duration_ms);
+    const side = !agent && tone === "done" && took > 0 ? deps.ccDuration(Math.max(1000, took)) : "";
+    const action = agent && trace.child_id ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent ${deps.escapeHtml(name)}">Open</button>` : "";
+    const output = agent ? trace.state === "running" ? "" : trace.summary || trace.error
+      : deps.cleanToolOutput(trace, trace.output ?? trace.summary ?? "").trimEnd();
     const text = `<span class="dk-finish-dot" aria-hidden="true"></span><span class="dk-finish-name">${deps.escapeHtml(name)}</span>` +
-      `<span class="dk-finish-verb">${verb}</span>${side ? `<span class="dk-finish-side">${side}</span>` : ""}`;
-    if (!lines.length) {
-      return `<li class="chat-step is-dk-finish is-${tone}"><div class="chat-step-main"><div class="chat-step-head"><span class="dk-finish-line">${text}</span></div></div></li>`;
-    }
-    return (
-      `<li class="chat-step is-dk-finish is-${tone}" data-step="${deps.escapeHtml(key)}"><div class="chat-step-main">` +
-      `<div class="chat-step-head"><button type="button" class="chat-step-toggle dk-finish-line" data-step-toggle aria-expanded="${open}">${text}</button></div>` +
-      `<div class="chat-step-reveal${open ? " is-open" : ""}"><div class="chat-step-reveal-inner"><pre class="chat-console-out is-stdout">${deps.consoleTailHtml(lines, 12, false).html}</pre></div></div></div></li>`
-    );
+      `<span class="dk-finish-verb">${resultLabel(trace)}</span>${side ? `<span class="dk-finish-side">${side}</span>` : ""}`;
+    const error = !agent && trace.error && !String(output).includes(trace.error) ? trace.error : "";
+    const body = agent ? `<div class="chat-console-report">${deps.escapeHtml(output).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div>`
+      : `<pre class="chat-console-out is-stdout">${deps.renderAnsi([output, error].filter(Boolean).join("\n"))}</pre>`;
+    const content = output || error;
+    const title = deps.escapeHtml(agent ? name : toolTitle(trace, name));
+    const line = content
+      ? `<button type="button" class="chat-step-toggle dk-finish-line" data-step-toggle aria-expanded="${open}" title="${title}">${text}</button>`
+      : `<span class="dk-finish-line" title="${title}">${text}</span>`;
+    const attr = agent ? "data-agent-report" : "data-execution";
+    const reveal = content ? `<div class="chat-step-reveal${open ? " is-open" : ""}"><div class="chat-step-reveal-inner">${body}${deps.consoleTruncationNote(trace)}</div></div>` : "";
+    return `<li class="chat-step is-dk-finish is-${tone}" ${attr}="${deps.escapeHtml(deps.executionIdentity(trace))}" data-step="${deps.escapeHtml(key)}"><div class="chat-step-main">` +
+      `<div class="chat-step-head">${line}${action}</div>${reveal}</div></li>`;
   }
 
 // Result rows for background work handed to the main agent: a wake turn's
@@ -456,19 +387,11 @@ function consoleAutoStepsHtml(msg) {
     const traces = msg.autoSteps || [];
     const openMap = msg.stepOpen || {};
     const out = [];
-    const reports = [];
-    let at = -1;
     for (let i = 0; i < traces.length; i += 1) {
       const trace = traces[i];
-      const key = "wake-" + (msg.id || "") + "-" + i;
+      const key = trace.id ? toolKey(trace, i) : "wake-" + (msg.id || "") + "-" + i;
       if (trace.repeat) continue;
-      if (trace.agentReport) {
-        if (at < 0) { at = out.length; out.push(""); }
-        reports.push(trace);
-        continue;
-      }
-      // Subagent calls show in the agents pane, not as rows here.
-      if (["spawn_subagent", "get_subagent_output", "kill_subagent", "list_subagents"].includes(trace.name)) continue;
+
       if (trace.name === "monitor" && trace.backgroundResult && trace.status === "running") {
         out.push(consoleMonitorEventHtml(trace, key));
         continue;
@@ -479,7 +402,6 @@ function consoleAutoStepsHtml(msg) {
       }
       out.push(deps.toolStepHtml(trace, key, false, deps.stepOpenAt(openMap, key), openMap, { oneLine: true }));
     }
-    if (reports.length) out[at] = dkReportsHtml(reports);
     return out.join("");
   }
 
@@ -586,5 +508,5 @@ const CC_CALL_NAMES = {
     read_transcript: "Transcript",
   };
 
-  return { ccCallClockHtml, ccSpawnLine, ccSpawnModel, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES };
+  return { ccCallClockHtml, ccSpawnLine, ccSpawnModel, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, dkFinishLineHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES };
 }

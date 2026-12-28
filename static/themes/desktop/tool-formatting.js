@@ -77,6 +77,7 @@ function toolSubject(trace) {
     if (Object.hasOwn(lookupVerbs, trace.name)) return lookupSubject(trace);
     const name = trace.name;
     if (name === "monitor") return toolText(trace.url || displayCommand(trace) || deps.executionIdentity(trace) || "watch");
+    if (name === "get_command_output" && trace.description) return toolText(trace.description);
     if (deps.isShellExecTool(name)) return toolText(commandFor(trace) || "command");
     if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
       const range = name === "read_file" && Number.isFinite(trace.offset) ? ` :${trace.offset}${Number.isFinite(trace.limit) ? `–${trace.offset + trace.limit - 1}` : ""}` : "";
@@ -161,7 +162,7 @@ function commandOrigin(trace) {
 function agentSubject(trace) {
     const description = stripPreview(agentDescriptionFor(trace), 60);
     if (description) return description;
-    if (trace && trace.status === "error") return "";
+    if (trace && (trace.status === "error" || trace.name === "get_subagent_output")) return "";
     return stripPreview(trace && trace.preview, 80);
   }
 
@@ -287,39 +288,36 @@ function consoleArgText(value, cap = 90) {
 function consoleCallHtml(trace, presentation, full = false) {
     const name = trace && trace.name;
     const running = Boolean(presentation && presentation.running);
-    const host = trace.host || "";
-    const hostHtml = host ? `<span class="chat-tool-host" title="Machine ${deps.escapeHtml(host)}">${deps.escapeHtml(host)}</span>` : "";
     const clock = (presentation) ? deps.ccCallClockHtml(trace, presentation) : "";
     // Console: a running call reads as a terminal agent's live line, one row
     // counting up ("Running npm test · 12s"); it prints as Bash(…) once done.
     const pending = /^(queued|stopping)$/i.test(presentation && presentation.statusLabel);
     const live = (running) && !full && !deps.toolBackground(trace) && !pending ? deps.ccLiveText(trace, 1000) : "";
-    if (live) return `<span class="chat-console-call is-live">${deps.escapeHtml(live)}</span>${hostHtml}${clock}`;
+    if (live) return `<span class="chat-console-call is-live">${deps.escapeHtml(live)}</span>${clock}`;
     if ((running) && name === "run_terminal_command" && pending) {
-      return `<span class="chat-console-call is-live">${deps.escapeHtml(presentation.statusLabel)}</span>${hostHtml}${clock}`;
+      return `<span class="chat-console-call is-live">${deps.escapeHtml(presentation.statusLabel)}</span>${clock}`;
     }
     const verb = sentenceVerb(deps.consoleVerb(name, trace), name, presentation, trace);
     if (name === "list_subagents") {
-      // A bare call keeps the shared tail too: one clock and one host badge
-      // per call, like every other row.
-      return `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span></span>${hostHtml}${clock}`;
+      return `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span></span>${clock}`;
     }
     if (name === "todo_write") {
       // The row says what the call changed: "Added 3 todos, marked 1 finished".
       const said = running ? "Updating todos" : presentation?.failed ? "Could not update todos" : todoChange(trace);
       const cut = said.indexOf(" ");
       return `<span class="chat-console-call is-described"><span class="chat-tool-action">${deps.escapeHtml(said.slice(0, cut))}</span>` +
-        `<span class="chat-console-val">${deps.escapeHtml(said.slice(cut + 1))}</span></span>${hostHtml}${clock}`;
+        `<span class="chat-console-val">${deps.escapeHtml(said.slice(cut + 1))}</span></span>${clock}`;
     }
     const described = shellDescription(trace, presentation, full);
     if (described) {
       // The description is the row's sentence (rowSentence). A description
       // that does not start with a verb keeps "Ran" before it.
-      const sentence = rowSentence(described, presentation, shellExitError(trace, presentation), trace.kind === "not_run");
+      const sentence = trace.startedOnly ? { lead: "Started", rest: `“${described}”` }
+        : rowSentence(described, presentation, shellExitError(trace, presentation), trace.kind === "not_run");
       const lead = sentence ? sentence.lead : verb;
       const rest = sentence ? sentence.rest : described;
       return `<span class="chat-console-call is-described"><span class="chat-tool-action">${deps.escapeHtml(lead)}</span>` +
-        `${rest ? `<span class="chat-console-val">${deps.escapeHtml(rest)}</span>` : ""}</span>${hostHtml}${clock}`;
+        `${rest ? `<span class="chat-console-val">${deps.escapeHtml(rest)}</span>` : ""}</span>${clock}`;
     }
     let inner = "";
     // "in src" after a pattern: where it searched, quieter than the pattern.
@@ -340,7 +338,7 @@ function consoleCallHtml(trace, presentation, full = false) {
       // Wait and Stop Task name their target: the command's description, else
       // the command itself (an interrupted call carries only the job id).
       const id = trace.command_id || trace.child_id || trace.job_id;
-      const described = (name === "kill_command" ? deps.ccFlat(trace.description) : "") || commandOrigin(trace)?.description;
+      const described = deps.ccFlat(trace.description) || commandOrigin(trace)?.description;
       prose = Boolean(described);
       // A job's title is quoted, so it reads as a name mid-sentence.
       inner = described ? `“${consoleArgText(described, 140)}”` : consoleArgText(commandFor(trace) || (id ? `job ${id}` : "command"), 140);
@@ -400,7 +398,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     const call = inner
       ? `<span class="chat-console-call${prose ? " is-described" : ""}"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span><span class="chat-console-paren">(</span><span class="chat-console-val">${val}</span><span class="chat-console-paren">)</span></span>`
       : `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span></span>`;
-    return call + hostHtml + clock;
+    return call + clock;
   }
 
 // A described shell call's line is its description; the command shows when

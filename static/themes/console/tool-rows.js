@@ -1,3 +1,4 @@
+import { resultLabel, toolTitle } from '../../chat/traces/semantics.js';
 // tool-rows presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function toolImage(trace) {
@@ -192,10 +193,11 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       if (opts.part === "body") return inner;
       const expandable = !verbose && Boolean(fold.full || command);
       // A finished write or edit is one line, as in Desktop and Tail:
-      // Update(path) +3 −1, Write(path) Created 412 bytes. Its diff opens under it.
-      const stat = !verbose && !running && !failed && !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleFileStatHtml(fold.status) : "";
+      // Update(path) +3 −1, Write(path) 1.4 KB. Its diff opens under it.
+      const stat = trace.backgroundResult ? resultLabel(trace)
+        : !verbose && !running && !failed && !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleFileStatHtml(fold.status) : "";
       const head = deps.toolHeadHtml({
-        ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose) + (stat ? `<span class="chat-console-took chat-console-stat"> ${stat}</span>` : ""), title: trace.command || trace.path || trace.url || label, expandable, open: revealed, openKind, openId,
+        ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose) + (stat ? `<span class="chat-console-took chat-console-stat"> ${stat}</span>` : ""), title: toolTitle(trace, label), expandable, open: revealed, openKind, openId,
         contextHost: "",
       });
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;

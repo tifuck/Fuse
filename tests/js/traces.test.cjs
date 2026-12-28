@@ -63,6 +63,14 @@ test('saved tools retain script ownership, source and gate status', () => {
   assert.equal(script.kind, 'not_run');
 });
 
+test('write sizes use the new file in the receipt, or the complete UTF-8 body', () => {
+  assert.equal(sem.writeSize({ output: 'From host qa-box:\ncreated notes.md (1434 bytes)' }), 1434);
+  assert.equal(sem.writeSize({ output: 'overwrote a (copy) (0 bytes; was 3600 bytes)', content: 'old' }), 0);
+  assert.equal(sem.writeSize({ preview: 'wrote a (19 bytes)' }), 19);
+  assert.equal(sem.writeSize({ content: 'café\n' }), 6);
+  assert.equal(sem.writeSize({ preview: '+18 lines' }), null);
+});
+
 test('execution identity, state and pending', () => {
   assert.equal(sem.executionIdentity(null), '');
   assert.equal(sem.executionIdentity({ job_id: 'j', child_id: 'c', command_id: 'cmd' }), 'cmd');
@@ -166,6 +174,71 @@ test('a Wait is an invocation: done once returned, never spinning for its child'
       assert.equal(m.toolPresentation(trace, false).interrupted, true);
     }
   }
+});
+
+test('a joined subagent carries the same report as delivery, not the preview or wait envelope', () => {
+  const text = '<task id="child" state="completed">\n<summary>Check build</summary>\n<task_result>\nFull\nreport\n</task_result>\n</task>';
+  const trace = { id: 'wait', parent: 'code', name: 'get_subagent_output', child_id: 'child', status: 'done',
+    preview: 'Fu', summary: 'Full', output: `Subagent completed; waited 3s.\n${text}` };
+  const [auto] = sem.deliveryTraces(text);
+  assert.deepEqual(sem.waitResult(trace), { ...trace, ...auto, preview: '' });
+  assert.equal(sem.waitResult({ ...trace, output: text.split('</task_result>')[0], truncated: true }).summary, 'Full\nreport');
+  assert.equal(sem.waitResult({ ...trace, output: '' }).summary, 'Full');
+  assert.equal(sem.waitResult({ ...trace, status: 'error', output: text.replaceAll('task_result', 'task_error').replace('completed', 'error') }).status, 'error');
+  assert.equal(sem.waitResult({ ...trace, output: text.replace('completed', 'running') }), null);
+  assert.equal(sem.waitResult({ ...trace, child_id: 'other' }), null);
+  assert.equal(trace.name, 'get_subagent_output');
+});
+
+test('pending, missing and abandoned waits never turn into completions', () => {
+  for (const name of ['get_command_output', 'get_subagent_output']) {
+    const trace = { name, status: 'done', child_id: 'c', preview: 'still running' };
+    for (const execution_status of ['queued', 'running', 'cancelling', undefined]) {
+      assert.equal(sem.waitResult({ ...trace, execution_status }), null);
+    }
+    assert.equal(sem.waitResult({ ...trace, status: 'error', error: 'not found' }), null);
+    assert.equal(sem.waitResult({ ...trace, status: 'interrupted' }), null);
+    assert.equal(sem.waitResult({ ...trace, status: 'running', summary: 'partial' }), null);
+  }
+});
+
+test('a terminal command wait keeps its own output, identity and job outcome', () => {
+  const trace = { name: 'get_command_output', id: 'wait', command_id: 'job', status: 'done', execution_status: 'completed',
+    output: 'done', exit_code: 0, call_duration_ms: 10, execution_duration_ms: 12345 };
+  const joined = sem.waitResult(trace);
+  assert.deepEqual(joined, { ...trace, name: 'run_terminal_command', state: 'completed', background: true, backgroundResult: true });
+  assert.equal(sem.resultLabel(joined), 'finished');
+  assert.equal(sem.resultLabel(sem.waitResult({ ...trace, exit_code: 7 })), 'exit 7');
+  assert.equal(sem.resultLabel(sem.waitResult({ ...trace, state: 'timed_out' })), 'timed out');
+  assert.equal(sem.resultLabel(sem.waitResult({ ...trace, state: 'lost' })), 'stopped');
+  assert.equal(sem.waitResult({ ...trace, event_count: 0 }).name, 'monitor');
+  assert.equal(sem.waitResult({ ...trace, command: 'run_code: Compile' }).name, 'run_code');
+});
+
+test('only a terminal result separates a background launch from its outcome, without changing history', async () => {
+  const { createRowEntry } = require('../../static/chat/traces/rows.js');
+  const launch = { id: 'launch', name: 'run_terminal_command', background: true, child_id: 'job', status: 'done', state: 'completed', exit_code: 2 };
+  const wait = { id: 'wait', name: 'get_command_output', child_id: 'job', status: 'done', state: 'running' };
+  const msg = { tools: [launch, wait] };
+  const row = createRowEntry({ messages: [msg], toolPresentation: merge().toolPresentation });
+  assert.equal(row({ trace: wait }, 1).type, 'tool');
+  assert.equal(row({ trace: launch }, 0).trace, launch);
+  await tick();
+  msg.tools.push({ ...wait, id: 'last', state: 'completed', exit_code: 2 });
+  assert.equal(row({ trace: launch }, 0).trace.startedOnly, true);
+  assert.equal(launch.exit_code, 2);
+  assert.equal(row({ trace: wait }, 1).type, 'tool');
+  const joined = row({ trace: msg.tools[2] }, 2);
+  assert.equal(joined.type, 'delivery');
+  assert.equal(joined.segmentIndex, 2);
+  assert.equal(joined.result.id, 'last');
+  assert.equal(sem.resultLabel(joined.result), 'exit 2');
+  const task = { id: 'join', name: 'get_subagent_output', status: 'done', child_id: 'agent', summary: 'Ready' };
+  assert.equal(row({ trace: task }, 3).type, 'delivery');
+  const nested = row({ trace: { ...task, parent: 'script' } }, 4);
+  assert.equal(nested.type, 'tool');
+  assert.equal(nested.trace.parent, 'script');
+  assert.equal(nested.trace.agentReport, true);
 });
 
 // Calls are changed in place as events arrive, so a kept signature may never be trusted by identity.

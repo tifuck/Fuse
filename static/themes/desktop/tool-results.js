@@ -1,3 +1,4 @@
+import { writeSize } from '../../chat/traces/semantics.js';
 // tool-results presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function consoleDiffRows(text) {
@@ -192,7 +193,7 @@ function consoleFold(trace, presentation, verbose, oneLine = false) {
       if (diff) {
         const { added, removed } = consoleEditCounts(trace);
         const text = consoleChangeText(added, removed);
-        return { status: text || (name === "write_file" ? status : "Updated"), preview: consoleDiffHtml(diff, { numbers: name !== "search_replace" || /^@@\s+-\d+/.test(diff) }), full: "" };
+        return { status: name === "write_file" && status ? status : text || "Updated", preview: consoleDiffHtml(diff, { numbers: name !== "search_replace" || /^@@\s+-\d+/.test(diff) }), full: "" };
       }
       if (name === "search_replace") return { status, preview: "", full: "" };
       const body = typeof trace.content === "string" ? trace.content.replace(/\s+$/, "") : "";
@@ -219,14 +220,15 @@ function consoleFold(trace, presentation, verbose, oneLine = false) {
       // output. Its saved state is the command's at that moment: "Still
       // running" only while the command still runs, else what happened then.
       const wait = name === "get_command_output";
-      const origin = wait && deps.executionState(trace) === "running" ? deps.commandOrigin(trace) : null;
+      const pending = wait && deps.executionPending(trace);
+      const origin = pending ? deps.commandOrigin(trace) : null;
       const stillRunning = !origin || deps.executionPending(origin) || deps.toolPresentation(origin, true).running;
       // A failure prints red with its "Error: " mark, like every other family
       // (ccErrorFold); an error that already carries a mark is kept verbatim.
       const reason = failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status;
       const failedHead = failed && !/^(Error|Cancelled|Not run): /.test(reason) ? `Error: ${reason}` : reason;
       const head = nonzero ? `Exit code ${exit}` : failed ? failedHead
-        : wait ? (deps.executionState(trace) !== "running" ? "" : stillRunning ? "Still running" : "Returned while the command was still running")
+        : wait ? (!pending ? "" : stillRunning ? "Still running" : "Was still running")
         : deps.toolBackground(trace) ? status : "";
       const note = typeof consoleTruncationNote === "function" ? consoleTruncationNote(trace) : "";
       if (empty) return { status: head || (note ? "" : "(No output)"), preview: note, full: "", keep: nonzero || Boolean(note) };
@@ -433,15 +435,8 @@ function consoleResultLine(trace, presentation) {
       return hosts.length > 1 ? `Copied to ${hosts.length} hosts` : hosts.length ? `Copied to ${hosts[0]}` : "Copied";
     }
     if (name === "write_file") {
-      // The row's own line names the file: this says only what happened to it.
-      const n = typeof trace.content === "string" ? trace.content.replace(/\s+$/, "").split("\n").length : 0;
-      if (n) return `Wrote ${n} line${n === 1 ? "" : "s"}`;
-      // The write receipt says whether the file was created or replaced, and its size.
-      const receipt = typeof trace.output === "string"
-        ? deps.cleanToolOutput(trace, trace.output).trim().match(/^(created|wrote|overwrote) .+ \((\d+) bytes(?:; was (\d+) bytes)?\)$/) : null;
-      if (!receipt) return "";
-      const verb = { created: "Created", wrote: "Wrote", overwrote: "Overwrote" }[receipt[1]];
-      return `${verb} ${deps.ccBytes(Number(receipt[2]))}${receipt[3] ? ` (was ${deps.ccBytes(Number(receipt[3]))})` : ""}`;
+      const bytes = writeSize(trace);
+      return bytes == null ? "" : deps.ccBytes(bytes);
     }
     if (name === "search_replace") {
       const { added, removed } = consoleEditCounts(trace);
@@ -505,16 +500,15 @@ function consoleResultLine(trace, presentation) {
       return lines ? (lines[1] === lines[2] ? `line ${lines[1]}` : `lines ${lines[1]}–${lines[2]} of ${lines[3]}`) : deps.shortToolText(String(trace.preview || ""), 80);
     }
     if (name === "get_subagent_output") {
-      const subject = deps.agentSubject(trace) || "subagent";
       // A join that returned while its child was still going is stored done
       // with execution_status running (chat_runtime rewrites the call, not
       // the child). Same signal the bash Wait reads; "finished" here is a lie.
-      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") {
-        return `Agent “${subject}” still running`;
+      if (deps.executionPending(trace) || String(trace.preview || "") === "still running") {
+        return "Still running";
       }
       const took = consoleDurationLabel(trace);
       const verb = presentation.failed ? "failed" : presentation.interrupted ? "stopped" : "finished";
-      return took ? `Agent “${subject}” ${verb} · ${took}` : `Agent “${subject}” ${verb}`;
+      return took ? `${verb} in ${took}` : verb;
     }
     if (name === "monitor") {
       const n = Number(trace.event_count);

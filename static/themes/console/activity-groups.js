@@ -189,7 +189,7 @@ function ccGroupHtml(group, msg, live, active, openMap, thinking, rowsHtml) {
       latestThought = undefined;
       const trace = item.entry.trace;
       const presentation = deps.toolPresentation(trace, live);
-      if (presentation.failed && !deps.ccStartedOnly(trace, presentation)) errored = true;
+      if (presentation.failed) errored = true;
       if (presentation.running && !deps.toolBackground(trace)) {
         const since = ccSince(trace);
         runningSince = Math.max(runningSince, since);
@@ -357,8 +357,8 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       const p = deps.toolPresentation(entry.trace, live);
       if (cls.kind === "silent") return p.interrupted;
       // Background work whose ending a later row reports did not fail here.
-      const bad = !deps.ccStartedOnly(entry.trace, p) && (p.failed || p.interrupted || (entry.trace.name === "run_terminal_command" && p.state === "warning" &&
-        deps.ccExitMeaning(deps.displayCommand(entry.trace), deps.shellExitCode(entry.trace)).isError));
+      const bad = p.failed || p.interrupted || (entry.trace.name === "run_terminal_command" && p.state === "warning" &&
+        deps.ccExitMeaning(deps.displayCommand(entry.trace), deps.shellExitCode(entry.trace)).isError);
       return at === newest || p.running || bad;
     };
     let i = 0;
@@ -453,7 +453,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
     // A started background call also follows the later row that reports its end.
     const callSig = (trace) => {
       const presentation = deps.toolPresentation(trace, live);
-      return `${deps.tracesSig([trace])}:${presentation.state}:${deps.ccStartedOnly(trace, presentation) ? 1 : 0}`;
+      return `${deps.tracesSig([trace])}:${presentation.state}`;
     };
     // A call on its own prints as its full row; one inside a line, as a row of the line's tree.
     const callRow = (item, nested = false) => ({ key: item.key, sig: `${callSig(item.entry.trace)}${nested ? ":tree" : ""}`,

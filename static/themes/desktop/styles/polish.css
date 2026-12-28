@@ -114,8 +114,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-md-table { border-radius: var(--dk-fill-r); }
   & .dk-call-box .dk-code-part + .dk-code-part { border-top: 0; }
   /* Their text reads at the work size, in the work greys. */
-  & :is(.chat-step.is-dk-finish .dk-finish-line, .chat-step.is-dk-reports :is(.dk-report-name, .dk-report-side, .dk-report-side > .chat-step-open), .chat-error-continue, .chat-compact-mark) { font-size: var(--console-type); }
-  & .chat-step.is-dk-reports .dk-report-name { font-weight: 400; }
+  & :is(.chat-step.is-dk-finish .dk-finish-line, .chat-step.is-dk-finish :is(.chat-step-open, .chat-console-report), .chat-error-continue, .chat-compact-mark) { font-size: var(--console-type); }
   & .chat-console-notice-text { color: var(--dk-mute, var(--mute)); }
   & .chat-step.is-dk-finish .dk-finish-side { margin-left: 2px; color: var(--dk-mute, var(--mute)); font-size: inherit; }
   & .chat-compact-mark { border-color: var(--dk-card-line, var(--line)); color: var(--dk-mute, var(--mute)); }
