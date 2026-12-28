@@ -17,9 +17,9 @@ function normalizeTodos(raw) {
 }
 
 // —— The todo list ——
-// todo_write prints a plain call row; the list itself lives in the section
-// above the composer. The model re-sends the whole list on every call, so a
-// list is the newest successful call in ONE message:
+// The header opens the list for the transcript on screen. The model re-sends
+// the whole list on every call, so a list is the newest successful call in
+// ONE message:
 // the main chat's section reads the thread's own messages, a subagent's reads
 // that child's message. Nothing is looked up by tool id across messages (ids
 // restart in every run: a parent and a child can both own "ts_0_0"), so one

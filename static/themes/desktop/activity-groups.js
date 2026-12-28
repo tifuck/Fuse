@@ -448,7 +448,9 @@ function consoleActivityRows(entries, msg, live) {
       if (entry.type === "reasoning") {
         const run = [entry];
         let j = i + 1;
-        while (j < entries.length && entries[j].type === "reasoning") run.push(entries[j++]);
+        // A hidden call can separate two independently timed thoughts.
+        while (j < entries.length && entries[j].type === "reasoning" &&
+          entries[j].segmentIndex === entry.segmentIndex + run.length) run.push(entries[j++]);
         i = j;
         // Thinking hidden: the status line says when the model is thinking.
         if (!deps.showThinking) continue;

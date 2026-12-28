@@ -1,3 +1,5 @@
+import { transcriptTools } from '../../chat/traces/semantics.js';
+
 // call-progress presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function ccCallClockHtml(trace, presentation) {
@@ -67,7 +69,7 @@ function ccCountsText(search, read, active) {
   }
 
 function ccAgentLastCall(recent) {
-    const items = Array.isArray(recent) ? recent : [];
+    const items = transcriptTools(recent);
     let search = 0;
     let read = 0;
     for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -90,7 +92,7 @@ function ccCallLine(item) {
   }
 
 function ccAgentProgressHtml(trace) {
-    const items = Array.isArray(trace.agent_recent) ? trace.agent_recent : [];
+    const items = transcriptTools(trace.agent_recent);
     if (!items.length) return "";
     const entries = [];
     items.forEach((item) => {

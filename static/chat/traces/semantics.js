@@ -75,6 +75,12 @@ function toolBackground(trace) {
   return Boolean(trace.background || (trace.name === "spawn_subagent" && trace.summary === "Background task started"));
 }
 
+// Todo updates feed the header, never the transcript. Filter the traces, not
+// the segments: thought clocks and disclosure keys use the segment indexes.
+function transcriptTools(tools) {
+  return Array.isArray(tools) ? tools.filter((trace) => trace?.name !== "todo_write") : [];
+}
+
 function toolKey(trace, index) {
   return `tool-${trace.id || index}`;
 }
@@ -341,4 +347,4 @@ function foldAutoCommandResults(rows) {
   });
 }
 
-export { EXECUTION_FIELDS, SETTLED_TOOL_STATUS, applyCommandResult, autoEventLabel, childBackedTool, countsLabel, deliveryTraces, envelopeItems, executionIdentity, executionPending, executionState, foldAutoCommandResults, isCodeOutputTool, isShellExecTool, mapAgentToolStatus, parseCommandResults, runIsActive, shellExitCode, shellExitOnly, toolBackground, toolFailed, toolIsCurrent, toolKey, wakeStepTrace };
+export { EXECUTION_FIELDS, SETTLED_TOOL_STATUS, applyCommandResult, autoEventLabel, childBackedTool, countsLabel, deliveryTraces, envelopeItems, executionIdentity, executionPending, executionState, foldAutoCommandResults, isCodeOutputTool, isShellExecTool, mapAgentToolStatus, parseCommandResults, runIsActive, shellExitCode, shellExitOnly, toolBackground, toolFailed, toolIsCurrent, toolKey, transcriptTools, wakeStepTrace };

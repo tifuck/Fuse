@@ -51,6 +51,17 @@ test('a chat at rest names the background work it waits for, without its subagen
   assert.equal(waitingText([{ status: 'running' }], [job(), job({ kind: 'monitor' })]), '1 background agent, 1 background command and 1 monitor');
 });
 
+test('todo calls stay available to the checklist but never enter transcript activity', () => {
+  const { transcriptTools } = require('../../static/chat/traces/semantics.js');
+  const { latestTodoState } = require('../../static/chat/transcript/todos.js');
+  const call = { id: 'code', name: 'run_code', status: 'done' };
+  const plan = { id: 'plan', name: 'todo_write', status: 'done', todos: [{ content: 'Ship it', status: 'pending' }] };
+  const msg = { tools: [plan, call, ...['running', 'error', 'interrupted'].map(status => ({ name: 'todo_write', status }))] };
+  assert.deepEqual(transcriptTools(msg.tools), [call]);
+  assert.equal(latestTodoState(msg).items[0].content, 'Ship it');
+  assert.equal(createLive({}).agentActivitySummary({ tool_counts: { todo_write: 3 } }), '');
+});
+
 test('after a compaction the plan is the list the reply worked from, else none, never an older one', () => {
   const { latestTodoState } = require('../../static/chat/transcript/todos.js');
   const msg = { id: 'm', tools: [{ id: 't', name: 'todo_write', todos: [{ content: 'Ship it', status: 'pending' }] }] };
