@@ -26,7 +26,7 @@ from .search import (
     source_id,
     wrap_results,
 )
-from .search.engine import FETCH_PER_MIN, SEARCH_PER_HOUR, SEARCH_PER_MIN
+from .search.engine import SEARCH_PER_HOUR, SEARCH_PER_MIN
 from .search.excerpts import attach_excerpts
 
 logger = logging.getLogger(__name__)
@@ -106,8 +106,8 @@ MAX_PARALLEL = 2
 MAX_QUERIES_PER_CALL = 8
 RESULT_CHARS = 6_000
 # Coding/agent runs last for hours and many steps; a chat reply is one short
-# answer. The per-run web budgets scale for coding runs; per-user provider
-# rate limits (search/engine.py) still bound total traffic.
+# answer. The per-run web budgets scale for coding runs; search queries and
+# automatic excerpts also have per-user rate limits (search/engine.py).
 CODING_WEB_BUDGET_SCALE = 4
 
 
