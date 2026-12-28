@@ -1,5 +1,5 @@
 """fetch_url backend: fetch_url's SSRF guard, redirects, domain policy, limits,
-content types, error shapes, page cache and per-user read limits.
+content types, error shapes, page cache and prefetch limits.
 
 DNS is the fake resolver from conftest (``dns``) and every request goes to the
 scripted transport (``web``), behind the real CappedTransport.
@@ -503,8 +503,7 @@ def test_page_dates_stay_distinct_on_cached_reads(web, dns, published):
     assert len(web.requests) == 1
 
 
-def test_cached_pages_serve_find_query_and_offset_reads_without_the_network(web, dns, monkeypatch):
-    monkeypatch.setattr(engine, "FETCH_PER_MIN", 1)
+def test_cached_pages_serve_find_query_and_offset_reads_without_the_network(web, dns):
     public(dns, "docs.example")
     body = "".join(f"<h2>Part {i}</h2><p>{'filler words ' * 300}</p>" for i in range(10))
     body += "<h2>Limits</h2><p>The deep-cache-marker sits in the final section.</p>"
@@ -522,7 +521,7 @@ def test_cached_pages_serve_find_query_and_offset_reads_without_the_network(web,
     rest, _, err = read("https://docs.example/guide", offset=first.next_offset)
     assert not err and rest.offset == FETCH_CHARS
     assert first.text + rest.text == first.full_text[:len(first.text) + len(rest.text)]
-    assert len(web.requests) == 1, "every later read came from the page cache, and spent no read budget"
+    assert len(web.requests) == 1, "every later read came from the page cache"
 
 
 def test_find_query_and_links_work_on_a_page_too_large_to_window_on_the_loop(web, dns):
@@ -562,42 +561,49 @@ def test_a_redirected_page_is_cached_under_both_urls_but_counted_once(web, dns, 
     assert len(web.requests) == requests, "both URLs are served from the one cached copy"
 
 
-def test_page_reads_are_rate_limited_per_user_with_a_separate_prefetch_budget(web, dns, monkeypatch):
-    monkeypatch.setattr(engine, "FETCH_PER_MIN", 1)
+def test_page_reads_across_chats_do_not_share_a_minute_limit(web, dns):
+    from app import chat_tools
+
+    public(dns, "docs.example")
+    web.page("https://docs.example/", page())
+    for thread in range(4):
+        budgets = {}
+        for i in range(8):
+            url = f"https://docs.example/{thread}/{i}"
+            text, trace = run(chat_tools.execute_tool(
+                "fetch_url", json.dumps({"url": url}), user_id=1, thread_id=thread + 1, allowed_urls=set(), budgets=budgets,
+            ))
+            assert trace["status"] == "done" and TEXT in text, text
+        assert budgets["fetches"] == 8
+    assert len(web.requests) == 32
+
+
+def test_only_uncached_prefetches_are_rate_limited_per_user(web, dns, monkeypatch):
     monkeypatch.setattr(engine, "PREFETCH_PER_MIN", 1)
-    public(dns, "a.example", "b.example", "c.example")
-    for host in ("a", "b", "c"):
-        web.page(f"https://{host}.example/", page())
+    public(dns, "docs.example")
+    web.page("https://docs.example/", page())
 
-    assert not read("https://a.example/", user_id=1)[2]
-    extract, _, err = read("https://b.example/", user_id=1)
-    assert extract is None and err.startswith("Page-read rate limit reached (shared by all your chats and agents).")
-    assert not read("https://b.example/", user_id=1, rate_kind="prefetch")[2], "search-time reads have their own budget"
-    assert read("https://c.example/", user_id=1, rate_kind="prefetch")[2].startswith("Page-read rate limit")
-    assert not read("https://c.example/", user_id=2)[2], "another user has their own budget"
+    assert not read("https://docs.example/a")[2]
+    assert not read("https://docs.example/b", rate_kind="prefetch")[2]
+    assert not read("https://docs.example/b", rate_kind="prefetch")[2], "cached excerpts are free"
+    extract, _, err = read("https://docs.example/c", rate_kind="prefetch")
+    assert extract is None and err == "Search excerpt rate limit reached."
+    assert len(web.requests) == 2
+    assert not read("https://docs.example/c", user_id=2, rate_kind="prefetch")[2], "another user has their own budget"
+    assert not read("https://docs.example/d")[2], "a spent excerpt budget never blocks explicit reads"
+    assert len(web.requests) == 4
 
 
-def test_a_page_read_waits_out_a_short_limit_instead_of_failing(web, dns, monkeypatch):
-    class Busy:  # full for the next two looks, then a slot frees within 10 ms
-        looks = 0
+def test_explicit_reads_never_wait_for_a_rate_limit_slot(web, dns, monkeypatch):
+    def busy(key, limit, window):
+        pytest.fail(f"explicit page read consulted the rate limiter: {key}")
 
-        def allow(self, key, limit, window):
-            self.looks += 1
-            return self.looks > 2
-
-        def retry_after(self, key, limit, window):
-            return 0.01
-
-    busy = Busy()
-    monkeypatch.setattr(engine, "limiter", busy)
+    monkeypatch.setattr(engine.limiter, "allow", busy)
     public(dns, "a.example")
     web.page("https://a.example/", page())
 
-    extract, _, err = read("https://a.example/", user_id=1)
-    assert extract is not None and not err and busy.looks == 3
-    # Search-time reads never wait: their excerpts are optional.
-    busy.looks = 0
-    assert read("https://a.example/x", user_id=1, rate_kind="prefetch")[2].startswith("Page-read rate limit")
+    extract, _, err = read("https://a.example/")
+    assert not err and TEXT in extract.text
 
 
 def test_only_public_https_links_of_a_page_become_readable(web, dns):

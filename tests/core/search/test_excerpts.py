@@ -31,7 +31,7 @@ def results():
 
 
 def test_each_querys_best_hits_are_read_first_and_carry_their_relevant_passage(web, dns, monkeypatch):
-    monkeypatch.setattr(engine, "FETCH_PER_MIN", 0)  # excerpts never spend the model's read budget
+    monkeypatch.setattr(engine, "SEARCH_PER_MIN", 0)  # excerpts have a separate budget from search queries
     serve(web, dns, "a0", "a1", "a2", "b0", "b1", "b2")
 
     out = run(attach_excerpts(results(), user_id=1, max_pages=3))

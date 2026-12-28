@@ -64,14 +64,7 @@ logger = logging.getLogger(__name__)
 MAX_QUERY = 400
 SEARCH_PER_MIN = 30
 SEARCH_PER_HOUR = 200
-FETCH_PER_MIN = 30  # per user, shared by a run and all of its subagents
-# Search-time page reads (excerpts for the top results) have their own
-# budget so they never use up the reads the model asks for itself.
-PREFETCH_PER_MIN = 60
-# A model's page read waits this long for the per-minute limit before it is refused:
-# refused at once, models sent the read straight back (2026-11-30..12-12: 79 page-read
-# refusals, 93% repeated within their run, mostly a run_code burst of parallel reads).
-FETCH_WAIT_S = 20.0
+PREFETCH_PER_MIN = 60  # automatic search excerpts only, never explicit page reads
 SEARCH_CONCURRENCY = 32
 MAX_QUERIES_PER_BULK = 8
 QUERY_DEADLINE = 6.0
@@ -582,40 +575,17 @@ def cache_ttl(bucket: str | None, kind: str) -> float | None:
     return 600.0
 
 
-def _allow(user_id: int, kind: str) -> bool:
-    per_min = {"fetch": FETCH_PER_MIN, "prefetch": PREFETCH_PER_MIN}.get(kind, SEARCH_PER_MIN)
+def _search_limit(user_id: int) -> str:
+    minute = f"chat-search:{user_id}"
+    hour = f"chat-search-h:{user_id}"
     # Minute first: a search the per-minute limit refuses must not spend the
     # hourly budget (a model retrying through refusals locked itself out).
-    if not limiter.allow(f"chat-{kind}:{user_id}", per_min, 60):
-        return False
-    return kind != "search" or limiter.allow(f"chat-{kind}-h:{user_id}", SEARCH_PER_HOUR, 3600)
-
-
-async def _admit(user_id: int, kind: str, cancel: asyncio.Event | None) -> bool:
-    """_allow, but a model's page read (kind fetch) first waits out a short limit."""
-    deadline = time.monotonic() + FETCH_WAIT_S
-    while not _allow(user_id, kind):
-        wait = limiter.retry_after(f"chat-{kind}:{user_id}", FETCH_PER_MIN, 60) + 0.05
-        if kind != "fetch" or time.monotonic() + wait > deadline or (cancel is not None and cancel.is_set()):
-            return False
-        if cancel is None:
-            await asyncio.sleep(wait)
-        else:
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(cancel.wait(), wait)
-    return True
-
-
-def _limited(user_id: int, kind: str) -> str:
-    """The refusal, with the wait: "shortly" sent models straight back into it."""
-    per_min = {"fetch": FETCH_PER_MIN, "prefetch": PREFETCH_PER_MIN}.get(kind, SEARCH_PER_MIN)
-    wait = limiter.retry_after(f"chat-{kind}:{user_id}", per_min, 60)
-    if kind == "search":
-        wait = max(wait, limiter.retry_after(f"chat-{kind}-h:{user_id}", SEARCH_PER_HOUR, 3600))
+    if limiter.allow(minute, SEARCH_PER_MIN, 60) and limiter.allow(hour, SEARCH_PER_HOUR, 3600):
+        return ""
+    wait = max(limiter.retry_after(minute, SEARCH_PER_MIN, 60), limiter.retry_after(hour, SEARCH_PER_HOUR, 3600))
     secs = max(1, math.ceil(wait))
     when = f"{secs} seconds" if secs < 120 else f"{math.ceil(secs / 60)} minutes"
-    what = "Search" if kind == "search" else "Page-read"
-    return f"{what} rate limit reached (shared by all your chats and agents). Try again in about {when}."
+    return f"Search rate limit reached (shared by all your chats and agents). Try again in about {when}."
 
 
 def _cache_key(normalized: str, bucket: str | None, provider: str, recency: int | None = None) -> str:
@@ -755,11 +725,11 @@ async def _query(
             hits=len(hit.hits),
         )
         return hit
-    if not _allow(user_id, "search"):
+    if limit_error := _search_limit(user_id):
         ms = int((time.monotonic() - started) * 1000)
         _log(logging.WARNING, user_id=user_id, provider="", status=429, latency_ms=ms, cached=0, qlen=len(original), hits=0, error="rate_limit")
         return QueryResult(
-            query=original, hits=[], error=_limited(user_id, "search"),
+            query=original, hits=[], error=limit_error,
             kind="rate_limit", provider="", latency_ms=ms, cached=False, status=429,
         )
     client = get_client()
@@ -1298,8 +1268,8 @@ async def _fetch(
         allowed.update(links)
         extract.bytes_in = base_extract.bytes_in
         return extract, pack_page(final_url, extract), ""
-    if not await _admit(user_id, rate_kind, cancel):
-        msg = _limited(user_id, rate_kind)
+    if rate_kind == "prefetch" and not limiter.allow(f"chat-prefetch:{user_id}", PREFETCH_PER_MIN, 60):
+        msg = "Search excerpt rate limit reached."
         return None, msg, msg
     host = host_of(clean)
     try:
