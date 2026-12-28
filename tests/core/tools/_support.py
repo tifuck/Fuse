@@ -297,10 +297,10 @@ class FakeSFTP:
 
     async def posix_rename(self, old, new):
         fs = self.fs
-        node = fs.nodes.pop(fs.check(old), None)
+        node = fs.nodes.pop(fs.resolve(old, follow_last=False), None)
         if node is None:
             raise _oserror(FileNotFoundError, errno.ENOENT, old)
-        fs.nodes[fs.check(new)] = node
+        fs.nodes[fs.resolve(new, follow_last=False)] = node
 
     rename = posix_rename
 

@@ -40,6 +40,7 @@ from .chat_titles import _clean_title
 from .database_errors import is_lock_conflict
 from .chat_generation import cache_watch
 from .sources import pool_badge
+from .workspace_ops import project_roots
 
 logger = logging.getLogger(__name__)
 
@@ -151,35 +152,6 @@ def public_id_for(thread_pk, conn=None):
     if row and row["public_id"]:
         return str(row["public_id"])
     return None
-def _norm_remote_path(path: str) -> str:
-    text = (path or "").strip().replace("\\", "/")
-    while "//" in text:
-        text = text.replace("//", "/")
-    if len(text) > 1:
-        text = text.rstrip("/")
-    return text
-# Writes only: reading a folder must not rebind the chat (and narrow its
-# working root) to that folder.
-_FILE_PROMOTE_TOOLS = frozenset({"write_file", "search_replace"})
-def _generic_remote_root(root: str) -> bool:
-    text = _norm_remote_path(root)
-    return text in ("", "/", "~", ".", "~/")
-def _temp_root(root: str) -> bool:
-    """Temp is always in scope and never a project: binding a chat to /tmp
-    would drop home/project access for the rest of the session."""
-    from .permissions import is_temp_path
-
-    text = _norm_remote_path(root)
-    return is_temp_path(text, False) or is_temp_path(text, True)
-def _session_root(cwd: str = "", path: str = "", *, tool: str = "") -> str:
-    if cwd:
-        return _norm_remote_path(cwd)
-    text = _norm_remote_path(path)
-    if not text:
-        return ""
-    if tool in ("read_file", "write_file", "search_replace"):
-        return (text.rsplit("/", 1)[0] or "/") if "/" in text else "."
-    return text
 def get_user_context(user_id: int) -> dict:
     row = db.fetchone("SELECT chat_instructions,chat_profile,chat_context_revision,chat_recaps,chat_suggestions,chat_artifacts,chat_memory,chat_pick_model,chat_code_mode,chat_compact_at FROM users WHERE id=?", (user_id,))
     return _context_view(row)
@@ -1802,26 +1774,19 @@ def search_projects(user_id: int, q: str) -> list[dict]:
         (user_id, *(arg for word in words for arg in (_like(word),) * 3)),
     )
     return [_project_sidebar_view(row) for row in rows]
-def _match_project_row(conn, user_id: int, host_id: int, cwd: str):
-    cwd = _norm_remote_path(cwd)
+def _match_project_row(conn, user_id: int, host_id: int, folder, windows: bool, home: str):
+    """Match the actual write, not the inferred root or the host's default cwd."""
+    target = project_roots.remote(str(folder), windows, home)
     rows = conn.execute(
-        "SELECT * FROM user_projects WHERE user_id=? AND host_id=?",
+        "SELECT id, name, remote_path FROM user_projects WHERE user_id=? AND host_id=? ORDER BY id",
         (user_id, host_id),
     ).fetchall()
-    exact = [row for row in rows if _norm_remote_path(row["remote_path"]) == cwd]
-    if exact:
-        return exact[0]
-    if not cwd:
-        return None
-    prefixes = []
+    best, depth = None, 0
     for row in rows:
-        root = _norm_remote_path(row["remote_path"])
-        if root and (cwd == root or cwd.startswith(root + "/")):
-            prefixes.append((len(root), row))
-    if not prefixes:
-        return None
-    prefixes.sort(key=lambda item: -item[0])
-    return prefixes[0][1]
+        root = project_roots.remote(row["remote_path"], windows, home)
+        if len(root.parts) > depth and target.is_relative_to(root) and project_roots.usable(root):
+            best, depth = row, len(root.parts)
+    return best
 def _unique_project_name(conn, user_id: int, host_id: int, name: str) -> str:
     base = _clean_title(name) or "project"
     candidate = base
@@ -1838,15 +1803,11 @@ def _unique_project_name(conn, user_id: int, host_id: int, name: str) -> str:
             break
     return candidate
 def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str = "", path: str = "", tool: str = "",
-                            existing_only: bool = False):
-    """Turn a regular chat into a project session. Messages and thread notes stay as they are.
-
-    existing_only binds only to a project the user already has at that path,
-    never creates one: used for writes the permission gate did not mark
-    promotable (absolute paths from a home root, approved writes, subagents)."""
+                            existing_only: bool = False, project_root: str = "", home: str = "", run_id: str = ""):
+    """Bind a plain chat and its live run atomically. Only an in-scope write may create a project."""
     from . import chat_store as store, chat_tx
 
-    if tool and tool not in _FILE_PROMOTE_TOOLS:
+    if tool not in project_roots.WRITE_TOOLS or not (path or cwd):
         return None
     hid = None
     if host_id is not None and host_id != "":
@@ -1854,11 +1815,12 @@ def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str =
             hid = int(host_id)
         except (TypeError, ValueError):
             hid = None
-    root = _session_root(cwd, path, tool=tool)
+    # Resolve public ids outside the transaction: the first snapshot read must
+    # come after the host lock, or simultaneous chats can both miss a project.
+    pk = thread_id if type(thread_id) is int else resolve_thread_pk(user_id, thread_id)
+    if pk is None:
+        return None
     with store.transaction() as conn:
-        pk = resolve_thread_pk(user_id, thread_id, conn)
-        if pk is None:
-            return None
         # Run before thread: finalization locks the run row first, so locking
         # the thread here and then the run would deadlock against it.
         run = conn.execute(
@@ -1866,41 +1828,39 @@ def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str =
                WHERE thread_id=? AND user_id=? AND status IN ('queued','running') AND parent_run_id IS NULL""",
             (pk, user_id),
         ).fetchone()
-        # Locked: parallel writes of one tool round promote concurrently, and
-        # each would otherwise see the chat unpromoted and add a project.
-        row = chat_tx.lock_thread(conn, pk, user_id)
-        if row is None:
+        # A detached snippet must not move a different turn into a project.
+        if run_id and (not run or run["id"] != run_id):
             return None
-        keys = row.keys()
-        kind = row["kind"] if "kind" in keys and row["kind"] else "chat"
-        if kind == "project" and row["project_id"] is not None:
+        row = conn.execute(
+            "SELECT kind, project_id, host_id FROM chat_threads WHERE id=? AND user_id=?" + db.for_update(conn),
+            (pk, user_id),
+        ).fetchone()
+        if row is None or (row["kind"] == "project" and row["project_id"] is not None):
             return None
-        if hid is None and "host_id" in keys and row["host_id"] is not None:
-            try:
-                hid = int(row["host_id"])
-            except (TypeError, ValueError):
-                hid = None
-        host = None
-        if hid is not None:
-            host = conn.execute(
-                "SELECT id, alias, default_cwd FROM user_hosts WHERE id=? AND user_id=?",
-                (hid, user_id),
-            ).fetchone()
+        host = conn.execute(
+            "SELECT id, agent_os FROM user_hosts WHERE id=? AND user_id=? AND disabled=0" + db.for_update(conn),
+            (hid if hid is not None else row["host_id"], user_id),
+        ).fetchone()
         if host is None:
             return None
         hid = int(host["id"])
-        if not root or _temp_root(root):
+        windows = str(host["agent_os"] or "").lower().startswith("win")
+        folder = project_roots.remote(path, windows).parent if path else project_roots.remote(cwd, windows)
+        if not project_roots.usable(folder):
             return None
-        proj = _match_project_row(conn, user_id, hid, root)
+        proj = _match_project_row(conn, user_id, hid, folder, windows, home)
         if proj is not None:
             # A match from the snapshot may have moved to a different host or path.
             if conn.execute("SELECT id FROM user_projects WHERE id=? AND user_id=? AND host_id=? AND remote_path=?"
                             + db.for_update(conn), (proj["id"], user_id, hid, proj["remote_path"])).fetchone() is None:
                 return None
         else:
-            if existing_only or tool not in _FILE_PROMOTE_TOOLS or _generic_remote_root(root):
+            if existing_only:
                 return None
-            name = _unique_project_name(conn, user_id, hid, root.rsplit("/", 1)[-1] or host["alias"] or "project")
+            root = project_roots.choose(folder, cwd, windows, project_root)
+            if not root:
+                return None
+            name = _unique_project_name(conn, user_id, hid, root.rsplit("/", 1)[-1])
             ts = db.now()
             conn.execute(
                 """INSERT INTO user_projects(
@@ -1909,7 +1869,7 @@ def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str =
                 (user_id, hid, name, root, "", "", "project", ts, ts),
             )
             pid = db.last_id(conn)
-            proj = conn.execute("SELECT * FROM user_projects WHERE id=?", (pid,)).fetchone()
+            proj = {"id": pid, "remote_path": root, "name": name}
         conn.execute(
             """UPDATE chat_threads
                SET kind='project', host_id=?, project_id=?, updated_at=?, revision=revision+1
@@ -1932,7 +1892,9 @@ def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str =
 
         _restore_project(conn, user_id, int(proj["id"]))
         hosts.projects_changed(conn, user_id)
-        return store.publish_thread_view(conn, user_id, pk)
+        chat_tx.thread_event(conn, user_id, pk)
+        return {"kind": "project", "host_id": hid, "project_id": int(proj["id"]),
+                "project_name": proj["name"], "remote_path": proj["remote_path"]}
 def move_thread_to_project(user_id: int, thread_id, host_id, project_id, *, expected_revision=None, command_id=None) -> dict | None:
     """Make a chat (or another project's session) a session of this project.
     Messages and notes stay; the next turn runs in the project's folder.

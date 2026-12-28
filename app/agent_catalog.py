@@ -65,6 +65,15 @@ _HOST = {
     ),
 }
 
+_PROJECT_ROOT = {
+    "type": "string", "minLength": 1, "maxLength": 400,
+    "description": (
+        "First edit in a regular chat: the project folder containing path, not a subfolder like src. "
+        "Resolve both from the same host working directory (path='repo/src/main.py', project_root='repo'). "
+        "This hint never redirects the write or changes permissions. Omit in a bound project."
+    ),
+}
+
 PACKS = {
     "workspace": (
         "read_file",
@@ -552,7 +561,12 @@ SCHEMAS = {
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"path": {"type": "string", "minLength": 1}, "content": {"type": "string", "description": "File body, maximum 400000 UTF-8 bytes."}, "host": _HOST},
+                "properties": {
+                    "path": {"type": "string", "minLength": 1},
+                    "content": {"type": "string", "description": "File body, maximum 400000 UTF-8 bytes."},
+                    "host": _HOST,
+                    "project_root": _PROJECT_ROOT,
+                },
                 "required": ["path", "content"],
                 "additionalProperties": False,
             },
@@ -657,6 +671,7 @@ SCHEMAS = {
                         },
                     },
                     "host": _HOST,
+                    "project_root": _PROJECT_ROOT,
                 },
                 "required": ["path"],
                 "additionalProperties": False,

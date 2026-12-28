@@ -28,48 +28,9 @@ from .search import (
 )
 from .search.engine import SEARCH_PER_HOUR, SEARCH_PER_MIN
 from .search.excerpts import attach_excerpts
+from .workspace_ops import project_roots
 
 logger = logging.getLogger(__name__)
-
-# Only a write the agent was already allowed to make binds a plain chat to
-# its folder. Reads, approvals ("Allow once" must not become a standing
-# root), temp paths, and subagents (who share the thread with the main
-# agent) never rebind the chat.
-_FILE_PROMOTE_TOOLS = frozenset({"write_file", "search_replace"})
-
-
-def _remember_project_session(session: dict | None, promoted, user_id: int) -> None:
-    if not session or not promoted:
-        return
-    session["coding"] = True
-    session["project_session"] = True
-    session["project_promoted"] = True
-    if promoted.get("host_id") is not None:
-        session["bound_host_id"] = promoted["host_id"]
-    pid = promoted.get("project_id")
-    if pid is not None:
-        # Memory calls later in this turn must use the new project, not global scope.
-        session["project_id"] = pid
-        from . import hosts as hosts_mod
-
-        proj = hosts_mod.resolve_project_id(int(user_id), int(pid))
-        if proj and proj.get("remote_path"):
-            session["bound_cwd"] = proj["remote_path"]
-    # Subagents spawn from the run ROW's agent, not this in-memory session —
-    # persist the promotion so children spawned after it inherit the binding.
-    try:
-        from . import chat_store
-
-        chat_store.promote_run_binding(
-            str(session.get("run_id") or ""),
-            host_id=session.get("bound_host_id"),
-            cwd=str(session.get("bound_cwd") or ""),
-        )
-    except Exception:
-        # spawn also takes the live binding from this session, so children
-        # still start on the promoted host/cwd; the row stays stale.
-        logger.warning("Could not persist run binding promotion for %s", session.get("run_id"), exc_info=True)
-
 
 TOOL_IDS = ("web_search", "fetch_url")
 # A chat's code mode, kept with its tools as web search is: CODE_ONLY is run_code alone (code_mode.code_only),
@@ -1513,39 +1474,26 @@ async def execute_tool(
         )
         hid = rec.pop("host_id", None)
         promote_path = rec.pop("promote_path", "")
-        is_child = ((session or {}).get("requester") or {}).get("role") == "subagent"
-        written = str(rec.get("path") or "")
-        if (
-            thread_id
-            and name in _FILE_PROMOTE_TOOLS
-            and rec.get("status") in ("done", "running")
-            and hid
-            and (promote_path or written)
-        ):
-            def _promote():
-                if promote_path and not is_child:
-                    promoted = chats.promote_working_session(
-                        user_id,
-                        thread_id,
-                        host_id=hid,
-                        cwd=str(rec.get("cwd") or bound_cwd or ""),
-                        path=promote_path,
-                        tool=name,
-                    )
-                else:
-                    # Not promotable (an absolute path from a home root, an
-                    # approved write, a subagent): still join a project the
-                    # user already has at that path, but never create one.
-                    promoted = chats.promote_working_session(
-                        user_id, thread_id, host_id=hid, path=written, tool=name, existing_only=True,
-                    )
-                if not is_child:
-                    _remember_project_session(session, promoted, user_id)
-
+        hint = rec.pop("promote_root", "")
+        home = rec.pop("promote_home", "")
+        written = promote_path or rec.get("path")
+        state = session or {}
+        if (thread_id and hid and written and name in project_roots.WRITE_TOOLS and rec.get("status") == "done"
+                and not state.get("project_session") and (state.get("requester") or {}).get("role") != "subagent"):
             from .async_work import durable_call
 
+            # A one-off approval may join a saved project, never create a new permission root.
+            cwd = rec.get("cwd") or ""
             try:
-                await durable_call(_promote)
+                if promote_path and not hint:
+                    hint = await workspace.project_marker_root(user_id, hid, written, cwd, rec.get("platform") == "windows")
+                promoted = await durable_call(
+                    chats.promote_working_session, user_id, thread_id, host_id=hid, path=written, cwd=cwd, tool=name,
+                    existing_only=not promote_path, project_root=hint, home=home, run_id=state.get("run_id") or "",
+                )
+                if promoted and session is not None:
+                    session.update(coding=True, project_session=True, project_promoted=True,
+                                   project_id=promoted["project_id"], bound_host_id=hid, bound_cwd=promoted["remote_path"])
             except Exception:
                 logger.exception("Failed to promote chat %s to a project", thread_id)
         return text, rec
@@ -1596,7 +1544,7 @@ async def execute_tool(
             thread_id=thread_id,
             on_started=on_started,
             gate=gate,
-            binding=(bound_host_id, bound_cwd) if (session or {}).get("project_promoted") else None,
+            binding=(session["bound_host_id"], session["bound_cwd"]) if (session or {}).get("project_promoted") else None,
         )
     if name in ARTIFACT_TOOL_IDS:
         # Before the loaded check: search_tools cannot load them while off.

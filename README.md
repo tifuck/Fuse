@@ -144,8 +144,18 @@ not project files, artifact contents, running jobs, schedules or permissions.
 ### Edits your code, shows every diff
 
 Open a project from chat and the agent reads, edits and runs commands in it.
-Every change lands in the transcript as a real diff, tagged with the machine
-it ran on, and nothing runs without a permission prompt.
+Changes appear in the transcript as diffs tagged with the machine they ran on.
+
+You can also start in a regular chat. On the agent's first successful file edit,
+Fuse reuses the most specific saved project containing that file on that machine.
+For a new project, the agent can name the root with `project_root`. Otherwise
+Fuse checks for a checkout or package manifest, then uses the working directory
+and folder layout. Writing `~/work/demo/src/main.py` can start a **demo** project
+without creating a separate **src** project. The chat keeps its messages.
+
+Only writes already allowed in the working directory can create a project.
+Reading files, running shell commands, editing temp files or delegating to a
+subagent won't move your chat. A one-time approval never creates a project.
 
 ### One prompt, many machines
 

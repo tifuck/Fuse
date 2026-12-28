@@ -387,6 +387,36 @@ def test_parallel_writes_promote_a_chat_into_one_project(uid):
     assert chats.get_thread(uid, thread["id"])["kind"] == "project"
 
 
+def test_two_chats_writing_the_same_folder_join_one_new_project(uid):
+    host = make_host(uid)
+    first, second = (chats.create_thread(uid, model="offline")["id"] for _ in range(2))
+
+    def promote(tid):
+        return chats.promote_working_session(uid, tid, host_id=host, path="~/work/demo/src/main.py", tool="write_file")
+
+    _race(lambda: promote(first), (chat_threads, "_match_project_row"), lambda: promote(second), after=True)
+    project, = chats.list_sidebar_projects(uid)
+    assert (project["name"], project["remote_path"], project["sessions"]) == ("demo", "~/work/demo", 2)
+    assert chats.get_thread(uid, first)["project_id"] == chats.get_thread(uid, second)["project_id"] == project["id"]
+
+
+def test_a_saved_windows_project_matches_by_component_case_and_separator(uid):
+    host = make_host(uid)
+    db.execute("UPDATE user_hosts SET agent_os='windows' WHERE id=?", (host,))
+    saved = hosts.add_project(uid, host, {"name": "My API", "remote_path": "C:/Dev/Api"})
+
+    def write(path):
+        thread = chats.create_thread(uid, model="offline")
+        return chats.promote_working_session(uid, thread["id"], host_id=host, path=path, tool="search_replace")
+
+    assert write(r"c:\DEV\api\src\main.cs")["project_id"] == saved["id"]
+    assert write(r"C:\Dev\ApiClient\src\main.cs")["remote_path"] == "C:/Dev/ApiClient"
+    assert write(r"C:\file.txt") is None
+    assert write(r"\\server\share\file.txt") is None
+    assert write(r"%USERPROFILE%\AppData\Local\Temp\scratch\file.txt") is None
+    assert write(r"\\server\share\Acme\src\main.cs")["remote_path"] == "//server/share/Acme"
+
+
 def test_only_writes_outside_temp_folders_create_a_project(uid):
     host = make_host(uid)
     api = hosts.add_project(uid, host, {"name": "api", "remote_path": "/srv/api"})

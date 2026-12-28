@@ -26,6 +26,7 @@ from .vault import VaultLocked
 
 # workspace_ops: responsibility modules extracted from this file. These
 # imports are also the stable surface callers and tests patch on app.workspace.
+from .workspace_ops import project_roots
 from .workspace_ops.common import (
     WorkspaceError,
     _agent_error,
@@ -836,6 +837,14 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
     root = host_root(row, bound_host_id, bound_cwd)
     windows = _is_windows_row(row)
     context = {"host": alias, "cwd": root, "project_root": root, "platform": "windows" if windows else "posix"}
+    hint = ""
+    if name in project_roots.WRITE_TOOLS and args.get("project_root") not in (None, ""):
+        hint = project_roots.checked_hint(args["project_root"], args.get("path"), root, windows)
+        if not hint:
+            detail = ("project_root must be a project folder within the working directory containing path. "
+                      "It does not change where the file is written. Use e.g. project_root='repo', "
+                      "path='repo/src/main.py', or omit project_root. Nothing was written.")
+            return detail, _error_rec(name, detail, host=alias, kind="invalid_arguments")
     if on_started:
         on_started({"name": name, "status": "running", **context})
     # Read-only projects only gate tools that change something. One read of
@@ -981,7 +990,10 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
         rec.setdefault("host", alias)
         # Popped by chat_tools: only an in-scope write may bind the chat.
         rec["promote_path"] = promote_path
-        if name in ("write_file", "search_replace"):
+        if name in project_roots.WRITE_TOOLS:
+            if promote_path:
+                rec["promote_root"] = hint
+                rec["promote_home"] = verdict.get("home", "")
             invalidate_agents_cache(user_id, host_id, rec.get("path") or "")
     return text, rec
 
@@ -3930,6 +3942,24 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
         "path": path,
         "preview": preview,
     }
+
+
+async def project_marker_root(user_id, host_id, path: str, cwd: str, windows: bool) -> str:
+    """An optional probe after a successful write. Never hold a DB lock across it."""
+    folder = project_roots.remote(path, windows).parent
+    dirs = project_roots.candidates(folder, cwd, windows)[:16]
+    if len(dirs) < 2:
+        return ""
+    try:
+        command = project_roots.marker_command(dirs, windows)
+        async with asyncio.timeout(3):
+            result = await _run_remote(user_id, host_id, command, "", 2, rate=False, login=False)
+        index = int(result.stdout.strip())
+        if result.exit_status == 0 and 0 <= index < len(dirs):
+            return dirs[index].as_posix()
+    except Exception:
+        logger.debug("Project marker probe unavailable on host %s", host_id, exc_info=True)
+    return ""
 
 
 async def _probe_instruction_names(user_id, host_id, root, windows):
