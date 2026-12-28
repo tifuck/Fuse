@@ -655,6 +655,7 @@ export function createRender(ctx) {
     const before = S.cursor;
     const data = await net.api("/chat/threads");
     if (S.cursor !== before) return;
+    const prior = threads.threadById(S.currentId);
     S.historyLoaded = true;
     S.threads = data.threads || [];
     S.archivedThreads = data.archived || [];
@@ -662,8 +663,7 @@ export function createRender(ctx) {
     spinners.noteServerRunning(S.threads);
     spinners.noteServerRunning(S.archivedThreads);
     if (Array.isArray(data.projects)) projects.acceptProjects(data.projects, { silent: true });
-    threads.syncTitle();
-    renderHistory();
+    threads.syncThreadList(prior);
   }
 
   return {

@@ -510,6 +510,7 @@ export function createApply(ctx) {
       return;
     }
     if (event.event === "toast" && event.message) {
+      if (passive || child) return;
       const line = String(event.message).trim();
       if (line && window.fuseUI) {
         window.fuseUI.toast({
