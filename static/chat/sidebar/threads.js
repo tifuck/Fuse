@@ -3,6 +3,7 @@ import { S } from '../state.js';
 import { acceptPool, refreshPool } from '../poolbadge.js';
 import { draftKey, newSession, pickInitialModel, resolveListedModel } from '../state.js';
 import { archiveMayHaveChanged, ensureArchive, sendThreadView } from '../sync/stream.js';
+import { projectKey } from './projects.js';
 
 function isUntitledThread(current) {
   if (!current) return true;
@@ -98,9 +99,18 @@ export function createThreads(ctx) {
       if (project) project.archived = false;
     }
     if (!thread.archived && prior?.archived && thread.id === S.currentId) S.showArchived = false;
-    // Only when the open chat becomes a project session: every later upsert
-    // must leave the tab the user picked alone.
-    if (thread.kind === "project" && prior?.kind !== "project" && thread.id === S.currentId && !S.historyQuery) {
+    syncThreadList(prior, lite);
+  }
+
+  // Follow the open chat once, whether a row update or a list replacement
+  // first shows its promotion. Later updates leave the user's choices alone.
+  function syncThreadList(prior, thread = threadById(S.currentId)) {
+    if (prior?.kind === "chat" && thread?.kind === "project" && thread.id === S.currentId &&
+        !thread.archived && !S.loading && !S.showArchived && !S.searchOpen && !S.historyQuery) {
+      if (S.projectFilter && S.projectFilter !== projectKey(thread.host_id, thread.project_id)) {
+        S.projectFilter = "";
+        try { localStorage.setItem(S.STORE_PROJECT_FILTER, ""); } catch (_) {}
+      }
       render.setHistoryTab("projects", { persist: true, silent: true });
     }
     syncTitle();
@@ -862,6 +872,7 @@ export function createThreads(ctx) {
     pickerHostById,
     sessionProject,
     startProjectThread,
+    syncThreadList,
     syncTitle,
     threadById,
     threadGone,

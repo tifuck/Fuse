@@ -1,3 +1,5 @@
+import { transcriptTools } from '../../chat/traces/semantics.js';
+
 // transcript presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 const ARTIFACT_VERBS = { create_artifact: "Created", update_artifact: "Updated", edit_artifact: "Edited" };
@@ -301,7 +303,7 @@ function updateAssistant(article, msg, live) {
         if (li && event.target.closest("[data-step-toggle], .chat-console-hang")) deps.fillLazyBody(li);
       }, true);
     }
-    const traces = Array.isArray(msg.tools) ? msg.tools : [];
+    const traces = transcriptTools(msg.tools);
     const isNotice = (part) => part && part.type === "marker" && part.kind === "notice";
     const hasMarker = Array.isArray(msg.segments) && msg.segments.some((part) => part && ((part.type === "marker" && !isNotice(part)) || part.type === "delivery"));
     const errText = visibleAssistantError(msg);

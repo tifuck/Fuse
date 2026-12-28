@@ -142,10 +142,9 @@ function syncWorkClocks() {
 // A line's own rows, opened: a tree like run_code's. A thought prints its
 // text under it; a call is its one line and opens to its output (drawn as it
 // opens, tool-rows.js fillLazyBody).
-// alone: the line holds only thoughts, so its own label already says "Thought for".
-function ccThoughtRowHtml(item, alone = false) {
-    return `<li class="chat-console-codecall is-thought" data-thought="${item.segmentIndex}"><div class="chat-step-main">` + (alone ? "" : `<div class="chat-step-head">` +
-      `<div class="chat-step-toggle"><span class="chat-console-branch is-auto" aria-hidden="true"></span><span class="chat-console-dim">Thought for ${deps.escapeHtml(ccThinkClock(item.ms, 0))}</span></div></div>`) +
+// The group label already gives the thought's duration, even with calls below it.
+function ccThoughtRowHtml(item) {
+    return `<li class="chat-console-codecall is-thought" data-thought="${item.segmentIndex}"><div class="chat-step-main">` +
       `<div class="chat-step-reveal is-open"><div class="chat-step-reveal-inner"><div class="chat-console-thought chat-think-markdown">${deps.renderMarkdown(item.text, false)}</div></div></div></div></li>`;
   }
 
@@ -374,15 +373,15 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       if (entry.type === "reasoning") {
         const run = [entry];
         let j = i + 1;
-        while (j < entries.length && entries[j].type === "reasoning") run.push(entries[j++]);
+        // A hidden call can separate two independently timed thoughts.
+        while (j < entries.length && entries[j].type === "reasoning" &&
+          entries[j].segmentIndex === entry.segmentIndex + run.length) run.push(entries[j++]);
         i = j;
         const last = run[run.length - 1];
         const streamingThought = streamingLast && last.segmentIndex === lastReasonIndex;
         // Console: a thought after calls ends the line, where Claude Code
         // ends one at narration (the API marks such thinking as narration).
-        const endsLine = (group) && group.items.some((item) => item.type === "tool") &&
-          (streamingThought || run.some((item) => String(item.text || "").trim()));
-        if (endsLine) {
+        if (group && (streamingThought || run.some((item) => String(item.text || "").trim()))) {
           group.endedByThought = true;
           flush();
         }
@@ -393,7 +392,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
           // clock runs on a line of its own (Claude Code runs it on the
           // live line, which a thought does not end there).
           // Also after a call on its own row (running, or the newest one).
-          if (endsLine || ((!group))) rows.push({ items: [], liveThought: last.segmentIndex, reasonIds: run.map((item) => item.segmentIndex) });
+          rows.push({ items: [], liveThought: last.segmentIndex, reasonIds: run.map((item) => item.segmentIndex) });
           continue;
         }
         const text = run.map((item) => String(item.text || "").trim()).filter(Boolean).join("\n\n");
@@ -478,9 +477,8 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       const current = row === lastRow && !row.endedByThought;
       // Console keeps calls off a live line, so only a thought makes it live.
       const active = Boolean(blockLive && current && ((row.liveThought !== undefined)));
-      const alone = row.items.every((item) => item.type === "think");
       const items = row.items.map((item) => item.type === "think"
-        ? { key: `thought-${item.segmentIndex}`, sig: `${item.ms}:${item.text}:${alone}`, html: () => ccThoughtRowHtml(item, alone) }
+        ? { key: `thought-${item.segmentIndex}`, sig: `${item.ms}:${item.text}`, html: () => ccThoughtRowHtml(item) }
         : callRow(item, true));
       // A live line also reads the run's phase (ccHeadline); its clocks tick on their own.
       const shellSig = `${active}|${active ? deps.runPhase(msg) : ""}|${Boolean(current && thinking)}|${row.liveThought}|${items.map((item) => item.sig).join(",")}`;

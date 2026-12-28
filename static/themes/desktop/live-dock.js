@@ -128,7 +128,7 @@ function paneTrace(msg, key) {
 function paneCalls(msg, trace) {
     if (trace?.name !== "run_code") return [];
     const id = String(trace.id ?? "");
-    return (Array.isArray(msg?.tools) ? msg.tools : []).filter((t) => String(t?.parent ?? "") === id);
+    return (Array.isArray(msg?.tools) ? msg.tools : []).filter((t) => t?.name !== "todo_write" && String(t?.parent ?? "") === id);
   }
 
 // The thought being written: the newest run of reasoning, as plain text.
@@ -538,7 +538,7 @@ function currentActivity(msg, groups, live) {
         phase = "working";
         label = (deps.consoleVerb(current.name, current).toLowerCase());
       }
-    } else if (live && activity?.phase === "tools") {
+    } else if (live && (activity?.phase === "tools" || activity?.tool === "todo_write")) {
       phase = "working";
       label = ("working");
     } else if (live && activity?.phase === "calling") {

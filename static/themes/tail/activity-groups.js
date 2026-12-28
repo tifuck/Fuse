@@ -1,3 +1,5 @@
+import { transcriptTools } from '../../chat/traces/semantics.js';
+
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function ccTurnLineHtml(msg, latest) {
@@ -18,7 +20,7 @@ function ccTurnLineHtml(msg, latest) {
     const done = outcome ? "" : deps.ccDoneAt(msg.endedAt);
     let plus = 0, minus = 0, failed = 0, calls = 0;
     const files = new Set();
-    (msg.tools || []).forEach((trace) => {
+    transcriptTools(msg.tools).forEach((trace) => {
       if (!trace || deps.ccToolClass(trace)?.kind === "silent" || (trace.name === "ask_user" && trace.status !== "error")) return;
       const p = deps.toolPresentation(trace, false);
       // A run_code's own calls are inside its call: only their edits count.
@@ -175,7 +177,7 @@ function syncWorkClocks() {
 function ccThoughtRowHtml(item) {
     return `<li class="chat-step is-console-thought" data-thought="${item.segmentIndex}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-step-label">Thought for ${deps.escapeHtml(ccThinkClock(item.ms, 0))}</span></div>` +
+      `<div class="chat-step-main">` +
       `<div class="chat-console-thought chat-think-markdown">${deps.renderMarkdown(item.text, false)}</div></div></li>`;
   }
 
@@ -391,15 +393,15 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       if (entry.type === "reasoning") {
         const run = [entry];
         let j = i + 1;
-        while (j < entries.length && entries[j].type === "reasoning") run.push(entries[j++]);
+        // A hidden call can separate two independently timed thoughts.
+        while (j < entries.length && entries[j].type === "reasoning" &&
+          entries[j].segmentIndex === entry.segmentIndex + run.length) run.push(entries[j++]);
         i = j;
         const last = run[run.length - 1];
         const streamingThought = streamingLast && last.segmentIndex === lastReasonIndex;
         // Console: a thought after calls ends the line, where Claude Code
         // ends one at narration (the API marks such thinking as narration).
-        const endsLine = (group) && group.items.some((item) => item.type === "tool") &&
-          (streamingThought || run.some((item) => String(item.text || "").trim()));
-        if (endsLine) {
+        if (group && (streamingThought || run.some((item) => String(item.text || "").trim()))) {
           group.endedByThought = true;
           flush();
         }
@@ -410,7 +412,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
           // clock runs on a line of its own (Claude Code runs it on the
           // live line, which a thought does not end there).
           // Also after a call on its own row (running, or the newest one).
-          if (endsLine || ((!group))) rows.push({ items: [], liveThought: last.segmentIndex, reasonIds: run.map((item) => item.segmentIndex) });
+          rows.push({ items: [], liveThought: last.segmentIndex, reasonIds: run.map((item) => item.segmentIndex) });
           continue;
         }
         const text = run.map((item) => String(item.text || "").trim()).filter(Boolean).join("\n\n");

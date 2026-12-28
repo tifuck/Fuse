@@ -73,7 +73,6 @@ const AGENT_ACTIVITY_LABELS = {
   list_subagents: "agents",
   search_models: "models",
   load_skill: "skill",
-  todo_write: "todo",
   remember: "memory",
   recall: "memory",
   forget: "memory",
@@ -95,12 +94,12 @@ function countLabel(n, label) {
   return `${n} ${label}s`;
 }
 
-// "Ran 3 shells, 1 fetch": every call the subagent made so far, calls made
-// inside run_code included and the run_code itself not counted.
+// "Ran 3 shells, 1 fetch": count the calls inside run_code, not the wrapper
+// or updates to the subagent's todo list.
 function agentActivitySummary(row) {
   const counts = new Map();
   Object.entries(row.tool_counts && typeof row.tool_counts === "object" ? row.tool_counts : {}).forEach(([name, n]) => {
-    if (name === "run_code" || !(Number(n) > 0)) return;
+    if (name === "run_code" || name === "todo_write" || !(Number(n) > 0)) return;
     const label = AGENT_ACTIVITY_LABELS[name] || name;
     counts.set(label, (counts.get(label) || 0) + Number(n));
   });

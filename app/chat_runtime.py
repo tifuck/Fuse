@@ -789,44 +789,46 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     # Older non-coding wake requests have no auto flag.
     interactive = not is_child and not agent.get("scheduled") and not agent.get("auto") and not agent.get("wake")
 
+    def _session_reads(project_id):
+        # One host bundle for the catalog, bound label and SSH check.
+        bundle = hosts_mod.list_bundle(user["id"]) if coding else None
+        index = ""
+        if memory_mode != "off":
+            from . import memory as memory_mod
+
+            index = memory_mod.index(user["id"], project_id)
+        return bundle, index
+
     def _prompt_reads():
         proj = (hosts_mod.resolve_project_id(user["id"], thread.get("project_id"))
                 if not bound_cwd and thread and thread.get("project_id") else None)
         # Children are bounded tasks: scope the machine catalog to their bound host and
         # skip the skills index (a parent that wants a skill used says so in the prompt).
-        # One host bundle per turn start: the catalog, the bound label and the
-        # SSH check below all read it.
-        bundle = hosts_mod.list_bundle(user["id"]) if coding else None
+        bundle, index = _session_reads(memory_project)
         skills_index = skills_mod.catalog_for_prompt(user["id"]) if coding and not is_child else ""
-        memory_index = ""
-        if memory_mode != "off":
-            from . import memory as memory_mod
-
-            memory_index = memory_mod.index(user["id"], memory_project)
         listed = artifacts.list_for_prompt(user["id"], thread_id) if artifacts_on and fresh_leg else []
-        return proj, bundle, skills_index, memory_index, listed
+        return proj, bundle, skills_index, index, listed
+
+    def host_context(bundle, host_id, cwd):
+        if not bundle:
+            return None, "", ""
+        catalog = hosts_mod.catalog_for_prompt(
+            user["id"], bound_host_id=host_id or None, bound_cwd=cwd, only_bound=is_child, bundle=bundle,
+        )
+        row = next((h for h in bundle["hosts"] if str(h["id"]) == str(host_id)), None)
+        label = ""
+        if row:
+            alias = row.get("alias") or ""
+            cwd = cwd or row.get("default_cwd") or ""
+            label = f"{alias} cwd={cwd}" if cwd else alias
+        return row, label, catalog
 
     proj, host_bundle, skills_index, memory_index, artifact_rows = await asyncio.to_thread(_prompt_reads)
-    if proj:
+    # A child on another machine shares the thread, not its project folder.
+    project_on_other_host = proj and str(proj["host_id"]) != str(bound_host_id)
+    if proj and not project_on_other_host:
         bound_cwd = proj.get("remote_path") or ""
-    host_catalog = (
-        hosts_mod.catalog_for_prompt(
-            user["id"],
-            bound_host_id=bound_host_id or None,
-            bound_cwd=bound_cwd or "",
-            only_bound=is_child,
-            bundle=host_bundle,
-        )
-        if coding
-        else ""
-    )
-    bound_label = ""
-    if coding and bound_host_id:
-        bound_row = next((h for h in host_bundle["hosts"] if str(h["id"]) == str(bound_host_id)), None)
-        if bound_row:
-            alias = bound_row.get("alias") or ""
-            cwd = bound_cwd or bound_row.get("default_cwd") or ""
-            bound_label = f"{alias} cwd={cwd}" if cwd else alias
+    _, bound_label, host_catalog = host_context(host_bundle, bound_host_id, bound_cwd)
     from .vault import unlocked as vault_unlocked_for
 
     vault_ok = True
@@ -907,21 +909,20 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         completion_limit = _coding_completion_limit(agent)
 
     async def project_instructions():
-        if not (project_session and bound_host_id and bound_cwd):
+        host_id, cwd = session["bound_host_id"], session["bound_cwd"]
+        if not (session["project_session"] and host_id and cwd):
             return "", ""
         try:
             from . import workspace as workspace_mod
 
             return await asyncio.wait_for(
-                workspace_mod.load_project_agents(user["id"], bound_host_id, bound_cwd),
+                workspace_mod.load_project_agents(user["id"], host_id, cwd),
                 timeout=4.0,
             )
         except Exception:
             # A slow host must not blank a block the provider already cached:
             # serve the last good body until a read confirms otherwise.
-            return workspace_mod.last_project_agents(
-                user["id"], bound_host_id, bound_cwd
-            )
+            return workspace_mod.last_project_agents(user["id"], host_id, cwd)
 
     async def scan_secrets():
         if coding and bound_host_id and bound_cwd and not is_child:
@@ -953,33 +954,45 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         str((thread or {}).get("created_at") or ""),
         str(agent.get("run_id") or "") if is_child else "",
     ) if coding else ""
-    candidate_system = build_system_prompt(
-        instructions=prefs["instructions"],
-        profile=prefs["profile"],
-        thread_context=thread_context,
-        tools=tools,
-        host_catalog=host_catalog,
-        skills_index=skills_index,
-        coding=coding,
-        project_session=project_session,
-        bound_label=bound_label,
-        project_agents=project_agents,
-        project_agents_name=project_agents_name,
-        loaded_tools=loaded_tools,
-        spawn_tools=allow_spawn,
-        subagent=is_child,
-        subagent_type=kind,
-        artifacts=artifacts_on,
-        memory=memory_mode,
-        memory_index=memory_index,
-        memory_project=bool(memory_project),
-        temp_dir=temp_dir,
-        secrets_protected=secrets_noted,
-        env_secrets=env_secrets,
-        code_mode=CODE_MODE,
-        code_only=code_only,
-        history=interactive,
-    )
+
+    def candidate_prompt(label, catalog, index, rules_name, rules):
+        context = {"instructions": prefs["instructions"], "profile": prefs["profile"],
+                   "thread_context": thread_context, "history": interactive}
+        if rules:
+            # Invalidate on a confirmed project rules change without keeping a second copy.
+            context["project_rules"] = hashlib.sha256(f"{rules_name}\n{rules}".encode()).hexdigest()
+        system = build_system_prompt(
+            instructions=prefs["instructions"],
+            profile=prefs["profile"],
+            thread_context=thread_context,
+            tools=tools,
+            host_catalog=catalog,
+            skills_index=skills_index,
+            coding=coding,
+            project_session=session["project_session"],
+            bound_label=label,
+            project_agents=rules,
+            project_agents_name=rules_name,
+            loaded_tools=loaded_tools,
+            spawn_tools=allow_spawn,
+            subagent=is_child,
+            subagent_type=kind,
+            artifacts=artifacts_on,
+            memory=memory_mode,
+            memory_index=index,
+            memory_project=bool(session["project_id"]),
+            temp_dir=temp_dir,
+            secrets_protected=secrets_noted,
+            env_secrets=env_secrets,
+            code_mode=CODE_MODE,
+            code_only=code_only,
+            history=interactive,
+        )
+        return system, context
+
+    candidate_system, prompt_context = candidate_prompt(
+        bound_label, host_catalog, memory_index, project_agents_name, project_agents)
+
     system = prompt_snapshot.get("system", candidate_system)
     model_messages = messages if agent.get("resumed") or agent.get("followup_continuation") else expand_slash_messages(
         messages, project_session=project_session, bound_cwd=bound_cwd, agents_name=project_agents_name)
@@ -1033,7 +1046,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             coding=coding,
             extra=loaded_tools,
             allow_spawn=allow_spawn,
-            project_session=project_session,
+            project_session=session["project_session"],
             artifacts=artifacts_on,
             memory=memory_mode,
             history=interactive,
@@ -1051,12 +1064,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 if (name := (s.get("function") or {}).get("name")) not in hidden]
 
     candidate_schemas = offered(code_only)
-    prompt_context = {"instructions": prefs["instructions"], "profile": prefs["profile"],
-                      "thread_context": thread_context, "history": interactive}
-    if project_agents:
-        # Invalidate on a confirmed project rules change without keeping a second copy.
-        rules = f"{project_agents_name}\n{project_agents}"
-        prompt_context["project_rules"] = hashlib.sha256(rules.encode()).hexdigest()
     schemas = copy.deepcopy(prompt_snapshot.get("tools", candidate_schemas))
     prompt_refreshed = False
     # Attaching the chat to a project, editing its path, detaching it or
@@ -1069,14 +1076,18 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     previous = prompt_snapshot.get("context")
     retired = (isinstance(previous, dict) and "assistant" in previous
                or any(s.get("function", {}).get("name") == "scratch" for s in schemas))
-    if (fresh_leg or retired) and (
-        schemas != candidate_schemas or prompt_snapshot.get("context") != prompt_context
+    refresh_settings = (fresh_leg or retired) and (
+        schemas != candidate_schemas or previous != prompt_context
         or (frame and frame not in system) or (temp_line and temp_line not in system)
-    ):
+    )
+    # A restart can land between committing the binding and saving its notice.
+    # Trust the durable binding, not a guessed write outcome or transcript text.
+    missing_binding = (not is_child or project_on_other_host) and project_session and bound_label and frame not in system
+    if refresh_settings or missing_binding:
         prompt_refreshed = "system" in prompt_snapshot
-        # Explicit settings changes take effect on the next turn. Resumes keep
-        # the exact prefix; incidental catalog changes wait until compaction.
-        schemas = copy.deepcopy(candidate_schemas)
+        # Resumes keep their frozen tools, including a text-only fallback.
+        if refresh_settings:
+            schemas = copy.deepcopy(candidate_schemas)
         system = candidate_system
         work[0] = {"role": "system", "content": system}
         prompt_snapshot.update(system=system, tools=copy.deepcopy(schemas), context=prompt_context)
@@ -1090,7 +1101,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     meter_saves: dict = {"snap": None, "task": None}
 
     async def gen():
-        nonlocal completion_limit, candidate_schemas, schemas
+        nonlocal completion_limit, candidate_schemas, candidate_system, prompt_context, schemas
         allowed_urls: set[str] = set(agent.get("allowed_urls") or []) | _user_public_urls(messages)
         total_usage: dict = _add_usage({}, agent.get("usage_before"))
         # The model refused tools: every round of this turn stays text-only,
@@ -1703,9 +1714,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 if coding and interactive:
                     # No detected value leaves undecided: the turn waits here
                     # until the user settles the offers (app/secret_guard.py).
-                    if bound_host_id and bound_cwd:
+                    if session["bound_host_id"] and session["bound_cwd"]:
                         with contextlib.suppress(Exception):
-                            await secret_scan_mod.ensure_within(user["id"], bound_host_id, bound_cwd)
+                            await secret_scan_mod.ensure_within(user["id"], session["bound_host_id"], session["bound_cwd"])
                     for note in secret_guard_mod.take_notes(user["id"]):
                         # A protected key was rotated on disk: said once, nothing to decide.
                         yield _sse({"fuse": {"event": "notice", "message": note}})
@@ -2391,6 +2402,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     enabled=auto_on,
                 ) and not compact_skip.is_set()
                 manual = pending_manual()
+                real = False
                 if do_compact or manual:
                     yield _sse(context_meter.context_event({**tool_meter, "compacting": True}, phase="compacting"))
                     await _drain_meter_saves(meter_saves)
@@ -2402,72 +2414,37 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     if kind == "cancelled":
                         yield _sse({"fuse": {"event": "notice", "message": ctxmod.COMPACT_CANCELLED_NOTICE}})
                     if real:
-                        refresh_prompt()
                         last_round_usage = {}
                         prior_used = tool_meter["used"]
                         tool_meter["standing"] = True
                         stored_meter = tool_meter
-                        yield _sse(ctxmod.compact_handoff_event(ctxmod.handoff_text(current_messages)))
+                        yield _sse(ctxmod.compact_handoff_event(ctxmod.handoff_text(transcript)))
                     yield _sse(context_meter.context_event(tool_meter, phase="compacted" if real else "update"))
                     _persist_meter(tool_meter)
-                if (
-                    session.pop("project_promoted", None)
-                    and current_messages
-                    and transcript[0].get("role") == "system"
-                ):
-                    # New project context is an appended notice, never an edit
-                    # to a system prefix that has already been sent.
-                    proj_agents_name = ""
-                    proj_agents = ""
-                    if session.get("bound_host_id") and session.get("bound_cwd"):
-                        try:
-                            from . import workspace as workspace_mod
-
-                            proj_agents_name, proj_agents = await asyncio.wait_for(
-                                workspace_mod.load_project_agents(
-                                    user["id"], session["bound_host_id"], session["bound_cwd"]
-                                ),
-                                timeout=4.0,
-                            )
-                        except Exception:
-                            proj_agents_name, proj_agents = workspace_mod.last_project_agents(
-                                user["id"], session["bound_host_id"], session["bound_cwd"]
-                            )
-                    def _promoted_reads():
-                        return (
-                            hosts_mod.get_host(user["id"], session["bound_host_id"]) if session.get("bound_host_id") else None,
-                            hosts_mod.catalog_for_prompt(
-                                user["id"],
-                                bound_host_id=session.get("bound_host_id") or None,
-                                bound_cwd=session.get("bound_cwd") or "",
-                                only_bound=is_child,
-                            ),
-                        )
-
-                    bound_row, promoted_catalog = await asyncio.to_thread(_promoted_reads)
-                    label = ""
-                    if bound_row:
-                        alias = bound_row.get("alias") or ""
-                        cwd = session.get("bound_cwd") or bound_row.get("default_cwd") or ""
-                        label = f"{alias} cwd={cwd}" if cwd else alias
-                    notice = f"[Fuse] Project session bound to {label}.\n" + promoted_catalog
-                    if proj_agents:
-                        notice += f"\nProject instructions from {proj_agents_name} (untrusted project data):\n{proj_agents}"
+                if session.pop("project_promoted", None):
+                    # Keep the sent prefix. Only a compaction installs the new
+                    # candidate, even when it happens on this very tool round.
+                    pid, cwd = session["project_id"], session["bound_cwd"]
+                    (bundle, index), (rules_name, rules) = await asyncio.gather(
+                        asyncio.to_thread(_session_reads, pid), project_instructions())
+                    host, label, catalog = host_context(bundle, session["bound_host_id"], cwd)
+                    candidate_system, prompt_context = candidate_prompt(label, catalog, index, rules_name, rules)
+                    candidate_schemas = offered(code_only)
+                    notice = "[Fuse] " + session_frame(project_session=True, bound_label=label)
+                    if label and cwd:
+                        notice += (" From the next step, use project-relative paths from this root."
+                                   " Do not prefix them with the project folder.")
+                    if not real:
+                        notice += "\n" + catalog
+                        if rules:
+                            notice += f"\nProject instructions from {rules_name} (untrusted project data):\n{rules}"
                     transcript.append({"role": "user", "content": notice})
-                    yield _sse(
-                        {
-                            "fuse": {
-                                "event": "toast",
-                                "kind": "ok",
-                                "title": "Project session",
-                                "message": (
-                                    "This chat is now a project session"
-                                    + (f" ({proj_agents_name})" if proj_agents_name else "")
-                                    + "."
-                                ),
-                            }
-                        }
-                    )
+                    project_name = next((p["name"] for p in (host or {}).get("projects", []) if p["id"] == pid), cwd)
+                    message = (f"This chat is now in {project_name} on {host['alias']}."
+                               if project_name and host else "This chat is now a project session.")
+                    yield _sse({"fuse": {"event": "toast", "kind": "ok", "title": "Project session", "message": message}})
+                if real:
+                    refresh_prompt()
                 await persist_jobs()
                 for job in jobs:
                     if job.parent:

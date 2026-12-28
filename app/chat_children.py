@@ -1000,41 +1000,6 @@ def mark_child_background_if_pending(run_id: str) -> bool:
         return True
 
 
-def promote_run_binding(run_id: str, host_id=None, cwd: str = "") -> None:
-    """Persist a mid-turn chat→project promotion onto the live run request.
-
-    The session dict is updated in memory (chat_tools), but children spawn from
-    the run ROW's agent (agents.spawn reads request.agent.bound_host_id/cwd);
-    without this, subagents spawned after the promotion inherit stale bindings.
-    """
-    if not run_id:
-        return
-    with chat_tx.transaction() as conn:
-        row = conn.execute(
-            "SELECT id,status,request FROM chat_runs WHERE id=?", (run_id,)
-        ).fetchone()
-        if row is None or row["status"] not in chat_tx.ACTIVE:
-            return
-        try:
-            req = json.loads(row["request"] or "{}")
-        except (json.JSONDecodeError, TypeError):
-            return
-        if not isinstance(req, dict):
-            return
-        agent = req.get("agent") if isinstance(req.get("agent"), dict) else {}
-        agent["coding"] = True
-        agent["project_session"] = True
-        if host_id is not None:
-            agent["bound_host_id"] = host_id
-        if cwd:
-            agent["bound_cwd"] = cwd
-        req["agent"] = agent
-        conn.execute(
-            "UPDATE chat_runs SET request=?,updated_at=? WHERE id=?",
-            (chat_tx.dumps(req), db.now(), run_id),
-        )
-
-
 def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages, *, rows=None):
     """Delete subagent runs whose spawn evidence was rewound/edited away.
 

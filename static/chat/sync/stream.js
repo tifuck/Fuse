@@ -354,7 +354,7 @@ export function createStream(ctx) {
         const msg = S.messages.find((item) => item.id === payload.message_id);
         if (!msg) await apply.reconcileThread();
         else {
-          apply.applyProgressPayload(msg, payload, false, S.syncState !== "live");
+          apply.applyProgressPayload(msg, payload, false, S.syncState !== "live" || event.id <= S.replayedThrough);
           // Trace reconciliation walks every message x tool x lifecycle row;
           // run.progress arrives ~5x/s while streaming, so match the agent.tick
           // path's 1s cadence. Settled agent events still reconcile at once,
@@ -576,6 +576,7 @@ export function createStream(ctx) {
         S.cursor = data.cursor;
         S.syncInitialized = true;
         S.historyLoaded = true;
+        const prior = sidebar.threadById(S.currentId);
         S.threads = data.threads.filter((item) => !item.archived);
         sidebar.noteServerRunning(data.threads);
         if (Array.isArray(data.projects)) sidebar.acceptProjects(data.projects, { silent: true });
@@ -588,7 +589,7 @@ export function createStream(ctx) {
         S.archivedCounts = data.archived_counts || null;
         sidebar.resetSearchLists();
         if (S.historyQuery) sidebar.queueSearch();
-        sidebar.renderHistory();
+        sidebar.syncThreadList(prior);
         if (onHistory) onHistory();
         // An archive list this page has (or is loading) is read again.
         if (S.archiveLoaded || archiveTouched || !S.archivedCounts) loadArchive().catch(() => {});

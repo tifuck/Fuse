@@ -310,6 +310,10 @@ async def run_tools(
         "bound_host_id": bound_host_id,
         "bound_cwd": bound_cwd,
     }
+    # Every path in a model step was written against the same working folder.
+    # A first write may bind the next step, never rebase its own batch or snippet.
+    bound_host_id = session.get("bound_host_id")
+    bound_cwd = session.get("bound_cwd") or ""
     diag = diag or {}
     stats = tool_stats.context(diag, session, coding=coding)
     host_meta: tuple[dict, dict, str] | None = None
@@ -317,8 +321,7 @@ async def run_tools(
     async def load_host_meta() -> tuple[dict, dict, str]:
         nonlocal host_meta
         if host_meta is None:
-            bound = session.get("bound_host_id") if session else bound_host_id
-            host_meta = await asyncio.to_thread(_host_meta_rows, user_id, bound or bound_host_id)
+            host_meta = await asyncio.to_thread(_host_meta_rows, user_id, bound_host_id)
         return host_meta
 
     async def stats_os(job: ToolJob) -> str:
@@ -532,8 +535,8 @@ async def run_tools(
                     cancel=cancel,
                     budgets=budgets,
                     thread_id=thread_id,
-                    bound_host_id=session.get("bound_host_id") if session else bound_host_id,
-                    bound_cwd=(session.get("bound_cwd") if session else bound_cwd) or "",
+                    bound_host_id=bound_host_id,
+                    bound_cwd=bound_cwd,
                     coding=run_coding,
                     loaded=loaded,
                     parent_run_id=parent_run_id,
@@ -769,8 +772,8 @@ async def run_tools(
                     allowed_urls=allowed_urls,
                     budgets=budgets,
                     thread_id=thread_id,
-                    bound_host_id=session.get("bound_host_id") if session else bound_host_id,
-                    bound_cwd=(session.get("bound_cwd") if session else bound_cwd) or "",
+                    bound_host_id=bound_host_id,
+                    bound_cwd=bound_cwd,
                     coding=run_coding,
                     loaded=loaded,
                     parent_run_id=parent_run_id,

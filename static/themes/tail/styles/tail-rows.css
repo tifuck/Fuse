@@ -163,7 +163,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & li.chat-step.is-console-group.is-console-expanded:not(.is-console-agents) > .chat-step-main > .chat-console-bundle { display: block; }
   & .chat-console-bundle > .chat-timeline { display: block !important; margin: 0 !important; padding: 0 !important; }
   & li.chat-step.is-console-thought > .chat-step-main { display: block !important; margin: 0 !important; padding: 0 !important; }
-  & li.chat-step.is-console-thought > .chat-step-main > .chat-step-head { display: none !important; }
   & li.chat-step.is-console-thought + li.chat-step.is-console-thought { margin-top: 0.4rem !important; }
   & .chat-console-thought {
     display: block !important; max-width: 92ch; margin: 0 !important; padding: 0.1rem 0.5rem 0.4rem var(--tl-g) !important; border: 0 !important; background: none !important;

@@ -699,14 +699,18 @@ const helpers = (run, shells) => {
     return t;
   };
   h.$ = shell(send, () => activeState(), track);
+  const writeOptions = (opts) => {
+    const fields = opts && opts.host ? {host: opts.host} : {};
+    if (opts && opts.project_root !== undefined) fields.project_root = opts.project_root;
+    return fields;
+  };
   h.edit = async (path, a, b, c) => {
     const opts = (Array.isArray(a) ? b : c) || {};
     const args = Array.isArray(a)
       ? {path, edits: a.map(([o, n]) => ({old_string: o, new_string: n, replace_all: !!opts.all}))}
       : {path, old_string: a, new_string: b, replace_all: !!opts.all};
-    if (opts.host) args.host = opts.host;
     try {
-      const receipt = await h.search_replace(args);
+      const receipt = await h.search_replace(Object.assign(args, writeOptions(opts)));
       const m = /\((\d+) replacements?/.exec(receipt);
       return {ok: true, replacements: m ? Number(m[1]) : (args.edits ? args.edits.length : 1)};
     } catch (e) {
@@ -764,11 +768,11 @@ const helpers = (run, shells) => {
     const done = {ok: true, from: start, to: start + fresh.length - 1};
     if (before === after) return done;
     if (before === "") {
-      await h.write_file(Object.assign({path, content: after}, host));
+      await h.write_file(Object.assign({path, content: after}, writeOptions(opts)));
       return done;
     }
     try {
-      await h.search_replace(Object.assign({path, old_string: before, new_string: after}, host));
+      await h.search_replace(Object.assign({path, old_string: before, new_string: after}, writeOptions(opts)));
     } catch (e) {
       throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " changed between its read and its edit (another "
         + "edit in flight? await each edit before the next): " + String(e.message).split("\n")[0]);
@@ -777,7 +781,7 @@ const helpers = (run, shells) => {
   };
   h.write = async (path, content, opts) => {
     const text = content === undefined || (typeof content === "object" && !(content instanceof ShellOutput)) ? content : String(content);
-    await h.write_file(Object.assign({path, content: text}, opts && opts.host ? {host: opts.host} : {}));
+    await h.write_file(Object.assign({path, content: text}, writeOptions(opts)));
     // UTF-8 bytes; a lone surrogate goes over JSON as U+FFFD, 3 bytes.
     let bytes = 0;
     for (const c of text) { const n = c.codePointAt(0); bytes += n < 0x80 ? 1 : n < 0x800 ? 2 : n < 0x10000 ? 3 : 4; }

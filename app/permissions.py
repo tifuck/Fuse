@@ -2900,7 +2900,18 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     relax = "" if (out_of_root or outside_work) else None
     if not reasons:
         promotable = tool in _WRITE_TOOLS and not outside_work and not is_temp_path(resolved, windows)
-        return ReviewResult(allowed=True, root_override=relax, resolved=resolved, promotable=promotable)
+        home = ""
+        if promotable and realpath is not None:
+            # An allowed file can still be reached through a link into temp or another
+            # folder. Only infer new project ancestors when the full suffix agrees.
+            work = real_roots[-1]
+            if _is_home_marker(root):
+                home = work
+            paths = ntpath if windows else posixpath
+            suffix = paths.relpath(_norm(resolved, windows), _norm(root or "~", windows))
+            promotable = (not is_temp_path(real, windows)
+                          and _norm(real, windows) == _norm(paths.join(work, suffix), windows))
+        return ReviewResult(allowed=True, root_override=relax, resolved=resolved, promotable=promotable, home=home)
 
     bypass = await asyncio.to_thread(bypass_enabled, gate.user_id, gate.thread_id)
     if bypass:

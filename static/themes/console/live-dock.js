@@ -134,7 +134,7 @@ function currentActivity(msg, groups, live) {
         phase = "working";
         label = (deps.consoleVerb(current.name, current).toLowerCase());
       }
-    } else if (live && activity?.phase === "tools") {
+    } else if (live && (activity?.phase === "tools" || activity?.tool === "todo_write")) {
       phase = "working";
       label = ("working");
     } else if (live && activity?.phase === "calling") {
