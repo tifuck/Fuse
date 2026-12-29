@@ -107,7 +107,9 @@ export function createApply(ctx) {
       }
     }
     if (pickModelToggle) pickModelToggle.checked = S.pickModel;
-    S.memoryEnabled = data.memory === true;
+    S.memoryAvailable = data.memory_available !== false;
+    S.memoryMode = data.memory_mode || (data.memory === true ? "confirm" : "off");
+    S.memoryEnabled = S.memoryAvailable && S.memoryMode !== "off";
     S.codeDefault = data.code_mode || "only";
     const compactAt = data.compact_at ?? null;
     if (compactAt !== S.accountCompactAt) {

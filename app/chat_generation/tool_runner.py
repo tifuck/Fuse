@@ -245,7 +245,7 @@ async def _record_failure(
             name = name or job.name
             arguments = arguments if arguments else job.arguments
             call_id = call_id or job.call_id
-        if name in ARTIFACT_TOOL_IDS or not name:
+        if name in ARTIFACT_TOOL_IDS or name == "remember" or not name:
             arguments = _redact_tool_args(name, arguments)
         logged = {
             "error": error or str(trace.get("error") or ""),

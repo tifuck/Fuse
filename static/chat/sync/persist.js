@@ -59,6 +59,14 @@ export function createPersist(ctx) {
     async function flushPending() {
     window.clearTimeout(S.memoryTimer);
     if (S.memoryDirty) await panels.saveMemory();
+    if (S.memoryToggleTask) {
+      try { await S.memoryToggleTask; } catch (_) {}
+    }
+    if (S.memoryToggleError) {
+      const err = S.memoryToggleError;
+      S.memoryToggleError = null;
+      throw Object.assign(new Error("Could not turn memory off for this chat; message not sent."), { local: true, cause: err });
+    }
     await flushSave();
   }
 

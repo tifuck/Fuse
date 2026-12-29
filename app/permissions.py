@@ -1880,7 +1880,7 @@ def _public_payload(row) -> dict:
 def user_only(row) -> bool:
     """Is this ask excluded from bulk approval and sibling grants?"""
     stored = "user_only" in row.keys() and bool(row["user_only"])
-    return bool(row["secret"]) or row["kind"] == "env" or stored or row["id"] in _USER_ONLY_ASKS
+    return bool(row["secret"]) or row["kind"] in ("env", "history", "memory") or stored or row["id"] in _USER_ONLY_ASKS
 
 
 def _get_ask(user_id: int, ask_id: str):
@@ -1908,8 +1908,9 @@ def _resolve(user_id: int, thread_id: int, ask_id: str, action: str) -> dict:
             raise LookupError("permission request not found")
         if row["status"] != "pending":
             return _public_payload(row)
-        if row["kind"] == "history" and (everyone or action not in ("allow", "deny")):
-            raise ValueError("Chat history requires an individual Allow or Deny for this turn.")
+        if row["kind"] in ("history", "memory") and (everyone or action not in ("allow", "deny")):
+            what = "Chat history" if row["kind"] == "history" else "Memory changes"
+            raise ValueError(f"{what} require an individual Allow or Deny.")
         expires = _parse_iso(row["expires_at"])
         if expires and expires < time.time():
             conn.execute("UPDATE chat_permission_asks SET status='timeout', resolved_at=? WHERE id=? AND status='pending'", (db.now(), ask_id))
@@ -1969,7 +1970,7 @@ def _settle_siblings(conn, row, action: str, *, everyone: bool, granted: tuple[s
             continue
         if everyone:
             hit = other["run_id"] == row["run_id"] and not (
-                allow and (user_only(other) or other["kind"] in ("skill", "artifact")))
+                allow and (user_only(other) or other["kind"] in ("skill", "artifact", "memory")))
         else:
             hit = not (allow and user_only(other)) and all(
                 other[k] == row[k] for k in ("kind", "tool", "host_id", "path", "cwd", "command"))
@@ -2010,11 +2011,11 @@ def extend(user_id: int, thread_id: int, ask_id: str) -> dict:
 
 
 def resolve_thread_pending(user_id: int, thread_id: int, action: str, *, by: str = "", conn=None) -> int:
-    """Bypass covers machine permissions, never the user's chat history."""
+    """Bypass covers machine permissions, never chat history or memory changes."""
     def _run(c) -> int:
         cur = c.execute(
             "UPDATE chat_permission_asks SET status='allowed', decision=?, resolved_at=? "
-            "WHERE thread_id=? AND user_id=? AND status='pending' AND kind<>'history'",
+            "WHERE thread_id=? AND user_id=? AND status='pending' AND kind NOT IN ('history','memory')",
             (action, db.now(), int(thread_id), int(user_id)),
         )
         return int(cur.rowcount)
@@ -2243,7 +2244,7 @@ async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bo
     from datetime import datetime, timedelta, timezone
 
     expires_iso = (datetime.now(timezone.utc) + timedelta(seconds=ASK_TIMEOUT_S)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    payload = {**payload, "group": gate.run_id, "user_only": bool(user_only or payload.get("secret") or payload.get("perm_kind") == "env")}
+    payload = {**payload, "group": gate.run_id, "user_only": bool(user_only or payload.get("secret") or payload.get("perm_kind") in ("env", "history", "memory"))}
     if user_only:
         _USER_ONLY_ASKS.add(ask_id)
     # Admitted write: drain the INSERT even when the caller is cancelled.
@@ -2282,7 +2283,7 @@ async def _ask_card(gate: Gate, payload: dict, auto_judge=None, *, user_only: bo
             # never stall every running agent behind one permission ask.
             bypass, auto, row = await asyncio.to_thread(_poll_ask, gate.user_id, gate.thread_id, ask_id)
             # Bypass answers a waiting card only: an answer already given stands.
-            if bypass and payload.get("perm_kind") != "history" and (row is None or row["status"] == "pending"):
+            if bypass and payload.get("perm_kind") not in ("history", "memory") and (row is None or row["status"] == "pending"):
                 await durable_call(_finish_ask, ask_id, "allowed")
                 gate._notify({"event": "permission", "kind": "tool_permission", "id": ask_id,
                               "status": "allowed", "decision": "allow"})
@@ -2536,6 +2537,58 @@ def _flag_payload(payload: dict) -> None:
     """Mark a card the judge rated risky: it says so, first among its reasons."""
     payload["reasons"] = [_JUDGE_FLAG, *payload.get("reasons", [])][:4]
     payload["description"] = " ".join(filter(None, [payload.get("description"), _JUDGE_FLAG + "."]))
+
+
+async def review_memory(gate: Gate | None, *, tool: str, plan: dict) -> ReviewResult:
+    """Require explicit per-operation human confirmation for remember/forget.
+
+    Never auto-approved, never bypassed, never bulk-approved. Keyed by exact
+    operation, scope, name and content hash so distinct memory changes never
+    share one confirmation card.
+    """
+    if gate is None or gate.unattended or not gate.thread_id or gate.requester.get("role") != "main":
+        return ReviewResult(
+            allowed=False,
+            detail="Memory changes require interactive user confirmation.",
+            kind="permission_denied",
+        )
+    op = plan["op"]
+    scope_label = plan.get("scope_label") or plan["scope"]
+    name = plan["name"]
+    if op == "forget":
+        action_label = f"Forget {scope_label} memory"
+        preview = f"[{plan['type']}] {plan['description']}"
+    elif op == "update":
+        action_label = f"Update {scope_label} memory"
+        prev = plan.get("previous") or {}
+        prev_desc = prev.get("description") or ""
+        preview = f"[{plan['type']}] {plan['description']}\n\n{plan['body']}"
+        if prev_desc and prev_desc != plan["description"]:
+            preview += f"\n\n(Replaces: {prev_desc})"
+    else:
+        action_label = f"Save {scope_label} memory"
+        preview = f"[{plan['type']}] {plan['description']}\n\n{plan['body']}"
+    payload = {
+        "kind": "tool_permission",
+        "perm_kind": "memory",
+        "tool": tool,
+        "path": f"{name} ({scope_label})"[:400],
+        "cwd": str(plan.get("content_hash") or "")[:64],
+        "command": preview[:8000],
+        "description": action_label[:200],
+        "requester": gate.requester,
+        "requester_label": _requester_label(gate.requester),
+        "host": "",
+        "host_id": None,
+        "grant_kind": "",
+        "grant_value": "",
+    }
+    action = await _ask_and_wait(gate, payload, user_only=True)
+    if action == "allow":
+        return ReviewResult(allowed=True)
+    if action == "cancelled":
+        return ReviewResult(allowed=False, detail="Tool interrupted.", kind="interrupted")
+    return ReviewResult(allowed=False, detail=_deny_detail(f"memory `{name}`", action), kind="permission_denied")
 
 
 async def review_history(gate: Gate, tool: str, session: dict) -> ReviewResult:

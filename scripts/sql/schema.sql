@@ -1548,6 +1548,7 @@ CREATE TABLE `users` (
   `chat_code_mode` varchar(8) NOT NULL DEFAULT 'only',
   `chat_suggestions` bigint(20) NOT NULL DEFAULT 0,
   `chat_compact_at` smallint(6) DEFAULT NULL,
+  `chat_memory_mode` varchar(16) NOT NULL DEFAULT '',
   PRIMARY KEY (`id`),
   UNIQUE KEY `sqlite_autoindex_users_1` (`email`) USING HASH,
   KEY `users_email` (`email`(191))

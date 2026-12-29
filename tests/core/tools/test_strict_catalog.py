@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from app import agent_catalog, chat_tools, memory, permissions, skill_sync, skills, workspace
+from app import agent_catalog, chat_tools, chats, memory, permissions, skill_sync, skills, workspace
 from app.config import settings
 from tests.core.helpers import quick_user
 
@@ -60,6 +60,7 @@ def test_helper_discovery_keeps_the_child_host_scope_and_skills_catalog(monkeypa
 
 def test_raw_recall_shares_the_direct_tools_visibility_and_errors(fresh_db):
     uid = quick_user()
+    chats.set_user_context(uid, memory_mode="read")
     memory.save(uid, name="policy", type="feedback", description="Use this", body="A note")
     kwargs = {"uid": uid, "session": {"memory": "read"}}
     text, _ = call("recall", {}, raw=True, **kwargs)

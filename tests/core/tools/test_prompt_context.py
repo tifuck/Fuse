@@ -45,18 +45,19 @@ def test_fresh_turn_refreshes_changed_project_rules_but_keeps_the_prefix_when_un
 
 def test_memory_after_a_project_binding_uses_the_project_in_the_same_turn(ssh_host):
     uid = ssh_host.uid
+    chats.set_user_context(uid, memory_mode="confirm")
     thread, tid = new_thread(uid)
-    gate = permissions.Gate(user_id=uid, thread_id=tid, run_id="", requester=None, unattended=False,
-                            notify=CardUser(uid, tid), cancel=None)
-    session = {"memory": "full", "project_id": None}
+    gate = permissions.Gate(user_id=uid, thread_id=tid, run_id="r1", requester={"role": "main"}, unattended=False,
+                            notify=CardUser(uid, tid, "allow"), cancel=None)
+    session = {"memory": "confirm", "project_id": None}
     _, rec = run_tool("write_file", {"path": "src/new.py", "content": "x"}, uid=uid, thread_id=tid,
                       gate=gate, bound_host_id=ssh_host.host_id, bound_cwd=ssh_host.root, session=session)
     assert rec["status"] == "done", rec
     pid = chats.get_thread(uid, thread["id"])["project_id"]
     assert pid is not None
-    _, rec = run_tool("remember", {"name": "project-goal", "type": "project", "description": "Goal", "body": "Details"},
-                      uid=uid, thread_id=tid, session=session)
-    assert rec["status"] == "done"
+    _, rec = run_tool("remember", {"name": "project-goal", "type": "project", "scope": "project", "description": "Goal", "body": "Details"},
+                      uid=uid, thread_id=tid, gate=gate, session=session)
+    assert rec["status"] == "done", rec
     assert "project-goal" in memory.index(uid, pid) and "project-goal" not in memory.index(uid)
 
 
@@ -96,10 +97,11 @@ def test_recall_keeps_all_requested_bodies_in_the_model_result(fresh_db):
     from app.chat_generation.tool_jobs import _tool_result_clip
 
     uid = quick_user()
+    chats.set_user_context(uid, memory_mode="read")
     names = [f"entry-{i}" for i in range(memory.RECALL_MAX)]
     for name in names:
         memory.save(uid, name=name, type="user", description="Style", body="x" * memory.BODY_MAX)
-    text, trace = run_tool("recall", {"names": names}, uid=uid, session={"memory": "full"})
+    text, trace = run_tool("recall", {"names": names}, uid=uid, session={"memory": "read"})
     assert trace["status"] == "done" and len(text) > 40_000
     assert _tool_result_clip("recall", text) == text
 

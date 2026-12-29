@@ -134,18 +134,33 @@ return state.status;""", "stop")
 
 
 def test_nested_memory_obeys_turn_settings_and_real_store(fresh_db, monkeypatch):
+    import asyncio
+    from app import permissions
+    from tests.core.helpers import wait_until_async
+
     monkeypatch.setattr(code_mode.settings, "memory_enabled", True)
     uid = coding_user()
-    chats.set_user_context(uid, memory=True)
+    chats.set_user_context(uid, memory_mode="confirm")
     code = """
-await remember({name:'time-zone',type:'user',description:'Local time',body:'Central European Time'});
+await remember({name:'time-zone',type:'user',scope:'global',description:'Local time',body:'Central European Time'});
 const saved = await recall({names:['time-zone']});
-await forget({name:'time-zone'});
+await forget({name:'time-zone',scope:'global'});
 return saved;"""
     for off in (False, True):
         thread = chats.create_thread(uid, model="offline", tools=["code_only"], memory_off=off)
+        pk = chats.resolve_thread_pk(uid, thread["id"])
+
+        async def _drive():
+            task = asyncio.create_task(run_turn(uid, "Test saving, recalling and forgetting my time zone", thread=thread))
+            if not off:
+                for tool in ("remember", "forget"):
+                    [ask] = await wait_until_async(lambda: permissions.pending_asks(uid, pk))
+                    assert ask["perm_kind"] == "memory" and ask["tool"] == tool and ask["user_only"]
+                    permissions.resolve(uid, pk, ask["id"], "allow")
+            return await task
+
         with fake_provider(code_call(code), text_frames("ok")) as provider:
-            _, run = run_async(run_turn(uid, "Test saving, recalling and forgetting my time zone", thread=thread))
+            _, run = run_async(_drive())
         result = tool_result(provider.bodies[1], "call-1")
         assert ("Central European Time" in result) == (not off)
         assert run["message"]["tools"][0]["status"] == ("error" if off else "done")

@@ -443,6 +443,16 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
     sealed = _with_resume_note(sealed, row["id"], resume_count, by_user)
     req = chat_snapshots.request(row)
     req["messages"] = sealed
+    if not row["parent_run_id"]:
+        from . import memory as memory_mod
+
+        unattended = bool(req.get("memory_unattended") or req.get("memory_readonly") or (req.get("agent") or {}).get("scheduled") or (req.get("agent") or {}).get("auto"))
+        req["memory_mode"] = memory_mod.effective_mode(
+            row["user_id"],
+            row["thread_id"],
+            frozen=req.get("memory_mode") or "off",
+            unattended=unattended,
+        )
     if row["parent_run_id"]:
         req.setdefault("display_seed", json.loads(row["request"]).get("messages") or [])
     req["run_id"] = row["id"]
