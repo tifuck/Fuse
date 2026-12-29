@@ -1506,7 +1506,13 @@ def settle_spawn_traces(conn, user_id, messages, *, newer=()):
                 isinstance(tool, dict)
                 and tool.get("name") == "spawn_subagent"
                 and tool.get("child_id")
+                and tool.get("kind") != "steer_failed"
             ):
+                # Older traces only distinguished a steer in the summary,
+                # which settlement replaces with the child's report.
+                if tool.get("summary") == "Follow-up delivered":
+                    tool["steered"] = True
+                    tool.pop("resumed", None)
                 wanted.append(tool)
     ids = list({tool["child_id"] for tool in wanted})
     rows = {}
@@ -1585,15 +1591,12 @@ def settle_spawn_traces(conn, user_id, messages, *, newer=()):
     # Only a child's newest spawn follows it. An earlier one is historical once
     # the child was resumed (task_id) after it: that leg had ended, whatever
     # the child does now. A follow-up to a running child is the same leg.
-    newest = {}
-    for tool in wanted:
-        newest[tool["child_id"]] = tool
-    for tool in wanted:
+    newest = {tool["child_id"]: i for i, tool in enumerate(wanted) if not tool.get("steered")}
+    for i, tool in enumerate(wanted):
         row = rows.get(tool["child_id"])
         if row is None:
             continue
-        latest = newest[tool["child_id"]]
-        if tool["child_id"] in newer or (latest is not tool and latest.get("summary") != "Follow-up delivered"):
+        if tool["child_id"] in newer or i < newest.get(tool["child_id"], 0):
             if tool.get("status") in ("done", "error", "interrupted") and tool.get("execution_status") not in chat_tx.ACTIVE:
                 continue
             if row["status"] in chat_tx.ACTIVE:
@@ -1795,6 +1798,35 @@ def agent_recent_calls(tools, limit: int = AGENT_RECENT_CALLS) -> list[dict]:
                 item[key] = " ".join(value.split())[:160]
         out.append(item)
     return out
+
+
+def agent_last_call(tools) -> dict:
+    """One label for the work strip, never the tool output or script body."""
+    for i in range(len(tools) - 1, -1, -1):
+        trace = tools[i]
+        if not isinstance(trace, dict) or trace.get("name") in (None, "", "todo_write") or trace.get("kind") == "not_run":
+            continue
+        # A batch of anonymous inner calls still has the script's description,
+        # even when it started before the recent-calls window.
+        parent = trace.get("parent")
+        if parent and not trace.get("description"):
+            for j in range(i - 1, -1, -1):
+                owner = tools[j]
+                if isinstance(owner, dict) and owner.get("id") == parent:
+                    if owner.get("description"):
+                        trace = owner
+                    break
+        item = {"name": str(trace["name"])[:64], "index": i}
+        for key in ("description", "pattern", "query", "path", "title"):
+            value = trace.get(key)
+            if not isinstance(value, str) or not value.strip():
+                continue
+            if key == "path":
+                value = value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+            item[key] = " ".join(value.split())[:200]
+            break
+        return item
+    return {}
 
 
 def agent_current_activity(message, activity=None, status="running"):

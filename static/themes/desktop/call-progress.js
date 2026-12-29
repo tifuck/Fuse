@@ -1,5 +1,7 @@
-import { resultLabel, toolKey, toolTitle } from '../../chat/traces/semantics.js';
+import { resultLabel, spawnAction, toolKey, toolTitle } from '../../chat/traces/semantics.js';
 import { transcriptTools } from '../../chat/traces/semantics.js';
+import { reportParts } from '../agent-report.js';
+import { agentLastCall as ccAgentLastCall } from '../../chat/agents/activity.js';
 
 // call-progress presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -64,23 +66,6 @@ function ccCountsText(search, read, active) {
     return parts.join(", ") + (active ? "…" : "");
   }
 
-function ccAgentLastCall(recent) {
-    const items = transcriptTools(recent);
-    let search = 0;
-    let read = 0;
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      const kind = ccCallKind(items[i]);
-      if (kind === "search") search += 1;
-      else if (kind === "read") read += 1;
-      else break;
-    }
-    if (search + read >= 2) return ccCountsText(search, read, true);
-    const done = [...items].reverse().find((item) => item && item.status && item.status !== "running");
-    if (!done) return "";
-    const summary = ccCallSummary(done);
-    return summary ? `${ccCallName(done)}: ${summary}` : ccCallName(done);
-  }
-
 function ccCallLine(item) {
     const name = ccCallName(item);
     const arg = item.name === "run_terminal_command" ? deps.ccClip(deps.ccFlat(item.description || item.command), 80) : ccCallSummary(item);
@@ -116,16 +101,8 @@ function ccAgentProgressHtml(trace) {
       (hidden > 0 ? `<div class="chat-console-more">… +${hidden} ${hidden === 1 ? "tool use" : "tool uses"}</div>` : "") + `</div>`;
   }
 
-// What a spawn says on its row: started or resumed, and on which provider
-// and model. How the child is doing shows in the agents strip, not here.
-function ccSpawnModel(trace) {
-    const model = deps.agentModelParts(trace);
-    return model ? [model.provider, model.name].filter(Boolean).join(" · ") : "";
-  }
-
 function ccSpawnLine(trace) {
-    const model = ccSpawnModel(trace);
-    return `${trace.resumed ? "Resumed" : "Spawned"}${model ? ` on ${model}` : ""}`;
+    return spawnAction(trace).replace(/^./, (c) => c.toUpperCase());
   }
 
 function ccAgentType(trace) {
@@ -151,7 +128,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     if (trace.startedOnly) return { status: name === "monitor" ? "" : "in the background", preview: "", full: "" };
     if (interrupted && !running) return ccInterruptedFold(trace, name === "run_terminal_command");
     if (name === "get_subagent_output" && (running || (!failed && (deps.executionPending(trace) || trace.preview === "still running")))) {
-      return { status: running ? "Waiting for the agent…" : "Still running", preview: "", full: "" };
+      return { status: running ? "Waiting for the agent…" : trace.waitEnded ? "Was still running" : "Still running", preview: "", full: "" };
     }
     // Wait (Fuse's get_command_output) blocks on a background command; a terminal
     // agent has no such call, so it reads as what it does.
@@ -361,11 +338,11 @@ function dkFinishLineHtml(trace, key, open) {
       : (monitor && deps.ccFlat(trace.url)) || deps.ccFlat(deps.displayCommand(trace)) || (monitor ? "Monitor" : "Command"));
     const took = Number(trace.execution_duration_ms ?? trace.latency_ms ?? trace.duration_ms);
     const side = !agent && tone === "done" && took > 0 ? deps.ccDuration(Math.max(1000, took)) : "";
-    const action = agent && trace.child_id ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent ${deps.escapeHtml(name)}">Open</button>` : "";
+    const report = agent ? reportParts(trace, name, deps) : null;
     const output = agent ? trace.state === "running" ? "" : trace.summary || trace.error
       : deps.cleanToolOutput(trace, trace.output ?? trace.summary ?? "").trimEnd();
-    const text = `<span class="dk-finish-dot" aria-hidden="true"></span><span class="dk-finish-name">${deps.escapeHtml(name)}</span>` +
-      `<span class="dk-finish-verb">${resultLabel(trace)}</span>${side ? `<span class="dk-finish-side">${side}</span>` : ""}`;
+    const text = `<span class="dk-finish-dot" aria-hidden="true"></span><span class="dk-finish-name">${deps.escapeHtml(name)}</span>`;
+    const state = `<span class="dk-finish-verb">${resultLabel(trace)}</span>${side ? `<span class="dk-finish-side">${side}</span>` : ""}`;
     const error = !agent && trace.error && !String(output).includes(trace.error) ? trace.error : "";
     const body = agent ? `<div class="chat-console-report">${deps.escapeHtml(output).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div>`
       : `<pre class="chat-console-out is-stdout">${deps.renderAnsi([output, error].filter(Boolean).join("\n"))}</pre>`;
@@ -377,7 +354,7 @@ function dkFinishLineHtml(trace, key, open) {
     const attr = agent ? "data-agent-report" : "data-execution";
     const reveal = content ? `<div class="chat-step-reveal${open ? " is-open" : ""}"><div class="chat-step-reveal-inner">${body}${deps.consoleTruncationNote(trace)}</div></div>` : "";
     return `<li class="chat-step is-dk-finish is-${tone}" ${attr}="${deps.escapeHtml(deps.executionIdentity(trace))}" data-step="${deps.escapeHtml(key)}"><div class="chat-step-main">` +
-      `<div class="chat-step-head">${line}${action}</div>${reveal}</div></li>`;
+      `<div class="chat-step-head">${line}${state}${report?.open || ""}</div>${report?.counts || ""}${reveal}</div></li>`;
   }
 
 // Result rows for background work handed to the main agent: a wake turn's
@@ -508,5 +485,5 @@ const CC_CALL_NAMES = {
     read_transcript: "Transcript",
   };
 
-  return { ccCallClockHtml, ccSpawnLine, ccSpawnModel, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, dkFinishLineHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES };
+  return { ccCallClockHtml, ccSpawnLine, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, dkFinishLineHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES };
 }

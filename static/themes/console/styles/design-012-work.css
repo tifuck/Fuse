@@ -96,7 +96,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-age
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)):hover {
   box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--mist) 5%, transparent);
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-cmd, .chat-jobs-meta, .chat-agents-name, .chat-agents-counts, .chat-agents-model, .chat-agents-time),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-cmd, .chat-jobs-meta, .chat-agents-name, .chat-agents-activity, .chat-agents-model, .chat-agents-time),
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):not([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer {
   color: transparent;
@@ -117,7 +117,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-cmd, .chat-agents-name) {
     color: color-mix(in srgb, var(--mist) 86%, var(--ink));
   }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-meta, .chat-agents-counts, .chat-agents-model, .chat-agents-time),
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-meta, .chat-agents-activity, .chat-agents-model, .chat-agents-time),
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before,
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):not([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer {
     color: var(--mute);
@@ -155,10 +155,9 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   font-size: 0.95rem;
 }
 
-/* Phones: the lists shorter so the transcript keeps the screen; rows keep
-   the desktop pitch. Clocks keep their column so they line up. A subagent
-   row drops what it is doing (its tooltip has the full line) so the task
-   keeps the room. */
+/* Use the space up to the model without sizing the task column. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-activity { grid-column: 2 / 4; }
+
 @media (max-width: 800px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-work-agents, .chat-work-jobs) {
     --work-gap: 0.4rem;
@@ -176,21 +175,23 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-model { max-width: 16ch; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-provider { display: none; }
 }
-/* Narrow phones: a subagent row is its task and dot (the dot carries its
-   state, the full line is in its tooltip); a command row is its command.
-   Main says "2 running": the fold beside it counts agents. */
+/* Narrow phones: activity fits under the task without competing with its name. */
 @media (max-width: 520px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main) .chat-agents-meta,
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents {
+    max-height: calc(var(--work-main) + 6 * var(--work-row));
+    & .chat-agents-row:not(.is-main) {
+      height: calc(2 * var(--work-row));
+      & .chat-agents-pick { grid-template-rows: repeat(2, var(--work-row)); row-gap: 0; }
+      & .chat-agents-activity { grid-area: 2 / 1 / 3 / 5; padding-left: calc(2ch + var(--tree-gap) + 0.55rem); }
+      & .chat-agents-act { height: 100%; }
+    }
+  }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-meta,
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-noun { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents { grid-template-columns: minmax(0, auto) auto minmax(0, 1fr) auto minmax(7ch, auto) calc(var(--work-act) + var(--work-pad-r)); }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-model { max-width: 10ch; }
   /* Main's dot carries idle/working, like a subagent's here; the count keeps the room. */
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row.is-main .chat-agents-state { display: none; }
-  /* A row that went wrong says so (and why) where its model would be. */
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main):is(.is-error, .is-failed, .is-interrupted, .is-stalled, .is-undelivered) .chat-agents-meta { display: contents; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main):is(.is-error, .is-failed, .is-interrupted, .is-stalled, .is-undelivered) .chat-agents-sum { display: block; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main):is(.is-error, .is-failed, .is-interrupted, .is-stalled, .is-undelivered) .chat-agents-model { display: none; }
 }
 /* Touch: main (it folds the tree and leads back) and the stop buttons a
    finger's size; subagent and command rows keep the desktop pitch so the
@@ -322,6 +323,18 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   white-space: nowrap;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle { cursor: pointer; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-result {
+  & > .chat-step-main > .chat-step-head { display: flex; align-items: baseline; gap: 1ch; }
+  & > .chat-step-main > .chat-step-head > .chat-step-toggle { flex: 0 1 auto; min-width: 0; width: auto; }
+  & .chat-report-state { color: var(--mute); flex: none; }
+  &.is-error .chat-report-state { color: var(--fault); }
+  &.is-interrupted .chat-report-state { color: var(--status-live); }
+  & .chat-step-head > .chat-step-open { all: unset; display: block; font: inherit; color: var(--mute); cursor: pointer; flex: none; }
+  & .chat-step-open:is(:hover, :focus-visible) { color: var(--brass); text-decoration: underline; }
+  & .chat-report-counts { display: flex; margin-left: 2.06ch; gap: 1ch; color: var(--mute); overflow-wrap: anywhere; }
+  & .chat-report-counts:has(> :empty) { display: none; }
+  & .chat-report-counts:not(:has(> :empty)) + .chat-step-reveal > .chat-step-reveal-inner::before { visibility: hidden; }
+}
 /* One single line per tree call at every width, folded or opened: the call
    and its meta each ellipsize on their own row instead of wrapping onto a fake
    second line. */

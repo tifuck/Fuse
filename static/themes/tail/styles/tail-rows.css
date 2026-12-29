@@ -23,15 +23,17 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   /* The burst rows' leader: a short run of dots just before the result. */
   & .tail-note-leader { flex: 0 1 1.3rem; min-width: 0.75rem; margin: 0 0.75rem 0 auto; border-bottom: 1px dotted var(--tl-leader); transform: translateY(0.25em); }
   & .tail-note-call { flex-shrink: 100 !important; margin-right: 0.75rem !important; }
-  /* An agent row keeps room for its task: a result that does not fit beside it takes the next line, under the task. */
-  & .tail-agent-row { flex-wrap: wrap; padding-left: calc(var(--tl-g) + var(--tl-verb) + 1ch) !important; }
-  & .tail-agent-row > .tail-note-call { flex: 1 1 0 !important; min-width: calc(min(100%, 24ch) + var(--tl-verb) + 1ch); max-width: calc(100% + var(--tl-verb) + 1ch); margin-left: calc(-1 * (var(--tl-verb) + 1ch)) !important; }
+  /* The short action stays on the same line as the task. */
+  & .tail-agent-row > .tail-note-call { flex: 1 1 auto !important; min-width: 0; }
   & .tail-note-result { flex: none; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mute); font-variant-numeric: tabular-nums; text-align: right; }
   & .tail-note-result .chat-console-dim { color: var(--tl-dim) !important; }
   & li.is-console-notice.is-red .tail-note-result, & .chat-console-agent.is-error .tail-note-result { color: var(--fault); }
   & li.is-console-notice.is-gold .tail-note-result, & .chat-console-agent.is-stopped .tail-note-result { color: var(--status-live); }
   & li.is-console-notice.is-red .tail-note-verb, & .chat-console-agent.is-error .tail-note-verb { color: var(--fault); }
-  & li.is-console-notice.is-event > .chat-step-main > .chat-step-head:has(> button):hover { background: var(--tl-soft); }
+  & li.is-console-notice.is-event > .chat-step-main > .chat-step-head:has(> button.tail-note-call:hover) { background: var(--tl-soft); }
+  & .chat-report-counts { display: flex; padding: 0 0.5rem 0.3rem var(--tl-g); color: var(--mute); overflow-wrap: anywhere; }
+  & .chat-report-counts:has(> :empty) { display: none; }
+  & .chat-report-counts > :first-child { flex: none; width: calc(var(--tl-verb) + 1ch); color: var(--tl-dim); user-select: none; }
   /* Open agent: a quiet control after the result. */
   & li.is-console-notice .chat-step-head > .chat-step-open {
     flex: none; display: inline-flex !important; align-items: center; min-height: 1.5rem; margin: 0 0 0 0.75rem !important; padding: 0 0.5rem !important;
@@ -195,6 +197,17 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     border: 0 !important; border-radius: var(--tl-r); background: none; color: var(--mute); font: inherit !important; text-align: left; white-space: nowrap; overflow: hidden;
   }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle { cursor: pointer; }
+  & .chat-console-codecall.is-result {
+    & > .chat-step-main > .chat-step-head { display: flex !important; align-items: center; gap: 1ch; }
+    & > .chat-step-main > .chat-step-head > .chat-step-toggle { width: auto !important; flex: 1; }
+    & .chat-console-codeline, & .chat-console-call { display: flex; min-width: 0; overflow: hidden; }
+    & .chat-report-state { flex: none; color: var(--mute); }
+    &.is-error .chat-report-state { color: var(--fault); }
+    &.is-interrupted .chat-report-state { color: var(--status-live); }
+    & .chat-step-head > .chat-step-open { all: unset; display: block; flex: none; font: inherit; color: var(--mute); cursor: pointer; }
+    & .chat-step-open:is(:hover, :focus-visible) { color: var(--mist); text-decoration: underline; }
+    & .chat-report-counts { padding-left: 0.4rem; }
+  }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle:hover,
   & .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle[aria-expanded="true"] { background: var(--tl-soft); }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:focus-visible { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
@@ -492,6 +505,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & li.chat-step.is-agent-report > .chat-step-main > .chat-step-head { flex-wrap: nowrap; padding-block: 0 !important; }
     & li.chat-step.is-agent-report .tail-note-call { flex: 1 1 auto !important; margin-right: 1ch !important; }
     & li.chat-step.is-agent-report .tail-note-result { margin-left: 0; }
+    & li.chat-step.is-agent-report :is(.tail-note-verb, .chat-report-counts > :first-child) { width: 5ch; min-width: 0; }
+    & li.chat-step.is-agent-report .chat-report-counts > :first-child { margin-right: 1ch; }
     & :is(.chat-console-thought, li.is-console-notice > .chat-step-main .chat-console-hang-body, .tail-agent-doing) { padding-left: var(--tl-g) !important; }
     & .chat-perm-queue, & .chat-queue:not([hidden]), & .chat-context-alert:not([hidden]) { margin: 0 0.5rem 0.5rem !important; }
     & .chat-todo-page { margin: 0 0.5rem 0.5rem !important; }

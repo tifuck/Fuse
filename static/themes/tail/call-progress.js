@@ -1,4 +1,6 @@
-import { resultLabel, toolKey, transcriptTools } from '../../chat/traces/semantics.js';
+import { resultLabel, spawnAction, spawnCounts, toolKey, transcriptTools } from '../../chat/traces/semantics.js';
+import { reportParts } from '../agent-report.js';
+import { agentLastCall as ccAgentLastCall } from '../../chat/agents/activity.js';
 
 // call-progress presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -65,23 +67,6 @@ function ccCountsText(search, read, active) {
     return parts.join(", ") + (active ? "…" : "");
   }
 
-function ccAgentLastCall(recent) {
-    const items = transcriptTools(recent);
-    let search = 0;
-    let read = 0;
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      const kind = ccCallKind(items[i]);
-      if (kind === "search") search += 1;
-      else if (kind === "read") read += 1;
-      else break;
-    }
-    if (search + read >= 2) return ccCountsText(search, read, true);
-    const done = [...items].reverse().find((item) => item && item.status && item.status !== "running");
-    if (!done) return "";
-    const summary = ccCallSummary(done);
-    return summary ? `${ccCallName(done)}: ${summary}` : ccCallName(done);
-  }
-
 function ccCallLine(item) {
     const name = ccCallName(item);
     const arg = item.name === "run_terminal_command" ? deps.ccClip(deps.ccFlat(item.command), 80) : ccCallSummary(item);
@@ -117,16 +102,8 @@ function ccAgentProgressHtml(trace) {
       (hidden > 0 ? `<div class="chat-console-more">… +${hidden} ${hidden === 1 ? "tool use" : "tool uses"}</div>` : "") + `</div>`;
   }
 
-// What a spawn says on its row: started or resumed, and on which provider
-// and model. How the child is doing shows in the agents strip, not here.
-function ccSpawnModel(trace) {
-    const model = deps.agentModelParts(trace);
-    return model ? [model.provider, model.name].filter(Boolean).join(" · ") : "";
-  }
-
 function ccSpawnLine(trace) {
-    const model = ccSpawnModel(trace);
-    return `${trace.resumed ? "Resumed" : "Spawned"}${model ? ` on ${model}` : ""}`;
+    return spawnAction(trace).replace(/^./, (c) => c.toUpperCase());
   }
 
 function ccAgentType(trace) {
@@ -159,7 +136,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     if (interrupted && !running) return ccInterruptedFold(trace, name === "run_terminal_command");
     if (name === "get_subagent_output" && (running || (!failed && (deps.executionPending(trace) || trace.preview === "still running")))) {
-      return { status: running ? "Waiting for the agent…" : "Still running", preview: "", full: "" };
+      return { status: running ? "Waiting for the agent…" : trace.waitEnded ? "Was still running" : "Still running", preview: "", full: "" };
     }
     // Wait (Fuse's get_command_output) blocks on a background command; Claude
     // Code has no such call, so it reads as what it does.
@@ -358,14 +335,12 @@ function consoleAgentNoticeHtml(trace, key, expanded) {
     const label = deps.ccFlat(trace.description) || deps.agentSubject(trace) || "subagent";
     const tone = trace.state === "running" ? "plain" : trace.status === "interrupted" ? "gold" : trace.status === "error" ? "red" : "green";
     const body = trace.state === "running" ? "" : String(trace.summary || trace.error || "").trim();
-    const open = trace.child_id
-      ? `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(trace.child_id)}" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent&nbsp;↗</span></button>`
-      : "";
+    const { open, counts } = reportParts(trace, label, deps);
     const reveal = body ? `<div class="chat-step-reveal${expanded ? " is-open" : ""}"><div class="chat-step-reveal-inner">` +
       `<div class="chat-console-hang is-expanded"><div class="chat-console-hang-body">` +
       `<div class="chat-console-report">${deps.escapeHtml(body).replace(/`([^`\n]+)`/g, "<code>$1</code>")}</div>${deps.consoleTruncationNote(trace)}</div></div></div></div>` : "";
     return `<li class="chat-step is-console-notice is-agent-report is-${tone}${body ? " is-event" : ""}" data-agent-report="${deps.escapeHtml(trace.child_id || "")}" data-step="${deps.escapeHtml(key)}">` +
-      `<span class="chat-step-node" aria-hidden="true"></span><div class="chat-step-main">${tailNoteHtml("agent", deps.escapeHtml(label), resultLabel(trace), Boolean(body), open, expanded)}${reveal}</div></li>`;
+      `<span class="chat-step-node" aria-hidden="true"></span><div class="chat-step-main">${tailNoteHtml("agent", deps.escapeHtml(label), resultLabel(trace), Boolean(body), open, expanded)}${counts}${reveal}</div></li>`;
   }
 
 // Result rows for background work handed to the main agent: a wake turn's
@@ -388,38 +363,29 @@ function consoleAutoStepsHtml(msg) {
     return out.join("");
   }
 
-// Subagents started together: a header line with one tick an agent, then one
-// aligned row each (its type as the verb, its task, the provider and model it
-// runs on). How a child is doing shows in the agents strip; a call that
-// started nothing says it could not start.
+// Each tick and each row describe one call, including steers of an existing agent.
 function ccAgentsGroupHtml(agents, live) {
     const rows = agents.map(({ entry }) => {
       const trace = entry.trace;
-      const presentation = deps.toolPresentation(trace, live);
-      return { trace, presentation, type: ccAgentType(trace), refused: presentation.failed && !trace.child_id };
+      return { trace, type: ccAgentType(trace) };
     });
-    const failures = rows.filter((row) => row.refused).length;
-    const n = rows.length - failures;
-    const resumed = rows.filter((row) => !row.refused && row.trace.resumed).length;
-    const ticks = rows.map((row) => `<i${row.refused ? ' class="is-bad"' : ""}></i>`).join("");
-    const verb = !resumed ? "spawned" : resumed === n ? "resumed" : `spawned, <b>${resumed}</b> resumed`;
-    const head = `<span class="tail-ticks" aria-hidden="true">${ticks}</span>` +
-      (n ? `<span class="tail-agents-count"><b>${n}</b> ${n === 1 ? "agent" : "agents"} ${verb}</span>` : "") +
-      (failures ? `<span class="tail-agents-stat tail-fail">${n ? "" : `${failures} ${failures === 1 ? "agent" : "agents"} `}${n ? `${failures} ` : ""}could not start</span>` : "");
+    const ticks = rows.map(() => "<i></i>").join("");
+    const counts = spawnCounts(rows.map(({ trace }) => trace));
+    const actions = counts.map(([action, n]) => `<b>${n}</b> ${counts.length === 1 ? "agents " : ""}${action}`).join(", ");
+    const head = `<span class="tail-ticks" aria-hidden="true">${ticks}</span><span class="tail-agents-count">${actions}</span>`;
     const items = rows.map((row) => {
       const { trace } = row;
       const description = deps.ccFlat(deps.agentSubject(trace) || trace.description || "");
-      const result = row.refused ? "could not start" : deps.escapeHtml([trace.resumed ? "resumed" : "", ccSpawnModel(trace)].filter(Boolean).join(" · "));
+      const result = spawnAction(trace);
       return (
-        `<li class="chat-console-agent${row.refused ? " is-error" : ""}"${trace.child_id ? ` data-open-agent="${deps.escapeHtml(trace.child_id)}" role="button" tabindex="0" title="Open subagent"` : row.refused ? ` title="${deps.escapeHtml(deps.ccFlat(trace.error || trace.summary))}"` : ""}>` +
+        `<li class="chat-console-agent"${trace.child_id ? ` data-open-agent="${deps.escapeHtml(trace.child_id)}" role="button" tabindex="0" title="Open subagent"` : ""}>` +
         `<div class="tail-agent-row"><span class="tail-note-call"><span class="tail-note-verb">${deps.escapeHtml(row.type.toLowerCase())}</span>` +
         `<span class="tail-note-subject">${deps.escapeHtml(description || row.type)}</span></span>` +
         (result ? `<span class="tail-note-leader" aria-hidden="true"></span><span class="tail-note-result">${result}</span>` : "") + `</div></li>`
       );
     }).join("");
-    const state = failures === rows.length ? "is-error" : "is-done";
     return (
-      `<li class="chat-step is-console-group is-console-agents ${state}" data-step="agents-${deps.escapeHtml(deps.executionIdentity(rows[0].trace))}">` +
+      `<li class="chat-step is-console-group is-console-agents is-done" data-step="agents-${deps.escapeHtml(deps.executionIdentity(rows[0].trace))}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
       `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-step-label tail-agents-head">${head}</span></div>` +
       `<ul class="tail-agents">${items}</ul></div></li>`
@@ -473,5 +439,5 @@ const CC_CALL_NAMES = {
 
 const CC_TURN_VERBS = ["Baked", "Brewed", "Churned", "Cogitated", "Cooked", "Crunched", "Sautéed", "Worked"];
 
-  return { ccCallClockHtml, ccSpawnLine, ccSpawnModel, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccTurnVerb, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES, CC_TURN_VERBS };
+  return { ccCallClockHtml, ccSpawnLine, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccTurnVerb, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES, CC_TURN_VERBS };
 }

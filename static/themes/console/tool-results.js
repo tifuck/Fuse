@@ -1,4 +1,6 @@
-import { resultLabel, toolTitle, writeSize } from '../../chat/traces/semantics.js';
+import { scriptCallCounts, toolTitle, writeSize } from '../../chat/traces/semantics.js';
+import { nestedResultHtml } from '../agent-report.js';
+import { catalogSummary } from '../../chat/traces/catalog.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
@@ -286,12 +288,21 @@ function consoleFold(trace, presentation, verbose) {
 // model's: drawn only when the run failed or made no calls, the way Claude
 // Code draws a script's calls and not its value.
 const CODE_CALL_WORDS = {
+    search_tools: ["ran", "tool lookup", "tool lookups"], search_models: ["ran", "model search", "model searches"],
+    load_skill: ["made", "skill request", "skill requests"], propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
+    todo_write: ["made", "todo update", "todo updates"], monitor: ["started", "monitor", "monitors"],
+    get_command_output: ["waited for", "job", "jobs"], kill_command: ["stopped", "job", "jobs"],
+    list_subagents: ["ran", "agent lookup", "agent lookups"], kill_subagent: ["stopped", "subagent", "subagents"],
+    create_artifact: ["created", "artifact", "artifacts"], read_artifact: ["read", "artifact", "artifacts"],
+    update_artifact: ["updated", "artifact", "artifacts"], edit_artifact: ["edited", "artifact", "artifacts"],
+    remember: ["saved", "memory", "memories"], recall: ["ran", "memory search", "memory searches"], forget: ["forgot", "memory", "memories"],
     search_chats: ["ran", "chat search", "chat searches"], find_chat: ["ran", "chat lookup", "chat lookups"],
     read_chat: ["read", "chat", "chats"],
     glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"],
     list_dir: ["listed", "directory", "directories"], search_replace: ["edited", "file", "files"], write_file: ["wrote", "file", "files"], copy_file: ["copied", "file", "files"],
     run_terminal_command: ["ran", "shell command", "shell commands"], read_result: ["read", "kept result", "kept results"],
     web_search: ["ran", "web search", "web searches"], fetch_url: ["read", "web page", "web pages"],
+    steered: ["steered", "subagent", "subagents"], resumed: ["resumed", "subagent", "subagents"],
     spawn_subagent: ["started", "subagent", "subagents"], get_subagent_output: ["waited for", "subagent", "subagents"],
   };
 // An opened shell row's first lines: the command, "$ " before its first
@@ -306,7 +317,7 @@ function consoleCommandHtml(trace) {
 function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const { running, failed, interrupted } = presentation;
     const parts = deps.codeRunParts(trace);
-    const counts = parts.calls.length ? parts.calls : [...calls.reduce((m, c) => m.set(c.trace.name, (m.get(c.trace.name) || 0) + 1), new Map())];
+    const counts = scriptCallCounts(parts.calls, calls);
     const total = counts.reduce((n, [, k]) => n + k, 0);
     const merged = new Map();
     for (const [name, n] of counts) {
@@ -337,7 +348,10 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // One line per call: the call, then how it ended; a long command is cut
     // on its line and wraps whole when the row opens.
     // The last row of a level closes the branch (└); the rest continue it (├).
-    const tree = (list) => list.map((r, i) => row(r.key, i === list.length - 1 ? "└" : "├", r.head, r.body, r.state, r.tool, r.title)).join("");
+    const tree = (list) => list.map((r, i) => {
+      const branch = i === list.length - 1 ? "└" : "├";
+      return r.result ? nestedResultHtml(r, branch, openMap, deps) : row(r.key, branch, r.head, r.body, r.state, r.tool, r.title);
+    }).join("");
     const callRow = (c) => ({ key: c.key, ...consoleTreeCall(c.trace, live) });
     const items = [];
     for (let at = 0; at < calls.length;) {
@@ -467,10 +481,13 @@ function consoleWithTruncNote(trace, html) {
 // on its line, opened or not; the open prints it whole above its output.
 function consoleTreeCall(trace, live) {
     const p = deps.toolPresentation(trace, live);
-    if (trace.agentReport) {
-      const head = deps.consoleCallHtml(trace, p, false) + `<span class="chat-console-dim chat-console-codemeta">${resultLabel(trace)}</span>`;
-      const body = consoleDetailHtml({ ...trace, output: trace.summary }, false, false) + consoleTruncationNote(trace);
-      return { head, body, state: p.state, tool: trace.name, title: trace.description };
+    if (trace.backgroundResult) {
+      const head = deps.consoleCallHtml(trace, p, false);
+      const title = trace.agentReport ? trace.description || deps.agentSubject(trace) || "subagent" : toolTitle(trace, trace.description);
+      const body = trace.agentReport
+        ? consoleDetailHtml({ ...trace, output: trace.summary }, false, false) + consoleTruncationNote(trace)
+        : consoleCommandHtml(trace) + consoleFold(trace, p, false).full;
+      return { head, body, state: p.state, tool: trace.name, title, result: trace };
     }
     const state = consoleCallState(trace, p);
     const fold = p.running ? null : consoleFold(trace, p, false);
@@ -718,19 +735,14 @@ function consoleResultLine(trace, presentation) {
     if (name === "load_skill") {
       if (trace.path) return `Loaded ${deps.shortToolText(trace.path, 100)}`;
       const about = deps.ccFlat(trace.summary) || skillBodyLead(trace.output);
-      return about ? deps.shortToolText(about, 160) : "Loaded skill";
+      return about ? deps.shortToolText(about, 160) : "Loaded";
     }
     if (name === "read_transcript") {
       const range = deps.transcriptRange(trace);
       return range ? `Read ${range}` : (preview || "Read transcript");
     }
     if (name === "propose_skill" || name === "propose_task") return "Drafted for your review";
-    if (name === "search_tools") {
-      if (String(trace.query || "") === "hosts") return "Listed connected hosts";
-      if (String(trace.query || "") === "skills") return "Listed installed skills";
-      const loaded = String(trace.preview || "").split(",").map((v) => v.trim()).filter(Boolean).length;
-      return loaded ? `${loaded} tool${loaded === 1 ? "" : "s"} loaded` : "Checked available tools";
-    }
+    if (name === "search_tools") return catalogSummary(trace);
     if (name === "get_command_output") {
       const text = preview && preview !== "still running" ? preview : "";
       return text && text !== deps.displayCommand(trace) ? deps.shortToolText(text, 100) : "No output";
@@ -745,7 +757,7 @@ function consoleResultLine(trace, presentation) {
       // returned while its child was still going is stored done with
       // execution_status running (chat_runtime rewrites the call, not the
       // child). Same signal the bash Wait reads; "finished" here is a lie.
-      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") return "Still running";
+      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") return trace.waitEnded ? "Was still running" : "Still running";
       const took = consoleDurationLabel(trace);
       const verb = presentation.failed ? "Failed" : presentation.interrupted ? "Stopped" : "Finished";
       return took ? `${verb} in ${took}` : verb;

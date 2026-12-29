@@ -1,4 +1,5 @@
 import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
+import { catalogHtml, skillMarkdown } from '../../chat/traces/catalog.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function isSearchTool(name) {
@@ -87,8 +88,7 @@ function toolSubject(trace) {
     if (name === "copy_file") return [String(trace.path || "").split(/[\\/]/).filter(Boolean).pop() || "file", [].concat(trace.to_host || []).join(", ")].filter(Boolean).join(" → ");
     if (["grep", "glob"].includes(name)) return [toolText(trace.pattern || trace.query || "pattern", 90), trace.path ? `in ${compactPath(trace.path, trace, 36)}` : ""].filter(Boolean).join(" ");
     if (["spawn_subagent", "get_subagent_output", "kill_subagent"].includes(name)) {
-      const label = toolText(agentDescriptionFor(trace) || "subagent", 120);
-      return name === "spawn_subagent" && trace.model ? `${label} (${toolText(trace.model, 40)})` : label;
+      return toolText(agentDescriptionFor(trace) || "subagent", 120);
     }
     if (name === "fetch_url") { try { const u = new URL(trace.url); return u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : compactPath(u.pathname, {}, 45)); } catch { return trace.url || "page"; } }
     if (isSearchTool(name)) {
@@ -234,7 +234,7 @@ function structuredToolHtml(trace, output) {
       const rows = list.map((row) => ({
         state: row.status === "running" || row.status === "queued" ? "live" : row.status === "completed" ? "done" : row.status === "failed" ? "fail" : "idle",
         title: row.description || row.id,
-        detail: [row.status, row.model].filter(Boolean).join(", "),
+        detail: row.status || "",
       }));
       return kvListHtml(rows) || `<p class="chat-tool-note">No subagents.</p>`;
     }
@@ -244,18 +244,12 @@ function structuredToolHtml(trace, output) {
       if (!models.length && !data) return null;
       return kvListHtml(models.map((row) => ({ title: row.name || row.id, detail: [row.id, row.provider].filter(Boolean).join(", ") }))) || `<p class="chat-tool-note">No matching models.</p>`;
     }
-    if (name === "search_tools") {
-      const data = json();
-      if (!data) return null;
-      const loaded = [...(data.loaded || []), ...(data.already_loaded || [])];
-      return loaded.length ? kvListHtml(loaded.map((tool) => ({ title: tool }))) : `<p class="chat-tool-note">No tools loaded.</p>`;
-    }
+    if (name === "search_tools") return catalogHtml(json(), kvListHtml);
     // The list lives in the todo section; the row is its two lines.
     if (name === "todo_write") return "";
     if (name === "load_skill") {
-      const start = text.search(/^#\s/m);
-      if (start < 0) return null;
-      return `<div class="chat-tool-md chat-md">${deps.renderMarkdown(text.slice(start), false, [])}</div>`;
+      const body = skillMarkdown(text);
+      return body ? `<div class="chat-tool-md chat-md">${deps.renderMarkdown(body, false, [])}</div>` : null;
     }
     if (name === "write_file" && /^wrote\s/i.test(text) && !text.includes("\n")) return "";
     return null;

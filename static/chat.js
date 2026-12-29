@@ -108,7 +108,6 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     get activeRun() { return S.activeRun; },
     get activitySeq() { return S.activitySeq; },
     set activitySeq(value) { S.activitySeq = value; },
-    get agentActivitySummary() { return agents.agentActivitySummary; },
     get agentResumeAvailable() { return agents.agentResumeAvailable; },
     get agentDurationSeconds() { return agents.agentDurationSeconds; },
     get agentModelParts() { return agents.agentModelParts; },

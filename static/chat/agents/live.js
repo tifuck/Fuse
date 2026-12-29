@@ -2,6 +2,7 @@
 import { S } from '../state.js';
 import { sep } from '../core.js';
 import { resetAgentView } from './view.js';
+import { agentActivitySummary, agentReportSummary } from './activity.js';
 
 function agentLive(status) {
   return status === "queued" || status === "running";
@@ -51,60 +52,6 @@ function agentDurationSeconds(row) {
   if (!row._workAt) row._workAt = Date.now();
   const tail = row.work_live && row.status === "running" ? Date.now() - row._workAt : 0;
   return (base + Math.max(0, tail)) / 1000;
-}
-
-const AGENT_ACTIVITY_LABELS = {
-  run_terminal_command: "shell",
-  get_command_output: "job",
-  kill_command: "kill",
-  monitor: "watch",
-  kill_subagent: "kill",
-  web_search: "search",
-  fetch_url: "fetch",
-  read_file: "file",
-  list_dir: "dir",
-  write_file: "write",
-  copy_file: "copy",
-  search_replace: "edit",
-  grep: "grep",
-  glob: "glob",
-  spawn_subagent: "agent",
-  get_subagent_output: "wait",
-  list_subagents: "agents",
-  search_models: "models",
-  load_skill: "skill",
-  remember: "memory",
-  recall: "memory",
-  forget: "memory",
-  create_artifact: "artifact",
-  update_artifact: "artifact",
-  edit_artifact: "artifact",
-  read_artifact: "artifact",
-  search_tools: "tools",
-  read_transcript: "transcript",
-  run_code: "snippet",
-  read_result: "result",
-};
-
-// "2 files", "3 searches", "1 memory": a label already plural ("tools") stays.
-function countLabel(n, label) {
-  if (Number(n) === 1 || label.endsWith("s")) return `${n} ${label}`;
-  if (/(ch|sh|x)$/.test(label)) return `${n} ${label}es`;
-  if (/[^aeiou]y$/.test(label)) return `${n} ${label.slice(0, -1)}ies`;
-  return `${n} ${label}s`;
-}
-
-// "Ran 3 shells, 1 fetch": count the calls inside run_code, not the wrapper
-// or updates to the subagent's todo list.
-function agentActivitySummary(row) {
-  const counts = new Map();
-  Object.entries(row.tool_counts && typeof row.tool_counts === "object" ? row.tool_counts : {}).forEach(([name, n]) => {
-    if (name === "run_code" || name === "todo_write" || !(Number(n) > 0)) return;
-    const label = AGENT_ACTIVITY_LABELS[name] || name;
-    counts.set(label, (counts.get(label) || 0) + Number(n));
-  });
-  const text = [...counts].map(([label, n]) => countLabel(n, label)).join(", ");
-  return text ? `Ran ${text}` : "";
 }
 
 // The row's model, short: its provider slug and the picker's name for it.
@@ -268,17 +215,7 @@ export function createLive(ctx) {
       const tree = expanded ? { ancestors: item.ancestors, last: item.last } : { ancestors: [], last: index === shown.length - 1 };
       html += ui.agentRowHtml(item.row, { tree, selected: String(item.row.id) === viewing });
     });
-    const shownRows = new Set([...S.agentsListEl.querySelectorAll("[data-agent-row]")].map((el) => el.dataset.agentRow));
-    const counts = new Map([...S.agentsListEl.querySelectorAll("[data-count-key]")].map((el) => [el.dataset.countKey, el.textContent]));
     FuseChatDOM.reconcile(S.agentsListEl, html);
-    // A tool count that went up (or a new kind of call) bumps into place.
-    S.agentsListEl.querySelectorAll("[data-count-key]").forEach((el) => {
-      const was = counts.get(el.dataset.countKey);
-      if (was === el.textContent || !shownRows.has(el.closest("[data-agent-row]")?.dataset.agentRow)) return;
-      el.classList.remove("is-bump");
-      void el.offsetWidth;
-      el.classList.add("is-bump");
-    });
     S.agentsListEl.hidden = false;
     S.agentsListEl.classList.toggle("is-folded", !expanded);
     syncWorkStrip();
@@ -370,6 +307,16 @@ export function createLive(ctx) {
     if (!S.agentsOpen || !run || String(run.id) !== S.agentViewId) return;
     if (agentBusy(run)) S.agentWatchedBusy = S.agentViewId;
     else if (settled && S.agentWatchedBusy === S.agentViewId && (run.status === "completed" || run.status === "failed")) setAgentsOpen(false);
+  }
+
+  // A report can paint before /work arrives. Patch only its tally so a
+  // streaming refresh never collapses a report or moves keyboard focus.
+  function syncAgentReports() {
+    const rows = new Map(S.agentsRows.map(row => [String(row.id), row]));
+    for (const el of S.root.querySelectorAll('[data-agent-counts]')) {
+      const text = agentReportSummary(rows.get(el.dataset.agentCounts), el.dataset.generation);
+      if (text && el.textContent !== text) el.textContent = text;
+    }
   }
 
     function syncAgentsUi() {
@@ -530,6 +477,7 @@ export function createLive(ctx) {
     syncAgentLiveDock,
     syncAgentsUi,
     agentActivitySummary,
+    syncAgentReports,
     agentDurationSeconds,
     agentModelParts,
     agentIsStalled,

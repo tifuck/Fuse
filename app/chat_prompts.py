@@ -416,19 +416,16 @@ def _code_mode(helpers: str, single: str, uses: str, *, only: bool = False) -> s
         ahead = (
             "\n- An edit goes with what checks it: send the edit and, in the same step, the `run_code` that runs its "
             "test (and the commit, when asked), with sequential `await sh(...)` calls so failure stops the rest. "
-            "Send a todo_write alongside the next call when you already know it."
+            "If the next action is known, `await todo_write({todos})` in the same snippet before it."
         ) if writes else ""
-        hidden_names = ("`read_file`, `list_dir`, `grep`, `glob` and `run_terminal_command`" if shell
-                        else "`read_file`, `list_dir`, `grep` and `glob`")
         return (
             ("Code mode: `run_code` is your file and shell tool, apart from the direct edits below. Every read, search "
              "and command" if writes else
              "Code mode: `run_code` is your only file tool. Every read, search and command" if shell else
              "Code mode: `run_code` is your only file tool. Every read and search")
             + f" in this session runs inside a `run_code` snippet, where {helpers} are async functions whose "
-            f"signatures are in `run_code`'s description; the other tools in your list are called directly. "
-            f"{hidden_names} are not in your tool list and calling them directly fails — call them inside `run_code`, "
-            "e.g. `run_code({description: 'List project layout', code: 'await list_dir({depth: 2})'})`. "
+            "signatures are in `run_code`'s description. Other helpers also run there; calling them directly fails. "
+            "For example, `run_code({description: 'List project layout', code: 'await list_dir({depth: 2})'})`. "
             "Pictures (png, jpg, webp, gif) also go through `await read_file(path)` inside `run_code`, never a direct "
             "`read_file` call.\n"
             + _CODE_COST
@@ -932,19 +929,17 @@ def _wait_for_mode(text: str, code_only: bool) -> str:
     ).replace(
         ", with `background: true` to keep working meanwhile.",
         ", via `run_terminal_command({command, background: true})` inside `run_code` to keep working meanwhile.",
-    )
+    ).replace("Load it via `search_tools` query `shell` if it is not loaded.",
+              "For details, use `await search_tools({names:['monitor']})` inside `run_code`.")
 
 
 def _loaded_line(names: list[str], read_only: bool = False, code: bool = False, code_only: bool = False) -> str:
-    # Of the loaded tools only the file and shell ones are functions in run_code too (code_mode HELPERS), and a
-    # code-only agent has those hidden as tools.
-    use = "Call them directly" + ("; the file and shell ones also inside `run_code` (see Code mode)"
-                                   if code and not code_only else "")
+    if code_only:
+        return ("Loaded tools: " + (", ".join(names) if names else "run_code") + ". "
+                "Inside `run_code`, use `await search_tools({names:['todo_write']})` for helper arguments or query "
+                "`hosts` / `skills` for catalogs. Discovery cannot unlock direct tools or expand your role.")
+    use = "Call them directly" + (" or as async functions inside `run_code` (see Code mode)" if code else "")
     no_search = "; they need no `search_tools` call." if code else " without `search_tools`."
-    if code_only and not names:
-        if read_only:
-            return "Use the helpers in `run_code`; `search_tools` cannot add tools beyond your role."
-        return "File and shell calls go through `run_code` (see Code mode); `search_tools` loads other packs."
     if names and read_only:
         # Explore/plan children can load nothing beyond their own allowlist.
         return (
@@ -956,7 +951,7 @@ def _loaded_line(names: list[str], read_only: bool = False, code: bool = False, 
             "Loaded tools: " + ", ".join(names) + f". {use}{no_search} "
             "`search_tools` still loads other packs or answers query hosts / query skills."
         )
-        if not code_only and not any(name in names for name in _FILE_TOOL_NAMES):
+        if not any(name in names for name in _FILE_TOOL_NAMES):
             # Otherwise the first read_file/run_terminal_command call is spent
             # on a "not loaded" refusal before the model loads the pack.
             line += (
@@ -1008,10 +1003,10 @@ def _tool_mode(code_mode: bool, code_only: bool, writes: bool) -> str:
     """The mode in effect, first in the tool rules. The user can switch it between turns: the prompt is then
     rebuilt for the new mode, while earlier turns keep calls made in the old one."""
     if code_only:
-        name, rule = "Code only", "file and shell work goes through `run_code`" + (
+        name, rule = "Code only", "every tool call goes through `run_code`" + (
             ", apart from direct `search_replace` and `write_file` edits" if writes else "")
     elif code_mode:
-        name, rule = "Code + tools", "`run_code` and the direct file and shell tools are both available"
+        name, rule = "Code + tools", "use `run_code` helpers or the corresponding direct tools"
     else:
         name, rule = "Tools only", "call the file and shell tools directly"
     return (f"Tool mode: {name} (the user can change it between turns): {rule}. If earlier turns used other "
@@ -1133,16 +1128,19 @@ def build_system_prompt(
             parts.append(_code_mode(helpers, "one read, one grep",
                                     "finding where something is defined or used (grep, read the matches, return the "
                                     "lines); comparing or counting across many files.", only=code_only))
-            # A plan agent has no shell and no writes: only the concurrency part applies.
-            parts.append("Tools:\n" + (_only_code(_FILE_TOOLS_READ_CODE, code_only) + "\n" + _BATCH_CODE
-                                        if kind == "explore" else _BATCH_READ) + _LOCATE_CODE)
+            if code_only:
+                rules = _only_code(_FILE_TOOLS_READ_CODE, True) + "\n" if kind == "explore" else ""
+            else:
+                rules = _FILE_TOOLS_READ_CODE + "\n" + _BATCH_CODE if kind == "explore" else _BATCH_READ
+            parts.append("Tools:\n" + rules + _LOCATE_CODE)
         else:
             parts.append("Tools:\n" + (_FILE_TOOLS_READ + "\n" if kind == "explore" else "") + _PARALLEL)
         if kind == "explore":
             parts.append("Shell: use read-only commands, without prompts or scripts that write files. "
                          "Prefer quiet output or a bounded pipeline with `set -o pipefail` in bash.\n"
                          "Do not poll: a long command reports its result automatically. Before reporting, "
-                         "join needed jobs with `get_command_output` and stop unused ones with `kill_command`.")
+                         "join needed jobs with `get_command_output` and stop unused ones with `kill_command`"
+                         + (" inside `run_code`." if code_only else "."))
     if coding:
         hosts = _HOSTS.replace(_PRINT_SECRETS, _PRINT_SECRETS_PROTECTED) if secrets_protected else _HOSTS
         if kind == "explore":
@@ -1170,15 +1168,26 @@ def build_system_prompt(
                if coding and code_mode else "")
         )
     if "web_search" in tools:
+        if code_only:
+            parts.append("Call `web_search` and `fetch_url` only inside `run_code`, never directly. "
+                         "Batch independent page reads with `Promise.all`.")
         parts.append(_SEARCH_CORE if coding else _SEARCH_PLAYBOOK)
     else:
         parts.append("Web search is off for this turn. Do not claim you browsed the web.")
     _loaded = [str(n) for n in (loaded_tools or []) if isinstance(n, str)]
     if code_only:
         # Still loaded, for the calls run_code makes, but not offered as tools of their own.
-        from .code_mode import CODE_ONLY_HIDDEN
+        from .code_mode import CODE_ONLY_DIRECT
 
-        _loaded = [n for n in _loaded if n not in CODE_ONLY_HIDDEN]
+        _loaded = ["run_code", *(n for n in _loaded if n != "run_code" and n in CODE_ONLY_DIRECT)]
+        if artifacts and not read_only:
+            parts.append(_ARTIFACT_SAFETY.replace("load via `search_tools` query `artifact`",
+                                                  "are helpers; get details with `await search_tools({query:'artifact'})`")
+                         + " For large HTML or Markdown on a connected machine, write the source file directly, "
+                         "then pass its `path` to `create_artifact` or `update_artifact` inside `run_code`.")
+        if history and not subagent:
+            parts.append("`propose_skill` and `propose_task` only draft confirmation cards. Never claim a draft is saved. "
+                         "For large skill text, write a file directly and use `body: await file(path).text()` inside `run_code`.")
     multi_host = "" if kind == "plan" else " " + _several_hosts(code_mode, code_only)
     if coding and project_session:
         parts.append(session_frame(project_session=True, bound_label=bound_label) + multi_host)
@@ -1193,7 +1202,7 @@ def build_system_prompt(
             parts.append(
                 "No connected hosts. File and shell tools are unavailable until the user adds a host on Hosts."
             )
-        if artifacts and not read_only and not (
+        if artifacts and not code_only and not read_only and not (
             "create_artifact" in _loaded or "update_artifact" in _loaded
         ):
             parts.append(_ARTIFACT_SAFETY)
@@ -1214,15 +1223,20 @@ def build_system_prompt(
             )
     if spawn_tools:
         parts.append(_SUBAGENTS)
-        if code_mode:
+        if code_only:
+            parts.append("Use `await spawn_subagent({...})` inside foreground `run_code`. "
+                         "Set `background` on the spawn, not the snippet.")
+        elif code_mode:
             parts.append("Prefer direct `spawn_subagent` calls. For computed briefs, `await spawn_subagent({...})` "
                          "takes the same object in foreground `run_code`. Set `background` on the spawn, not the snippet.")
     if coding and not subagent:
         if skills_index:
             parts.append(
                 "Enabled skills (name — when to use). Load the skill(s) you need ONCE at the beginning of the "
-                "session, before starting the work — not again every turn. A `load_skill` result anywhere in this "
-                "conversation means that skill is still loaded, so never call `load_skill` for it again. "
+                "session, before starting the work — not again every turn. Load several together in one "
+                "`load_skill` call with `names` (up to 8); for one use `name`. "
+                + ("In `run_code`, return the text: `return await load_skill({names:['skill-a','skill-b']})`. " if code_mode else "")
+                + "A successful `load_skill` result means that skill is already loaded. "
                 "Compaction drops skill text: when a handoff names skills to load again, do that first, before "
                 "answering. "
                 "A user's `/name` already loaded that skill this turn. "

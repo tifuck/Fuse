@@ -19,7 +19,8 @@ from dataclasses import dataclass, field
 from ..chat_prompts import _text_of
 from ..chat_schema import TOOL_OUTPUT_MAX
 from ..chat_tools import ARTIFACT_TOOL_IDS, HISTORY_TOOL_IDS
-from ..code_mode import KEEP_S, MUTATING, PART_CHARS, VALUE_CHARS, shell_reads, subject
+from ..code_mode import KEEP_S, PART_CHARS, VALUE_CHARS, shell_reads
+from ..code_worker import CHECKPOINTED
 
 
 
@@ -89,6 +90,8 @@ class ToolJob:
     started: bool = False
     # run_code's file(path).exists(): a read whose picture the model is never shown.
     probe: bool = False
+    # Successful skill loads for compaction, never part of a displayed trace.
+    loaded_skills: list[str] = field(default_factory=list)
 
 
 def jobs_from_calls(calls: list[dict], completion_i: int) -> list[ToolJob]:
@@ -151,15 +154,25 @@ def _redact_tool_args(name: str, arguments: str) -> str:
     return json.dumps(parsed, ensure_ascii=False)
 
 
-def _tool_result_clip(name: str, text: str) -> str:
+def _tool_result_clip(name: str, text: str, *, arguments: str = "") -> str:
     if name in _SUBAGENT_RESULT_TOOLS:
         limit = SUBAGENT_RESULT_CHARS
     elif name in ("read_file", "read_artifact", "recall"):
         limit = READ_RESULT_CHARS
     elif name == "fetch_url":
         limit = WEB_PAGE_RESULT_CHARS
+    elif name == "load_skill":
+        from ..agent_catalog import MAX_SKILLS
+
+        # A direct batch has room for each body and its own header. Count
+        # requested names, not successful loads, so error notes fit too.
+        try:
+            names = json.loads(arguments or "{}").get("names")
+        except (ValueError, AttributeError, RecursionError):
+            names = None
+        limit = SKILL_RESULT_CHARS * (min(MAX_SKILLS, len(names)) if isinstance(names, list) and names else 1)
     else:
-        limit = SKILL_RESULT_CHARS if name == "load_skill" else TOOL_RESULT_CHARS
+        limit = TOOL_RESULT_CHARS
     text = text or ""
     if len(text) <= limit:
         return text
@@ -491,9 +504,8 @@ def _code_clip(text: str, result_id: str = "") -> str:
     cut = CODE_RESULT_CHARS - 400 - len(calls)
     # read_result counts UTF-16 units, as the code's .length does.
     offset = len(text[:cut].encode("utf-16-le", "surrogatepass")) // 2
-    rest = (f" Read the rest with `await read_result(\"{result_id}\", {{offset: {offset}}})` in run_code, or "
-            f"read_result with {{id: \"{result_id}\", offset: {offset}}} as a call of its own (kept {KEEP_S // 60} "
-            "minutes), or return a narrower result." if result_id else " Return a narrower result.")
+    rest = (f" Read the rest with `await read_result(\"{result_id}\", {{offset: {offset}}})` in run_code "
+            f"(kept {KEEP_S // 60} minutes), or return a narrower result." if result_id else " Return a narrower result.")
     return text[:cut] + (f"\n[Fuse: result cut at {cut} of {len(text)} characters. The code's calls already ran, so do "
                          f"not run its edits or commands again.{rest}]") + calls
 
@@ -515,6 +527,29 @@ def _interrupted(job: ToolJob) -> str:
     return "Tool interrupted mid-run: its outcome is unknown. Check its state before sending it again."
 
 
+def _skill_names(names: list) -> str:
+    return ", ".join(dict.fromkeys(n.strip().lower() for n in names if isinstance(n, str)))[:800]
+
+
+def _child_summary_args(name: str, args: dict) -> dict:
+    """Keep only a short, tool-specific label, never a prompt, page, memory or proposal body."""
+    if name in ("write_file", "search_replace", "copy_file"):
+        keys = ("path",)
+    elif name == "run_terminal_command":
+        keys = ("command",)
+    elif name in ("monitor", "spawn_subagent"):
+        keys = ("description", "task_id", "id", "resume_from")
+    elif name in ARTIFACT_TOOL_IDS:
+        keys = ("identifier", "id", "title")
+    elif name == "load_skill" and isinstance(args.get("names"), list):
+        return {"name": _skill_names(args["names"])[:80]}
+    elif name in ("kill_command", "get_command_output", "kill_subagent", "get_subagent_output"):
+        keys = ("task_id", "id", "child_id")
+    else:
+        keys = ("name",)
+    return {key: args[key][:80] for key in keys if isinstance(args.get(key), str) and args[key]}
+
+
 def _code_result(group: list[ToolJob]) -> str:
     head = group[0]
     failed = head.trace.get("kind") == "internal_exception"
@@ -526,27 +561,36 @@ def _code_result(group: list[ToolJob]) -> str:
     # changed, and what may have.
     lines = []
     for j in group[1:]:
-        if j.name not in MUTATING or (j.done and j.trace.get("status") == "error"):
+        unknown = not j.done or j.trace.get("status") == "interrupted" or j.trace.get("kind") == "internal_exception"
+        if j.name not in CHECKPOINTED or (not unknown and j.trace.get("status") == "error"):
             continue
         try:
             args = json.loads(j.arguments or "{}")
         except (ValueError, RecursionError):
             args = {}
-        unknown = not j.done or j.trace.get("status") == "interrupted"
+        labels = _child_summary_args(j.name, args if isinstance(args, dict) else {})
+        label = next(iter(labels.values()), "")
+        ident = j.trace.get("child_id") or j.trace.get("job_id") or j.trace.get("identifier") or j.trace.get("proposal_id")
         code = j.trace.get("exit_code")
         if unknown:
             outcome = ": not run" if j.done and not j.started else ": outcome unknown"
         elif j.trace.get("status") == "running" or j.trace.get("execution_status") == "running":
-            child_id = j.trace.get("child_id")
-            outcome = f": running (id: {child_id})" if child_id else ": running"
+            outcome = ": running"
+        elif j.name in ("propose_skill", "propose_task"):
+            outcome = ": proposed, not saved"
         else:
             outcome = f": done, exit {code}" if type(code) is int else ": done"
-        lines.append(" ".join(f"- {j.name} {subject(args)}".split()) + outcome)
-    # Unknown outcomes first, so the clip drops finished edits before them.
-    lines.sort(key=lambda line: not line.endswith(": outcome unknown"))
+        if ident and ident != label:
+            outcome += f" (id: {str(ident)[:80]})"
+        if j.name in ARTIFACT_TOOL_IDS and type(j.trace.get("version")) is int:
+            outcome += f" v{j.trace['version']}"
+        line = f"- {j.name} {label}".rstrip() + outcome
+        lines.append((unknown, " ".join(line.split())))
+    # Unknown outcomes first, so the clip drops finished effects before them.
+    lines.sort(key=lambda item: not item[0])
     text = ("Tool failed inside Fuse" if failed else "Tool interrupted") + ": the code stopped before it finished."
-    return _tool_result_clip(head.name, text + (" Its edits and commands:\n" + "\n".join(lines) if lines
-                                               else " It had started no file edit or command."))
+    return _tool_result_clip(head.name, text + (" Its effects:\n" + "\n".join(line for _, line in lines) if lines
+                                               else " It had started no changes."))
 
 
 def _fit_hosts(parts: list[str]) -> list[str]:
@@ -572,7 +616,7 @@ def _call_result(group: list[ToolJob]) -> str:
     if len(group) == 1:
         if group[0].text == "Tool interrupted.":
             return _interrupted(group[0])
-        return _tool_result_clip(group[0].name, group[0].text or "")
+        return _tool_result_clip(group[0].name, group[0].text or "", arguments=group[0].arguments)
     parts = []
     for j in group:
         # Only a mid-round checkpoint has unfinished hosts; a resume reads it.
@@ -598,10 +642,18 @@ def _tool_assistant(groups: list[list[ToolJob]], content: str) -> dict:
     }
 
 
+def _tool_message(group: list[ToolJob]) -> dict:
+    message = {"role": "tool", "tool_call_id": group[0].call_id, "content": _call_result(group)}
+    skills = [label for job in group for label in job.loaded_skills]
+    if skills:
+        message["_fuse_loaded_skills"] = skills
+    return message
+
+
 def _tool_messages(jobs: list[ToolJob], content: str = "") -> list[dict]:
     groups = _by_call(jobs)
     assistant = _tool_assistant(groups, content)
-    tools = [{"role": "tool", "tool_call_id": g[0].call_id, "content": _call_result(g)} for g in groups]
+    tools = [_tool_message(g) for g in groups]
     dropped = len({j.call_id for j in jobs}) - len(groups)
     if dropped:
         tools[-1]["content"] += (f"\n[Fuse: {dropped} more tool calls in this step were ignored "
@@ -643,9 +695,8 @@ def _provider_snapshot(messages: list[dict], jobs: list[ToolJob] | None = None, 
     assistant = _tool_assistant(groups, content)
     assistant.update(replay or {})
     tools = [
-        {"role": "tool", "tool_call_id": g[0].call_id, "content": _call_result(g)}
-        for g in groups
-        if any(j.done or (j.parent and j.started and j.name in MUTATING) for j in g)
+        _tool_message(g) for g in groups
+        if any(j.done or (j.parent and j.started and j.name in CHECKPOINTED) for j in g)
     ]
     return out + [assistant, *tools, *_tool_images(jobs)]
 
@@ -794,9 +845,10 @@ def _running_event(job: ToolJob) -> dict:
             if src:
                 event["preview"] = src[:800]
         if job.name in ("load_skill", "propose_skill", "propose_task"):
-            skill_name = str(parsed.get("name") or "")
-            if skill_name:
-                event["preview"] = skill_name[:80]
+            if job.name == "load_skill" and isinstance(parsed.get("names"), list):
+                event["preview"] = _skill_names(parsed["names"])
+            elif parsed.get("name"):
+                event["preview"] = str(parsed["name"])[:80]
             skill_file = str(parsed.get("file") or "")
             if skill_file:
                 event["path"] = skill_file[:400]

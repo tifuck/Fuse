@@ -210,6 +210,8 @@ def checkpoint(run_id, message, events=None, durable=True, future=None, folded=N
     payload = {"run_id": run_id, "message_id": row["message_id"]}
     if row["parent_run_id"]:
         payload["current"] = chat_views.agent_current_activity(message, activity)
+        if events is None or any((event.get("fuse") or {}).get("event") == "tool" for event in events):
+            payload["last_call"] = chat_views.agent_last_call(message.get("tools") or [])
     projected = chat_views.display_messages(request, message, row["message_id"], live=True)
     materialize_thread = False
     if (request.get("agent") or {}).get("display_parts"):

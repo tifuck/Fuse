@@ -842,18 +842,19 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
 
     snapshot = raw.get("prompt_snapshot") if frozen_context is not None else None
     prompt_snapshot = copy.deepcopy(snapshot) if isinstance(snapshot, dict) and isinstance(snapshot.get("system"), str) else {}
-    if is_child and not fresh_leg and prompt_snapshot.get("tools"):
-        # The frozen schemas reflect what the child actually used. Older requests may still carry the
-        # parent's setting, and the model's code-only policy may have changed across a restart.
+    if coding and not fresh_leg and prompt_snapshot.get("tools"):
+        # Resume the mode the agent actually used, even if the model policy changed or
+        # an older child request carried its parent's setting.
         names = {(s.get("function") or {}).get("name") for s in prompt_snapshot["tools"]}
-        CODE_MODE = code_mode.available() and "run_code" in names
-        code_only = CODE_MODE and names.isdisjoint(code_mode.CODE_ONLY_HIDDEN)
+        # Older Code only snapshots still offered direct non-workspace tools.
+        code_only = "run_code" in names and names.isdisjoint(code_mode.CODE_ONLY_WORKSPACE)
+        CODE_MODE = code_only or (code_mode.available() and "run_code" in names)
     else:
         # The chat's code mode: run_code only (the default), run_code beside the direct tools, or no run_code.
         # Off for the rest of the process once its sandbox could not be set up.
         code_set = code_setting(tools, prefs.get("code_mode"))
         CODE_MODE = code_mode.available() and code_set != "none"
-        # run_code as the agent's only file and shell tool: the chat's default, for the models and agents set to it.
+        # Code only is the default for the models and agents set to it.
         code_only = bool(coding and CODE_MODE and code_set == "only" and code_mode.code_only(
             str(model or ""), kind or ("general-purpose" if is_child else "main")))
 
@@ -978,7 +979,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             subagent=is_child,
             subagent_type=kind,
             artifacts=artifacts_on,
-            memory=memory_mode,
+            memory=session["memory"],
             memory_index=index,
             memory_project=bool(session["project_id"]),
             temp_dir=temp_dir,
@@ -1040,7 +1041,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             payload["max_tokens"] = max(1, int(number))
         except (TypeError, ValueError, OverflowError):
             raise HTTPException(400, "Invalid max_tokens") from None
-    def offered(only: bool) -> list[dict]:
+
+    def offered() -> list[dict]:
         found = openai_tools(
             tools,
             coding=coding,
@@ -1048,22 +1050,23 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             allow_spawn=allow_spawn,
             project_session=session["project_session"],
             artifacts=artifacts_on,
-            memory=memory_mode,
+            memory=session["memory"],
             history=interactive,
         )
-        # Code-only: still loaded, so run_code's calls pass the loaded check, never offered as tools of their own.
-        hidden = (*(code_mode.CODE_ONLY_HIDDEN if only else ()), *(() if CODE_MODE else ("run_code",)))
-        # Its helpers are all a code-only agent has for files and the shell: declared in full, and only those
-        # an explore or plan subagent may use.
-        from .agent_catalog import SEARCH_TOOLS_CODE_ONLY
+        if not coding or not CODE_MODE:
+            return [s for s in found if s["function"]["name"] != "run_code"]
 
-        run_code = code_mode.schema_for(only, kind or "main", web="web_search" in tools, spawn=allow_spawn,
-                                        history=interactive)
-        return [run_code if name == "run_code" else (SEARCH_TOOLS_CODE_ONLY if only and name == "search_tools" else s)
-                for s in found
-                if (name := (s.get("function") or {}).get("name")) not in hidden]
+        # A helper gets exactly the capabilities of this turn, before hiding direct tools.
+        # read_result is worker-local and has no standalone schema.
+        names = {s["function"]["name"] for s in found}
+        helpers = tuple(n for n in code_mode.HELPERS if n in names) + ("read_result",)
+        session["code_helpers"] = helpers
+        run_code = code_mode.schema_for(code_only, kind or "main", web="web_search" in tools, spawn=allow_spawn,
+                                        history=interactive, helpers=helpers)
+        return [run_code if s["function"]["name"] == "run_code" else s for s in found
+                if not code_only or s["function"]["name"] in code_mode.CODE_ONLY_DIRECT]
 
-    candidate_schemas = offered(code_only)
+    candidate_schemas = offered()
     schemas = copy.deepcopy(prompt_snapshot.get("tools", candidate_schemas))
     prompt_refreshed = False
     # Attaching the chat to a project, editing its path, detaching it or
@@ -1075,7 +1078,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     # Even a resumed leg must not advertise retired tools from its frozen prefix.
     previous = prompt_snapshot.get("context")
     retired = (isinstance(previous, dict) and "assistant" in previous
-               or any(s.get("function", {}).get("name") == "scratch" for s in schemas))
+               or any(s.get("function", {}).get("name") == "scratch" for s in schemas)
+               or code_only and any(s.get("function", {}).get("name") not in code_mode.CODE_ONLY_DIRECT for s in schemas))
     refresh_settings = (fresh_leg or retired) and (
         schemas != candidate_schemas or previous != prompt_context
         or (frame and frame not in system) or (temp_line and temp_line not in system)
@@ -1224,7 +1228,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             nonlocal current, current_messages, transcript, dropped_tools, tools_off
             dropped_tools = tools_off = True
             current, _ = _drop_tools(current, [])
-            if "web_search" in tools:
+            if "web_search" in tools and not code_only:
                 packed = ""
                 async with contextlib.aclosing(_retrieval_first(request, user["id"], current_messages, budgets)) as retrieval:
                     async for item in retrieval:
@@ -1239,7 +1243,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     {
                         "fuse": {
                             "event": "notice",
-                            "message": "This model does not accept tools. Artifacts are unavailable for this reply.",
+                            "message": "This model does not accept tools. Web search and artifacts are unavailable for this reply.",
                         }
                     }
                 )
@@ -2429,7 +2433,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         asyncio.to_thread(_session_reads, pid), project_instructions())
                     host, label, catalog = host_context(bundle, session["bound_host_id"], cwd)
                     candidate_system, prompt_context = candidate_prompt(label, catalog, index, rules_name, rules)
-                    candidate_schemas = offered(code_only)
+                    candidate_schemas = offered()
                     notice = "[Fuse] " + session_frame(project_session=True, bound_label=label)
                     if label and cwd:
                         notice += (" From the next step, use project-relative paths from this root."

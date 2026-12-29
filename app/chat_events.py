@@ -200,6 +200,8 @@ def _for_socket(row, viewed, thread, compact_ends):
     tick = {"run_id": run_id}
     if "current" in payload:
         tick["current"] = payload["current"]
+    if row["thread_id"] == thread and "last_call" in payload:
+        tick["last_call"] = payload["last_call"]
     events = payload.get("events") if isinstance(payload.get("events"), list) else []
     patch = events[0].get("fuse") if events and isinstance(events[0], dict) else None
     if isinstance(patch, dict) and patch.get("event") == "message.patch":

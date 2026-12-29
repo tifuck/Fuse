@@ -759,7 +759,7 @@ def state_note(skills: list[str], *lines: str) -> str:
     if skills:
         parts.append(f"- Skills loaded before this handoff: {', '.join(skills)}. Their text was not kept, so none is in force until "
                      "you load it again. Your first step after this handoff, before any reply (a short one too) or other tool "
-                     "call, is `load_skill` for each of them, all in one step. Leave out only a skill whose work is finished "
+                     "call, is `load_skill` (batch up to 8 names per call; use `name` for files). Leave out only a skill whose work is finished "
                      "or that the user turned off, and never one a standing instruction asks for. Skills with a `load_skill` "
                      "result after this handoff are loaded: do not load them again.")
     parts.extend(line.strip() for line in lines if line.strip())
@@ -920,9 +920,13 @@ def loaded_skills(messages: list | None) -> list[str]:
                 extra = ", ".join(f"{key}={args[key]}" for key in ("file", "host") if args.get(key))
                 pending[str(call.get("id") or "")] = str(args["name"]) + (f" ({extra})" if extra else "")
         if msg.get("role") == "tool":
+            # Nested calls can compute names and return arbitrary text. Trust only executor receipts.
+            for skill in msg.get("_fuse_loaded_skills") or []:
+                if isinstance(skill, str) and skill:
+                    names[skill] = None
             label = pending.pop(str(msg.get("tool_call_id") or ""), "")
             # A failed load's result names no skill (skills.load).
-            if label and "Skill `" in str(msg.get("content") or ""):
+            if label and not msg.get("_fuse_loaded_skills") and "Skill `" in str(msg.get("content") or ""):
                 names[label] = None
     return list(names)
 

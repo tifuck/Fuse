@@ -602,6 +602,7 @@ async def spawn(
                         "status": "error",
                         "error": msg,
                         "preview": msg,
+                        "kind": "steer_failed",
                         "child_id": existing["id"],
                         "description": description,
                     }
@@ -617,6 +618,7 @@ async def spawn(
                     "name": "spawn_subagent",
                     "status": "error",
                     "error": msg,
+                    "kind": "steer_failed",
                     "child_id": existing["id"],
                     "description": description,
                 }
@@ -635,7 +637,7 @@ async def spawn(
                 "preview": description,
                 "summary": "Follow-up delivered",
                 "background": True,
-                "resumed": True,
+                "steered": True,
             }
             existing_model = str((existing.get("request") or {}).get("model") or "")
             if existing_model:

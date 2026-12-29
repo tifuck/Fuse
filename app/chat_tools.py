@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 TOOL_IDS = ("web_search", "fetch_url")
 # A chat's code mode, kept with its tools as web search is: CODE_ONLY is run_code alone (code_mode.code_only),
-# CODE_MIXED is run_code beside the direct file and shell tools, CODE_NONE the direct tools alone. A chat with
+# CODE_MIXED is run_code beside the direct tools, CODE_NONE the direct tools alone. A chat with
 # none of them follows the account's default (users.chat_code_mode). Subagents take the chat's setting when
 # they start (with_code_setting).
 CODE_ONLY = "code_only"
@@ -445,13 +445,13 @@ AVAILABLE = [
     {
         "id": CODE_ONLY,
         "name": "Code only",
-        "description": "This chat's coding agents use run_code for file reads, searches and shell commands.",
+        "description": "Coding agents use run_code for every tool except direct write_file and search_replace edits.",
         "default": False,
     },
     {
         "id": CODE_MIXED,
         "name": "Code + tools",
-        "description": "This chat's coding agents have run_code and the direct file and shell tools.",
+        "description": "Coding agents can use the same tools inside run_code or directly.",
         "default": False,
     },
     {
@@ -1028,6 +1028,91 @@ def _normalize_todos(raw) -> list[dict]:
     return out
 
 
+def _egress_denied(name: str, verdict) -> tuple[str, dict]:
+    kind = verdict.get("kind") or "permission_denied"
+    status = "interrupted" if kind == "interrupted" else "error"
+    return verdict.detail, {"name": name, "status": status, "kind": kind, "error": verdict.detail}
+
+
+async def _load_skills(args: dict, *, user_id: int, session: dict, bound_host_id, bound_cwd: str,
+                       thread_id, gate, cancel) -> tuple[str, dict]:
+    from . import agent_catalog, skills
+    from .skill_parse import NAME_MAX, NAME_RE
+
+    def invalid(message):
+        return message, {"name": "load_skill", "status": "error", "kind": "invalid_arguments", "error": message,
+                         "_fuse_loaded_skills": []}
+
+    batch = args.get("names") is not None
+    names = args["names"] if batch else [args.get("name")]
+    if batch and (args.get("name") is not None or args.get("file") is not None):
+        return invalid("Pass names for several skills, or name and optional file for one, not both.")
+    if (not isinstance(names, list) or not 1 <= len(names) <= agent_catalog.MAX_SKILLS
+            or any(not isinstance(n, str) or not n.strip() for n in names)):
+        return invalid(f"Pass a skill name or an array of 1–{agent_catalog.MAX_SKILLS} skill names.")
+    if any(args.get(k) is not None and not isinstance(args[k], str) for k in ("file", "host")):
+        return invalid("file and host must be strings.")
+    names = list(dict.fromkeys(n.strip().lower() for n in names))
+    if batch and any(len(n) > NAME_MAX or not NAME_RE.fullmatch(n) for n in names):
+        return invalid("Use skill slugs from the skills index.")
+    file_name = (args.get("file") or "").strip() or None
+    host = (args.get("host") or "").strip()
+    if host:
+        from .hosts import HostError, normalize_alias
+
+        try:
+            host = normalize_alias(host)
+        except HostError:
+            return invalid("host must be a connected machine alias.")
+    extra = ", ".join(f"{key}={value}" for key, value in (("file", file_name), ("host", host)) if value)
+    loaded = []
+    rec = {"name": "load_skill", "status": "done", "preview": ", ".join(names)[:800], "_fuse_loaded_skills": loaded}
+    if file_name:
+        rec["path"] = file_name[:400]
+    parts = []
+    failed = []
+    for slug in names:
+        if cancel and cancel.is_set():
+            return "Tool interrupted.", {**rec, "status": "interrupted", "kind": "interrupted"}
+        body = await asyncio.to_thread(agent_catalog.load_skill, slug, user_id=user_id, file=file_name)
+        file_error = body.startswith(skills.FILE_ERROR)
+        if body == "Unknown skill." or file_error:
+            failed.append(slug)
+            if not batch:
+                return body, {**rec, "status": "error", "error": body[:400],
+                              "kind": "unknown_skill_file" if file_error else "unknown_skill"}
+        else:
+            if not batch and not file_name:
+                description = await asyncio.to_thread(skills.description_for, user_id, slug)
+                if description:
+                    rec["summary"] = description
+            # Read-only subagents never get files copied onto a machine.
+            if not file_name and session.get("subagent_type") not in ("explore", "plan"):
+                from . import skill_sync
+
+                if cancel and cancel.is_set():
+                    return "Tool interrupted.", {**rec, "status": "interrupted", "kind": "interrupted"}
+                note = await skill_sync.sync(
+                    user_id, slug, host=host or None, bound_host_id=bound_host_id, bound_cwd=bound_cwd,
+                    thread_id=thread_id, run_id=str(session.get("run_id") or ""), gate=gate,
+                )
+                if note == "Tool interrupted." or (cancel and cancel.is_set()):
+                    return "Tool interrupted.", {**rec, "status": "interrupted", "kind": "interrupted"}
+                if note:
+                    body = note + "\n\n" + body
+            loaded.append(slug + (f" ({extra})" if extra else ""))
+        if not batch:
+            return body, rec
+        parts.append(f"## {slug} — {'failed' if slug in failed else 'loaded'}\n{body}")
+    summary = f"Loaded {len(loaded)} of {len(names)} skills."
+    if failed:
+        summary += f" Failed: {', '.join(failed)}."
+    rec["summary"] = summary
+    if not loaded:
+        rec.update(status="error", kind="unknown_skill", error=summary)
+    return "\n\n".join([summary, *parts]), rec
+
+
 async def execute_tool(
     name: str,
     arguments: str,
@@ -1071,7 +1156,8 @@ async def execute_tool(
         from . import memory as memory_mod
         from .async_work import durable_call
 
-        return await durable_call(memory_mod.run_tool, name, args, user_id=user_id, session=session or {}, thread_id=thread_id)
+        return await durable_call(memory_mod.run_tool, name, args, user_id=user_id, session=session or {},
+                                  thread_id=thread_id, raw=raw)
     if name in HISTORY_TOOL_IDS:
         if (not (session or {}).get("history") or gate is None or gate.unattended or not gate.thread_id
                 or gate.user_id != user_id or gate.thread_id != thread_id or gate.requester.get("role") != "main"):
@@ -1092,7 +1178,7 @@ async def execute_tool(
                 "read_transcript"):
         if not coding:
             return unknown_tool_reply(name, arguments, coding=False)
-        from . import agent_catalog, code_mode
+        from . import agent_catalog
 
         if name == "search_models":
             from . import agents as agents_mod
@@ -1121,6 +1207,12 @@ async def execute_tool(
                 packed = await asyncio.to_thread(skills_mod.search_pack, user_id)
                 return packed, {"name": "search_tools", "status": "done", "preview": "skills"}
             names_arg = args.get("names") if isinstance(args.get("names"), list) else None
+            state = session or {}
+            if state.get("code_only") or raw:
+                helpers = state.get("code_helpers", ())
+                readonly = state.get("subagent_type") in ("explore", "plan")
+                packed, preview = agent_catalog.helper_search_result(helpers, q, names_arg, readonly=readonly)
+                return packed, {"name": "search_tools", "status": "done", "preview": preview[:800]}
             found = agent_catalog.search(query, names_arg)
             if (session or {}).get("artifacts") is False:
                 found = [item for item in found if item["function"]["name"] not in ARTIFACT_TOOL_IDS]
@@ -1149,12 +1241,6 @@ async def execute_tool(
                 # Said only when asked for by name or pack; a keyword match drops them silently.
                 if not (q in agent_catalog.AUTHOR_PACKS or any(n in author for n in (names_arg or []))):
                     held = []
-            # A code-only agent makes these calls inside run_code: they are not tools it can load or call.
-            inside = [item["function"]["name"] for item in found
-                      if (session or {}).get("code_only") and item["function"]["name"] in code_mode.CODE_ONLY_HIDDEN]
-            found = [item for item in found if item["function"]["name"] not in inside]
-            inside_note = (f"{', '.join(inside)}: functions inside run_code in this session, not tools of their own; "
-                           "call them from run_code's code.") if inside else ""
             restriction_note = ""
             if dropped:
                 # A silent filter here reads as "the pack has nothing extra":
@@ -1172,13 +1258,10 @@ async def execute_tool(
                     f"{', '.join(held)}: drafting for the user to confirm needs an interactive top-level turn "
                     "(not a subagent, scheduled run, or automated wake). Put the draft in your report instead."
                 )) if part)
-            if not found and not dropped and not inside:
+            if not found and not dropped:
                 packed = agent_catalog.pack_search_result([], added=[], index_only=True,
                                                           author=bool((session or {}).get("allow_skill_author")))
                 return packed, {"name": "search_tools", "status": "done", "preview": "index"}
-            if not found and not dropped:
-                packed = json.dumps({"note": inside_note, "loaded": []}, ensure_ascii=False)
-                return packed, {"name": "search_tools", "status": "done", "preview": inside_note[:800]}
             if not found:
                 packed = json.dumps(
                     {"note": restriction_note, "loaded": [], "usage": "This session cannot load the requested tools."},
@@ -1196,16 +1279,15 @@ async def execute_tool(
             keep = set(bucket)
             found = [item for item in found if item["function"]["name"] in keep]
             note = " | ".join(part for part in (restriction_note, note) if part)
-            details = " | ".join(part for part in (note, inside_note) if part)
             if found and not added and not names_arg and q in agent_catalog.PACKS:
                 # Preloaded packs already have their schemas in the prompt. Explicit names still return parameters.
                 packed = json.dumps({
                     "loaded": [], "already_loaded": [item["function"]["name"] for item in found],
                     "usage": "Call these tools directly. To see a specific schema, pass names=[...] to search_tools.",
-                    "note": details,
+                    "note": note,
                 }, ensure_ascii=False)
             else:
-                packed = agent_catalog.pack_search_result(found, added=added, note=details)
+                packed = agent_catalog.pack_search_result(found, added=added, note=note)
             preview = ", ".join(added or [item["function"]["name"] for item in found])
             status = "error" if note and not added else "done"
             rec = {
@@ -1218,43 +1300,8 @@ async def execute_tool(
                 rec["kind"] = "refused"
             return packed, rec
         if name == "load_skill":
-            file_arg = args.get("file")
-            file_name = str(file_arg) if isinstance(file_arg, str) and file_arg.strip() else None
-            body = await asyncio.to_thread(
-                agent_catalog.load_skill,
-                str(args.get("name") or ""),
-                user_id=user_id,
-                file=file_name,
-            )
-            preview = str(args.get("name") or "")[:80]
-            from . import skills as skills_mod
-
-            file_error = body.startswith(skills_mod.FILE_ERROR)
-            status = "error" if body == "Unknown skill." or file_error else "done"
-            rec = {"name": "load_skill", "status": status, "preview": preview}
-            if file_name:
-                rec["path"] = file_name[:400]
-            if status == "error":
-                rec["error"] = body[:400] if file_error else "Unknown skill."
-                rec["kind"] = "unknown_skill_file" if file_error else "unknown_skill"
-            elif not file_name:
-                # The row's line under the call says what the skill is for.
-                description = await asyncio.to_thread(skills_mod.description_for, user_id, preview)
-                if description:
-                    rec["summary"] = description
-                # Read-only subagents never get files copied onto a machine.
-                if str((session or {}).get("subagent_type") or "") not in ("explore", "plan"):
-                    from . import skill_sync
-
-                    host_arg = args.get("host")
-                    note = await skill_sync.sync(
-                        user_id, preview.strip().lower(), host=host_arg if isinstance(host_arg, str) else None,
-                        bound_host_id=bound_host_id, bound_cwd=bound_cwd, thread_id=thread_id,
-                        run_id=str((session or {}).get("run_id") or ""), gate=gate,
-                    )
-                    if note:
-                        body = note + "\n\n" + body
-            return body, rec
+            return await _load_skills(args, user_id=user_id, session=session or {}, bound_host_id=bound_host_id,
+                                      bound_cwd=bound_cwd, thread_id=thread_id, gate=gate, cancel=cancel)
         if name == "read_transcript":
             if not agent_catalog.READ_TRANSCRIPT_ENABLED:
                 return unknown_tool_reply(name, arguments, coding=True, code=(session or {}).get("code_mode") is not False)
@@ -1469,6 +1516,13 @@ async def execute_tool(
             return msg, {"name": name, "status": "error", "kind": "denied", "error": msg}
         if loaded is not None and name not in loaded:
             return not_loaded_reply(name)
+        if name == "monitor" and args.get("url") and gate is not None:
+            from . import permissions as permissions_mod
+
+            # WebSocket monitors can send data in their URL without going through shell review.
+            verdict = await permissions_mod.review_egress(gate, name, args)
+            if not verdict.allowed:
+                return _egress_denied(name, verdict)
         from . import chats, workspace
 
         text, rec = await workspace.execute(
@@ -1546,8 +1600,7 @@ async def execute_tool(
             # In a run_code that read a secret, the prompt can carry it to a subagent, whose calls are not in that scope.
             verdict = await permissions_mod.review_egress(gate, name, args)
             if not verdict.allowed:
-                return verdict.detail, {"name": name, "status": "error", "kind": verdict.get("kind") or "permission_denied",
-                                        "error": verdict.detail}
+                return _egress_denied(name, verdict)
         return await agents.spawn(
             user=user,
             request=http_request,
@@ -1584,8 +1637,7 @@ async def execute_tool(
         # In a run_code that read a secret, a URL or a query can carry it out.
         verdict = await permissions_mod.review_egress(gate, name, args)
         if not verdict.allowed:
-            return verdict.detail, {"name": name, "status": "error", "kind": verdict.get("kind") or "permission_denied",
-                                    "error": verdict.detail}
+            return _egress_denied(name, verdict)
     if name == "web_search":
         queries = merge_queries(args)
         if not queries:

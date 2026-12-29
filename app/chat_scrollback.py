@@ -114,7 +114,8 @@ def window(conn, user_id, pk, view, size, raw):
 
 def _spawns(rows):
     return {t['child_id'] for m in rows for t in m.get('tools') or []
-            if t.get('name') == 'spawn_subagent' and t.get('child_id')}
+            if t.get('name') == 'spawn_subagent' and t.get('child_id') and not t.get('steered')
+            and t.get('summary') != 'Follow-up delivered' and t.get('kind') != 'steer_failed'}
 
 
 def page(user_id, thread_id, revision, before, anchor):

@@ -1083,20 +1083,32 @@ def _agent_progress(tools) -> dict:
     return {**({"todo": todo} if todo else {}), **({"recent": recent} if recent else {})}
 
 
+def _agent_counts(tools) -> dict[str, int]:
+    counts = {}
+    for trace in tools:
+        if isinstance(trace, dict) and trace.get("name") and trace.get("kind") != "not_run":
+            name = str(trace["name"])
+            counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def prior_agent_counts(agent, message) -> dict:
+    """A continuation reuses the child id, but not the report generation.
+    Keep only small tallies, not old transcripts, in the work-list payload."""
+    prior = dict(agent.get("prior_counts") or {})
+    counts = _agent_counts(message.get("tools") or []) if isinstance(message, dict) else {}
+    if counts:
+        prior[agent.get("delivery_generation") or ""] = counts
+    return dict(list(prior.items())[-32:])
+
+
 def _agent_message_fields(message) -> dict:
     tools = message.get("tools") if isinstance(message.get("tools"), list) else []
-    tool_counts: dict[str, int] = {}
-    for trace in tools:
-        if not isinstance(trace, dict):
-            continue
-        name = str(trace.get("name") or "")
-        if not name:
-            continue
-        tool_counts[name] = tool_counts.get(name, 0) + 1
     segments = message.get("segments") or []
     last = next((part for part in reversed(segments) if isinstance(part, dict) and (part.get("type") == "tool" or str(part.get("text") or "").strip())), None)
     return {
-        "tool_counts": tool_counts,
+        "tool_counts": _agent_counts(tools),
+        "last_call": chat_views.agent_last_call(tools),
         "recent": chat_views.agent_recent_calls(tools),
         "progress": _agent_progress(tools),
         "error": str(message.get("error") or "")[:400],
@@ -1244,6 +1256,9 @@ def list_thread_agents(user_id, thread_id, limit=100, *, progress=False):
             "error": derived["error"],
             "children": counts.get(row["id"], 0),
             "tool_counts": dict(derived["tool_counts"]),
+            "last_call": dict(derived["last_call"]),
+            "delivery_generation": agent.get("delivery_generation") or "",
+            "prior_counts": agent.get("prior_counts") or {},
             "recent": [dict(call) for call in derived["recent"]],
             "images": [{**item, "image": dict(item["image"])} for item in derived["images"]],
             "artifacts": [dict(item) for item in derived["artifacts"]],

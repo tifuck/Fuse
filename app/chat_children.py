@@ -469,6 +469,7 @@ def _continue_child_with_followups(run_id: str, followups: list, *, by_user: boo
                 agent["carried_report"] = prior
         # The continuation starts a fresh message; bank this leg's work time.
         agent["work_ms_before"] = chat_run_state.row_work_ms(row)
+        agent["prior_counts"] = chat_run_state.prior_agent_counts(agent, finished_message)
         sealed = chat_run_state.seal_provider_messages(messages)
         from .chat_generation import inbox
 
@@ -1480,6 +1481,7 @@ def _start_child_run(
                     # The fresh message restarts elapsedMs; earlier legs'
                     # active time carries over (idle time between them never).
                     "work_ms_before": chat_run_state.row_work_ms(source_row),
+                    "prior_counts": chat_run_state.prior_agent_counts(src_agent, source_message),
                     # The generation marks this as the previous reading until boot.
                     **({"meter": src_agent["meter"]} if src_req.get("model") == child_model and src_agent.get("meter") else {}),
                     **({"pending_child_results": src_agent["pending_child_results"]}

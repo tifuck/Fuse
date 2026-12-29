@@ -473,7 +473,10 @@ function consoleActivityRows(entries, msg, live) {
       // line until it ends, like any call.
       if (entry.trace.name === "run_code") {
         const calls = [];
-        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.parent === entry.trace.id) calls.push(entries[i++]);
+        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.parent === entry.trace.id) {
+          const child = entries[i++];
+          if (child.trace.agentReport || !AGENT_TOOLS.has(child.trace.name)) calls.push(child);
+        }
         const key = deps.toolKey(entry.trace, entry.index);
         lead ??= key;
         if (!deps.toolPresentation(entry.trace, live).running) items.push({ type: "tool", entry, cls: null, key, calls });
@@ -582,7 +585,7 @@ function scriptRowHtml(item, live, openMap) {
       }
       const c = calls[at++];
       const k = deps.toolKey(c.trace, c.index);
-      rows.push(c.trace.agentReport ? deps.dkFinishLineHtml(c.trace, k, deps.stepOpenAt(openMap, k))
+      rows.push(c.trace.backgroundResult ? deps.dkFinishLineHtml(c.trace, k, deps.stepOpenAt(openMap, k))
         : deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
     }
     const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");

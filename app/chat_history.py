@@ -119,7 +119,7 @@ NO_RESULT = "No result was recorded for this tool call."
 def _clean(messages):
     """Keep provider fields, never historical system instructions or UI fields."""
     fields = {"role", "content", "tool_calls", "tool_call_id", "name", "reasoning_content", "reasoning_details",
-              "claude_thinking", "_fuse_reasoning_model",
+              "claude_thinking", "_fuse_reasoning_model", "_fuse_loaded_skills",
               "_fuse_tok"}  # still on rows of chats that swapped secrets
     return [{k: v for k, v in row.items() if k in fields} for row in messages
             if isinstance(row, dict) and row.get("role") in ("user", "assistant", "tool")]

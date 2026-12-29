@@ -1,4 +1,5 @@
 import { writeSize } from '../../chat/traces/semantics.js';
+import { catalogSummary } from '../../chat/traces/catalog.js';
 // tool-results presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function consoleDiffRows(text) {
@@ -393,7 +394,7 @@ function consoleResultLine(trace, presentation) {
     if (running && name === "run_terminal_command" && deps.toolBackground(trace)) return "Running in the background";
     if (running && name === "run_terminal_command") return `$ ${deps.displayCommand(trace) || "command"}`;
     if (running && name === "spawn_subagent") return deps.toolBackground(trace) ? "Backgrounded agent" : deps.ccAgentLastCall(trace.agent_recent) || "Initializing…";
-    if ((name === "monitor") && !failed) {
+    if (name === "monitor" && !failed && (!trace.parent || running)) {
       // The call returns at once; events print as their own rows. The watch's
       // deadline sits on the line under it, like every other pending call.
       const id = trace.command_id || trace.job_id || deps.executionIdentity(trace) || "";
@@ -482,12 +483,7 @@ function consoleResultLine(trace, presentation) {
       try { return `${JSON.parse(trace.output).models.length} found`; } catch (_) { return ""; }
     }
     if ((name === "remember" || name === "forget") && /^(saved|forgotten|updated|replaced)$/i.test(preview)) return "";
-    if (name === "search_tools") {
-      if (String(trace.query || "") === "hosts") return "Listed connected hosts";
-      if (String(trace.query || "") === "skills") return "Listed installed skills";
-      const loaded = String(trace.preview || "").split(",").map((v) => v.trim()).filter(Boolean).length;
-      return loaded ? `${loaded} tool${loaded === 1 ? "" : "s"} loaded` : "Checked available tools";
-    }
+    if (name === "search_tools") return catalogSummary(trace);
     if (name === "get_command_output") {
       const text = preview && preview !== "still running" ? preview : "";
       return text && text !== deps.displayCommand(trace) ? deps.shortToolText(text, 100) : "No output";

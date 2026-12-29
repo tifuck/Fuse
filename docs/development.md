@@ -492,10 +492,16 @@ parent's text reaches the model (`tool_jobs._call_result`); child traces carry
 `parent` and sit under their run_code row (the running row carries the code);
 a run's reads past the first 40 draw no row, and the failure log records the
 calls a snippet made with phase `code`. The deadline stops while a permission
-prompt waits. The helpers are the file and shell tools, `web_search`,
-`fetch_url` (the value then opens with an untrusted-web line),
-`spawn_subagent` and `get_subagent_output`, and in interactive chats the read-only
-`find_chat`, `search_chats` and `read_chat` (see [chat history](assistant.md)). Spawning takes one object: `prompt`
+prompt waits. The worker's `HELPERS` cover every coding tool except `run_code`
+itself; `read_result` is worker-local. The turn's `session["code_helpers"]` is
+built from its eligible schemas before direct calls are filtered, so restricted
+roles, disabled features and unattended turns do not gain permissions. Web
+results carry an untrusted-web line. Interactive chats can use the read-only
+`find_chat`, `search_chats` and `read_chat` (see [chat history](assistant.md)).
+`load_skill({names: ["debug", "verify"]})` loads up to eight skills in one
+call. Use `name` for a single skill or supporting file. Successful loads leave
+private `_fuse_loaded_skills` labels on the tool result for compaction; these
+are not sent to the model. Spawning takes one object: `prompt`
 (up to 100,000 characters) with `description` to start or `task_id` to continue.
 The 400,000-character JSON argument cap applies separately to the snippet and
 each call. Other helpers take an argument object or a string (the path,
@@ -555,9 +561,8 @@ call sent after the code saw the earlier result always runs. A result over
 `tool_jobs.CODE_RESULT_CHARS` (the value, its console output and notes)
 reaches the model cut, with an id; `code_mode.keep` holds the whole
 text in memory for 30 minutes, per user and chat, and a later
-run reads the rest with `read_result(id, {offset, limit})`; a model that calls
-`read_result({id, offset, limit})` as a tool of its own gets the same page and
-where the rest starts (`code_mode.read_direct`), since the cut notes name it.
+run reads the rest with `read_result(id, {offset, limit})`. Outside Code only,
+`code_mode.read_direct` still accepts the unadvertised standalone call.
 The worker sandboxes
 itself with its own empty network namespace and uid 65534, which needs a server
 running as root (and, in a container, CAP_SYS_ADMIN). When it cannot, it runs
@@ -567,8 +572,8 @@ Docker image, never offers it; a root server starts one worker at boot to find
 out (`code_mode.probe`), and a first call that finds out later turns it off too. `CODE_MODE=false`, or a missing `mini-racer`, turns it off.
 A chat picks its code mode from the composer's code button (Desktop: the chip
 beside the permission mode), kept in the chat's tools as web search keeps
-`web_search` (`chat_tools.code_setting`): Code only (`code_only`; run_code
-alone where `code_mode.code_only` says so; no mode key follows the account default), Code + tools
+`web_search` (`chat_tools.code_setting`): Code only (`code_only`; `run_code`
+plus direct file edits where allowed; no mode key follows the account default), Code + tools
 (`code_mixed`: run_code beside the direct tools, with the hybrid Code mode
 section `_CODE_MODE`, which steers most steps to run_code) and Tools only
 (`code_none`: no run_code, the prompt without code mode). Each is a prompt and
@@ -582,16 +587,18 @@ with `CODE_ONLY_MODELS` empty (tests/conftest.py); code-only tests opt in.
 Code-only agents (`code_mode.code_only`, after Claude Code's Code Mode): for the
 models matching `CODE_ONLY_MODELS` (a regex on the model id; every model by
 default) and the agents in `CODE_ONLY_AGENTS` (main, general-purpose, explore
-and plan by default), the direct read, search and
-shell tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
-the loaded check, but are not offered (`search_replace` and `write_file` are: a
-long edit written as a JavaScript string carries two layers of escaping and
-fails whole when one slips, so the section's `_CODE_EDITS` sends long or literal
-edits and new files direct): the prompt's Code mode section takes its
-code-only form (`chat_prompts._CODE_ONLY`), run_code's description declares every
-helper in full (`code_mode.SCHEMA_ONLY`; the hybrid one stays short, see the
-tool-choice eval), a direct call to one is answered with
-the run_code form, and the wrap and run_code tips are off. It stays code-only
+and plan by default), `code_mode.CODE_ONLY_DIRECT` is the allowlist at both
+schema selection and execution: `run_code`, `write_file` and `search_replace`.
+Read-only agents get just `run_code`. The two file tools also work inside
+snippets; long literal edits and new files go direct to avoid two layers of
+escaping. For large artifacts, write the file once and pass its path to a
+`create_artifact` or `update_artifact` helper. Other tools, including discovery,
+job control, proposals, memory and subagents, are helpers only. `search_tools`
+returns details inside a snippet, not new direct tools. The model gets
+role-specific helper documentation (`code_mode.schema_for`), not a second
+set of direct schemas. A direct attempt gets the run_code form instead of
+executing. Wrap and run_code tips are off. A model that refuses tools gets
+no automatic web search. A Code only turn stays code-only
 when run_code cannot run (busy, a dead or unstarted runner, no sandbox): the
 error tells it to call run_code again or stop and tell the user
 (`code_mode._instead`), never to use direct tools. Both forms of the

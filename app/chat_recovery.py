@@ -22,6 +22,7 @@ from .chat_run_state import (
     _provider_messages,
     finish_run,
     intent_time,
+    prior_agent_counts,
     seal_provider_messages,
     stop_token,
 )
@@ -452,6 +453,7 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
     # Recovery is a fresh leg: the worker gets the full runtime budget again
     # no matter how long ago the previous leg ran.
     agent["remaining_seconds"] = DEFAULT_REMAINING_SECONDS
+    message = chat_snapshots.message(row)
     if row["parent_run_id"] if "parent_run_id" in row.keys() else None:
         # The parent can no longer await a restarted child synchronously, so
         # the result must reach it through the background paths: mid-run
@@ -460,6 +462,7 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         agent["background"] = True
         agent["wake_sent"] = False
         agent["wake_attempts"] = 0
+        agent["prior_counts"] = prior_agent_counts(agent, message)
         agent["delivery_generation"] = uuid4().hex
     agent.setdefault("allowed_urls", agent.get("allowed_urls") or [])
     raw_loaded = row["loaded_tools"] if "loaded_tools" in row.keys() else None
@@ -471,7 +474,6 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
         except (json.JSONDecodeError, TypeError, ValueError):
             pass
     req["agent"] = agent
-    message = chat_snapshots.message(row)
     # Live-only fields: the worker strips them before saving, but a Stop that
     # lands at the final commit stamps status on the stored message
     # (finish_run). Left in, the strict parse below refuses the message and

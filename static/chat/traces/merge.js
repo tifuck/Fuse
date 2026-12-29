@@ -83,7 +83,9 @@ export function createMerge(ctx) {
     const targets = [...S.messages, ...(S.agentRun?.messages || []), ...(S.agentRun?.message ? [S.agentRun.message] : [])];
     const newest = new Map();
     targets.forEach((msg) => (msg.tools || []).forEach((trace) => {
-      if (trace.name === "spawn_subagent" && trace.child_id) newest.set(String(trace.child_id), trace);
+      if (trace.name !== "spawn_subagent" || !trace.child_id || trace.kind === "steer_failed") return;
+      if (trace.summary === "Follow-up delivered") trace.steered = true;
+      if (!trace.steered) newest.set(String(trace.child_id), trace);
     }));
     targets.forEach((msg, index) => {
       let changed = false;
@@ -95,7 +97,7 @@ export function createMerge(ctx) {
         if (!status && !row.cancel_requested) return;
         const pending = ["running", "progress", "queued"].includes(trace.status) || executionPending(trace);
         // A finished join is historical. A spawn tracks its child's lifecycle.
-        if (trace.name === "get_subagent_output") return;
+        if (trace.name === "get_subagent_output" || trace.kind === "steer_failed") return;
         // Only a child's newest spawn follows it: an earlier one (before a
         // follow-up or a task_id resume) that already settled stays as it ended.
         if (newest.get(String(trace.child_id)) !== trace && !pending) return;
@@ -248,7 +250,8 @@ export function createMerge(ctx) {
     if (image) rec.image = image;
     if (trace.child_id) rec.child_id = String(trace.child_id).slice(0, 80);
     if (trace.background) rec.background = true;
-    if (trace.resumed) rec.resumed = true;
+    if (trace.steered) rec.steered = true;
+    else if (trace.resumed) rec.resumed = true;
     if (trace.summary) rec.summary = String(trace.summary).slice(0, 2000);
     if (trace.description) rec.description = String(trace.description).slice(0, 200);
     if (trace.subagent_type) rec.subagent_type = String(trace.subagent_type).slice(0, 32);
@@ -324,6 +327,7 @@ export function createMerge(ctx) {
       "pattern",
       "background",
       "resumed",
+      "steered",
       "output_truncated",
       "image",
       "project_root", "platform", "include",
