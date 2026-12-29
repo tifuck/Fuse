@@ -288,6 +288,14 @@ function consoleFold(trace, presentation, verbose) {
 // its code, the calls it made and what it returned hang under it as a tree,
 // each opening to its own text.
 const CODE_CALL_WORDS = {
+    search_tools: ["ran", "tool lookup", "tool lookups"], search_models: ["ran", "model search", "model searches"],
+    load_skill: ["loaded", "skill", "skills"], propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
+    todo_write: ["made", "todo update", "todo updates"], monitor: ["started", "monitor", "monitors"],
+    get_command_output: ["waited for", "job", "jobs"], kill_command: ["stopped", "job", "jobs"],
+    list_subagents: ["ran", "agent lookup", "agent lookups"], kill_subagent: ["stopped", "subagent", "subagents"],
+    create_artifact: ["created", "artifact", "artifacts"], read_artifact: ["read", "artifact", "artifacts"],
+    update_artifact: ["updated", "artifact", "artifacts"], edit_artifact: ["edited", "artifact", "artifacts"],
+    remember: ["saved", "memory", "memories"], recall: ["ran", "memory search", "memory searches"], forget: ["forgot", "memory", "memories"],
     search_chats: ["ran", "chat search", "chat searches"], find_chat: ["ran", "chat lookup", "chat lookups"],
     read_chat: ["read", "chat", "chats"],
     glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"],
@@ -386,15 +394,16 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
         return { key: c.key, head, body, state: p.state, tool: trace.name, title: trace.description };
       }
       const exit = deps.shellExitCode(c.trace);
-      const failure = failures.includes(c) || deps.ccNotRun(c.trace) ? consoleFold(c.trace, p, false) : null;
-      const meta = p.running ? "running…" : c.trace.startedOnly ? "background" : failure?.status || (c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p).replace(/^timed_out$/, "Timed out"));
+      const failure = failures.includes(c) || deps.ccNotRun(c.trace);
+      const fold = failure || c.trace.name === "get_command_output" ? consoleFold(c.trace, p, false) : null;
+      const meta = p.running ? "running…" : c.trace.startedOnly ? "background" : fold?.status || (c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p).replace(/^timed_out$/, "Timed out"));
       // As on a call's own row: a finished edit's line is its size.
       const counts = p.state === "done" && c.trace.name === "search_replace" ? consoleEditCounts(c.trace) : null;
       const stat = counts && (counts.added || counts.removed)
         ? `${counts.added ? `<span class="tail-plus">+${counts.added}</span>` : ""}${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
       const head = `${deps.consoleCallHtml(c.trace, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${stat || consoleStatusHtml(meta)}</span>` : ""}`;
       const command = c.trace.name === "run_terminal_command" ? deps.displayCommand(c.trace) : "";
-      const detail = failure?.full || consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, command ? false : p.failed, p.running);
+      const detail = fold?.full || consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, command ? false : p.failed, p.running);
       const body = (command ? consoleCommandHtml(c.trace) : "") + detail;
       return { key: c.key, head, body, state: failure ? "error" : p.state, tool: c.trace.name, title: toolTitle(c.trace) };
     };
@@ -545,7 +554,7 @@ function consoleResultLine(trace, presentation) {
     if (running && name === "run_terminal_command" && deps.toolBackground(trace)) return "Running in the background";
     if (running && name === "run_terminal_command") return `$ ${deps.displayCommand(trace) || "command"}`;
     if (running && name === "spawn_subagent") return deps.toolBackground(trace) ? "Backgrounded agent" : deps.ccAgentLastCall(trace.agent_recent) || "Initializing…";
-    if ((name === "monitor") && !failed) {
+    if (name === "monitor" && !failed && (!trace.parent || running)) {
       // The call returns at once; events print as their own rows. The watch's
       // deadline sits on the line under it, like every other pending call.
       const id = trace.command_id || trace.job_id || deps.executionIdentity(trace) || "";

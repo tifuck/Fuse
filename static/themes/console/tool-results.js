@@ -286,6 +286,14 @@ function consoleFold(trace, presentation, verbose) {
 // model's: drawn only when the run failed or made no calls, the way Claude
 // Code draws a script's calls and not its value.
 const CODE_CALL_WORDS = {
+    search_tools: ["ran", "tool lookup", "tool lookups"], search_models: ["ran", "model search", "model searches"],
+    load_skill: ["loaded", "skill", "skills"], propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
+    todo_write: ["made", "todo update", "todo updates"], monitor: ["started", "monitor", "monitors"],
+    get_command_output: ["waited for", "job", "jobs"], kill_command: ["stopped", "job", "jobs"],
+    list_subagents: ["ran", "agent lookup", "agent lookups"], kill_subagent: ["stopped", "subagent", "subagents"],
+    create_artifact: ["created", "artifact", "artifacts"], read_artifact: ["read", "artifact", "artifacts"],
+    update_artifact: ["updated", "artifact", "artifacts"], edit_artifact: ["edited", "artifact", "artifacts"],
+    remember: ["saved", "memory", "memories"], recall: ["ran", "memory search", "memory searches"], forget: ["forgot", "memory", "memories"],
     search_chats: ["ran", "chat search", "chat searches"], find_chat: ["ran", "chat lookup", "chat lookups"],
     read_chat: ["read", "chat", "chats"],
     glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"],
