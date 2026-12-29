@@ -74,13 +74,18 @@ _HOST_MUTATING_TOOLS = frozenset(
 )
 _ALL_HOSTS = frozenset({"run_code", "copy_file"})
 _HOST_READ_TOOLS = frozenset({"read_file", "list_dir", "grep", "glob"})
+# Read-only helpers capped at _CHILD_READ_ROWS UI rows inside one run_code call so a
+# 500-call scan does not flood SSE or bloat the saved thread trace.
+_CHILD_ROW_CAPPED = _HOST_READ_TOOLS | frozenset(HISTORY_TOOL_IDS) | frozenset(
+    {"search_tools", "search_models", "list_subagents", "recall"}
+)
 # Reads run_code made: each shows this much on its row (the code got the
 # whole text), and only the first of them in a run get a row at all, so a
 # run of hundreds of reads cannot fill the message's trace list.
 _CHILD_READ_OUTPUT_MAX = 1_000
 _CHILD_READ_ROWS = 40
-# Raw file text, higher search ceilings and structured catalog/memory results for the code to filter.
-_RAW_FOR_CODE = frozenset({"read_file", "grep", "glob", "search_tools", "recall"})
+# Raw file text, higher search ceilings and structured catalog/memory/history results for the code to filter.
+_RAW_FOR_CODE = frozenset({"read_file", "grep", "glob", "search_tools", "recall", "read_chat"})
 
 
 def _host_key(arguments: str) -> str:
@@ -569,6 +574,9 @@ async def run_tools(
             fuse_stderr = trace.pop("_fuse_stderr", None)
             if fuse_stderr is not None:
                 job._fuse_stderr = fuse_stderr
+            fuse_masked = bool(trace.pop("_fuse_masked", False))
+            if fuse_masked:
+                job._fuse_masked = True
             image = trace.pop("image", None)
             if job.name == "read_file" and isinstance(image, dict) and not job.probe and trace.get("status") not in ("error", "interrupted"):
                 data = image.get("data")
@@ -621,12 +629,15 @@ async def run_tools(
             # Capture the tool's own truncation before UI row clipping (especially 1 KB child-read rows).
             tool_truncated = bool(trace.get("truncated"))
             output = trace.get("output") if isinstance(trace.get("output"), str) else (text or "")
-            keep = _CHILD_READ_OUTPUT_MAX if job.parent and job.name in _HOST_READ_TOOLS else chats.TOOL_OUTPUT_MAX
-            trace["output"] = output[-keep:] if trace.get("output_mode") == "tail" else output[:keep]
+            if job.event_id in unshown:
+                trace["output"] = ""
+            else:
+                keep = _CHILD_READ_OUTPUT_MAX if job.parent and job.name in _HOST_READ_TOOLS else chats.TOOL_OUTPUT_MAX
+                trace["output"] = output[-keep:] if trace.get("output_mode") == "tail" else output[:keep]
             if job.name == "run_code" and not job.parent:
                 # The views count its calls from its closing lines.
                 trace["output"] = _keep_calls_tail(output, keep)
-            if job.name in _HOST_READ_TOOLS and len(output) > keep:
+            if job.name in _HOST_READ_TOOLS and len(output) > len(trace["output"]):
                 # The row says how much it read, not how much of it was kept.
                 trace.update(_read_counts(job.name, output))
             trace["output_retained_chars"] = len(trace["output"])
@@ -746,7 +757,7 @@ async def run_tools(
                         arguments=json.dumps(args, ensure_ascii=False, separators=(",", ":")), event_id=f"{parent.event_id}_c{n}",
                         parent=parent.event_id, probe=probe)
         parents[child.event_id] = parent.event_id
-        if name in _HOST_READ_TOOLS:
+        if name in _CHILD_ROW_CAPPED:
             child_reads[parent.event_id] = child_reads.get(parent.event_id, 0) + 1
             if child_reads[parent.event_id] > _CHILD_READ_ROWS:
                 unshown.add(child.event_id)
@@ -760,6 +771,8 @@ async def run_tools(
         child_trace = child.trace
         if hasattr(child, "_fuse_stderr"):
             child_trace = {**child_trace, "_fuse_stderr": child._fuse_stderr}
+        if getattr(child, "_fuse_masked", False):
+            child_trace = {**child_trace, "_fuse_masked": True}
         if name == "get_command_output" and child_trace.get("execution_status") == "running":
             # The wait's row is done; the code asked for the command's state.
             return text, {**child_trace, "status": "running"}
@@ -795,6 +808,7 @@ async def run_tools(
             trace = dict(trace)
             trace.pop("_fuse_loaded_skills", None)
             fuse_stderr = trace.pop("_fuse_stderr", None)
+            fuse_masked = bool(trace.pop("_fuse_masked", False))
             latency_ms = int((time.monotonic() - started) * 1000)
             # A command's envelope has text even when its output is empty.
             if not isinstance(trace.get("output_chars"), int):
@@ -809,8 +823,10 @@ async def run_tools(
                 child.trace = trace
                 await _record_failure(job=child, trace=trace, diag=diag, user_id=user_id, thread_id=thread_id,
                                       phase="code_bg", latency_ms=latency_ms)
-            if fuse_stderr is not None:
-                return text, {**trace, "_fuse_stderr": fuse_stderr}
+            if fuse_stderr is not None or fuse_masked:
+                extra = {**({"_fuse_stderr": fuse_stderr} if fuse_stderr is not None else {}),
+                         **({"_fuse_masked": True} if fuse_masked else {})}
+                return text, {**trace, **extra}
             return text, trace
 
         async def launch(description: str, finish) -> str:

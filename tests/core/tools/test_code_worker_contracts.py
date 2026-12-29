@@ -233,3 +233,22 @@ def test_v8_repl_preserves_var_reassigned_fn_promise_aliases_maps_and_snapshots(
     )
     assert out[0] == "sh ! test 2 -gt 1: exited 1" and out[1] == "sh find missing -name x: exited 1"
 
+
+def test_last_calls_bounds_object_payloads_and_lazily_keeps_unmutated_snapshot():
+    payload = json.dumps({"notice": "x", "matches": [{"text": "z" * 4000}]})
+
+    def answer(name, args):
+        if name == "search_chats":
+            return payload, {"name": name, "status": "done"}
+        return "ok", {"name": name, "status": "done"}
+
+    # Mutating a returned object before throwing still keeps the original snapshot in lastCalls.
+    runner = Runner(answer)
+    out = runs(
+        "const r = await search_chats({query: 'z'}); r.matches = []; throw new Error('boom');",
+        "return [lastCalls.length, lastCalls[0].value.matches[0].text.length];",
+        runner=runner,
+    )
+    assert "boom" in out[0] and json.loads(out[1].split("\n", 1)[1]) == [1, 4000]
+
+

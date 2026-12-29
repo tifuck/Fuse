@@ -494,3 +494,70 @@ def test_user_model_uses_reply_timestamp_and_unicode_snippets_stay_aligned(adb):
                                         "since": "2025-01-01", "before": "2025-02-01"})
     assert [m["message_id"] for m in jan_only["matches"]] == ["u1"]
 
+
+def test_find_chat_includes_sizes_and_masked_models_and_batch_filters_work(adb):
+    uid = quick_user()
+    secret_guard.add_manual(uid, "sample", "fictional marmalade", env=True)
+    _, c1 = chat(uid, "Alpha", messages=[
+        {"id": "u1", "role": "user", "content": "check timeout error"},
+        {"id": "a1", "role": "assistant", "model": "model-a", "endedAt": "2025-04-01T10:00:00Z", "content": "timeout fixed"},
+    ])
+    _, c2 = chat(uid, "Beta", messages=[
+        {"id": "u2", "role": "user", "content": "retry crash"},
+        {"id": "a2", "role": "assistant", "model": "model-b", "endedAt": "2025-04-02T10:00:00Z", "content": "crash fixed"},
+        {"id": "a3", "role": "assistant", "model": "fictional marmalade", "endedAt": "2025-04-03T10:00:00Z", "content": "ok"},
+    ])
+    _, c3 = chat(uid, "Gamma", messages=[
+        {"id": "a4", "role": "assistant", "model": "model-c", "endedAt": "2025-04-04T10:00:00Z", "content": "timeout crash"},
+    ])
+    listed = {item["chat"]: item for item in chat_recall.find(uid)["chats"]}
+    assert listed[c1]["messages"] == 2 and listed[c1]["bytes"] > 0 and listed[c1]["models"] == ["model-a"]
+    assert listed[c2]["messages"] == 3 and "fictional marmalade" not in json.dumps(listed[c2])
+
+    # Batch chats + models + queries in one pass (grouped and ungrouped).
+    grouped = chat_recall.search(uid, {"chats": [c1, c2], "models": ["model-a", "model-b"],
+                                       "queries": ["timeout", "crash"], "group_by": "model"})
+    assert grouped["next_cursor"] is None
+    by_key = {(g["model"], g["query"]): (g["messages"], g["matches"], g["occurrences"]) for g in grouped["groups"]}
+    assert by_key == {
+        ("model-a", "timeout"): (2, 2, 2), ("model-a", "crash"): (2, 0, 0),
+        ("model-b", "timeout"): (2, 0, 0), ("model-b", "crash"): (2, 2, 2),
+    }
+    hits = chat_recall.search(uid, {"chats": [c1, c2], "queries": ["timeout", "crash"]})["matches"]
+    assert {h["chat"] for h in hits} == {c1, c2} and all("matched_query" in h and "matched_queries" in h for h in hits)
+    assert c3 not in {h["chat"] for h in hits}
+
+    # Mutually exclusive arguments fail closed.
+    for bad in ({"chat": c1, "chats": [c2]}, {"model": "model-a", "models": ["model-b"]},
+                {"query": "timeout", "queries": ["crash"]}, {"chats": []}, {"models": []}, {"queries": []}):
+        with pytest.raises(ValueError):
+            chat_recall.search(uid, bad)
+
+
+def test_recall_index_aggregates_large_tool_heavy_chats_in_one_call(adb, monkeypatch):
+    uid = quick_user()
+    monkeypatch.setattr(chat_recall, "_SMALL", 512)
+    big_tools = [{"name": "read_file", "status": "done", "output": "x" * 2000}]
+    for i in range(4):
+        chat(uid, f"Big {i}", messages=[
+            {"id": f"u{i}", "role": "user", "content": "run check"},
+            {"id": f"a{i}", "role": "assistant", "model": f"m{i % 2}", "endedAt": f"2025-05-0{i + 1}T00:00:00Z",
+             "content": f"done {i}", "tools": big_tools},
+        ])
+    first = chat_recall.search(uid, {"group_by": "model"})
+    assert first["next_cursor"] is None and not first["limited"]
+    assert {g["model"]: g["messages"] for g in first["groups"]} == {"m0": 4, "m1": 4}
+    # Second call reads directly from populated chat_recall_index with identical counts.
+    assert db.fetchone("SELECT COUNT(*) AS n FROM chat_recall_index")["n"] == 4
+    second = chat_recall.search(uid, {"group_by": "model"})
+    assert second == first
+    tool_hits = chat_recall.search(uid, {"role": "tool", "query": "read_file"})["matches"]
+    assert len(tool_hits) == 4
+    # raw=True widens read_chat budget inside run_code without widening direct calls.
+    body = "hello world " * 1700
+    _, long_chat = chat(uid, "Long", messages=[{"id": "big", "role": "assistant", "content": body}])
+    direct = json.loads(chat_recall.run_tool("read_chat", {"chat": long_chat, "last_n": 1}, uid, raw=False)[0])
+    coded = json.loads(chat_recall.run_tool("read_chat", {"chat": long_chat, "last_n": 1}, uid, raw=True)[0])
+    assert len(coded["messages"][0]["text"]) == len(body.strip()) and len(direct["messages"][0]["text"]) == 16000
+
+
