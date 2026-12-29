@@ -127,6 +127,20 @@ def _redact_edit(item):
 
 
 def _redact_tool_args(name: str, arguments: str) -> str:
+    if name == "remember":
+        try:
+            parsed = json.loads(arguments or "{}")
+        except (json.JSONDecodeError, ValueError, RecursionError):
+            return '{"body":"[redacted]"}'
+        if not isinstance(parsed, dict):
+            return '{"body":"[redacted]"}'
+        for key in ("description", "body"):
+            value = parsed.get(key)
+            if isinstance(value, str):
+                parsed[key] = f"[redacted, {len(value)} chars]"
+            elif value is not None:
+                parsed[key] = "[redacted]"
+        return json.dumps(parsed, ensure_ascii=False)
     if name not in ARTIFACT_TOOL_IDS:
         return arguments
     try:

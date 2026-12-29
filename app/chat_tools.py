@@ -1177,11 +1177,75 @@ async def execute_tool(
         msg = "Search is off for this turn."
         return msg, {"name": name, "status": "error", "kind": "disabled", "error": msg}
     if name in MEMORY_TOOL_IDS:
-        from . import memory as memory_mod
+        from . import memory as memory_mod, permissions
         from .async_work import durable_call
 
-        return await durable_call(memory_mod.run_tool, name, args, user_id=user_id, session=session or {},
-                                  thread_id=thread_id, raw=raw)
+        sess = dict(session or {})
+        unattended = bool(sess.get("memory_unattended") or (gate is not None and gate.unattended))
+        live_mode = await asyncio.to_thread(
+            memory_mod.effective_mode,
+            user_id,
+            thread_id,
+            frozen=sess.get("memory") or "off",
+            unattended=unattended,
+        )
+        sess["memory"] = live_mode
+        sess["memory_unattended"] = unattended
+        if name == "recall" or live_mode != "confirm":
+            return await durable_call(
+                memory_mod.run_tool, name, args, user_id=user_id, session=sess,
+                thread_id=thread_id, raw=raw,
+            )
+        # Validate and snapshot target before asking the user to confirm.
+        try:
+            if name == "remember":
+                plan = await asyncio.to_thread(
+                    memory_mod.prepare_remember,
+                    user_id,
+                    name=args.get("name"),
+                    type=args.get("type"),
+                    description=args.get("description"),
+                    body=args.get("body"),
+                    project_id=sess.get("project_id"),
+                    scope=args.get("scope") or "",
+                    require_scope=True,
+                )
+            else:
+                plan = await asyncio.to_thread(
+                    memory_mod.prepare_forget,
+                    user_id,
+                    name=args.get("name"),
+                    project_id=sess.get("project_id"),
+                    scope=args.get("scope") or "",
+                )
+        except LookupError as exc:
+            return memory_mod._error(name, str(exc), "not_found")
+        except memory_mod.MemoryRefused as exc:
+            return memory_mod._error(name, str(exc))
+        verdict = await permissions.review_memory(gate, tool=name, plan=plan)
+        if not verdict.allowed:
+            kind = verdict["kind"]
+            return verdict.detail, {"name": name, "status": "interrupted" if kind == "interrupted" else "error",
+                                    "kind": kind, "error": verdict.detail}
+        # Re-check live mode after approval in case memory was turned off while the card waited.
+        live_after = await asyncio.to_thread(
+            memory_mod.effective_mode,
+            user_id,
+            thread_id,
+            frozen=live_mode,
+            unattended=unattended,
+        )
+        sess["memory"] = live_after
+        if live_after != "confirm":
+            return await durable_call(
+                memory_mod.run_tool, name, args, user_id=user_id, session=sess,
+                thread_id=thread_id, raw=raw,
+            )
+        return await durable_call(
+            memory_mod.run_tool, name, args, user_id=user_id, session=sess,
+            thread_id=thread_id, raw=raw, expected_updated_at=plan["expected_updated_at"],
+            require_scope=True,
+        )
     if name in HISTORY_TOOL_IDS:
         if (not (session or {}).get("history") or gate is None or gate.unattended or not gate.thread_id
                 or gate.user_id != user_id or gate.thread_id != thread_id or gate.requester.get("role") != "main"):

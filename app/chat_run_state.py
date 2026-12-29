@@ -387,12 +387,13 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
             "artifacts": bool(account["chat_artifacts"]) if "chat_artifacts" in account.keys() else True,
             "code_mode": account["chat_code_mode"] if "chat_code_mode" in account.keys() else "only",
             "memory_mode": memory.mode(
-                enabled=bool(account["chat_memory"]) if "chat_memory" in account.keys() else False,
+                account=memory.account_mode(account),
                 chat_off=bool(row["memory_off"]) if "memory_off" in row.keys() else False,
-                unattended=bool(scheduled),
+                unattended=bool(scheduled or auto),
             ),
-            # A wake may only read memory: nobody is watching it.
+            # A wake or scheduled turn may only read memory: nobody is watching it.
             "memory_readonly": bool(auto),
+            "memory_unattended": bool(scheduled or auto),
             "history_replay": True,
             "history_info": history_info,
             "history_input_hashes": chat_history.input_hashes(request_messages),

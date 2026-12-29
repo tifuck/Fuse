@@ -778,12 +778,26 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
 
     # Site switch and the account's Settings › Chat defaults toggle.
     artifacts_on = bool(settings.artifacts_enabled) and prefs.get("artifacts", True) is not False
-    # Memory is opt-in: the turn's mode comes from the run request (account
-    # switch, this chat's switch, unattended runs read only). Subagents get
-    # none; a parent passes what a child needs in its prompt.
-    memory_mode = prefs.get("memory_mode") if settings.memory_enabled and not is_child else None
-    if memory_mode not in ("read", "full"):
+    # Memory is opt-in: the turn's mode starts from the run request and is
+    # narrowed against live site/account/chat switches (revocation applies
+    # immediately; enabling mid-run never widens). Subagents get none.
+    from . import memory as memory_mod
+
+    memory_unattended = bool(
+        prefs.get("memory_unattended") or prefs.get("memory_readonly")
+        or agent.get("scheduled") or agent.get("auto")
+    )
+    frozen_memory = prefs.get("memory_mode") if settings.memory_enabled and not is_child else "off"
+    if not settings.memory_enabled or is_child or memory_mod.normalize_mode(frozen_memory) == "off":
         memory_mode = "off"
+    else:
+        memory_mode = await asyncio.to_thread(
+            memory_mod.effective_mode,
+            user["id"],
+            thread_id,
+            frozen=frozen_memory,
+            unattended=memory_unattended,
+        )
     memory_project = thread.get("project_id") if thread else None
     fresh_leg = not agent.get("resumed") and not agent.get("followup_continuation")
     # Older non-coding wake requests have no auto flag.
@@ -897,7 +911,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         "code_only": code_only,
         "code_mode": CODE_MODE,
         "artifacts": artifacts_on,
-        "memory": "read" if memory_mode == "full" and prefs.get("memory_readonly") else memory_mode,
+        "memory": "read" if memory_mode == "confirm" and memory_unattended else memory_mode,
+        "memory_unattended": memory_unattended,
         "project_id": memory_project,
         "history": interactive,
         "allow_skill_author": bool(coding and interactive),
@@ -962,6 +977,17 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         if rules:
             # Invalidate on a confirmed project rules change without keeping a second copy.
             context["project_rules"] = hashlib.sha256(f"{rules_name}\n{rules}".encode()).hexdigest()
+        if not is_child:
+            from .chat_prompts import memory_section
+
+            mem_block = memory_section(
+                session["memory"], index, project=bool(session["project_id"]),
+                unattended=session["memory_unattended"],
+            )
+            context["memory_mode"] = session["memory"]
+            context["memory_project"] = session["project_id"]
+            if mem_block:
+                context["memory_hash"] = hashlib.sha256(mem_block.encode()).hexdigest()
         system = build_system_prompt(
             instructions=prefs["instructions"],
             profile=prefs["profile"],
@@ -982,6 +1008,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             memory=session["memory"],
             memory_index=index,
             memory_project=bool(session["project_id"]),
+            memory_unattended=session["memory_unattended"],
             temp_dir=temp_dir,
             secrets_protected=secrets_noted,
             env_secrets=env_secrets,
@@ -1080,9 +1107,17 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     retired = (isinstance(previous, dict) and "assistant" in previous
                or any(s.get("function", {}).get("name") == "scratch" for s in schemas)
                or code_only and any(s.get("function", {}).get("name") not in code_mode.CODE_ONLY_DIRECT for s in schemas))
-    refresh_settings = (fresh_leg or retired) and (
+    prev_mem = previous.get("memory_mode") if isinstance(previous, dict) else None
+    prev_proj = previous.get("memory_project") if isinstance(previous, dict) else None
+    memory_revoked_or_moved = (not is_child) and (
+        (prev_mem is not None and memory_mod.mode_rank(session["memory"]) < memory_mod.mode_rank(prev_mem))
+        or (prev_mem is None and session["memory"] == "off" and "Memory index:" in system)
+        or (isinstance(previous, dict) and "memory_project" in previous and prev_proj != session["project_id"])
+    )
+    refresh_settings = (fresh_leg or retired or memory_revoked_or_moved) and (
         schemas != candidate_schemas or previous != prompt_context
         or (frame and frame not in system) or (temp_line and temp_line not in system)
+        or memory_revoked_or_moved
     )
     # A restart can land between committing the binding and saving its notice.
     # Trust the durable binding, not a guessed write outcome or transcript text.

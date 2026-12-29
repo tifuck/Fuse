@@ -724,6 +724,7 @@ html body.is-settings .settings-shell .set-secret-field input[type="text"]:disab
 }
 html:is([data-chat-view="console"], [data-chat-view="tail"]) .set-mem > summary::after { border-radius: 0; }
 .set-mem[open] > summary::after { content: "Close"; color: var(--mute); }
+.set-mem[data-memory-add-box]:not([open]) > summary::after { content: "Add"; }
 .set-mem > summary:hover::after { border-color: var(--mute); }
 .set-mem > summary span { overflow-wrap: anywhere; }
 :where(html:not(.is-chat-root)) .set-mem[open] > summary strong { color: var(--brass); }

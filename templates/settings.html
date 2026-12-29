@@ -124,17 +124,41 @@
 <section class="panel set" id="memory" data-search="memories remember notes" aria-labelledby="set-memory-title" data-memory-list>
   <header class="set-head">
     <h2 id="set-memory-title">Memory</h2>
-    <p>Global memories reach every chat, project memories only that project's chats.</p>
+    <p>Rare, opt-in personal notes. Global memories reach every chat; project memories reach only that project's chats. Put repository rules and commands in <code>AGENTS.md</code> or docs, not memory.</p>
   </header>
   <div class="set-row">
-    <div class="set-label"><strong>Use memory</strong><span>Off hides saved memories from every chat and agent. They stay listed here. A single chat can turn memory off in its Context.</span></div>
+    <div class="set-label">
+      <strong>Memory mode</strong>
+      <span>{% if memory_available %}Off hides saved memories everywhere. Recall only lets chats read memories you manage here. Confirm changes lets chats propose saves or deletes with your approval. A single chat can still turn memory off in Context.{% else %}Disabled on this server. Saved memories remain listed here.{% endif %}</span>
+    </div>
     <div class="set-control">
-      <label class="check set-switch"><input type="checkbox" role="switch" name="memory" form="chat" data-memory-switch{% if context.memory %} checked{% endif %}> Models can save notes about you and your projects, and recall them in later chats</label>
+      <select name="memory_mode" form="chat" data-memory-mode{% if not memory_available %} disabled{% endif %}>
+        <option value="off"{% if context.memory_mode == "off" %} selected{% endif %}>Off</option>
+        <option value="read"{% if context.memory_mode == "read" %} selected{% endif %}>Recall only</option>
+        <option value="confirm"{% if context.memory_mode == "confirm" %} selected{% endif %}>Confirm changes</option>
+      </select>
     </div>
   </div>
+  <details class="set-row set-mem" data-memory-add-box>
+    <summary class="set-label"><strong>Add memory</strong><small class="facts"><span>Create a global or project memory manually</span></small></summary>
+    <form class="set-control" data-memory-add>
+      <label><span>Name</span> <input name="name" maxlength="64" required placeholder="e.g. timezone-cet or staging-dashboard"></label>
+      <label><span>Scope</span> <select name="project_id">
+        <option value="">Global (all chats)</option>
+        {% for p in memory_projects %}<option value="{{ p.id }}">Project: {{ p.label }}</option>{% endfor %}
+      </select></label>
+      <label><span>Type</span> <select name="type">{% for t in memory_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></label>
+      <label><span>Description</span> <input name="description" maxlength="150" required placeholder="One specific line for the index"></label>
+      <label><span>Memory</span> <textarea name="body" rows="4" required placeholder="Concise personal context, preference, or pointer"></textarea></label>
+      <div class="set-inline">
+        <button type="submit" class="btn sm">Add</button>
+        <span class="set-status" role="status"></span>
+      </div>
+    </form>
+  </details>
   {% for m in memories %}
-  <details class="set-row set-mem" data-memory-id="{{ m.id }}" data-memory-scope="{{ m.project or 'global' }}">
-    <summary class="set-label"><strong>{{ m.name }}</strong><small class="facts"><span data-memory-kind>{{ m.type }} / {{ m.project or "global" }}</span><span data-memory-about>{{ m.description }}</span></small></summary>
+  <details class="set-row set-mem" data-memory-id="{{ m.id }}" data-memory-scope="{{ m.scope_label }}" data-memory-updated="{{ m.updated_at }}">
+    <summary class="set-label"><strong>{{ m.name }}</strong><small class="facts"><span data-memory-kind>{{ m.type }} / {{ m.scope_label }}</span><span data-memory-about>{{ m.description }}</span></small></summary>
     <form class="set-control" data-memory-form>
       <label><span>Type</span> <select name="type">{% for t in memory_types %}<option value="{{ t }}"{% if t == m.type %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
       <label><span>Description</span> <input name="description" maxlength="150" value="{{ m.description }}"></label>

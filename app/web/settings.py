@@ -9,6 +9,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from .. import chat_backup, chats, context_meter, db, hosts, memory, permissions, retention, secret_guard
+from ..config import settings as app_settings
 from ..search import egress
 from ..security import limiter
 from .deps import _chat_auth, _json_object, render, require_user
@@ -34,6 +35,16 @@ def settings_page(request: Request):
         cleanup=retention.get_settings(user["id"]),
         memories=memory.list_all(user["id"]),
         memory_types=memory.TYPES,
+        memory_available=bool(app_settings.memory_enabled),
+        memory_projects=[
+            {"id": int(r["id"]), "label": f"{r['name']} ({r['host_alias']})" if r["host_alias"] else r["name"]}
+            for r in db.fetchall(
+                "SELECT p.id, p.name, h.alias AS host_alias FROM user_projects p "
+                "JOIN user_hosts h ON h.id=p.host_id AND h.user_id=p.user_id "
+                "WHERE p.user_id=? ORDER BY h.sort_order, h.alias, p.name",
+                (user["id"],),
+            )
+        ],
         secrets=secret_guard.overview(user["id"]),
         web=egress.overview(user["id"]),
     )
@@ -225,22 +236,70 @@ def cleanup_get(request: Request):
     return JSONResponse(retention.get_settings(user["id"]), headers={"Cache-Control": "no-store"})
 
 
+@router.post("/settings/memories", status_code=201)
+async def memory_create(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    raw = await _json_object(request)
+    if set(raw) - {"name", "type", "description", "body", "project_id"}:
+        raise HTTPException(422, "Unsupported memory fields")
+    pid_raw = raw.get("project_id")
+    pid = None
+    if pid_raw not in (None, "", 0, "0"):
+        try:
+            pid = int(pid_raw)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "Invalid project_id") from None
+        proj = await asyncio.to_thread(hosts.resolve_project_id, user["id"], pid)
+        if not proj:
+            raise HTTPException(404, "Project not found")
+    try:
+        saved = await asyncio.to_thread(
+            memory.save,
+            user["id"],
+            name=raw.get("name"),
+            type=raw.get("type"),
+            description=raw.get("description"),
+            body=raw.get("body"),
+            project_id=pid,
+            scope="project" if pid is not None else "global",
+            allow_replace=False,
+        )
+    except memory.MemoryConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except memory.MemoryRefused as exc:
+        raise HTTPException(422, str(exc)) from None
+    return JSONResponse({"ok": True, **saved}, status_code=201)
+
+
 @router.put("/settings/memories/{memory_id}")
 async def memory_edit(request: Request, memory_id: int):
     user, err = await asyncio.to_thread(_chat_auth, request)
     if err:
         return err
     raw = await _json_object(request)
-    if set(raw) - {"type", "description", "body"}:
+    if set(raw) - {"type", "description", "body", "expected_updated_at"}:
         raise HTTPException(422, "Unsupported memory fields")
+    expected = raw.get("expected_updated_at")
+    if expected is not None and not isinstance(expected, str):
+        raise HTTPException(422, "Invalid expected_updated_at")
     try:
-        found = await asyncio.to_thread(memory.edit, user["id"], memory_id, type=raw.get("type"),
-                                        description=raw.get("description"), body=raw.get("body"))
+        found = await asyncio.to_thread(
+            memory.edit, user["id"], memory_id, type=raw.get("type"),
+            description=raw.get("description"), body=raw.get("body"),
+            expected_updated_at=expected,
+        )
+    except memory.MemoryConflict as exc:
+        raise HTTPException(409, str(exc)) from None
     except memory.MemoryRefused as exc:
         raise HTTPException(422, str(exc)) from None
     if not found:
         raise HTTPException(404, "Memory not found")
-    return JSONResponse({"ok": True})
+    row = await asyncio.to_thread(
+        db.fetchone, "SELECT updated_at FROM memories WHERE id=? AND user_id=?", (memory_id, user["id"])
+    )
+    return JSONResponse({"ok": True, "updated_at": row["updated_at"] if row else ""})
 
 
 @router.delete("/settings/memories/{memory_id}")
@@ -248,7 +307,12 @@ def memory_delete(request: Request, memory_id: int):
     user, err = _chat_auth(request)
     if err:
         return err
-    if not memory.delete(user["id"], memory_id):
+    expected = request.query_params.get("expected_updated_at")
+    try:
+        deleted = memory.delete(user["id"], memory_id, expected_updated_at=expected)
+    except memory.MemoryConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    if not deleted:
         raise HTTPException(404, "Memory not found")
     return JSONResponse({"ok": True})
 

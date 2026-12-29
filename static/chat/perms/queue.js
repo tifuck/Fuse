@@ -59,6 +59,21 @@ function permGrantPath(rec) {
 }
 
 function permCardCopy(rec) {
+  if (rec.perm_kind === "memory") {
+    const desc = String(rec.description || "").trim();
+    const verb = rec.tool === "forget" ? "Forget memory"
+      : desc.startsWith("Update") ? "Update memory" : "Save memory";
+    return {
+      action: verb,
+      noun: "memory",
+      path: String(rec.path || "").trim(),
+      why: desc || verb,
+      command: "",
+      description: String(rec.command || "").trim(),
+      host: "",
+      once: true,
+    };
+  }
   if (rec.perm_kind === "history") {
     // Replayed asks may have lost their description. The scope is the same for all three tools.
     return {
@@ -139,7 +154,7 @@ function permCardCopy(rec) {
 }
 
 function pendingForUser(rec) {
-  return rec.status === "pending" && (!S.threadBypass || rec.perm_kind === "history");
+  return rec.status === "pending" && (!S.threadBypass || rec.perm_kind === "history" || rec.perm_kind === "memory");
 }
 
 function permLeftS(expiresAt) {

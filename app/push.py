@@ -428,6 +428,8 @@ async def notify_permission(user_id: int, thread_id, ask: dict) -> int:
         return 0
     if ask.get("perm_kind") == "history":
         what = "search and read chat history for this turn"
+    elif ask.get("perm_kind") == "memory":
+        what = "confirm a memory change"
     elif ask.get("perm_kind") == "skill":
         what = f"load skill {ask.get('command') or ''}"
     elif ask.get("perm_kind") == "env":

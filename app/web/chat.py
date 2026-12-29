@@ -1545,6 +1545,26 @@ async def _write_compact(request: Request, user, command, pk: int, revision, pre
 
     limit = ((thread.get("compaction") or {}).get("meter") or {}).get("limit")
 
+    if prompt_snapshot and isinstance(prompt_snapshot.get("system"), str):
+        from .. import chat_prompts as prompts_mod, memory as memory_mod
+
+        snap_ctx = prompt_snapshot.get("context") if isinstance(prompt_snapshot.get("context"), dict) else {}
+        frozen_mem = snap_ctx.get("memory_mode") if "memory_mode" in snap_ctx else ("confirm" if "Memory index:" in prompt_snapshot["system"] else "off")
+        live_mem = await asyncio.to_thread(memory_mod.effective_mode, user["id"], pk, frozen=frozen_mem)
+        snap_proj = snap_ctx.get("memory_project") if "memory_project" in snap_ctx else thread.get("project_id")
+        if (live_mem == "off"
+                or memory_mod.mode_rank(live_mem) < memory_mod.mode_rank(frozen_mem)
+                or snap_proj != thread.get("project_id")):
+            prompt_snapshot = dict(prompt_snapshot)
+            prompt_snapshot["system"] = prompts_mod.strip_memory_section(prompt_snapshot["system"])
+            if isinstance(prompt_snapshot.get("tools"), list):
+                allowed_mem = {s["function"]["name"] for s in memory_mod.tool_schemas(live_mem)}
+                prompt_snapshot["tools"] = [
+                    s for s in prompt_snapshot["tools"]
+                    if (s.get("function") or {}).get("name") not in chat_tools.MEMORY_TOOL_IDS
+                    or (s.get("function") or {}).get("name") in allowed_mem
+                ]
+
     async def _sum(head, instructions=""):
         rows = [{"role": "system", "content": prompt_snapshot["system"]}, *head] if prompt_snapshot else head
         return await chat_runtime.summarize_conversation(
@@ -1709,6 +1729,7 @@ async def chat_context_get(request: Request):
         data = chats.get_user_context(user["id"])
         thread_context = ""
         tools = list(chat_tools.DEFAULT_TOOLS)
+        thread_memory_off = None
         if thread_id:
             # get_thread builds the full view (transcript parse + meter); keep it
             # off the event loop.
@@ -1717,13 +1738,15 @@ async def chat_context_get(request: Request):
                 thread_context = thread.get("context") or ""
                 if "tools" in thread and thread["tools"] is not None:
                     tools = thread["tools"]
-        return data, thread_context, tools
+                thread_memory_off = bool(thread.get("memory_off"))
+        return data, thread_context, tools, thread_memory_off
 
-    data, thread_context, tools = await asyncio.to_thread(_load)
+    data, thread_context, tools, thread_memory_off = await asyncio.to_thread(_load)
     return JSONResponse(
         {
             **data,
             "thread_context": thread_context,
+            **({"memory_off": thread_memory_off} if thread_memory_off is not None else {}),
             "tools": tools,
             "limits": {"context": chats.CONTEXT_MAX},
         },
@@ -1737,7 +1760,7 @@ async def chat_context_put(request: Request):
     if err:
         return err
     raw = await _json_object(request)
-    if set(raw) - {"instructions", "profile", "recaps", "artifacts", "memory", "pick_model", "code_mode", "suggestions", "compact_at", "expected_revision", "command_id"}:
+    if set(raw) - {"instructions", "profile", "recaps", "artifacts", "memory", "memory_mode", "pick_model", "code_mode", "suggestions", "compact_at", "expected_revision", "command_id"}:
         raise HTTPException(422, "Unsupported context fields")
     kwargs = {"expected_revision": _chat_revision(raw), "command_id": raw.get("command_id")}
     if "instructions" in raw:
@@ -1760,6 +1783,12 @@ async def chat_context_put(request: Request):
         if not isinstance(raw["memory"], bool):
             raise HTTPException(400, "Invalid memory")
         kwargs["memory"] = raw["memory"]
+    if "memory_mode" in raw:
+        from .. import memory as memory_mod
+
+        if raw["memory_mode"] not in memory_mod.MODES:
+            raise HTTPException(400, "Invalid memory_mode")
+        kwargs["memory_mode"] = raw["memory_mode"]
     if "pick_model" in raw:
         if not isinstance(raw["pick_model"], bool):
             raise HTTPException(400, "Invalid pick_model")

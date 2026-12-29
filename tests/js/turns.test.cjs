@@ -91,6 +91,81 @@ test('a queue drain waiting on a Cancel does not send into the chat opened meanw
   assert.equal(queue.queueItemSending(keep), false);
 });
 
+test('per-chat memory opt-out fails closed on create retry and failed PATCH', async () => {
+  const { createPanels } = require('../../static/chat/panels.js');
+  const { createThreads } = require('../../static/chat/sidebar/threads.js');
+  const { createPersist } = require('../../static/chat/sync/persist.js');
+  global.document = { createElement: () => ({ className: '', setAttribute: noop, append: noop, remove: noop, textContent: '', content: { firstElementChild: { remove: noop } } }) };
+  global.requestAnimationFrame = (fn) => { fn(); return 0; };
+  try {
+    // 1. Existing chat: failed opt-out PATCH blocks the subsequent send.
+    baseState({
+      currentId: 'existing', messages: [], pendingCreate: null, pendingTurns: new Map(), pendingAttachments: [],
+      saveChain: Promise.resolve(), memoryAvailable: true, memoryMode: 'confirm', memoryEnabled: true,
+      threadMemoryOff: false, memoryToggleTask: null, memoryToggleError: null, serverRevision: 1,
+      drafts: new Map(), draftFiles: new Map(), input: { value: 'hello', readOnly: false },
+      log: { after: noop }, navigation: 0, dirty: false,
+    });
+    S.root.classList.toggle = noop;
+    const calls1 = [];
+    const net1 = stub({
+      requireLive: () => true,
+      api: async (url, opts) => {
+        calls1.push([opts.method, url]);
+        if (opts.method === 'PATCH') throw Object.assign(new Error('offline'), { status: 503 });
+        return { thread: { id: 'existing', revision: 2, event_cursor: 1, messages: [] } };
+      },
+    });
+    const sync1 = stub({ ...createPersist({}), reconcileThread: async () => {} });
+    const panels1 = createPanels(deps({ net: net1, sync: sync1, sidebar: stub() }));
+    const send1 = createSend(deps({ net: net1, sync: sync1, sidebar: stub({ snapshotMessages: () => [] }), panels: stub({ enabledTools: () => [] }), queue: stub() }));
+    await panels1.setThreadMemory(false);
+    const ok1 = await send1.completeTurn('hello', null);
+    assert.equal(ok1, false);
+    assert.deepEqual(calls1, [['PATCH', '/chat/threads/existing']]);
+
+    // 2. Unsent chat: unconfirmed create followed by opt-out patches memory_off before sending turn.
+    baseState({
+      currentId: null, messages: [], pendingCreate: null, pendingTurns: new Map(), pendingAttachments: [],
+      saveChain: Promise.resolve(), memoryAvailable: true, memoryMode: 'confirm', memoryEnabled: true,
+      threadMemoryOff: false, memoryToggleTask: null, memoryToggleError: null, serverRevision: 0,
+      drafts: new Map(), draftFiles: new Map(), input: { value: 'hello', readOnly: false },
+      log: { after: noop }, navigation: 0, dirty: false,
+    });
+    S.root.classList.toggle = noop;
+    const calls2 = [];
+    let attempt = 0;
+    const net2 = stub({
+      requireLive: () => true,
+      unpackThread: (t) => t,
+      api: async (url, opts) => {
+        const body = JSON.parse(opts.body);
+        calls2.push([opts.method, url, body.memory_off ?? null]);
+        if (url === '/chat/threads' && attempt++ === 0) throw Object.assign(new Error('503'), { status: 503 });
+        if (url === '/chat/threads') return { id: 'new-1', revision: 1, memory_off: false, messages: [] };
+        if (opts.method === 'PATCH') return { id: 'new-1', revision: 2, memory_off: true };
+        return { thread: { id: 'new-1', revision: 3, event_cursor: 1, messages: [] } };
+      },
+    });
+    const sidebar2 = stub({ bindCreatePayload: createThreads({}).bindCreatePayload, snapshotMessages: () => [] });
+    const sync2 = stub({ ...createPersist({}), setPendingTurn: (v) => { S.pendingTurn = v; }, setThreadUrl: noop, reconcileThread: async () => {} });
+    const panels2 = createPanels(deps({ net: net2, sync: sync2, sidebar: sidebar2 }));
+    const send2 = createSend(deps({ net: net2, sync: sync2, sidebar: sidebar2, panels: stub({ enabledTools: () => [] }), queue: stub() }));
+    await send2.completeTurn('hello', null);
+    await panels2.setThreadMemory(false);
+    await send2.completeTurn('hello', null);
+    assert.deepEqual(calls2.map(([m, u, off]) => [m, u.split('?')[0], off]), [
+      ['POST', '/chat/threads', null],
+      ['POST', '/chat/threads', null],
+      ['PATCH', '/chat/threads/new-1', true],
+      ['POST', '/chat/threads/new-1/turns', null],
+    ]);
+  } finally {
+    delete global.document;
+    delete global.requestAnimationFrame;
+  }
+});
+
 test('a queued turn for a chat no longer open is refused before anything is sent', async () => {
   baseState({ currentId: 'b' });
   const calls = [];

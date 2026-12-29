@@ -189,9 +189,13 @@ function initState() {
   S.suggestion = "";
   S.suggestionHidden = "";
   S.basePlaceholder = "";
-  // Memory (app/memory.py): the account's opt-in, and the open chat's own off switch.
-  S.memoryEnabled = S.config.context?.memory === true;
+  // Memory (app/memory.py): the server switch, account mode, and the open chat's off switch.
+  S.memoryAvailable = S.config.context?.memory_available !== false;
+  S.memoryMode = S.config.context?.memory_mode || (S.config.context?.memory === true ? "confirm" : "off");
+  S.memoryEnabled = S.memoryAvailable && S.memoryMode !== "off";
   S.threadMemoryOff = false;
+  S.memoryToggleTask = null;
+  S.memoryToggleError = null;
   S.contextCut = null;
   S.undoStack = [];
   S.redoStack = [];

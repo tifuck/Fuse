@@ -20,7 +20,7 @@ CALLS = {
     "list_subagents": {},
     "kill_subagent": {"id": "agent", "reason": "Finished"},
     "search_models": {"query": "glm"},
-    "remember": {"name": "format", "type": "project", "description": "Style", "body": "Two spaces"},
+    "remember": {"name": "timezone-cet", "type": "user", "scope": "global", "description": "Local time", "body": "Berlin, CET"},
     "recall": {"names": ["format"]},
     "forget": {"name": "format"},
     "create_artifact": {"title": "Guide", "path": "guide.md", "host": "box"},
