@@ -45,10 +45,31 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 /* A tree row says how its call ended in the words its own row would; a
    failure reads red there too. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault); font-style: italic; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head .chat-console-codemeta { padding-inline-end: 0.2em; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open { width: min(100%, 80ch); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open .chat-console-agent-reason { display: none; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { opacity: 0; display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  /* A script with no calls swaps the entire line for its source. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang-body:has(> .is-folded-only > .chat-console-codeerr) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    & > :is(.is-folded-only, .chat-console-full) { grid-area: 1 / 1; }
+    & > .chat-console-full {
+      transition: opacity 100ms ease 70ms;
+      @starting-style { opacity: 0; }
+    }
+  }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-folding .chat-console-hang-body:has(> .is-folded-only > .chat-console-codeerr) > .chat-console-full { opacity: 0; transition: opacity 70ms ease; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body:has(> .is-folded-only > .chat-console-codeerr) > .is-folded-only { opacity: 0; transition-duration: 70ms; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang-body:has(> .is-folded-only > .chat-console-codeerr) > .is-folded-only,
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codeend,
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head .chat-console-codemeta {
+    transition: opacity 140ms ease, display 140ms allow-discrete;
+    @starting-style { opacity: 0; }
+  }
+}
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text.is-open-only { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* A folded expandable error is one line, cut short; the open prints it whole. */

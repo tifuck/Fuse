@@ -260,8 +260,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errline { background: color-mix(in srgb, var(--fault) 14%, transparent); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errnote .chat-console-nbody { color: var(--fault); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errnote.is-quiet .chat-console-nbody { color: var(--mute); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang:not(.is-expanded) > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend),
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-only):has(> .chat-console-codeend) {
+/* Keep the call count in place while the outcome fades. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) {
   display: flex;
   align-items: baseline;
   min-width: 0;
@@ -275,12 +275,17 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang .chat-console-codeend {
   margin-inline-start: 1.5ch;
+  padding-inline-end: 0.2em;
   flex: 0 0 auto;
   max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) + .is-open-only { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-folding) .chat-console-hang.is-expanded .is-folded-only > .chat-console-codeend { opacity: 0; display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errnote:not(.is-quiet) .chat-console-nbody,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree :is(.chat-console-lines, .chat-console-out).is-error { font-style: italic; }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error .chat-console-codetree :is(.chat-console-out:not(.is-error), .chat-console-nbody) { color: var(--mist); }
 /* A shell row is one line, folded or opened: its description, or its command
@@ -299,7 +304,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-cmdline { padding-left: 2ch; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--console-row, 1.25rem); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-cmdpr { display: inline-block; width: 2ch; text-indent: 0; }
 /* An opened call in the tree is not the row opening its own body: the └ line stays. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-codetree) > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-only):not(:has(> .chat-console-codeend)) { display: block; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-codetree) > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-only, .is-open-only):not(:has(> .chat-console-codeend)) { display: block; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main { display: block; min-width: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head { display: block; min-height: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle {
