@@ -582,8 +582,8 @@ with `CODE_ONLY_MODELS` empty (tests/conftest.py); code-only tests opt in.
 Code-only agents (`code_mode.code_only`, after Claude Code's Code Mode): for the
 models matching `CODE_ONLY_MODELS` (a regex on the model id; every model by
 default) and the agents in `CODE_ONLY_AGENTS` (main, general-purpose, explore
-and plan by default), the direct read, search and
-shell tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
+and plan by default), the direct file reads, searches, shell commands and
+web tools (`code_mode.CODE_ONLY_HIDDEN`) stay loaded, so run_code's calls pass
 the loaded check, but are not offered (`search_replace` and `write_file` are: a
 long edit written as a JavaScript string carries two layers of escaping and
 fails whole when one slips, so the section's `_CODE_EDITS` sends long or literal
@@ -591,7 +591,8 @@ edits and new files direct): the prompt's Code mode section takes its
 code-only form (`chat_prompts._CODE_ONLY`), run_code's description declares every
 helper in full (`code_mode.SCHEMA_ONLY`; the hybrid one stays short, see the
 tool-choice eval), a direct call to one is answered with
-the run_code form, and the wrap and run_code tips are off. It stays code-only
+the run_code form, and the wrap and run_code tips are off. Web search and page
+fetches also require run_code: a model that refuses tools gets no automatic web search. It stays code-only
 when run_code cannot run (busy, a dead or unstarted runner, no sandbox): the
 error tells it to call run_code again or stop and tell the user
 (`code_mode._instead`), never to use direct tools. Both forms of the

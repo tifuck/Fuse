@@ -1170,6 +1170,9 @@ def build_system_prompt(
                if coding and code_mode else "")
         )
     if "web_search" in tools:
+        if code_only:
+            parts.append("Call `web_search` and `fetch_url` only inside `run_code`, never directly. "
+                         "Batch independent page reads with `Promise.all`.")
         parts.append(_SEARCH_CORE if coding else _SEARCH_PLAYBOOK)
     else:
         parts.append("Web search is off for this turn. Do not claim you browsed the web.")

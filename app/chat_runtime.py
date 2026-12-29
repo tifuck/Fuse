@@ -847,7 +847,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # parent's setting, and the model's code-only policy may have changed across a restart.
         names = {(s.get("function") or {}).get("name") for s in prompt_snapshot["tools"]}
         CODE_MODE = code_mode.available() and "run_code" in names
-        code_only = CODE_MODE and names.isdisjoint(code_mode.CODE_ONLY_HIDDEN)
+        # Older Code only snapshots still offered direct web calls.
+        code_only = CODE_MODE and names.isdisjoint(code_mode.CODE_ONLY_WORKSPACE)
     else:
         # The chat's code mode: run_code only (the default), run_code beside the direct tools, or no run_code.
         # Off for the rest of the process once its sandbox could not be set up.
@@ -1075,7 +1076,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     # Even a resumed leg must not advertise retired tools from its frozen prefix.
     previous = prompt_snapshot.get("context")
     retired = (isinstance(previous, dict) and "assistant" in previous
-               or any(s.get("function", {}).get("name") == "scratch" for s in schemas))
+               or any(s.get("function", {}).get("name") == "scratch" for s in schemas)
+               or code_only and any(s.get("function", {}).get("name") in code_mode.CODE_ONLY_HIDDEN for s in schemas))
     refresh_settings = (fresh_leg or retired) and (
         schemas != candidate_schemas or previous != prompt_context
         or (frame and frame not in system) or (temp_line and temp_line not in system)
@@ -1224,7 +1226,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             nonlocal current, current_messages, transcript, dropped_tools, tools_off
             dropped_tools = tools_off = True
             current, _ = _drop_tools(current, [])
-            if "web_search" in tools:
+            if "web_search" in tools and not code_only:
                 packed = ""
                 async with contextlib.aclosing(_retrieval_first(request, user["id"], current_messages, budgets)) as retrieval:
                     async for item in retrieval:
@@ -1239,7 +1241,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     {
                         "fuse": {
                             "event": "notice",
-                            "message": "This model does not accept tools. Artifacts are unavailable for this reply.",
+                            "message": "This model does not accept tools. Web search and artifacts are unavailable for this reply.",
                         }
                     }
                 )

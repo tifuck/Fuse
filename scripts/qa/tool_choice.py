@@ -128,7 +128,7 @@ ONLY = False
 # How many of a run's own names the checkout's results list as kept (code_mode.KEPT_SHOWN), 0 when it lists none.
 KEPT = 0
 TOP_LEVEL = re.compile(r"^(?:const|let|var)\s+([A-Za-z_$][\w$]*)|^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)", re.M)
-HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command")
+HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command", "web_search", "fetch_url")
 ACORN = ROOT / "app" / "vendor" / "acorn.js"
 _PARSE = ("const acorn = require(process.argv[1]); let s = ''; process.stdin.on('data', (d) => s += d).on('end', () => { "
           "try { acorn.parse(s, {ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true}); } "

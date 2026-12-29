@@ -45,7 +45,7 @@ def test_provider_snapshot_keeps_the_background_command_id(ssh_host, monkeypatch
     ([], ["code_none"], True),
     ([], ["code_mixed"], False),
 ])
-@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("legacy", [False, "scratch", "web_search"])
 def test_child_resume_executes_the_mode_in_its_frozen_schema(fresh_db, monkeypatch, parent_tools, child_tools, followup, legacy):
     uid = coding_user()
     thread = chats.create_thread(uid, model="offline", tools=parent_tools)
@@ -58,7 +58,9 @@ def test_child_resume_executes_the_mode_in_its_frozen_schema(fresh_db, monkeypat
 
     async def stream():
         raw = chat_store.get_run(uid, worker["id"])["request"]
-        if legacy and raw.get("prompt_snapshot"):
+        if legacy == "web_search" and not child_tools and raw.get("prompt_snapshot"):
+            raw["prompt_snapshot"]["tools"].append({"type": "function", "function": {"name": "web_search"}})
+        if legacy == "scratch" and raw.get("prompt_snapshot"):
             raw["prompt_snapshot"]["tools"].append({"type": "function", "function": {"name": "scratch"}})
             raw["prompt_snapshot"]["system"] += "\nUse the retired `scratch` tool."
         response = await chat_runtime.stream_dashboard_chat(chat_runs.internal_request(uid), {"id": uid}, raw, frozen_context=raw)

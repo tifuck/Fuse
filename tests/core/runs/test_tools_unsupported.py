@@ -31,6 +31,23 @@ def test_a_model_that_refuses_tools_answers_without_the_budget_notice(fresh_db):
     assert chats.get_thread(uid, thread_id)["messages"][-1]["content"] == "Paris."
 
 
+def test_code_only_does_not_search_outside_run_code_when_tools_are_refused(fresh_db, monkeypatch):
+    from app import code_mode
+    from tests.core.agents._support import coding_user
+
+    uid = coding_user()
+    monkeypatch.setattr(code_mode, "available", lambda: True)
+    monkeypatch.setattr(code_mode.settings, "code_only_models", ".*")
+    thread = chats.create_thread(uid, model="offline", tools=["web_search", "code_only"])
+    with patch.dict(policy._capability, clear=True), patch("app.search.egress.available", return_value=True), \
+            patch("app.search.engine.search_bulk", return_value=[]) as search, \
+            status_provider(REFUSED, text_frames("offline")) as provider:
+        _, run = run_async(run_turn(uid, "python pathlib", thread=thread))
+    assert run["status"] == "completed" and "tools" not in provider.bodies[1]
+    assert "Tool mode: Code only" in provider.bodies[0]["messages"][0]["content"]
+    search.assert_not_awaited()
+
+
 def test_the_next_turn_skips_the_request_a_model_refused_tools_on(fresh_db):
     uid = quick_user()
     with patch.dict(policy._capability, clear=True), \

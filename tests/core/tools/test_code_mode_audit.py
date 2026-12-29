@@ -63,7 +63,13 @@ def test_run_code_declares_web_and_subagent_helpers_only_where_they_work():
         full, bare, web = desc(), desc(web=False, spawn=False), desc(spawn=False)
         assert "spawn_subagent" in full and "web_search" in full
         assert "spawn_subagent" not in bare and "web_search" not in bare and "Also: ." not in bare
-        assert "web_search and fetch_url, as those tools" in web and "spawn_subagent" not in web
+        assert "spawn_subagent" not in web and "fetch_url" not in bare
+        if only:
+            for description in (full, web, code_mode.schema_for(True, "plan")["function"]["description"]):
+                assert "declare function web_search(a: {queries:" in description
+                assert "declare function fetch_url(a: {url:" in description
+        else:
+            assert "web_search and fetch_url, as those tools" in web
     plan = code_mode.schema_for(False, "plan", web=False)["function"]["description"]
     assert "web_search" not in plan and "Also: file(path)" in plan
 

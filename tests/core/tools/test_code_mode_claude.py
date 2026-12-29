@@ -7,10 +7,12 @@ import asyncio
 import json
 import re
 
-from app import agent_catalog, chat_prompts, chat_tools, code_mode
+from app import agent_catalog, chat_prompts, chat_tools, chats, code_mode
 from app.chat_generation import tool_jobs, tool_runner
 from app.chat_generation.tool_jobs import ToolJob
+from tests.core.agents._support import coding_user, tool_names, tool_result
 from tests.core.helpers import fake_provider, run_async, run_turn, text_frames, tool_call_frames
+from tests.core.runs._support import fake_tools
 from tests.core.tools._support import make_project, new_thread
 from tests.core.tools.test_code_mode import Runner, _Connected, one_round, project_thread, run_code, value_of
 from tests.core.tools.test_code_mode_repl import Moves
@@ -140,8 +142,6 @@ def test_an_unattended_run_without_a_timeout_moves_to_the_background_early():
 
 
 def _first_request(h, tools, project):
-    from app import chats
-
     thread = chats.create_thread(h.uid, model="offline", tools=tools, kind="project", host_id=h.host_id,
                                  project_id=project)
 
@@ -160,14 +160,36 @@ def test_the_three_code_modes_offer_run_code_alone_beside_the_tools_or_not_at_al
     monkeypatch.setattr(code_mode.settings, "code_only_models", ".*")
     hosts.set_settings(ssh_host.uid, agent_coding=True)
     project = make_project(ssh_host.uid, ssh_host.host_id, ssh_host.root)
+    monkeypatch.setattr("app.search.egress.available", lambda uid: True)
     direct = set(code_mode.CODE_ONLY_HIDDEN)
-    names, system = _first_request(ssh_host, [], project)
+    names, system = _first_request(ssh_host, ["web_search"], project)
     assert "run_code" in names and not names & direct and "is your file and shell tool" in system
-    names, system = _first_request(ssh_host, [chat_tools.CODE_MIXED], project)
+    assert "`web_search` and `fetch_url` only inside `run_code`" in system
+    names, system = _first_request(ssh_host, ["web_search", chat_tools.CODE_MIXED], project)
     assert "run_code" in names and direct <= names
     assert "Use run_code for most steps" in system and "is your only file and shell tool" not in system
-    names, system = _first_request(ssh_host, [chat_tools.CODE_NONE], project)
+    names, system = _first_request(ssh_host, ["web_search", chat_tools.CODE_NONE], project)
     assert "run_code" not in names and direct <= names and "run_code" not in system
+
+
+def test_code_only_web_calls_must_come_from_run_code(fresh_db, monkeypatch):
+    uid = coding_user()
+    monkeypatch.setattr(code_mode.settings, "code_only_models", ".*")
+    monkeypatch.setattr("app.search.egress.available", lambda uid: True)
+    thread = chats.create_thread(uid, model="offline", tools=["web_search", "code_only"])
+    search = {"queries": ["python pathlib"]}
+    fetch = {"url": "https://docs.python.org/3/library/pathlib.html"}
+    direct = tool_call_frames([("s", "web_search", search), ("f", "fetch_url", fetch)])
+    code = f"[await web_search({json.dumps(search)}), await fetch_url({json.dumps(fetch)})]"
+    nested = tool_call_frames([("c", "run_code", {"description": "Read docs", "code": code})])
+    with fake_tools() as web, fake_provider(direct, nested, text_frames("done")) as provider:
+        run_async(run_turn(uid, "look up pathlib", thread=thread))
+    first, retry, result = provider.bodies
+    assert not tool_names(first) & {"web_search", "fetch_url"}
+    for call_id in ("s", "f"):
+        assert "call it inside run_code" in tool_result(retry, call_id)
+    assert web.calls == [("web_search", search), ("fetch_url", fetch)]
+    assert all(f"result of {name}" in tool_result(result, "c") for name, _ in web.calls)
 
 
 def test_a_subagent_takes_the_chats_code_mode_of_now_over_its_parents_turn():
