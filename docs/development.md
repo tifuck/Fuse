@@ -733,10 +733,12 @@ A destination `to_path` naming an existing directory keeps the source's file
 name: it is probed only after the path was approved, and the file in it is
 reviewed again on its own.
 
-Connector endpoints need connector 1.14.0 (`CONNECTOR_COPY_VERSION`). It is
-offered directly in code-only mode too (not in `CODE_ONLY_HIDDEN`): a large copy
-can outlast run_code's 10-minute limit. It runs in
-the foreground with live progress (`COPY_DEADLINE_S`, 30 minutes) and is no
+Connector endpoints need connector 1.14.0 (`CONNECTOR_COPY_VERSION`). In
+Code only, `copy_file` runs inside `run_code` (like every other non-edit tool);
+`run_code`'s deadline clock pauses while a copy (or a join or foreground spawn)
+is in flight (`code_mode._LONG_WAITS`), so a large copy still runs in the
+foreground with live progress up to `COPY_DEADLINE_S` (30 minutes) without
+detaching the snippet. It is no
 command job. In a step it orders against every host, as `run_code` does
 (`tool_runner._ALL_HOSTS`, `code_mode` forces its host to `""`), so an
 archive, the copy and the extract can go in one step. Permissions review each

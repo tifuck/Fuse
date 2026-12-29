@@ -289,7 +289,8 @@ function consoleFold(trace, presentation, verbose) {
 // Code draws a script's calls and not its value.
 const CODE_CALL_WORDS = {
     search_tools: ["ran", "tool lookup", "tool lookups"], search_models: ["ran", "model search", "model searches"],
-    load_skill: ["made", "skill request", "skill requests"], propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
+    load_skill: ["made", "skill request", "skill requests"], read_transcript: ["read", "transcript page", "transcript pages"],
+    propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
     todo_write: ["made", "todo update", "todo updates"], monitor: ["started", "monitor", "monitors"],
     get_command_output: ["waited for", "job", "jobs"], kill_command: ["stopped", "job", "jobs"],
     list_subagents: ["ran", "agent lookup", "agent lookups"], kill_subagent: ["stopped", "subagent", "subagents"],

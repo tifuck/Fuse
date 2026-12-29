@@ -41,8 +41,8 @@ BACKGROUND_HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "se
                       "copy_file", "web_search", "fetch_url", *HISTORY_HELPERS)
 AGENT_HELPERS = ("spawn_subagent", "get_subagent_output", "kill_subagent", "list_subagents", "search_models")
 HELPERS = (*BACKGROUND_HELPERS, *AGENT_HELPERS, "monitor", "get_command_output", "kill_command",
-           "search_tools", "load_skill", "propose_skill", "propose_task", "todo_write", "remember", "recall", "forget",
-           "create_artifact", "update_artifact", "read_artifact", "edit_artifact")
+           "search_tools", "load_skill", "read_transcript", "propose_skill", "propose_task", "todo_write",
+           "remember", "recall", "forget", "create_artifact", "update_artifact", "read_artifact", "edit_artifact")
 # Host changes only: the parent gates them against pending changes. Other persistent effects (including
 # acknowledging a job on join) need recovery checkpoints too, but must not gate unrelated host writes.
 MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file", "monitor")

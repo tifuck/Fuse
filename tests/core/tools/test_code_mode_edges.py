@@ -343,7 +343,7 @@ def test_every_parameter_run_code_declares_is_one_the_real_tool_takes():
     schema = code_mode.schema_for(True, "main", helpers=HELPERS)
     declared = _declared(schema)
     assert "declare function list_subagents()" in schema["function"]["description"]
-    assert set(declared) == (set(HELPERS) - {"list_subagents"}) | {"sh"}
+    assert set(declared) == (set(HELPERS) - {"list_subagents", "read_transcript"}) | {"sh"}
     for name, params in _declared().items():
         assert declared[name] == params
     declared["sh"]["command"] = ("string", False)

@@ -1,5 +1,5 @@
 import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
-import { catalogHtml, skillMarkdown } from '../../chat/traces/catalog.js';
+import { catalogHtml, memoryHtml, skillMarkdown } from '../../chat/traces/catalog.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function isSearchTool(name) {
@@ -245,6 +245,7 @@ function structuredToolHtml(trace, output) {
       return kvListHtml(models.map((row) => ({ title: row.name || row.id, detail: [row.id, row.provider].filter(Boolean).join(" · ") }))) || `<p class="chat-tool-note">No matching models.</p>`;
     }
     if (name === "search_tools") return catalogHtml(json(), kvListHtml);
+    if (name === "recall") return memoryHtml(json(), kvListHtml, deps.renderMarkdown);
     // The list lives in the todo section; the row is its two lines.
     if (name === "todo_write") return "";
     if (name === "load_skill") {

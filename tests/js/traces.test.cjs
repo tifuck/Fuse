@@ -697,3 +697,25 @@ test('a live artifact event keeps where it is shown, so an inline chart never op
   assert.equal(art.display, 'inline');
   assert.equal(art.format, 'chart');
 });
+
+test('nested recall JSON renders as memory rows or markdown instead of raw JSON', () => {
+  const { memoryHtml } = require('../../static/chat/traces/catalog.js');
+  const kv = (rows) => rows.map((r) => `${r.title}:${r.detail}`).join('|');
+  const md = (text) => `<md>${text}</md>`;
+  assert.equal(memoryHtml(null, kv, md), null);
+  assert.equal(memoryHtml({ memories: [] }, kv, md), '<p class="chat-tool-note">No saved memories.</p>');
+  assert.equal(
+    memoryHtml({ memories: [{ name: 'style', type: 'project', scope: 'project', description: 'Short lines' }] }, kv, md),
+    'style:project · project · Short lines',
+  );
+  const full = memoryHtml({
+    memories: [{ name: 'style', type: 'project', scope: 'project', updated_at: '2026-12-29T00:00:00Z', description: 'Short lines', body: 'Use 2 spaces.' }],
+    missing: ['gone'],
+    note: 'Only the first 5 names were read.',
+  }, kv, md);
+  assert.match(full, /^<div class="chat-tool-md chat-md"><md>/);
+  assert.match(full, /## style \[project, project, updated 2026-12-29\]/);
+  assert.match(full, /Use 2 spaces\./);
+  assert.match(full, /Not found: gone/);
+  assert.match(full, /Only the first 5 names were read\./);
+});

@@ -23,9 +23,9 @@ def test_every_catalog_tool_has_a_helper_and_only_the_two_edit_exceptions_are_di
                                    extra=[*agent_catalog.WORKSPACE_NAMES, *agent_catalog.ARTIFACT_NAMES,
                                           "propose_skill", "propose_task"])
     names = {s["function"]["name"] for s in full}
-    assert names - {"run_code"} == set(code_mode.HELPERS)
+    assert names - {"run_code"} == set(code_mode.HELPERS) - {"read_transcript"}
     assert code_mode.CODE_ONLY_DIRECT == {"run_code", "write_file", "search_replace"}
-    assert set(code_mode.CODE_ONLY_HIDDEN) == (names | {"read_result"}) - code_mode.CODE_ONLY_DIRECT
+    assert set(code_mode.CODE_ONLY_HIDDEN) == (names | {"read_result", "read_transcript"}) - code_mode.CODE_ONLY_DIRECT
 
 
 def test_switching_modes_does_not_reuse_the_previous_direct_tools(fresh_db):
@@ -150,3 +150,33 @@ return saved;"""
         assert ("Central European Time" in result) == (not off)
         assert run["message"]["tools"][0]["status"] == ("error" if off else "done")
         assert memory.list_all(uid) == []
+
+
+def test_read_transcript_toggle_works_in_code_only_and_stays_hidden_when_off(fresh_db, monkeypatch):
+    from app import agent_catalog
+
+    uid = coding_user()
+    thread = chats.create_thread(
+        uid, model="offline", tools=["code_only"],
+        messages=[{"role": "user", "content": "earlier question"}, {"role": "assistant", "content": "earlier answer"}],
+    )
+    # Disabled by default: never offered, never discovered, refused in run_code.
+    check_off = code_call("return [await search_tools({names:['read_transcript']}), await read_transcript({offset:1}).catch(e => e.message)];")
+    with fake_provider(check_off, text_frames("ok")) as provider:
+        run_async(run_turn(uid, "check transcript off", thread=thread))
+    assert "read_transcript" not in provider.bodies[0]["tools"][0]["function"]["description"]
+    off_result = tool_result(provider.bodies[1], "call-1")
+    assert '"tools": []' in off_result and "not available" in off_result
+
+    # Enabled: still hidden as a direct tool, but advertised, discoverable, and callable in run_code.
+    monkeypatch.setattr(agent_catalog, "READ_TRANSCRIPT_ENABLED", True)
+    direct = tool_call_frames([("d", "read_transcript", {"offset": 1})])
+    nested = code_call("return [await search_tools({names:['read_transcript']}), await read_transcript({offset:1, limit:10})];", "n")
+    with fake_provider(direct, nested, text_frames("done")) as provider:
+        _, run = run_async(run_turn(uid, "check transcript on", thread=chats.get_thread(uid, thread["id"])))
+    assert run["status"] == "completed"
+    assert tool_names(provider.bodies[0]) == {"run_code", "write_file", "search_replace"}
+    assert "declare function read_transcript(" in provider.bodies[0]["tools"][0]["function"]["description"]
+    assert "call it inside run_code" in tool_result(provider.bodies[1], "d")
+    on_result = tool_result(provider.bodies[2], "n")
+    assert "read_transcript" in on_result and "earlier question" in on_result and "earlier answer" in on_result

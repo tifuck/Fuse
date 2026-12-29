@@ -176,7 +176,13 @@ def test_list_shows_current_plan_and_distinct_top_level_descriptions_only(fresh_
     assert item["current"] == "run_code" and "55% 550k/1M" in item["ctx"]
     assert "1/3" in item["todo"] and "Check parser" in item["todo"]
     assert item["recent"] == ["Read parser", "Check syntax"]
-    tools.append({"name": "todo_write", "status": "done", "todos": []})
+    tools.append({"name": "todo_write", "parent": "t4", "status": "done", "todos": [
+        {"content": "old", "status": "completed"}, {"content": "Check parser", "status": "completed"},
+        {"content": "later", "status": "in_progress"}]})
+    nested = listed()
+    assert "2/3" in nested["todo"] and "later" in nested["todo"]
+    assert nested["recent"] == ["Read parser", "Check syntax"]
+    tools.append({"name": "todo_write", "parent": "t4", "status": "done", "todos": []})
     assert "todo" not in listed()
 
 

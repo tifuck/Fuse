@@ -44,6 +44,45 @@ def test_code_only_refuses_even_unknown_direct_calls_before_ordering(ssh_host):
     assert 'await read_result("id")' in jobs[1].text
 
 
+def test_refused_direct_host_changes_stop_later_edits_on_that_host_only(ssh_host):
+    execute = Exec()
+    calls = [
+        call(0, "write_file", path="before.txt", content="ok"),
+        call(1, "run_terminal_command", command="git checkout -b fix"),
+        call(2, "write_file", path="same-host.txt", content="nope"),
+        call(3, "search_replace", path="same-host.txt", old_string="a", new_string="b"),
+        call(4, "run_code", code="1", description="Commit"),
+        call(5, "write_file", host="other", path="other-host.txt", content="ok"),
+    ]
+    jobs, _ = run(ssh_host, execute, calls=calls)
+    assert [j.trace["kind"] if j.trace.get("status") == "error" else "done" for j in jobs] == [
+        "done", "not_in_mode", "not_run", "not_run", "not_run", "done",
+    ]
+    assert [name for name, *_ in execute.calls] == ["write_file", "write_file"]
+    assert "run_terminal_command git checkout -b fix failed earlier" in jobs[2].text
+
+    execute = Exec()
+    copy_calls = [
+        call(0, "copy_file", path="a.tgz", to_host=["other"]),
+        call(1, "write_file", host="other", path="after-copy.txt", content="nope"),
+    ]
+    jobs, _ = run(ssh_host, execute, calls=copy_calls)
+    assert [j.trace["kind"] for j in jobs] == ["not_in_mode", "not_run"]
+    assert not execute.calls
+
+
+def test_has_load_skill_pair_recognizes_nested_and_batch_loads():
+    nested = [{"role": "tool", "tool_call_id": "c1", "content": "ok",
+               "_fuse_loaded_skills": ["alpha (host=box)", "ref-only (file=docs.md)"]}]
+    assert tool_jobs._has_load_skill_pair(nested, "ALPHA")
+    assert not tool_jobs._has_load_skill_pair(nested, "ref-only")
+    direct_batch = [{"role": "assistant", "content": "", "tool_calls": [
+        {"id": "c2", "type": "function", "function": {"name": "load_skill", "arguments": '{"names":["Beta","Gamma"]}'}},
+    ]}]
+    assert tool_jobs._has_load_skill_pair(direct_batch, "gamma")
+    assert not tool_jobs._has_load_skill_pair(direct_batch, "delta")
+
+
 def test_strict_mode_does_not_suggest_direct_fallbacks(ssh_host, small_code_result):
     execute = Exec()
     calls = [call(0, "run_code", code="x" * 400_000), call(1, "run_code", code="fake()")]

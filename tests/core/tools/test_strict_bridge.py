@@ -31,12 +31,13 @@ CALLS = {
 
 
 def test_registry_covers_all_tools_except_the_repl_itself_and_local_result_paging():
-    expected = set(agent_catalog.SCHEMAS) | set(chat_tools.SCHEMAS) | set(chat_tools.MEMORY_TOOL_IDS)
+    expected = (set(agent_catalog.SCHEMAS) | {agent_catalog.READ_TRANSCRIPT_SCHEMA["function"]["name"]}
+                | set(chat_tools.SCHEMAS) | set(chat_tools.MEMORY_TOOL_IDS))
     assert set(code_worker.HELPERS) == expected - {"run_code", "read_result"}
     assert set(code_mode._EXAMPLE_ARGS) == set(code_worker.HELPERS)
     assert code_mode.CODE_ONLY_DIRECT == {"run_code", "write_file", "search_replace"}
     assert code_mode.CODE_ONLY_HIDDEN == (expected | {"read_result"}) - code_mode.CODE_ONLY_DIRECT
-    assert len(code_mode.CODE_ONLY_HIDDEN) == 32
+    assert len(code_mode.CODE_ONLY_HIDDEN) == 33
     assert set(code_worker.MUTATING) <= code_worker.CHECKPOINTED
     assert (set(CALLS) - {"recall", "list_subagents", "search_models", "search_tools", "read_artifact"}
             | {"spawn_subagent", "get_subagent_output"}) <= code_worker.CHECKPOINTED
@@ -55,7 +56,8 @@ def test_per_turn_signatures_in_both_modes_match_permissions_and_do_not_leak_bet
 
     for only in (True, False):
         allowed, text = offered(only, "main", (*code_worker.HELPERS, "read_result"))
-        assert allowed == set(code_worker.HELPERS)
+        assert allowed == set(code_worker.HELPERS) - {"read_transcript"}
+        assert "read_transcript" not in text
         assert "declare function read_result(" in text
         if only:
             assert "await load_skill({names:['ponytail','debug']})" in text
@@ -255,3 +257,30 @@ def test_chat_effects_keep_order_within_each_resource_only():
     assert trace["status"] == "done", text
     for group in groups:
         assert tuple(name for name in finished if name in group) == group
+
+
+def test_long_waits_and_copies_pause_the_deadline_and_stay_in_foreground():
+    for wait_call in (
+        "await get_subagent_output({id:'child'})",
+        "await copy_file({path:'dist.tgz', to_host:['web1']})",
+    ):
+        moves = Moves()
+        seen = []
+
+        async def call(name, args):
+            seen.append(name)
+            if name in ("get_subagent_output", "copy_file"):
+                await asyncio.sleep(0.3)
+            return f"ok:{name}", {"status": "done"}
+
+        async def go():
+            code = f"const first = {wait_call}; const second = await create_artifact({{title:'Out', markdown: first}}); return [first, second];"
+            return await code_mode.run(
+                json.dumps({"description": "Wait then publish", "code": code}),
+                call=call, kernel=("u", 1, ""), background=moves.background, detach_s=0.12, only=True,
+            )
+
+        text, trace = asyncio.run(go())
+        assert trace["status"] == "done" and not trace.get("background"), text
+        assert not moves.jobs and not moves.calls
+        assert seen[1] == "create_artifact" and "ok:create_artifact" in text

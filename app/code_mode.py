@@ -604,6 +604,7 @@ _HELPER_NOTES = {
     "search_tools": "Query hosts, skills or index; pass names for helper schemas. Discovery does not grant access.",
     "load_skill": "name + optional file, or 1–8 names without file: await load_skill({names:['ponytail','debug']}). "
                   "Returns labeled, untrusted text; load each skill once.",
+    "read_transcript": "Read pages of this thread's stored transcript (untrusted data).",
     "propose_skill": "Draft only; requires user confirmation.",
     "propose_task": "Draft only; requires user confirmation.",
     "todo_write": "Replace the whole live plan. Mark progress as it happens.",
@@ -700,12 +701,16 @@ def schema_for(code_only: bool, kind: str, *, web: bool = True, spawn: bool = Tr
     web search or may not spawn (they would only be refused)."""
     history = history and kind not in ("explore", "plan")
     if helpers is not None:
-        allowed = set(helpers)
-        if kind in ("explore", "plan"):
-            from .agent_catalog import ALWAYS_ON_CODING, EXPLORE_TOOLS, PLAN_TOOLS
+        from . import agent_catalog
 
-            role = EXPLORE_TOOLS if kind == "explore" else PLAN_TOOLS
-            allowed.intersection_update((*role, *ALWAYS_ON_CODING, "read_result"))
+        allowed = set(helpers)
+        if not agent_catalog.READ_TRANSCRIPT_ENABLED:
+            allowed.discard("read_transcript")
+        if kind in ("explore", "plan"):
+            role = agent_catalog.EXPLORE_TOOLS if kind == "explore" else agent_catalog.PLAN_TOOLS
+            extra_always = (*agent_catalog.ALWAYS_ON_CODING,
+                            *(("read_transcript",) if agent_catalog.READ_TRANSCRIPT_ENABLED else ()))
+            allowed.intersection_update((*role, *extra_always, "read_result"))
         if not web:
             allowed.difference_update(("web_search", "fetch_url"))
         if not spawn:
@@ -946,6 +951,7 @@ _EXAMPLE_ARGS = {
     "get_command_output": '{id: "...", timeout_ms: 0}', "kill_command": '{id: "..."}',
     "monitor": '{description: "Watch app errors", command: "tail -F app.log", pattern: "ERROR"}',
     "search_tools": '{query: "skills"}', "load_skill": '{names: ["ponytail", "debug"]}',
+    "read_transcript": '{offset: 1, limit: 50}',
     "propose_skill": '{name: "review-api", description: "Review API changes", body: "..."}',
     "propose_task": '{name: "Check status", prompt: "...", trigger: {kind: "daily", at: "09:00"}}',
     "todo_write": '{todos: [{content: "Review changes", status: "in_progress"}]}',
@@ -965,9 +971,9 @@ _ALIASES = {"grep": {"glob": "include"}, "web_search": {"query": "queries"},
 
 
 def _schema(name: str) -> dict:
-    from .agent_catalog import schema
+    from . import agent_catalog
 
-    found = schema(name)
+    found = agent_catalog.schema(name)
     if found is None:
         from .chat_tools import MEMORY_TOOL_IDS, SCHEMAS
 
@@ -991,7 +997,7 @@ def _bad_args(name: str, args: dict) -> str:
     params = (_schema(name).get("function") or {}).get("parameters") or {}
     known, required = list(params.get("properties") or {}), params.get("required") or []
     if not params:
-        return f"{name} has no available schema."
+        return f"{name} is not available in this session." if name == "read_transcript" else f"{name} has no available schema."
     aliases = _ALIASES.get(name, {})
     given = {aliases.get(key, key) for key in args}
     unknown = [key for key in args if key not in known and key not in aliases]
@@ -1634,6 +1640,13 @@ _SERIES = {name: group[0] for group in (
 ) for name in group}
 
 
+# Foreground calls that carry their own long deadline (up to 600s for joins,
+# 60s for foreground spawns, 30m for copy_file): pause the snippet's own
+# deadline clock while one is in flight so a legitimate wait or copy does not
+# detach the snippet into the restricted background lane.
+_LONG_WAITS = frozenset(("get_command_output", "get_subagent_output", "spawn_subagent", "copy_file"))
+
+
 class _Run:
     """One run_code call in a kernel: its calls, their order and its outcome."""
 
@@ -1669,6 +1682,7 @@ class _Run:
         self.crashed: list[BaseException] = []
         self.abort = asyncio.Event()
         self.started = self.messages = self.received = self.cap_refused = 0
+        self.waiting = 0
         self.cap_tools: collections.Counter[str] = collections.Counter()
         self.over = False
         self.detached = False
@@ -1839,7 +1853,14 @@ class _Run:
                 if self.received >= RESULT_BUDGET:
                     self.over_budget(n, name, host=None)
                     return
-                text, trace = await (call(name, call_args, probe=True) if probe else call(name, call_args))
+                waiting = name in _LONG_WAITS
+                if waiting:
+                    self.waiting += 1
+                try:
+                    text, trace = await (call(name, call_args, probe=True) if probe else call(name, call_args))
+                finally:
+                    if waiting:
+                        self.waiting -= 1
         except Exception as exc:
             # The tool runner settles each call's own failures; what escapes
             # it stops the code before it changes anything more.
@@ -2014,12 +2035,12 @@ async def _go(one: _Run, code: str, rec: dict, timeout_s: float, background: Bac
     aborted = asyncio.ensure_future(one.abort.wait())
     left = 0 if start_there else timeout_s
     try:
-        # The clock stops while a permission prompt waits for the user. Short slices: one that
-        # ends after the prompt closed counts whole, the time the prompt was open included.
+        # The clock stops while a permission prompt or a long wait/copy (which has its
+        # own deadline) is in flight. Short slices: one that ends after the pause counts whole.
         while left > 0 and not one.outcome.done() and not aborted.done():
             start = _clock()
             await asyncio.wait({one.outcome, aborted}, timeout=min(left, 0.1), return_when=asyncio.FIRST_COMPLETED)
-            if not one.paused():
+            if not one.paused() and not one.waiting:
                 left -= _clock() - start
         if background is not None and not (one.outcome.done() or one.parsed.done() or aborted.done()):
             # Before it moves to the background, the worker's word that the code parsed: code that does
@@ -2086,6 +2107,10 @@ async def _detach(one: _Run, code: str, rec: dict, background: Background, note:
             aborted = asyncio.create_task(one.abort.wait())
             try:
                 await asyncio.wait({drained, one.outcome, aborted}, return_when=asyncio.FIRST_COMPLETED)
+                # Give a real worker a brief tick to finish returning once its last
+                # pre-move call settled, instead of spawning a job just for `return r`.
+                if not one.outcome.done() and not aborted.done() and getattr(one.k, "proc", None) is not None and not one.tasks:
+                    await asyncio.wait({one.outcome, aborted}, timeout=0.05, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 aborted.cancel()
     except asyncio.CancelledError:
