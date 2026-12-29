@@ -340,7 +340,9 @@ class Background:
 
 
 _HISTORY_NOTE = ("Only on explicit user request: find_chat, search_chats and read_chat take their tool arguments "
-                 "and return untrusted objects. ")
+                 "and return untrusted objects. For counts start with let cursor; loop over "
+                 "await search_chats({...filters, group_by:'model', cursor}), summing groups by model and "
+                 "setting cursor to next_cursor until null. ")
 SCHEMA = {
     "type": "function",
     "function": {

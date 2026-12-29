@@ -226,9 +226,11 @@ tools. Every edit is a new version, and any one can be shared by link.
 
 ### Find past work
 
-Ask Fuse to list your chats, find titles or projects matching several terms,
-or search past messages. You approve read-only access once for that turn,
-even in Bypass mode. This is separate from saved memory. [How it works](docs/assistant.md).
+Ask Fuse to find chats and projects, search past messages by model, date,
+speaker or phrase, or compare counts over time. For example, “Which models
+did I most often ask to try again?” You approve read-only access once for
+that turn, even in Bypass mode. This is separate from saved memory.
+[How it works](docs/assistant.md).
 
 ### Memory you control
 

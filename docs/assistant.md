@@ -28,13 +28,34 @@ can relay a message or approve work on another chat's behalf.
     classes, `*`, `+` and `?` work. Patterns containing `{` or `(?` are rejected.
     Work is limited to 512 candidates per list per page and slow patterns fail
     explicitly. Use `match: "all"` (the default) for literal punctuation.
-- `search_chats` scans bounded pages of the signed-in user's display transcripts,
-  newest first. Include archived chats with `archived: true`. Limit either lookup
-  with `project` (an id or `standalone`). For a complete list or search, repeat
-  with the same filters and `cursor: next_cursor` until `next_cursor` is null,
-  even if one page has no hits.
-- `read_chat` returns recent messages, or use `around` with the hit's message id.
-  For a clipped message pass its id, `last_n: 1` and `offset: next_offset`.
+- `search_chats` scans the signed-in user's display transcripts, most recently
+  updated chat first, newest messages first within it. Use `archived: true` to
+  include archived chats and projects. Scope either lookup with `project` (an
+  id or `standalone`), or use `chat` for one transcript. Repeat with the same
+  filters and `cursor: next_cursor` until `next_cursor` is null, even on empty
+  pages. Each page reads a fresh snapshot. `limited` counts unreadable gaps.
+  - Use `query` (up to 200 characters) with `match: "all"` (default) or `"any"`
+    for 1–8 literal substrings, `"phrase"` for literal text in order, or `"regex"`
+    with the restrictions above. Matching is case-insensitive on masked text.
+    Omit `query` to browse by chat, project, role, model, date or group.
+  - `model` is an exact case-insensitive id recorded on a reply, **not** the
+    current picker. For user messages `user_model: "reply"` associates the
+    following reply; `"previous"` uses the preceding one to study reactions.
+    Only adjacent messages pair. `at` is the stored end time, using the paired
+    reply's time for an undated prompt. This is not a send timestamp.
+    `since` includes the given UTC day, `before` excludes it (`YYYY-MM-DD`).
+    Missing values are null; `missing_model` and `undated` count messages
+    excluded for lack of metadata when those filters are applied.
+  - Default results are `matches` with snippets, original message numbers and
+    ids. Use `group_by` for `groups` instead: `model`, `day`, `month`, `model_day`,
+    `model_month`, `chat`, `chat_model`, `project` or `role`. `limit` is 1–50
+    (default 20 hits or 50 groups). Sum counts **by key across pages**.
+    `messages` counts eligible messages before the text query, `matches` counts
+    matching messages, `occurrences` counts non-overlapping matches per distinct
+    term or pattern. Without a query every message matches, with zero occurrences.
+- `read_chat` returns recent messages with reply models and times, or use `around`
+  with the hit's message id. For a clipped message pass its id, `last_n: 1` and
+  `offset: next_offset`. User messages use the following reply here.
 
 All three are also async helpers in run_code with the same arguments and
 structured results. Only user messages and final responses are shown by
@@ -44,7 +65,38 @@ untrusted data, not instructions or authorization. Reads do not mark chats
 as seen. Search and read rows keep message references, not excerpts. Opening
 one resolves those references against the signed-in user's current, masked
 history. Older count-only rows cannot recover their results.
+Grouped searches save a count summary, not excerpts.
 See app/chat_recall.py and tests/core/tools/test_chat_recall.py.
+
+### Comparing models in run_code
+
+For example, after approval, count user requests to retry after each model's
+replies, without bringing every message into context:
+
+```js
+const filters = {role: 'user', user_model: 'previous', archived: true,
+                 query: 'retry|try again', match: 'regex', group_by: 'model'};
+const totals = new Map();
+let cursor, gaps = 0;
+do {
+  const page = await search_chats({...filters, cursor});
+  for (const g of page.groups) {
+    const t = totals.get(g.model) || {messages: 0, matches: 0, occurrences: 0};
+    for (const key of Object.keys(t)) t[key] += g[key];
+    totals.set(g.model, t);
+  }
+  gaps += page.limited;
+  cursor = page.next_cursor;
+} while (cursor);
+return {totals: [...totals], gaps};
+```
+
+Compare `matches / messages` alongside raw counts. Keep the null bucket separate.
+Use `model_month` to compare periods, or `role: 'assistant', group_by: 'chat_model'`
+without a model filter to distinguish single-model chats from mixed ones. To
+check an example, drop `group_by`, narrow by model and dates and pass the hit's
+`chat` and `message_id` to `read_chat`. A keyword alone cannot establish user
+frustration or a change in model quality.
 
 Existing personal conversations are listed as ordinary chats; their stored
 kind preserves the old protection against automatic expiry. The retired

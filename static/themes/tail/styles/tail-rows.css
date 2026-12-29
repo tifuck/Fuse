@@ -211,7 +211,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-console-codecall.is-running > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--tl-ac) !important; }
   & .chat-console-codecall:is([data-tool="search_replace"], [data-tool="write_file"], [data-tool="copy_file"]):not(.is-error) > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--tl-ac) !important; }
   /* Opened, a failed call's error is the red text under it, not the cut copy on its line too. */
-  & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { display: none; }
+  & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { opacity: 0; display: none; }
   /* A failed script's source: numbered, the lines its trace passed through tinted, what was thrown in red under the line that threw it. */
   & .chat-console-codecall .chat-console-lines.is-errsrc { display: block; overflow: visible; }
   & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline { background: none; width: auto; min-width: 0; }
@@ -229,7 +229,15 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   }
   & .chat-console-codecall .chat-step-toggle > .chat-console-codemeta::before { content: ""; display: inline-block; width: 1.3rem; margin-right: 0.75rem; border-bottom: 1px dotted var(--tl-leader); vertical-align: 0.1em; }
   & .chat-console-codecall .chat-console-codemeta b { font-weight: 400; color: inherit; }
-  & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault) !important; }
+  & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault) !important; font-style: italic; padding-inline-end: 0.2em !important; }
+  & .chat-console-codecall :is(.chat-console-lines, .chat-console-out).is-error,
+  & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline.is-errnote:not(.is-quiet) .chat-console-nbody { font-style: italic; }
+  @media (prefers-reduced-motion: no-preference) {
+    & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta {
+      transition: opacity 140ms ease, display 140ms allow-discrete;
+      @starting-style { opacity: 0; }
+    }
+  }
   & .chat-console-codecall > .chat-step-main > .chat-step-reveal:not(.is-open) { display: none; }
   & .chat-console-codecall > .chat-step-main > .chat-step-reveal.is-open { display: block; overflow: visible; }
   & .chat-console-codecall > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner {
