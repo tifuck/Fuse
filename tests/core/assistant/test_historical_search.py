@@ -311,6 +311,163 @@ def test_search_does_not_log_results_and_read_continues_long_messages(adb):
     assert msg["text"] + tail["text"] == "cobalt request " * 400 + "end"
 
 
+def test_model_and_date_are_per_turn_even_across_page_boundaries(adb):
+    uid = quick_user()
+    jan, feb = "2025-01-31T23:59:59.999Z", "2025-02-01T00:00:00Z"
+    _, public = chat(uid, messages=[
+        {"role": "user", "id": "first", "content": "First question"},
+        {"role": "assistant", "id": "a", "content": "First answer", "model": "oak", "endedAt": jan},
+        {"role": "user", "id": "next", "content": "Try again"},
+        {"role": "assistant", "id": "b", "content": "Second answer", "model": "oak-plus", "endedAt": feb},
+        {"role": "assistant", "content": "Legacy answer"},
+    ])
+    chat(uid, messages=[{"role": "assistant", "model": "oak", "content": "Another conversation", "endedAt": jan}])
+    args = {"chat": public, "model": "OAK", "since": "2025-01-01", "before": "2025-02-01", "limit": 1}
+    first = chat_recall.search(uid, args)
+    assert first["missing_model"] == 1 and first["matches"][0]["message_id"] == "a"
+    last = chat_recall.search(uid, {**args, "cursor": first["next_cursor"]})
+    [hit] = last["matches"]
+    assert (hit["message_id"], hit["number"], hit["model"], hit["at"]) == ("first", 1, "oak", jan)
+    assert last["next_cursor"] is None
+    messages = json.loads(_call(uid, "read_chat", chat=public, around="next"))["messages"]
+    assert [(m["model"], m["at"]) for m in messages] == [("oak", jan)] * 2 + [("oak-plus", feb)] * 2 + [(None, None)]
+    page = chat_recall.search(uid, {"chat": public, "since": "2025-02-01"})
+    assert page["undated"] == 1 and [h["message_id"] for h in page["matches"]] == ["b", "next"]
+    assert not chat_recall.search(uid, {"chat": public, "model": "offline"})["matches"]
+
+
+def test_large_user_search_skips_tool_bodies_and_pairs_across_windows(adb, monkeypatch):
+    uid = quick_user()
+    at = "2025-03-01T01:02:03Z"
+    text = '日本語 "yes"\n' * 4000
+    tid, public = chat(uid, messages=[
+        {"role": "user", "id": "u", "content": text + "ending"},
+        {"role": "assistant", "model": "blue", "content": "ending", "endedAt": at,
+         "tools": [{"name": "read_file", "output": "ending" * 2000}]},
+        {"role": "user", "id": "v", "content": "ending two"},
+        {"role": "user", "id": "w", "content": "ending automatic"},
+    ])
+    rows = chats.get_thread(uid, public)["messages"]
+    rows[-1]["auto"] = True
+    db.execute("UPDATE chat_threads SET messages=? WHERE id=?", (json.dumps(rows), tid))
+    monkeypatch.setattr(chat_recall, "_SMALL", 512)
+    monkeypatch.setattr(chat_recall, "_WINDOW", 1)
+    args = {"chat": public, "role": "user", "query": "ending"}
+    for mode, attributed in (("reply", "u"), ("previous", "v")):
+        page, hits = {}, []
+        for _ in range(4):
+            page = chat_recall.search(uid, dict(args, user_model=mode, **({"cursor": page["next_cursor"]} if page else {})))
+            hits.extend(page["matches"])
+            assert not page["limited"]
+        assert not page["next_cursor"] and [m["message_id"] for m in hits] == ["v", "u"]
+        assert [(m["model"], m["at"]) for m in hits if m["message_id"] == attributed] == [("blue", at)]
+        assert "日本語" in hits[-1]["text"]
+
+
+def test_group_pages_count_eligible_messages_not_just_hits(adb):
+    uid = quick_user()
+    _, public = chat(uid, messages=[
+        {"role": "assistant", "model": "A", "endedAt": "2025-02-10T01:00:00Z", "content": "Retry, RETRY"},
+        {"role": "assistant", "model": "B", "endedAt": "2025-02-20T01:00:00Z", "content": "done"},
+        {"role": "assistant", "model": "A", "endedAt": "2025-02-22T01:00:00Z", "content": "done"},
+        {"role": "assistant", "model": "A", "endedAt": "2025-02-28T01:00:00Z", "content": "again"},
+        {"role": "assistant", "content": "legacy"},
+    ])
+    args = {"role": "assistant", "match": "any", "query": "again retry", "group_by": "model_month", "limit": 1}
+    totals = {}
+    for _ in range(5):
+        page = json.loads(_call(uid, "search_chats", **args))
+        [g] = page["groups"]
+        counts = totals.setdefault((g["model"], g["month"]), [0, 0, 0])
+        for i, key in enumerate(("messages", "matches", "occurrences")):
+            counts[i] += g[key]
+        if not page["next_cursor"]:
+            break
+        args["cursor"] = page["next_cursor"]
+    assert page["next_cursor"] is None
+    assert totals == {("A", "2025-02"): [3, 2, 3], ("B", "2025-02"): [1, 0, 0], (None, None): [1, 0, 0]}
+    rows = chat_recall.search(uid, {"group_by": "chat_model"})["groups"]
+    assert {(g["chat"], g["model"]) for g in rows} == {(public, "A"), (public, "B"), (public, None)}
+
+
+def test_search_patterns_and_browsing_resolve_only_original_masked_hits(adb):
+    uid = quick_user()
+    secret_guard.add_manual(uid, "sample", "fictional marmalade", env=True)
+    _, public = chat(uid, messages=[
+        {"id": "a", "role": "assistant", "model": "fictional marmalade", "content": "lime pie fictional marmalade"},
+        {"id": "b", "role": "user", "content": "pie with Lime"},
+    ])
+    for match, query, ids in (("phrase", "Lime pie", ["a"]), ("any", "cake lime", ["b", "a"]),
+                              ("regex", r"\bpie\s+with\b", ["b"]), (None, None, ["b", "a"])):
+        args = {"chat": public, **({"match": match, "query": query} if query else {})}
+        text, trace = chat_recall.run_tool("search_chats", args, uid)
+        assert [hit["message_id"] for hit in json.loads(text)["matches"]] == ids
+        assert "marmalade" not in text and "lime pie" not in trace["output"]
+        detail = chat_recall.row_details(uid, {**json.loads(trace["output"]), "query": query or ""})
+        assert len(detail) == len(ids) and all("pie" in line and "marmalade" not in line for line in detail)
+    grouped = _call(uid, "search_chats", query="marmalade", match="regex", group_by="model")
+    assert "marmalade" not in grouped and not any(g["matches"] for g in json.loads(grouped)["groups"])
+    assert not chat_recall.search(uid, {"model": "fictional marmalade"})["matches"]
+
+
+def test_grouped_search_never_crosses_account_project_or_archive_scope(adb):
+    uid, other = quick_user(), quick_user("private@core.test")
+    host = make_host(uid)
+    pid = make_project(uid, host)
+    messages = [{"role": "assistant", "model": "purple", "content": "lime"}]
+    _, private = chat(other, messages=messages)
+    chat(uid, messages=messages)
+    chat(uid, kind="project", host_id=host, project_id=pid, messages=messages)
+    db.execute("UPDATE user_projects SET archived=1 WHERE id=?", (pid,))
+    args = {"group_by": "project"}
+    assert chat_recall.search(uid, {**args, "chat": private, "archived": True})["groups"] == []
+    assert [g["project"] for g in chat_recall.search(uid, args)["groups"]] == [None]
+    [g] = chat_recall.search(uid, {**args, "project": str(pid), "archived": True})["groups"]
+    assert g["messages"] == 1 and g["project"] == str(pid)
+    assert not chat_recall.search(other, {**args, "project": pid, "archived": True})["groups"]
+
+
+def test_escaped_metadata_and_text_leave_room_for_continuations(adb):
+    uid = quick_user()
+    text = '"' * 16500
+    _, public = chat(uid, messages=[{"id": str(i), "role": "assistant", "model": '"' * 200,
+                                    "content": text if i == 0 else '"' * 400} for i in range(50)])
+    args = {"chat": public, "limit": 50}
+    found = []
+    for _ in range(5):
+        result, trace = chat_recall.run_tool("search_chats", args, uid)
+        assert max(len(result), len(trace["output"])) < chat_schema.TOOL_OUTPUT_MAX
+        page = json.loads(result)
+        found.extend(m["number"] for m in page["matches"])
+        if not page["next_cursor"]:
+            break
+        args["cursor"] = page["next_cursor"]
+    assert found == list(range(50, 0, -1))
+    result = _call(uid, "read_chat", chat=public, last_n=40, around="0")
+    assert len(result) < chat_schema.TOOL_OUTPUT_MAX
+    first = json.loads(result)["messages"][0]
+    assert first["message_id"] == "0"
+    offset = first["next_offset"]
+    copied = first["text"]
+    while offset:
+        result = _call(uid, "read_chat", chat=public, last_n=1, around="0", offset=offset)
+        assert len(result) < chat_schema.TOOL_OUTPUT_MAX
+        [part] = json.loads(result)["messages"]
+        copied += part["text"]
+        offset = part.get("next_offset")
+    assert copied == text
+
+
+def test_search_validates_filters_and_restricts_regex(adb):
+    uid = quick_user()
+    for bad in ({"match": "other"}, {"match": "regex", "query": "(a{5})+"}, {"match": "regex", "query": "(?R)"},
+                {"match": "regex", "query": "["}, {"since": "2025-02-29"}, {"before": 5},
+                {"since": "2025-01-02", "before": "2025-01-01"}, {"chat": "1"}, {"model": " "}, {"model": []},
+                {"user_model": "current"}, {"group_by": "content"}, {"limit": True}, {"limit": 0}, {"limit": 51}):
+        with pytest.raises(ValueError):
+            chat_recall.search(uid, {"query": "abc", **bad})
+
+
 def test_invalid_history_arguments_fail_closed(adb):
     uid = quick_user()
     for bad in ({}, {"query": " "}, {"query": ["one"]}, {"query": "a " * 9}, {"query": "x" * 201},

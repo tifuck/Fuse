@@ -126,8 +126,17 @@ def test_search_reactions_by_model_then_read_them_in_code_with_one_approval(ssh_
     scope = {"chat": source["id"], "role": "user", "user_model": "previous", "since": "2025-02-01"}
     counts = {**scope, "query": "thanks|cheers", "match": "regex", "group_by": "model"}
     filters = {**scope, "model": "ELM", "before": "2025-03-01"}
-    code = f"""const {{matches}} = await search_chats({json.dumps(filters)});
-return matches.map(m => [m.chat, m.message_id, m.model, m.at, m.role, m.text].join('|')).join(';');"""
+    code = f"""const filters = {json.dumps(counts)};
+const totals = new Map();
+let cursor;
+do {{
+  const page = await search_chats({{...filters, limit: 1, cursor}});
+  for (const g of page.groups) totals.set(g.model, (totals.get(g.model) || 0) + g.occurrences);
+  cursor = page.next_cursor;
+}} while (cursor);
+const {{matches}} = await search_chats({json.dumps(filters)});
+return [JSON.stringify([...totals].sort()),
+        ...matches.map(m => [m.chat, m.message_id, m.model, m.at, m.role, m.text].join('|'))].join('\\n');"""
     with fake_provider(tool_call_frames([("count", "search_chats", counts)]),
                        tool_call_frames([("read", "run_code", {"description": "Read February reactions", "code": code})]),
                        text_frames("Two thanks for elm and one cheers for elm-plus.")) as provider:
@@ -139,6 +148,7 @@ return matches.map(m => [m.chat, m.message_id, m.model, m.at, m.role, m.text].jo
     assert "matches" not in summary and "Which stain" not in direct
     assert sorted((g["model"], g["messages"], g["matches"], g["occurrences"]) for g in summary["groups"]) == [
         ("elm", 2, 1, 2), ("elm-plus", 1, 1, 1)]
+    assert '[["elm",2],["elm-plus",1]]' in bridged.splitlines()
     assert f"{source['id']}|stain|elm|{at}|user|thanks, thanks! Which stain?" in bridged.splitlines()
 
 

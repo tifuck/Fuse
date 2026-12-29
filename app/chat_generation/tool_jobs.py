@@ -737,7 +737,10 @@ def _running_event(job: ToolJob) -> dict:
             target = parsed.get("chat") if job.name == "read_chat" else parsed.get("id") or parsed.get("result_id")
             if isinstance(target, str):
                 event["identifier"] = target[:64]
-            options = ("match", "project", "role", "archived", "cursor", "around", "last_n", "offset", "limit")
+            options = ("match", "project", "role", "model", "user_model", "since", "before", "group_by", "archived",
+                       "cursor", "around", "last_n", "offset", "limit")
+            if job.name == "search_chats":
+                options = ("chat", *options)
             filters = [f"{key}={str(parsed[key])[:200]}" for key in options if key in parsed]
             if filters:
                 event["summary"] = ", ".join(filters)
