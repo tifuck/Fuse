@@ -242,19 +242,20 @@ const okExitNote = (command, code, out) => {
 class Raw { constructor(s) { this.s = String(s); } }
 // PowerShell also takes the curly quotes for its own.
 const PS_SINGLE = "'\u2018\u2019\u201A\u201B", PS_DOUBLE = '"\u201C\u201D\u201E';
-// Where a template's text leaves PowerShell: outside quotes (""), in '…' or in "…", and whether it ends in
-// a ` that escapes what comes next.
+// Where a template's text leaves PowerShell: outside quotes (""), in '…' or in "…", whether it ends in
+// a ` that escapes what comes next, and whether in a bare $ within "…".
 const quoteState = (text, state) => {
-  let i = 0;
+  let i = 0, dollar = false;
   for (; i < text.length; i++) {
     const c = text[i];
+    dollar = state === '"' && c === "$";
     if (state === "'") { if (PS_SINGLE.includes(c)) { if (PS_SINGLE.includes(text[i + 1])) i++; else state = ""; } }
     else if (state === '"') { if (c === "`") i++; else if (PS_DOUBLE.includes(c)) { if (PS_DOUBLE.includes(text[i + 1])) i++; else state = ""; } }
     else if (c === "`") i++;
     else if (PS_SINGLE.includes(c)) state = "'";
     else if (PS_DOUBLE.includes(c)) state = '"';
   }
-  return [state, i > text.length];
+  return [state, i > text.length, dollar];
 };
 // A value as literal text where it lands: a quoted word of its own outside quotes,
 // escaped for the quote (or the unquoted heredoc, "<<") it sits in otherwise.
@@ -268,33 +269,46 @@ const ESCAPE = {
 };
 const refuse = (why) => { throw new TypeError("cannot interpolate into this $`...` shell command: " + why); };
 const powershellText = () => {
-  let state = "", escaped = false;
+  let state = "", escaped = false, dollar = false;
   const place = (s, out) => {
     if (escaped) refuse("the ` right before the value would escape the value's quoting. Write `` for a literal `, or make it part of the value.");
+    // A bare $ before the value would make it a name or a $(…).
+    if (dollar) out = out.slice(0, -1) + "`$";
+    dollar = false;
     return out + ESCAPE.powershell[state](s);
   };
-  return {read: (text) => { [state, escaped] = quoteState(text, state); }, place};
+  return {read: (text) => { [state, escaped, dollar] = quoteState(text, state); }, place};
 };
-// The same for bash, as a stack of what is open where the text ends, innermost last. at: "" a command (sub: up to its
+// Bash drops each \<newline> before it reads on, but not in '…', $'…', a comment or a quoted heredoc: the first index
+// from i that is not in one.
+const joined = (text, i) => {
+  while (text[i] === "\\" && text[i + 1] === "\n") i += 2;
+  return i;
+};
+// The same as powershellText for bash, as a stack of what is open where the text ends, innermost last. at: "" a command (sub: up to its
 // ")", tick: up to its "`"), "'", '"' and "$'" quotes, "${" (within "…": '"${'), "((" arithmetic, "#" a comment,
 // "<<" the bodies of docs, the heredocs its line opened.
 const command = (more) => Object.assign({at: "", word: "", depth: 0, cases: 0, docs: []}, more);
 const bashText = () => {
   const open = [command()];
-  // The text so far ends in a bare $, in a heredoc's delimiter, or in a \ that escapes what comes next.
+  // The text so far ends in a bare $ (any \<newline> after it aside), in a heredoc's delimiter, or in a \ that escapes
+  // what comes next.
   let dollar = false, naming = false, escaped = false;
   const heredoc = (docs, text, i) => {
+    i = joined(text, i);
     const doc = {word: "", literal: false, tabs: text[i] === "-"};
-    if (doc.tabs) i++;
-    while (text[i] === " " || text[i] === "\t") i++;
+    if (doc.tabs) i = joined(text, i + 1);
+    while (text[i] === " " || text[i] === "\t") i = joined(text, i + 1);
     for (; i < text.length && !/[\s;|&()<>]/.test(text[i]); i++) {
       const c = text[i];
       if (c === "'" || c === '"') {
         const at = text.indexOf(c, i + 1), end = at < 0 ? text.length : at;
-        doc.word += text.slice(i + 1, end);
+        const quoted = text.slice(i + 1, end);
+        doc.word += c === '"' ? quoted.replace(/\\\n/g, "") : quoted;
         i = end;
-      } else if (c === "\\") doc.word += text[++i] || "";
-      else { if (c !== "$" || !/['"]/.test(text[i + 1])) doc.word += c; continue; }
+      } else if (c === "\\" && text[i + 1] === "\n") { i++; continue; }
+      else if (c === "\\") doc.word += text[++i] || "";
+      else { if (c !== "$" || !/['"]/.test(text[joined(text, i + 1)])) doc.word += c; continue; }
       doc.literal = true;
     }
     naming = i >= text.length;
@@ -320,8 +334,9 @@ const bashText = () => {
       return i + 1;
     }
     if (!doc.literal && (c === "`" || c === "$")) {
-      if (c === "`" || /[({[]/.test(text[i + 1])) top.live = true;
-      else dollar = i + 1 === text.length;
+      const on = joined(text, i + 1);
+      if (c === "`" || /[({[]/.test(text[on])) top.live = true;
+      else dollar = on === text.length;
       top.line += c;
       return i;
     }
@@ -334,7 +349,8 @@ const bashText = () => {
     if (text) dollar = naming = false;
     let i = 0;
     for (; i < text.length; i++) {
-      const c = text[i], next = text[i + 1];
+      const c = text[i];
+      let on = i + 1, next = text[on];
       if (c === "`" || c === "\\") {
         // The first bare ` ends `…`, whatever is open inside it.
         const tick = open.findLastIndex((f) => f.tick);
@@ -352,19 +368,22 @@ const bashText = () => {
       const at = top.at, double = at === '"' || at === '"${';
       if (at === "<<") { i = body(top, text, i, value); continue; }
       if (at === "'") { if (c === "'") open.pop(); continue; }
+      if (c === "\\" && next === "\n" && at !== "$'") { i++; continue; }
+      // The character bash reads after this one, and its index.
+      if (c !== "\\") { on = joined(text, on); next = text[on]; }
       const ends = at === "" && /[\s;|&()<>]/.test(c);
       if (c === "#" && at === "" && !top.word) { open.push({at: "#"}); continue; }
       if (at === "" && !ends) top.word += c;
       if (c === "\\") i++;
       else if (at === "$'") { if (c === "'") open.pop(); }
       else if (c === "$") {
-        if (next === "$") i++;
+        if (next === "$") i = on;
         else if (next === "(") {
-          const sum = text[i + 2] === "(";
+          const inner = joined(text, on + 1), sum = text[inner] === "(";
           open.push(sum ? {at: "((", depth: 0, sub: true} : command({sub: true}));
-          i += sum ? 2 : 1;
-        } else if (next === "{") { open.push({at: double ? '"${' : "${"}); i++; }
-        else if (next === "'" && !double) { open.push({at: "$'"}); i++; }
+          i = sum ? inner : on;
+        } else if (next === "{") { open.push({at: double ? '"${' : "${"}); i = on; }
+        else if (next === "'" && !double) { open.push({at: "$'"}); i = on; }
         else dollar = next === undefined;
       } else if (c === "`") open.push(command({tick: true}));
       else if (c === '"') { if (at === '"') open.pop(); else open.push({at: '"'}); }
@@ -375,7 +394,7 @@ const bashText = () => {
         else if (c === ")" && top.depth) top.depth--;
         else if (c === ")") {
           open.pop();
-          if (next === ")") i++;
+          if (next === ")") i = on;
           // No arithmetic but a ( … ) that starts with another: one of the two is still open.
           else if (top.sub) open.push(command({sub: true}));
           else open[open.length - 1].depth++;
@@ -389,11 +408,14 @@ const bashText = () => {
         else if (word === "esac" && top.cases) top.cases--;
         if (/[;|&]/.test(c)) top.choosing = false;
         if (c === "\n" && top.docs.length) { open.push({at: "<<", docs: top.docs, line: "", mixed: false, live: false}); top.docs = []; }
-        else if (c === "(" && next === "(" && !word) { open.push({at: "((", depth: 0}); i++; }
+        else if (c === "(" && next === "(" && !word) { open.push({at: "((", depth: 0}); i = on; }
         else if (c === "(") top.depth++;
         else if (c === ")" && top.depth) top.depth--;
         else if (c === ")" && top.sub && !top.cases) open.pop();
-        else if (c === "<" && next === "<") i = text[i + 2] === "<" ? i + 2 : heredoc(top.docs, text, i + 2);
+        else if (c === "<" && next === "<") {
+          const third = joined(text, on + 1);
+          i = text[third] === "<" ? third : heredoc(top.docs, text, third);
+        }
       }
     }
     escaped = i > text.length;
@@ -418,7 +440,7 @@ const bashText = () => {
     const own = at === "((" || (at === "<<" && top.docs[0].literal) ? s
       : ESCAPE.bash[at === '"${' ? '"' : at === "${" || at === "#" ? "" : at](s);
     // A bare $ before the value would make it a name, a $(…) or a $'…'.
-    if (dollar) out = out.slice(0, -1) + "\\$";
+    if (dollar) out = out.replace(/\$((?:\\\n)*)$/, (_, gap) => "\\$" + gap);
     dollar = false;
     if (at === "") top.word += "'";
     if (at === "<<") read(own, true);
@@ -966,22 +988,61 @@ const __fuse_transform = (source) => {
   if (bad) return JSON.stringify({ok: false, reject: `SyntaxError: ${bad}`});
   const edits = [], hoisted = [], kept = [], declared = [];
   const fnCounts = new Map(), fnReads = new Map(), earlyRead = new Set();
-  const collectIds = (node, out) => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) { node.forEach((item) => collectIds(item, out)); return; }
-    if (node.type === "Identifier") { out.add(node.name); return; }
+  const isFunction = (node) => /^(?:Function|ArrowFunction)/.test(node.type);
+  const lexical = (body) => body.flatMap((s) => (s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") ? [s.id.name]
+    : s.type === "VariableDeclaration" && s.kind !== "var" ? s.declarations.flatMap((d) => names(d.id, [])) : []);
+  // The names a function's own scope gets from anywhere within it: var, and a plain function declared in a block.
+  const hoistedVars = (node, out) => {
+    if (!node || typeof node !== "object") return out;
+    if (Array.isArray(node)) { node.forEach((item) => hoistedVars(item, out)); return out; }
+    if (node.type === "FunctionDeclaration" && !node.async && !node.generator) out.push(node.id.name);
+    if (isFunction(node) || node.type === "ClassDeclaration" || node.type === "ClassExpression") return out;
+    if (node.type === "VariableDeclaration" && node.kind === "var") node.declarations.forEach((d) => names(d.id, out));
+    for (const k of Object.keys(node)) if (k !== "loc") hoistedVars(node[k], out);
+    return out;
+  };
+  // The names the code of a node takes from outside it, added to out. scope: the names bound around it, innermost first.
+  const freeReads = (node, out, scope = null) => {
+    if (!node || typeof node !== "object" || node.type === "MetaProperty") return;
+    if (Array.isArray(node)) { node.forEach((item) => freeReads(item, out, scope)); return; }
+    if (node.type === "Identifier") {
+      for (let s = scope; s; s = s.up) if (s.bound.has(node.name)) return;
+      out.add(node.name);
+      return;
+    }
+    const within = (bound) => { if (bound.length) scope = {bound: new Set(bound), up: scope}; };
+    if (isFunction(node)) {
+      if (node.type === "FunctionExpression" && node.id) within([node.id.name]);
+      within(node.params.flatMap((p) => names(p, [])));
+      // A default sees the parameters, not what the body declares.
+      freeReads(node.params, out, scope);
+      if (node.body.type === "BlockStatement") within([...lexical(node.body.body), ...hoistedVars(node.body.body, [])]);
+      freeReads(node.body.type === "BlockStatement" ? node.body.body : node.body, out, scope);
+      return;
+    }
+    if (node.type === "BlockStatement") within(lexical(node.body));
+    else if (node.type === "StaticBlock") within([...lexical(node.body), ...hoistedVars(node.body, [])]);
+    else if (/^For/.test(node.type)) within(lexical([node.init || node.left].filter(Boolean)));
+    else if (node.type === "CatchClause") within(names(node.param, []));
+    else if (/^Class(?:Declaration|Expression)$/.test(node.type) && node.id) within([node.id.name]);
+    else if (node.type === "SwitchStatement") {
+      freeReads(node.discriminant, out, scope);
+      within(lexical(node.cases.flatMap((c) => c.consequent)));
+      freeReads(node.cases, out, scope);
+      return;
+    }
     for (const k of Object.keys(node)) {
       if (k === "loc" || (k === "label" && (node.type === "LabeledStatement" || node.type === "BreakStatement" || node.type === "ContinueStatement"))
           || (k === "property" && node.type === "MemberExpression" && !node.computed)
           || (k === "key" && node.type === "Property" && !node.computed && !node.shorthand)
           || (k === "key" && (node.type === "MethodDefinition" || node.type === "PropertyDefinition") && !node.computed)) continue;
-      collectIds(node[k], out);
+      freeReads(node[k], out, scope);
     }
   };
   for (const s of ast.body) {
     if (s.type === "FunctionDeclaration" && s.id) {
       const reads = fnReads.get(s.id.name) || new Set();
-      collectIds([s.params, s.body], reads);
+      freeReads(s, reads);
       fnReads.set(s.id.name, reads);
       fnCounts.set(s.id.name, (fnCounts.get(s.id.name) || 0) + 1);
     }
@@ -995,7 +1056,7 @@ const __fuse_transform = (source) => {
       continue;
     }
     const reads = new Set();
-    collectIds(s, reads);
+    freeReads(s, reads);
     for (const n of reads) {
       if (earlyRead.has(n)) continue;
       earlyRead.add(n);

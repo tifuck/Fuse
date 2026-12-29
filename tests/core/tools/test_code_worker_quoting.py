@@ -119,3 +119,51 @@ def test_a_powershell_backtick_that_would_escape_a_values_quoting_is_refused_and
 
 def test_a_powershell_backtick_in_single_quotes_is_text():
     assert sent("echo '" + raw("`") + "@'", "it's", host="win") == "echo '`it''s'"
+
+
+@pytest.mark.parametrize("value", ["(calc)", "{env:PATH}"])
+def test_a_powershell_dollar_before_a_value_in_double_quotes_is_a_dollar(value):
+    def win(template, *values):
+        return sent(template, *values, value, host="win")
+
+    assert win('echo "$@"') == f'echo "`${value}"'
+    assert win('echo "$$$@"') == f'echo "$$`${value}"'
+    assert win('echo "$@@"', "") == f'echo "`${value}"'
+    # One a backtick escapes already, or that is outside the quotes, stays as it is.
+    assert win('echo "\\`$@"') == f'echo "`${value}"'
+    assert win('echo "\\`\\`$@"') == f'echo "```${value}"'
+    assert win('echo "$"@') == f"echo \"$\"'{value}'"
+
+
+NL = "\\\n"  # Bash drops it wherever a \ still escapes.
+JOIN = raw(NL)
+
+
+@pytest.mark.parametrize("template, value, command", [
+    (f"echo ${JOIN}@", "a", f"echo \\${NL}'a'"),
+    (f"echo \"${JOIN}{JOIN}@\"", "(id)", f"echo \"\\${NL}{NL}(id)\""),
+    (f"cat <<EOF\n${JOIN}@\nEOF", "(id)", f"cat <<EOF\n\\${NL}(id)\nEOF"),
+    (f"cat <<EOF\nit's\nEO{JOIN}F\ncat @", X, f"cat <<EOF\nit's\nEO{NL}F\ncat {QUOTED}"),
+    (f"cat <{JOIN}<{JOIN}- E{JOIN}OF\n\t@\n\tEOF\ncat @", X, f"cat <{NL}<{NL}- E{NL}OF\n\t{OPEN}\n\tEOF\ncat {QUOTED}"),
+    (f"cat <<\"E{JOIN}OF\"\n@\nEOF\ncat @", X, f"cat <<\"E{NL}OF\"\n{X}\nEOF\ncat {QUOTED}"),
+    (f"echo \"${JOIN}(cat @)\"", X, f"echo \"${NL}(cat {QUOTED})\""),
+    (f"echo ${JOIN}'@'", X, f"echo ${NL}'$(id) `id` it\\'s'"),
+    (f"echo a{JOIN}# @", "a\nid", f"echo a{NL}# 'a\nid'"),
+    # In these it is text.
+    (f"echo '${JOIN}@'", "(id)", f"echo '${NL}(id)'"),
+    (f"echo $'${JOIN}@'", "(id)", f"echo $'${NL}(id)'"),
+    (f"cat <<'EOF'\n${JOIN}@\nEOF", "(id)", f"cat <<'EOF'\n${NL}(id)\nEOF"),
+])
+def test_a_value_is_literal_text_around_a_line_continuation(template, value, command):
+    assert sent(template, *[value] * template.count("@")) == command
+
+
+@pytest.mark.parametrize("template, value, why", [
+    (f"echo {JOIN}# @", "a\nid", "would end the comment"),
+    (f"cat <<EOF\n${JOIN}(date) @\nEOF", "x", "quote the delimiter (<<'EOF')"),
+    (f"cat <<EOF\nEO{JOIN}@\nEOF", "F\nid", "would end the heredoc there"),
+    (f"echo ${JOIN}({JOIN}(@ + 1))", "a[$(id)]", "Only a whole number"),
+    (f"cat <<E{JOIN}@", "OF", "Write the delimiter out"),
+])
+def test_a_line_continuation_hides_no_place_where_a_value_could_run(template, value, why):
+    assert refused(sent(template, value), why)
