@@ -242,9 +242,11 @@ const okExitNote = (command, code, out) => {
 class Raw { constructor(s) { this.s = String(s); } }
 // PowerShell also takes the curly quotes for its own.
 const PS_SINGLE = "'\u2018\u2019\u201A\u201B", PS_DOUBLE = '"\u201C\u201D\u201E';
-// Where a template's text leaves PowerShell: outside quotes (""), in '…' or in "…".
+// Where a template's text leaves PowerShell: outside quotes (""), in '…' or in "…", and whether it ends in
+// a ` that escapes what comes next.
 const quoteState = (text, state) => {
-  for (let i = 0; i < text.length; i++) {
+  let i = 0;
+  for (; i < text.length; i++) {
     const c = text[i];
     if (state === "'") { if (PS_SINGLE.includes(c)) { if (PS_SINGLE.includes(text[i + 1])) i++; else state = ""; } }
     else if (state === '"') { if (c === "`") i++; else if (PS_DOUBLE.includes(c)) { if (PS_DOUBLE.includes(text[i + 1])) i++; else state = ""; } }
@@ -252,7 +254,7 @@ const quoteState = (text, state) => {
     else if (PS_SINGLE.includes(c)) state = "'";
     else if (PS_DOUBLE.includes(c)) state = '"';
   }
-  return state;
+  return [state, i > text.length];
 };
 // A value as literal text where it lands: a quoted word of its own outside quotes,
 // escaped for the quote (or the unquoted heredoc, "<<") it sits in otherwise.
@@ -266,8 +268,12 @@ const ESCAPE = {
 };
 const refuse = (why) => { throw new TypeError("cannot interpolate into this $`...` shell command: " + why); };
 const powershellText = () => {
-  let state = "";
-  return {read: (text) => { state = quoteState(text, state); }, place: (s, out) => out + ESCAPE.powershell[state](s)};
+  let state = "", escaped = false;
+  const place = (s, out) => {
+    if (escaped) refuse("the ` right before the value would escape the value's quoting. Write `` for a literal `, or make it part of the value.");
+    return out + ESCAPE.powershell[state](s);
+  };
+  return {read: (text) => { [state, escaped] = quoteState(text, state); }, place};
 };
 // The same for bash, as a stack of what is open where the text ends, innermost last. at: "" a command (sub: up to its
 // ")", tick: up to its "`"), "'", '"' and "$'" quotes, "${" (within "…": '"${'), "((" arithmetic, "#" a comment,
@@ -275,8 +281,8 @@ const powershellText = () => {
 const command = (more) => Object.assign({at: "", word: "", depth: 0, cases: 0, docs: []}, more);
 const bashText = () => {
   const open = [command()];
-  // The text so far ends in a bare $, or in a heredoc's delimiter.
-  let dollar = false, naming = false;
+  // The text so far ends in a bare $, in a heredoc's delimiter, or in a \ that escapes what comes next.
+  let dollar = false, naming = false, escaped = false;
   const heredoc = (docs, text, i) => {
     const doc = {word: "", literal: false, tabs: text[i] === "-"};
     if (doc.tabs) i++;
@@ -326,12 +332,15 @@ const bashText = () => {
   };
   const read = (text, value = false) => {
     if (text) dollar = naming = false;
-    for (let i = 0; i < text.length; i++) {
+    let i = 0;
+    for (; i < text.length; i++) {
       const c = text[i], next = text[i + 1];
       if (c === "`" || c === "\\") {
         // The first bare ` ends `…`, whatever is open inside it.
         const tick = open.findLastIndex((f) => f.tick);
         if (tick >= 0 && c === "`") { open.length = tick; continue; }
+        // The shell takes these \ off before it reads the command, so what is open after one is not known here.
+        if (tick >= 0 && (next === undefined || /["$`\\]/.test(next))) open[tick].unsure = true;
         if (tick >= 0 && /[$`\\]/.test(next)) { i++; continue; }
       }
       let top = open[open.length - 1];
@@ -387,11 +396,16 @@ const bashText = () => {
         else if (c === "<" && next === "<") i = text[i + 2] === "<" ? i + 2 : heredoc(top.docs, text, i + 2);
       }
     }
+    escaped = i > text.length;
   };
   const place = (s, out) => {
     const top = open[open.length - 1], at = top.at;
     if (naming) refuse("a value cannot be a heredoc's delimiter. Write the delimiter out.");
-    if (open.some((f) => f.tick) && (dollar || /[`\\"]/.test(s))) refuse("inside `…` the shell reads a value's \", \\ and ` again. Use $(…).");
+    if (open.some((f) => f.tick) && (dollar || /[`\\"]/.test(s) || (s.includes("$") && ['"', '"${', "<<"].includes(at)))) {
+      refuse("inside `…` the shell reads a value's \", \\, $ and ` again. Use $(…).");
+    }
+    if (open.some((f) => f.unsure)) refuse("inside `…` the shell reads the \\ before the value again, which can undo the value's quoting. Use $(…).");
+    if (escaped) refuse("the \\ right before the value would escape the value's quoting. Write \\\\ for a literal \\, or make it part of the value.");
     if (open.findLast((f) => ["", "((", "<<", "#"].includes(f.at)).at === "((" && !/^\s*-?\d+\s*$/.test(s)) {
       refuse("the shell would evaluate the value as arithmetic. Only a whole number can go there.");
     }
@@ -951,7 +965,7 @@ const __fuse_transform = (source) => {
   const bad = badAwait(ast);
   if (bad) return JSON.stringify({ok: false, reject: `SyntaxError: ${bad}`});
   const edits = [], hoisted = [], kept = [], declared = [];
-  const fnCounts = new Map(), earlyRead = new Set();
+  const fnCounts = new Map(), fnReads = new Map(), earlyRead = new Set();
   const collectIds = (node, out) => {
     if (!node || typeof node !== "object") return;
     if (Array.isArray(node)) { node.forEach((item) => collectIds(item, out)); return; }
@@ -965,16 +979,27 @@ const __fuse_transform = (source) => {
     }
   };
   for (const s of ast.body) {
-    if (s.type === "FunctionDeclaration" && s.id && !LOCAL.has(s.id.name)) {
+    if (s.type === "FunctionDeclaration" && s.id) {
+      const reads = fnReads.get(s.id.name) || new Set();
+      collectIds([s.params, s.body], reads);
+      fnReads.set(s.id.name, reads);
       fnCounts.set(s.id.name, (fnCounts.get(s.id.name) || 0) + 1);
     }
   }
+  // A function is hoisted when a statement before it reads it, itself or through the functions it reads:
+  // only then can it be called before its own line has run.
   const hoistedFns = new Set();
   for (const s of ast.body) {
-    if (s.type === "FunctionDeclaration" && s.id && !LOCAL.has(s.id.name)) {
-      if (earlyRead.has(s.id.name) || fnCounts.get(s.id.name) > 1) hoistedFns.add(s.id.name);
-    } else {
-      collectIds(s, earlyRead);
+    if (s.type === "FunctionDeclaration" && s.id) {
+      if (!LOCAL.has(s.id.name) && (earlyRead.has(s.id.name) || fnCounts.get(s.id.name) > 1)) hoistedFns.add(s.id.name);
+      continue;
+    }
+    const reads = new Set();
+    collectIds(s, reads);
+    for (const n of reads) {
+      if (earlyRead.has(n)) continue;
+      earlyRead.add(n);
+      (fnReads.get(n) || []).forEach((r) => reads.add(r));
     }
   }
   for (const s of ast.body) {

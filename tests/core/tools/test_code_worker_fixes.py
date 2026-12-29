@@ -281,3 +281,23 @@ def test_the_names_an_outcome_lists_are_bounded():
     names = ["n" * 65, *(f"n{i}" for i in range(5000))]
     out = code_worker._clip({"ok": True, "kept": names, "used": names, "held": [[n, "undefined"] for n in names]})
     assert out["kept"] == out["used"] == [n for n, _ in out["held"]] == [f"n{i}" for i in range(code_worker.NAMES)]
+
+
+def test_a_function_called_through_an_earlier_one_is_there_before_its_line():
+    assert runs("function a() { return b() }\nconst v = a();\nfunction b() { return 42 }\nv") == ["42"]
+    # Not the b an earlier run left; and the run's own b is what stays.
+    assert runs("function b() { return 'old' }\n1",
+                "function a() { return b() }\nconst v = a();\nfunction b() { return 'new' }\nv", "b()") == ["1", "new", "new"]
+
+
+def test_functions_are_hoisted_through_chains_defaults_recursion_and_helper_names():
+    assert runs("const v = c();\nfunction a() { return 1 }\nfunction b(x = a()) { return x + 1 }\n"
+                "function c() { return b() }\nv") == ["2"]
+    assert runs("function even(n) { return n ? odd(n - 1) : true }\nconst v = even(3);\n"
+                "function odd(n) { return n ? even(n - 1) : false }\nv", "[even(4), odd(4)].join()") == ["false", "true,false"]
+    assert runs("function grep() { return b() }\nconst v = grep();\nfunction b() { return 7 }\nv", "b()") == ["7", "7"]
+
+
+def test_a_function_only_later_code_calls_can_be_replaced_by_a_later_run():
+    assert runs("function a() { return b() }\nfunction b() { return 1 }\nfunction f(n) { return n ? f(n - 1) : 0 }\na()",
+                "function b() { return 2 }\na()", "function f() { return 3 }\nf()") == ["1", "2", "3"]
