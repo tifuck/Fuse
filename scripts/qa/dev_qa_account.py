@@ -1313,9 +1313,179 @@ def live_code_thread() -> list[dict]:
     ]
 
 
+def every_tool_calls() -> list[tuple[str, dict]]:
+    """Each tool with its ordinary, empty, single and failed results, in the
+    fields the server saves (chat_tools, agents, memory, chat_recall, workspace)."""
+    def pack(**fields) -> str:
+        return json.dumps(fields, ensure_ascii=False)
+
+    def failed(name: str, error: str, **fields) -> tuple[str, dict]:
+        return name, {"status": "error", "error": error, "output": error, **fields}
+
+    hosts = "This chat is bound to web1 cwd=/srv/demo.\nHosts:\n" + "\n".join(
+        f"- web{i}  connector qa@web{i}  agent  linux bash  roots: /tmp, ~  projects: (no projects)" for i in range(1, 12))
+    skills = [{"slug": slug, "description": about, "origin": "bundled", "enabled": True} for slug, about in (
+        ("debug", "Reproduce, isolate, fix, and verify."), ("review", "Review a diff."), ("verify", "Run a change end to end."))]
+    helpers = [{"name": name, "description": f"What {name} does."} for name in ("read_file", "grep", "glob", "todo_write", "load_skill", "monitor")]
+    models = [{"id": f"qa/fixture-{i}", "name": f"Fixture {i}", "provider": "qa"} for i in range(15)]
+    batch = "Loaded 2 of 2 skills.\n\n## debug — loaded\n# Debug\n\nReproduce first.\n\n## verify — loaded\n# Verify\n\nRun it."
+    partial = "Loaded 1 of 2 skills. Failed: nope.\n\n## debug — loaded\n# Debug\n\nReproduce first.\n\n## nope — failed\nUnknown skill."
+    memories = [{"name": "prefers-short-answers", "type": "user", "scope": "global", "description": "Wants short replies"},
+                {"name": "release-freeze-fridays", "type": "project", "scope": "project", "description": "No releases on Fridays"}]
+    watch, job, child = "qa-every-watch", "qa-every-job", "qa-every-child"
+    sha = "9f1c2a7e4b0d6c3f8a5e1b2d7c4f9a0e3b6d8c1f2a5e7b9d0c3f6a8e1b4d7c2a"
+    return [
+        # Files.
+        ("read_file", {"path": f"{PROJECT}/app/net.py", "output": numbered(1, ["import asyncio", "", "RETRY_LIMIT = 8"])}),
+        ("read_file", {"path": f"{PROJECT}/VERSION", "output": numbered(1, ["2.4.0"])}),
+        ("read_file", {"path": f"{PROJECT}/app/__init__.py", "output": "(empty file)"}),
+        ("read_file", {"path": f"{PROJECT}/shots/login.png", "output": "Image: PNG, 1280×720; displayed 1280×720.",
+                       "image": {"width": 1280, "height": 720, "mime": "image/png", "format": "PNG"}}),
+        failed("read_file", "No such file or directory", path=f"{PROJECT}/app/missing.py"),
+        ("write_file", {"path": f"{PROJECT}/docs/notes.md", "output": "created /srv/demo/docs/notes.md (87 bytes)"}),
+        ("search_replace", {"path": f"{PROJECT}/app/net.py", "preview": "@@ -12 +12 @@\n-RETRY_LIMIT = 5\n+RETRY_LIMIT = 8",
+                            "lines_added": 1, "lines_removed": 1}),
+        failed("search_replace", "old_string was not found in app/net.py", path=f"{PROJECT}/app/net.py"),
+        ("copy_file", {"path": f"{PROJECT}/dist/site.tar.gz", "to_host": ["web1", "web2"], "to_path": "/srv/www/", "bytes": 43201331,
+                       "sha256": sha, "output": "Copied site.tar.gz (41.2 MB)\nweb1: created /srv/www/site.tar.gz\nweb2: created /srv/www/site.tar.gz",
+                       "dests": [{"host": h, "path": "/srv/www/site.tar.gz", "status": "done"} for h in ("web1", "web2")]}),
+        ("list_dir", {"path": f"{PROJECT}/tests", "output": "core/\njs/\nconftest.py"}),
+        ("list_dir", {"path": f"{PROJECT}/empty", "output": "(no entries)"}),
+        ("glob", {"pattern": "**/*.toml", "path": PROJECT, "output": "pyproject.toml"}),
+        ("glob", {"pattern": "**/*.rs", "path": PROJECT, "output": "(no matches)"}),
+        ("grep", {"pattern": "RETRY_LIMIT", "path": PROJECT, "output": "app/net.py:12:RETRY_LIMIT = 8\ntests/test_net.py:4:    assert RETRY_LIMIT == 8"}),
+        ("grep", {"pattern": "nothing_here", "path": PROJECT, "output": "(no matches)"}),
+        # Commands.
+        ("run_terminal_command", {"command": "wc -l app/net.py", "cwd": PROJECT, "exit_code": 0, "execution_duration_ms": 12, "output": "88 app/net.py"}),
+        ("run_terminal_command", {"command": "pytest -q", "description": "Run the tests", "cwd": PROJECT, "exit_code": 0,
+                                  "execution_duration_ms": 64000, "output": PYTEST}),
+        ("run_terminal_command", {"command": "true", "description": "Check the lock", "cwd": PROJECT, "exit_code": 0, "output": ""}),
+        ("run_terminal_command", {"command": "grep -q TODO app/net.py", "cwd": PROJECT, "exit_code": 1, "output": ""}),
+        ("run_terminal_command", {"command": "make check", "cwd": PROJECT, "exit_code": 2, "execution_duration_ms": 5200, "output": "lint failed"}),
+        failed("run_terminal_command", "timed_out", command="npm run e2e", cwd=PROJECT, execution_status="timed_out", timeout_ms=120000,
+               execution_duration_ms=120000),
+        # Background work.
+        ("monitor", {"command": "tail -F build.log", "description": "Errors in the build log", "cwd": PROJECT, "background": True,
+                     "command_id": watch, "child_id": watch, "job_id": watch, "event_count": 0, "timeout_ms": 60000,
+                     "state": "cancelled", "execution_status": "cancelled", "status": "interrupted"}),
+        ("get_command_output", {"command_id": watch, "child_id": watch, "description": "Errors in the build log", "preview": "still running",
+                                "state": "running", "execution_status": "running", "output": ""}),
+        ("kill_command", {"command_id": watch, "child_id": watch, "description": "Errors in the build log", "preview": "stop requested"}),
+        ("get_command_output", {"command_id": watch, "child_id": watch, "description": "Errors in the build log", "status": "interrupted",
+                                "state": "cancelled", "execution_status": "cancelled", "event_count": 0, "source": "command", "output": ""}),
+        ("run_terminal_command", {"command": "make release", "description": "Build the release", "cwd": PROJECT, "background": True,
+                                  "command_id": job, "child_id": job, "job_id": job, "state": "completed", "execution_status": "completed",
+                                  "exit_code": 0, "execution_duration_ms": 184000, "output": "built dist/demo.tar.gz"}),
+        ("get_command_output", {"command_id": job, "child_id": job, "command": "make release", "description": "Build the release",
+                                "state": "completed", "execution_status": "completed", "exit_code": 0, "execution_duration_ms": 184000,
+                                "output": "built dist/demo.tar.gz"}),
+        ("kill_command", {"command_id": job, "child_id": job, "description": "Build the release", "preview": "already completed", "exit_code": 0}),
+        # Subagents and models.
+        ("spawn_subagent", {"description": "Map the reconnect paths", "preview": "Map the reconnect paths", "subagent_type": "explore",
+                            "child_id": child, "background": True, "summary": "Background task started", "execution_status": "completed"}),
+        ("get_subagent_output", {"child_id": child, "description": "Map the reconnect paths", "agent_work_ms": 96000,
+                                 "execution_status": "completed", "summary": "Two paths reconnect.",
+                                 "output": f'<task id="{child}" state="completed">\n<task_result>\nTwo paths reconnect.\n</task_result>\n</task>'}),
+        ("kill_subagent", {"child_id": child, "description": "Map the reconnect paths", "preview": "already completed"}),
+        ("list_subagents", {"preview": "No subagents", "output": pack(live=[], finished=[])}),
+        ("list_subagents", {"preview": "1 running · 1 finished", "output": pack(
+            live=[{"id": "a", "status": "running", "description": "Audit the hub"}],
+            finished=[{"id": child, "status": "completed", "description": "Map the reconnect paths"}])}),
+        ("search_models", {"query": "", "preview": "providers", "output": pack(query="", models=[], providers=[
+            {"id": "qa", "count": 15}, {"id": "zai", "count": 4}])}),
+        ("search_models", {"query": "fixture", "preview": "15 models", "output": pack(query="fixture", models=models)}),
+        ("search_models", {"query": "nope", "preview": "none", "output": pack(query="nope", models=[])}),
+        # Catalogs and skills.
+        ("search_tools", {"query": "index", "preview": "index", "output": pack(index=helpers, packs={})}),
+        ("search_tools", {"query": "hosts", "preview": "hosts", "output": hosts}),
+        ("search_tools", {"query": "hosts", "preview": "hosts", "output": "No SSH hosts connected."}),
+        ("search_tools", {"query": "skills", "preview": "skills", "output": pack(skills=skills, omitted=21)}),
+        ("search_tools", {"query": "skills", "preview": "skills", "output": pack(skills=[])}),
+        ("search_tools", {"preview": "todo_write, load_skill, monitor", "output": pack(tools=helpers[3:])}),
+        ("search_tools", {"query": "zzz", "preview": "No matching helpers", "output": pack(tools=[])}),
+        failed("search_tools", "This session cannot load the requested tools.", query="shell", preview="refused: monitor", kind="refused"),
+        ("load_skill", {"preview": "debug, verify", "summary": "Loaded 2 of 2 skills.", "output": batch}),
+        ("load_skill", {"preview": "debug, nope", "summary": "Loaded 1 of 2 skills. Failed: nope.", "output": partial}),
+        ("load_skill", {"preview": "debug", "summary": "Reproduce, isolate, fix, and verify.", "output": "# Debug\n\nReproduce first."}),
+        ("load_skill", {"preview": "debug", "path": "references/traces.md", "output": "# Traces\n\nRead them bottom up."}),
+        failed("load_skill", "Unknown skill.", preview="nope"),
+        # Memory and history.
+        ("remember", {"title": "prefers-short-answers", "preview": "Saved (global)", "output": "Saved global memory prefers-short-answers (3/200)."}),
+        ("recall", {"title": "index", "preview": "Read the index", "output": pack(memories=memories, usage="Saved notes.")}),
+        ("recall", {"title": "prefers-short-answers", "preview": "Recalled 1 memory, 1 not found",
+                    "output": pack(memories=[{**memories[0], "body": "Answer first."}], missing=["nope"])}),
+        failed("recall", "Not found: nope", title="nope", kind="not_found"),
+        ("forget", {"title": "old-wiki", "preview": "Forgot (global)", "output": "Forgot global memory old-wiki."}),
+        ("read_transcript", {"preview": "messages 1-40 of 120", "output": "1. user: hello"}),
+        ("find_chat", {"preview": "2 chats, 1 project", "output": pack(chats=[{"chat": "a1", "title": "Fix login"}, {"chat": "b2", "title": "Ship it"}],
+                                                                       projects=[{"project": "7", "name": "demo"}], next_cursor=None)}),
+        ("find_chat", {"query": "login", "preview": "1 chat, 0 projects", "output": pack(chats=[{"chat": "a1", "title": "Fix login"}], projects=[])}),
+        ("search_chats", {"query": "retry", "preview": "0 matches", "output": pack(refs=[], match="all")}),
+        ("search_chats", {"query": "", "preview": "31 of 90 messages matched", "output": "31 of 90 messages matched"}),
+        ("read_chat", {"identifier": "a1", "preview": "2 messages", "output": "2 messages"}),
+        ("read_result", {"preview": "r12 0-8000 of 21400", "output": "the kept text"}),
+        # Drafts, plans and artifacts.
+        ("propose_skill", {"preview": "release-checklist", "output": "Proposed skill release-checklist (not saved)."}),
+        ("propose_task", {"preview": "Weekday issue summary", "output": "Proposed task (not saved)."}),
+        ("todo_write", {"preview": "3 todos", "output": "Updated 3 todos.", "todos": [
+            {"id": "1", "content": "Run the checks", "status": "completed"}, {"id": "2", "content": "Tag the release", "status": "in_progress"},
+            {"id": "3", "content": "Publish it", "status": "pending"}]}),
+        ("create_artifact", {"title": "Release status", "identifier": "qa-none", "version": 1, "output": "Created."}),
+        ("update_artifact", {"title": "Release status", "identifier": "qa-none", "version": 2, "output": "Updated."}),
+        ("edit_artifact", {"title": "Release status", "identifier": "qa-none", "version": 3, "output": "Edited."}),
+        ("read_artifact", {"title": "Release status", "identifier": "qa-none", "version": 3, "preview": "v3 · lines 1-40 of 120",
+                           "output": "<h1>Release</h1>"}),
+        # The web.
+        ("web_search", {"queries": ["python pathlib"], "latency_ms": 900, "results": [
+            {"title": f"Result {i}", "url": f"https://example.com/{i}"} for i in range(8)]}),
+        ("web_search", {"queries": ["pathlib glob", "pathlib walk"], "latency_ms": 1400, "results": [{"title": "One", "url": "https://example.com/1"}]}),
+        ("web_search", {"queries": ["zzzz"], "latency_ms": 300, "results": []}),
+        ("fetch_url", {"url": "https://docs.python.org/3/library/pathlib.html", "bytes": 271258, "http_status": 200, "results": [
+            {"title": "pathlib", "url": "https://docs.python.org/3/library/pathlib.html", "snippet": "Object-oriented paths."}]}),
+        failed("fetch_url", "HTTP 404", url="https://example.com/gone"),
+        failed("frobnicate", "Unknown tool 'frobnicate'.", kind="unknown_tool"),
+        ("get_command_output", {"command_id": "gone", "child_id": "gone", "status": "interrupted", "error": "Interrupted by the user"}),
+    ]
+
+
+def every_tool_thread() -> list[dict]:
+    """Every tool in the three tool modes: called directly, from run_code beside
+    direct calls, and with run_code and the two direct edits alone."""
+    def fresh(calls: list[tuple[str, dict]], prefix: str, **extra) -> list[dict]:
+        # Each turn's jobs are its own: one id would join their rows.
+        ids = ("command_id", "child_id", "job_id")
+        return [tool(name, **{key: f"{prefix}{value}" if key in ids else value.replace("qa-every-", f"{prefix}qa-every-")
+                              if key == "output" and isinstance(value, str) else value for key, value in fields.items()}, **extra)
+                for name, fields in calls]
+
+    def script(calls: list[tuple[str, dict]], prefix: str) -> list[dict]:
+        names = [name for name, _fields in calls]
+        run = tool("run_code", description="Call every helper once", duration_ms=2100, code="// one call of each helper",
+                   output=f"[Fuse: {len(names)} calls: " + ", ".join(f"{n}×{names.count(n)}" for n in dict.fromkeys(names)) + "]")
+        return [run, *fresh(calls, prefix, parent=run["id"])]
+
+    calls = every_tool_calls()
+    direct = ("search_replace", "write_file")
+    return [
+        user("Tools only: call every tool."),
+        reply(*fresh(calls, "t-"), "Every tool, called directly.", minutes_ago=9, elapsed_s=64),
+        user("Code and tools: call the same ones from a script, some directly."),
+        reply(*fresh([c for c in calls if c[0] in ("load_skill", "search_models", "recall")], "m-"), *script(calls, "c-"),
+              "The same calls, from a script.", minutes_ago=6, elapsed_s=41),
+        user("Code only: one script per family, edits outside it."),
+        reply(*fresh([c for c in calls if c[0] in direct], "d-"),
+              *script([c for c in calls if c[0] in ("search_tools", "load_skill")], "o-"),
+              *script([c for c in calls if c[0] in ("remember", "recall", "forget", "find_chat", "search_chats", "read_chat")], "h-"),
+              *script([c for c in calls if c[0] == "list_subagents"][:1], "l-"),
+              "Only code and the direct edits.", minutes_ago=3, elapsed_s=22),
+    ]
+
+
 # Choices artifacts (app/artifact_choices.js): options for the user's own
 # settings, each with a Use this button. They target "demo", a placeholder
 # project on a placeholder machine (_choices_project).
+
+
 def _logo(body: str) -> str:
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' + body + "</svg>"
 
@@ -1540,6 +1710,7 @@ THREADS = [
     ("QA · Code mode", code_thread),
     ("QA · Code errors", code_errors_thread),
     ("QA · Edge cases", edge_thread),
+    ("QA · Every tool", every_tool_thread),
 ]
 
 
