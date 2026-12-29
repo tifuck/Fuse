@@ -112,3 +112,29 @@ def test_env_scan_reuses_one_host_row_and_preserves_file_order(agent_host, monke
     _, result = asyncio.run(workspace.read_env_files(agent_host.uid, agent_host.host_id, agent_host.root,
                                                      pick=None, depth=1, max_chars=100, known=names))
     assert result == [(n, n) for n in names] and len(reads) == 1
+
+
+def test_paged_read_keeps_enoent_and_enotdir_distinct_from_is_a_directory(agent_host, monkeypatch):
+    from tests.core.tools.test_code_mode import one_round
+
+    current(monkeypatch)
+    errors = {
+        f"{agent_host.root}/missing": "No such file or directory",
+        f"{agent_host.root}/file/child": "Not a directory",
+        f"{agent_host.root}/folder": "Is a directory",
+    }
+    agent_host.connector.overrides["read"] = lambda args: {
+        "ok": False, "exit": 1, "out": "", "err": "", "error": errors[args["path"]],
+    }
+    miss_text, miss_rec = raw_read(agent_host, path="missing")
+    assert miss_rec["status"] == "error" and "No such file or directory" in miss_text and "use list_dir" not in miss_text
+    notdir_text, notdir_rec = raw_read(agent_host, path="file/child")
+    assert notdir_rec["status"] == "error" and "Not a directory" in notdir_text and "use list_dir" not in notdir_text
+    dir_text, dir_rec = raw_read(agent_host, path="folder")
+    assert dir_rec["status"] == "error" and "path is a directory; use list_dir to list it" in dir_text
+
+    text, _, _ = one_round(
+        agent_host,
+        'JSON.stringify([await file("missing").exists(), await file("folder").exists()])',
+    )
+    assert text.startswith("[false,true]")

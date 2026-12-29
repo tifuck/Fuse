@@ -2758,7 +2758,7 @@ async def _connector_page(user_id, host_id, path, offset, limit, continuation):
         args["cursor"], args["identity"] = continuation
     data = await _agent_call(user_id, host_id, "read", args, 30)
     if not data.get("ok"):
-        if not continuation and "directory" in _exec_text(data).lower():
+        if not continuation and "is a directory" in _exec_text(data).lower():
             raise WorkspaceError("path is a directory; use list_dir to list it")
         raise _agent_error(data, "read failed")
     try:
