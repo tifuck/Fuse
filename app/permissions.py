@@ -952,6 +952,39 @@ def _shell_tokens(text: str, windows: bool) -> list[str]:
     return list(lexer)
 
 
+# Private-use characters _marked_tokens writes: one where a quote or escape
+# begins, one for each quoted character that would mean something unquoted.
+_QUOTED, _QUOTED_META = "\ue000", "\ue001"
+
+
+def _marked_tokens(text: str, windows: bool) -> list[str]:
+    """The words of _shell_tokens, one for one, with their quoting still
+    visible: an argument ';' or '{' is neither a separator nor a block."""
+    text = _FD_DUP.sub(" ", text)
+    if _QUOTED in text or _QUOTED_META in text:
+        raise ValueError("text holds a marker character")
+
+    def hide(ch: str) -> str:
+        return _QUOTED_META if ch in _SHELL_SEPARATORS + "{}<>" else ch
+    out: list[str] = []
+    quote, i = "", 0
+    while i < len(text):
+        ch = text[i]
+        i += 1
+        if ch == "\\" and not windows and quote != "'":
+            out.append(("" if quote else _QUOTED) + ch + "".join(map(hide, text[i:i + 1])))
+            i += 1
+        elif quote:
+            out.append(ch if ch == quote else hide(ch))
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            out.append(ch + _QUOTED)
+            quote = ch
+        else:
+            out.append(ch)
+    return _shell_tokens("".join(out), windows)
+
+
 def _harmless_device(path: str, windows: bool) -> bool:
     if windows:
         return False
@@ -1141,73 +1174,97 @@ _PUSHD_WORDS = ("pushd", "push-location")
 # PowerShell functions that name their target themselves.
 _PS_CD_FUNCTIONS = {"cd..": "..", "cd\\": "\\", "cd~": "~"}
 # Words after which the shell still expects a command.
-_CD_LEADS = frozenset({"{", "if", "then", "elif", "else", "while", "until", "do", "!", "time", "command", "builtin"})
-_PS_CD_LEADS = frozenset({"{", "}", "else", "try", "catch", "finally", "do", "."})
+_CD_LEADS = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!", "time"})
+_PS_CD_LEADS = frozenset({"else", "try", "catch", "finally", "do", "."})
+# What may stand before a bash command: X=1, X+=1, X[i]=1, and {fd} of {fd}>file.
+_BASH_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(?:\[.*?\])?\+?=", re.S)
+_BASH_FD_NAME = re.compile(r"\{[A-Za-z_]\w*(?:\[.*\])?\}", re.S)
 # A PowerShell parameter, with the value a colon binds to it (any of its dashes).
 _PS_PARAM = re.compile("[-\u2013\u2014\u2015]([A-Za-z]+)(?::(?!:)(.*))?", re.S)
 
 
-def _cd_steps(tokens: list[str], base: str, windows: bool) -> list[tuple[str, str | None]] | None:
+def _cd_steps(tokens: list[str], marked: list[str], base: str, windows: bool) -> list[tuple[str, str | None]] | None:
     """Per token: the directory it is read in, and the target when it moves the
     shell to another one (for a bare cd, the token that ends it). None: the
     directory cannot be known (popd, cd -, a PowerShell block or parameter that
-    hides it). Only a word where a command starts counts: echo cd src moves nothing."""
+    hides it). Only a word where a command starts counts: echo cd src moves
+    nothing. marked is _marked_tokens of the same text."""
+    if len(tokens) != len(marked):
+        return None
     cds = _PS_CD_WORDS if windows else _CD_WORDS
     popds = ("popd", "pop-location") if windows else ("popd",)
-    leads = _PS_CD_LEADS if windows else _CD_LEADS
     moves = {*cds, *popds, *(_PS_CD_FUNCTIONS if windows else ())}
     steps: list[tuple[str, str | None]] = []
-    start, redirect, block = True, False, False
+    # block: the word after a brace that may or may not start a command here.
+    # simple: past X=1 or command, where bash knows no keyword any more.
+    start, redirect, block, simple = True, False, False, False
     lead = cd = ""
-    for tok in tokens:
+    for tok, mark in zip(tokens, marked):
         here, target = base, None
-        pieces = _REDIR_TOKENS.split(tok)
-        head = pieces[0].strip("'\"")
-        if windows and head != "}":
-            head = head.rstrip("}") if cd or "{" not in head else head
-        ends = not tok or set(tok) <= set(_SHELL_SEPARATORS)
-        if ends or (cd and windows and head == "}"):
+        if redirect and not windows and mark in ("|", "&"):  # >| file, >& file
+            steps.append((here, None))
+            continue
+        pieces = _REDIR_TOKENS.split(mark)
+        first = pieces[0]
+        if len(pieces) > 1 and not windows and _BASH_FD_NAME.fullmatch(first):
+            first = ""
+        closes = windows and first.endswith("}")
+        body = first.rstrip("}") if windows else first
+        word = body.replace(_QUOTED, "")
+        head = tok[:len(word)].strip("'\"")
+        word = word.lower() if windows else word
+        is_file, redirect = redirect, len(pieces) > 1 and not pieces[-1]
+        if set(mark) <= set(_SHELL_SEPARATORS) or (cd and closes and not body):
             if cd in _PUSHD_WORDS:
                 return None
             if cd and base != "~":
                 target = "~"  # a bare cd goes home
-            start, redirect, block, lead, cd = bool(tok), False, False, "", ""
-        elif redirect or not head:
-            redirect = len(pieces) > 1 and not pieces[-1]  # an operator, or the file it names
+            start, redirect, block, simple, lead, cd = True, False, False, False, "", ""
+        elif is_file or not first:
+            pass  # a redirect: its operator, or the file it names
+        elif cd:
+            param = _PS_PARAM.fullmatch(head) if windows else None
+            if param:
+                name, value = param.group(1).lower(), param.group(2)
+                if "path".startswith(name) or "literalpath".startswith(name) or name in ("lp", "pspath"):
+                    target = value or None
+                elif value or not "passthru".startswith(name):
+                    return None
+            elif head in ("", "-") or head[0] == "+" or (windows and head[0] == "-"):
+                return None  # the previous directory (or one of the stack) is unknown here
+            elif head[0] != "-":  # cd -P dir, cd -- dir
+                target = head
+            if target is not None:
+                cd = ""
         else:
-            redirect = len(pieces) > 1 and not pieces[-1]
-            if cd:
-                param = _PS_PARAM.fullmatch(head) if windows else None
-                if param:
-                    name, value = param.group(1).lower(), param.group(2)
-                    if "path".startswith(name) or "literalpath".startswith(name) or name in ("lp", "pspath"):
-                        target = value or None
-                    elif value or not "passthru".startswith(name):
-                        return None
-                elif head == "-" or head[0] == "+" or (windows and head[0] == "-"):
-                    return None  # the previous directory (or one of the stack) is unknown here
-                elif head[0] != "-":  # cd -P dir, cd -- dir
-                    target = head
-                if target is not None:
-                    cd = ""
+            *braces, inner = re.split(r"[{}]", word)
+            if (windows and braces and inner in moves) or (block and word in moves):
+                return None  # {cd x}, % { cd x }: a block that may or may not run here
+            block = False
+            if body == "{" or (windows and body.endswith("{")):
+                start = start and not simple and (body == "{" or body[:-1].lower() in _PS_CD_LEADS)
+                block = not start
+            elif not start:
+                pass
+            elif word in popds:
+                return None  # back to a directory this command does not name
+            elif word in cds:
+                cd, start = word, False
+            elif windows and word in _PS_CD_FUNCTIONS:
+                target, start = _PS_CD_FUNCTIONS[word], False
+            elif windows:
+                start = body.lower() in _PS_CD_LEADS
+            elif word in ("command", "builtin"):
+                lead, simple = word, True
+            elif (word == "--" and lead in ("time", "command", "builtin")) or (word == "-p" and lead in ("time", "command")):
+                pass  # their own options: the command is still to come
+            elif lead not in ("command", "builtin") and _BASH_ASSIGNMENT.match(mark):
+                lead, simple = "", True
             else:
-                word = head.lower() if windows else head
-                _, brace, inner = word.rpartition("{")
-                if (windows and brace and inner.rstrip("}") in moves) or (block and word in moves):
-                    return None  # {cd x}, % { cd x }: a block that may or may not run here
-                block = word == "{" and not start
-                if not start:
-                    start = windows and word == "}"
-                elif word in popds:
-                    return None  # back to a directory this command does not name
-                elif word in cds:
-                    cd, start = word, False
-                elif windows and word in _PS_CD_FUNCTIONS:
-                    target, start = _PS_CD_FUNCTIONS[word], False
-                else:
-                    start = (word in leads or (not windows and bool(_ASSIGNED_VALUE.match(tok)))
-                             or (word in ("-p", "--") and lead in ("time", "command", "builtin")))
-                    lead = word
+                start = body in _CD_LEADS and not simple
+                lead = body
+        if closes:
+            start, block = False, True
         if target is not None:
             base = _resolve_for_scope(target, base, windows)
         steps.append((here, target))
@@ -1226,13 +1283,13 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
     if not text or _opaque_expansion(text, windows) or _INTERPRETER_SHELL.search(text):
         return None
     try:
-        tokens = _shell_tokens(text, windows)
+        tokens, marked = _shell_tokens(text, windows), _marked_tokens(text, windows)
     except ValueError:
         return None
     # (path, is_dir, the directory a relative path is resolved in, changed by
     # a mutating verb): a cd moves where later relative operands point.
     out: list[tuple[str, bool, str, bool]] = []
-    steps = _cd_steps(tokens, cwd or "~", windows)
+    steps = _cd_steps(tokens, marked, cwd or "~", windows)
     if steps is None:
         return None
     expect_target = False
@@ -1244,8 +1301,8 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
             out[i] = out[i][:3] + (True,)
         copy_dest.clear()
 
-    for tok, (base, target) in zip(tokens, steps):
-        if set(tok) <= set(_SHELL_SEPARATORS):
+    for tok, mark, (base, target) in zip(tokens, marked, steps):
+        if set(mark) <= set(_SHELL_SEPARATORS):
             end_command()
             verb, at_start = "", True
             if target is not None:
@@ -1312,12 +1369,13 @@ def _bare_shell_words(command: str, base: str, windows: bool = False) -> list[st
     joined onto the directory they are read in (a cd moves it). Any of them may
     name a symlink that points out of the roots, so review probes where they
     really resolve."""
+    text = _without_data_heredocs(str(command or ""))
     try:
-        tokens = _shell_tokens(_without_data_heredocs(str(command or "")), windows)
+        tokens, marked = _shell_tokens(text, windows), _marked_tokens(text, windows)
     except ValueError:
         return []
     out: list[str] = []
-    for tok, (base, _) in zip(tokens, _cd_steps(tokens, base, windows) or []):
+    for tok, (base, _) in zip(tokens, _cd_steps(tokens, marked, base, windows) or []):
         for piece in _REDIR_TOKENS.split(tok):
             piece = piece.strip("'\"")
             if _REDIR_TOKENS.fullmatch(piece):

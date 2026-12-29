@@ -848,6 +848,42 @@ def test_only_a_cd_in_command_position_moves_the_directory(chat):
         assert not asks(chat, "run_terminal_command", command=command, **win), command
 
 
+def test_a_quoted_separator_or_brace_starts_no_command(chat):
+    for word in ("';'", '";"', "'|'", "'('", "'&&'", "'{'", "'}'", "'\n'", r"\;"):
+        assert asks(chat, "run_terminal_command", command=f"echo {word} cd src; cat ../x"), word
+        if word != r"\;":  # PowerShell escapes with a backtick
+            assert asks(chat, "run_terminal_command", command=f"echo {word} sl src; type ..\\x.txt",
+                        root=WIN_ROOT, windows=True), word
+    assert asks(chat, "run_terminal_command", command="'if' cd src; cat ../x")
+    for command in ("'cd' src; cat ../a.txt", r"\cd src; cat ../a.txt", "echo ';' x; cd 'src'; cat ../a.txt",
+                    "echo '>' x; cd src; cat ../a.txt", "X='a b' cd src; cat ../a.txt"):
+        assert not asks(chat, "run_terminal_command", command=command), command
+
+
+def test_a_brace_glued_to_a_powershell_keyword_opens_a_block(chat):
+    home = [("~", True), ("~/.\\x", False)]
+    assert permissions.extract_shell_paths(r"try{ cd; type .\x }catch{}", WIN_ROOT, True) == home
+    assert (r"C:\Windows\win.ini", False) in permissions.extract_shell_paths(
+        r"try{ cd\; type Windows\win.ini }catch{}", WIN_ROOT, True)
+    for command in ("try{ popd; type x }catch{}", "try{ cd -; type x }catch{}", "function f{ popd; }; f; type x",
+                    "if (1) {} else{ cd..; type x.txt }", "if (1) { ls } popd; type x", "if (1) {ls}popd; type x",
+                    r"echo { ls } cd src; type ..\x.txt"):
+        assert permissions.extract_shell_paths(command, WIN_ROOT, True) is None, command
+    for command in (r"try{ cd src; type ..\a.txt }catch{}", r"do{ sl src} while (0); type .\a.txt"):
+        assert not asks(chat, "run_terminal_command", command=command, root=WIN_ROOT, windows=True), command
+
+
+def test_bash_prefixes_do_not_hide_a_cd(chat):
+    for prefix in ("X+=1", "X[0]=1", "X=1 Y+=2", "command -p --", "command --", "builtin --", "time -p --", "! time",
+                   "X=1 command", "{fd}>x", ">|x", ">&x", "2>x"):
+        assert ("~", True) in permissions.extract_shell_paths(f"{prefix} cd; cat ./x", ROOT, False), prefix
+        assert permissions.extract_shell_paths(f"{prefix} popd", ROOT, False) is None, prefix
+    assert asks(chat, "run_terminal_command", command="X+=1 cd; cat notes.txt")
+    # These run a program of that name, which moves nothing.
+    for prefix in ("a.b=1", "command if", "X=1 if", "command X=1", "builtin -p"):
+        assert asks(chat, "run_terminal_command", command=f"{prefix} cd src; cat ../x"), prefix
+
+
 def test_powershell_cd_functions_and_a_bare_cd_move_out_of_the_root(chat):
     for command, target, later in (("cd..; type x.env", "C:\\proj\\..", "C:\\x.env"),
                                    (r"CD\; type Windows\win.ini", "C:\\", r"C:\Windows\win.ini")):
