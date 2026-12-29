@@ -98,6 +98,50 @@ def test_list_and_multi_term_lookup_share_one_approval_across_rounds(ssh_host):
     assert lookups[-1]["summary"] == "match=any"
 
 
+def test_search_reactions_by_model_then_read_them_in_code_with_one_approval(ssh_host):
+    uid = ssh_host.uid
+    at = "2025-02-02T12:00:00Z"
+    source = chats.create_thread(uid, model="offline", title="Lamp finish", messages=[
+        {"role": "user", "content": "Suggest a wood."},
+        {"role": "assistant", "content": "Oak.", "model": "elm", "endedAt": at},
+        {"role": "user", "id": "stain", "content": "thanks, thanks! Which stain?"},
+        {"role": "assistant", "content": "Walnut.", "model": "elm-plus", "endedAt": "2025-02-03T12:00:00Z"},
+        {"role": "user", "content": "cheers! What sheen?"},
+        {"role": "assistant", "content": "Matte.", "model": "elm", "endedAt": "2025-03-03T12:00:00Z"},
+        {"role": "user", "content": "Show other options."},
+    ])
+    pid = make_project(uid, ssh_host.host_id, ssh_host.root)
+    thread = chats.create_thread(uid, model="offline", kind="project", host_id=ssh_host.host_id,
+                                 project_id=pid, tools=["code_only"])
+    tid = chats.resolve_thread_pk(uid, thread["id"])
+
+    async def run():
+        question = "In Lamp finish, count my thanks or cheers by model. What did I say after elm in February 2025?"
+        turn = asyncio.create_task(run_turn(uid, question, thread=thread))
+        [ask] = await wait_until_async(lambda: permissions.pending_asks(uid, tid))
+        assert ask["tool"] == "search_chats" and ask["perm_kind"] == "history"
+        permissions.resolve(uid, tid, ask["id"], "allow")
+        return await turn
+
+    scope = {"chat": source["id"], "role": "user", "user_model": "previous", "since": "2025-02-01"}
+    counts = {**scope, "query": "thanks|cheers", "match": "regex", "group_by": "model"}
+    filters = {**scope, "model": "ELM", "before": "2025-03-01"}
+    code = f"""const {{matches}} = await search_chats({json.dumps(filters)});
+return matches.map(m => [m.chat, m.message_id, m.model, m.at, m.role, m.text].join('|')).join(';');"""
+    with fake_provider(tool_call_frames([("count", "search_chats", counts)]),
+                       tool_call_frames([("read", "run_code", {"description": "Read February reactions", "code": code})]),
+                       text_frames("Two thanks for elm and one cheers for elm-plus.")) as provider:
+        _, result = run_async(run())
+    assert result["status"] == "completed"
+    direct, bridged = [m["content"] for m in provider.bodies[-1]["messages"] if m["role"] == "tool"]
+    summary = json.loads(direct)
+    assert summary["next_cursor"] is None and not summary["limited"]
+    assert "matches" not in summary and "Which stain" not in direct
+    assert sorted((g["model"], g["messages"], g["matches"], g["occurrences"]) for g in summary["groups"]) == [
+        ("elm", 2, 1, 2), ("elm-plus", 1, 1, 1)]
+    assert f"{source['id']}|stain|elm|{at}|user|thanks, thanks! Which stain?" in bridged.splitlines()
+
+
 def test_a_steer_needs_a_new_history_decision(fresh_db):
     uid = quick_user()
     thread, tid = new_thread(uid)
