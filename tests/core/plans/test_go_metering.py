@@ -20,10 +20,10 @@ def _cycles(cred):
 
 @pytest.mark.parametrize("hour, total_usd", [(12, 0.004), (8, 0.006)], ids=["off-peak", "peak"])
 def test_go_list_cost_replaces_only_auto_estimates_on_covered_requests(fresh_db, monkeypatch, hour, total_usd):
-    # Only the balance estimate doubles at weekday peak hours. Keep both
-    # cases on a recent Monday so they also fall inside the monthly report.
-    monday = _support.T0 - timedelta(days=_support.T0.weekday())
-    monkeypatch.setattr(_support, "T0", monday.replace(hour=hour, minute=0, second=0))
+    # Only the balance estimate doubles at weekday peak hours. Roll weekends
+    # back to Friday so both cases stay inside the eight-day cycle rebuild.
+    weekday = _support.T0 - timedelta(days=max(0, _support.T0.weekday() - 4))
+    monkeypatch.setattr(_support, "T0", weekday.replace(hour=hour, minute=0, second=0))
     uid, cred = account("opencode_go")
     model = "deepseek-v4-pro"
     db.save_model_price("opencode_go", model, 2_000_000, None, 0, None, origin="auto")
