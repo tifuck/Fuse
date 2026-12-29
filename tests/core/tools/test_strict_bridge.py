@@ -46,12 +46,19 @@ def test_per_turn_signatures_in_both_modes_match_permissions_and_do_not_leak_bet
     def offered(only, role, names):
         schema = code_mode.schema_for(only, role, helpers=tuple(names))
         text = schema["function"]["description"]
-        return set(re.findall(r"declare function (\w+)\(", text)) & set(code_worker.HELPERS), text
+        names = set(re.findall(r"declare function (\w+)\(", text))
+        if not only:
+            short = re.search(r"Other async helpers \(same arguments as the tools\): ([\w, ]+)\.", text)
+            assert short and "declare function load_skill(" not in text
+            names.update(short[1].split(", "))
+        return names & set(code_worker.HELPERS), text
 
     for only in (True, False):
         allowed, text = offered(only, "main", (*code_worker.HELPERS, "read_result"))
         assert allowed == set(code_worker.HELPERS)
-        assert "await load_skill({names:['ponytail','debug']})" in text and "declare function read_result(" in text
+        assert "declare function read_result(" in text
+        if only:
+            assert "await load_skill({names:['ponytail','debug']})" in text
         for kind, role in (("explore", agent_catalog.EXPLORE_TOOLS), ("plan", agent_catalog.PLAN_TOOLS)):
             allowed, text = offered(only, kind, code_worker.HELPERS)
             assert allowed == set(role) | {"search_tools", "load_skill", "todo_write"}
@@ -119,6 +126,30 @@ def test_bad_argument_names_empty_schema_and_invalid_batches_never_reach_runner(
         assert message.startswith(call.split("(")[0]) and "e.g." in message, message
 
 
+def test_terminal_job_results_resolve_but_unknown_jobs_reject():
+    from app.command_render import render
+
+    def answer(name, args):
+        state = args["id"]
+        if state == "missing":
+            return "not found", {"status": "error", "kind": "not_found"}
+        return render({"status": state, "id": state, "out": "partial", "background": True,
+                       "error": "job stopped", "kind": "monitor", "event_count": 3}, tool=name)
+
+    text, trace = run_code("""
+const result = [];
+for (const id of ['timed_out','cancelled','lost','interrupted']) {
+    const job = await get_command_output({id});
+    result.push([job.status, job.id, job.output, job.error, job.event_count]);
+}
+result.push(await get_command_output('missing').catch(e => e.message));
+return result;""", Runner(answer))
+    assert trace["status"] == "done", text
+    result = json.loads(value_of(text))
+    assert result[:-1] == [[s, s, "partial", "job stopped", 3] for s in ("timed_out", "cancelled", "lost", "interrupted")]
+    assert "not found" in result[-1]
+
+
 def test_monitor_inspection_returns_job_state_not_the_settled_tool_or_advice():
     def answer(name, args):
         return ("status: running\nid: job\n\n[stderr]\nwarn\nMatching stdout lines are injected as events.",
@@ -162,8 +193,28 @@ def test_host_failure_stops_monitor_but_not_cleanup_or_independent_effects():
 const r = await Promise.allSettled([write_file('a', 'body'), monitor({description:'Watch',command:'status'}),
                                     kill_command({id:'job'}), todo_write({todos:[]})]);
 return r.map(x=> x.reason?.message || x.value);""", call)
-    assert seen == ["write_file", "todo_write", "kill_command"]
+    assert seen == ["write_file", "kill_command", "todo_write"]
     assert "Not run: write_file" in text
+
+
+def test_cleanup_unblocks_a_command_and_does_not_gate_unrelated_host_edits():
+    released = asyncio.Event()
+    seen = []
+
+    async def call(name, args):
+        seen.append(name)
+        if name == "run_terminal_command":
+            await asyncio.wait_for(released.wait(), 2)
+        if name == "kill_command":
+            released.set()
+            return "not found", {"status": "error"}
+        return "ok", {"status": "done"}
+
+    text, trace = run_code("""
+await Promise.allSettled([run_terminal_command({command:'wait',host:'one'}),
+                          kill_command({id:'other'}), write_file({host:'two', path:'a', content:'x'})]);""", call)
+    assert trace["status"] == "done", text
+    assert sorted(seen) == ["kill_command", "run_terminal_command", "write_file"]
 
 
 def test_independent_agents_can_start_and_be_stopped_while_another_spawn_waits():

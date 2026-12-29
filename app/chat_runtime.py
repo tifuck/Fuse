@@ -979,7 +979,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             subagent=is_child,
             subagent_type=kind,
             artifacts=artifacts_on,
-            memory=session["memory"] if code_only else memory_mode,
+            memory=session["memory"],
             memory_index=index,
             memory_project=bool(session["project_id"]),
             temp_dir=temp_dir,
@@ -1050,7 +1050,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             allow_spawn=allow_spawn,
             project_session=session["project_session"],
             artifacts=artifacts_on,
-            memory=session["memory"] if code_only else memory_mode,
+            memory=session["memory"],
             history=interactive,
         )
         if not coding or not CODE_MODE:
@@ -1059,8 +1059,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
         # A helper gets exactly the capabilities of this turn, before hiding direct tools.
         # read_result is worker-local and has no standalone schema.
         names = {s["function"]["name"] for s in found}
-        if session["memory"] != "full":
-            names.difference_update(("remember", "forget"))
         helpers = tuple(n for n in code_mode.HELPERS if n in names) + ("read_result",)
         session["code_helpers"] = helpers
         run_code = code_mode.schema_for(code_only, kind or "main", web="web_search" in tools, spawn=allow_spawn,

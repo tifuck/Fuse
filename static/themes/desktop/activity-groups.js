@@ -473,7 +473,10 @@ function consoleActivityRows(entries, msg, live) {
       // line until it ends, like any call.
       if (entry.trace.name === "run_code") {
         const calls = [];
-        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.parent === entry.trace.id) calls.push(entries[i++]);
+        while (i < entries.length && entries[i].type === "tool" && entries[i].trace.parent === entry.trace.id) {
+          const child = entries[i++];
+          if (!AGENT_TOOLS.has(child.trace.name)) calls.push(child);
+        }
         const key = deps.toolKey(entry.trace, entry.index);
         lead ??= key;
         if (!deps.toolPresentation(entry.trace, live).running) items.push({ type: "tool", entry, cls: null, key, calls });

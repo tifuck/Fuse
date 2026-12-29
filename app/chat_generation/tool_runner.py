@@ -167,7 +167,7 @@ def _gate_failure(job: ToolJob, jobs: list[ToolJob] = ()) -> str:
         # Moved there at its deadline, it may still change any host; started there, it was meant to run alongside.
         return "" if asked else "moved to the background and has not finished"
     if job.name == "run_code" and not any(
-            j.parent == job.event_id and j.name in _HOST_MUTATING_TOOLS and j.started for j in jobs):
+            j.parent == job.event_id and j.name in code_mode.MUTATING and j.started for j in jobs):
         return ""
     if status == "error":
         return "failed"
@@ -565,9 +565,6 @@ async def run_tools(
             latency_ms = int((time.monotonic() - started) * 1000)
             trace = dict(trace)
             job.loaded_skills = trace.pop("_fuse_loaded_skills", [])
-            if job.name == "load_skill" and len(running.get("preview", "")) > 80:
-                # Keep all the batch's names, not just one slug's worth.
-                trace["preview"] = running["preview"]
             image = trace.pop("image", None)
             if job.name == "read_file" and isinstance(image, dict) and not job.probe and trace.get("status") not in ("error", "interrupted"):
                 data = image.get("data")

@@ -49,9 +49,9 @@ def test_one_batch_skill_load_has_one_trace_and_keeps_both_names_for_compaction(
     install(uid, "second", body="Second guidance.\n")
     thread = chats.create_thread(uid, model="offline", tools=[mode])
     if mode == "code_none":
-        step = tool_call_frames([("s", "load_skill", {"names": ["first", "second"]})])
+        step = tool_call_frames([("s", "load_skill", {"names": ["first", "second"], "name": None, "file": None})])
     else:
-        step = code_call("const names = ['first','second']; await load_skill({names})", "s")
+        step = code_call("const names = ['first','second']; await load_skill({names, name:null, file:null, host:null})", "s")
     with fake_provider(step, text_frames("done")) as provider:
         _, run = run_async(run_turn(uid, "use both skills", thread=thread))
     assert run["status"] == "completed"

@@ -1,4 +1,5 @@
 import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
+import { catalogHtml, skillMarkdown } from '../../chat/traces/catalog.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function isSearchTool(name) {
@@ -261,18 +262,12 @@ function structuredToolHtml(trace, output) {
       if (!models.length && !data) return null;
       return kvListHtml(models.map((row) => ({ title: row.name || row.id, detail: [row.id, row.provider].filter(Boolean).join(", ") }))) || `<p class="chat-tool-note">No matching models.</p>`;
     }
-    if (name === "search_tools") {
-      const data = json();
-      if (!data) return null;
-      const loaded = [...(data.loaded || []), ...(data.already_loaded || [])];
-      return loaded.length ? kvListHtml(loaded.map((tool) => ({ title: tool }))) : `<p class="chat-tool-note">No tools loaded.</p>`;
-    }
+    if (name === "search_tools") return catalogHtml(json(), kvListHtml);
     // The list lives in the todo section; the row is its two lines.
     if (name === "todo_write") return "";
     if (name === "load_skill") {
-      const start = text.search(/^#\s/m);
-      if (start < 0) return null;
-      return `<div class="chat-tool-md chat-md">${deps.renderMarkdown(text.slice(start), false, [])}</div>`;
+      const body = skillMarkdown(text);
+      return body ? `<div class="chat-tool-md chat-md">${deps.renderMarkdown(body, false, [])}</div>` : null;
     }
     if (name === "write_file" && /^wrote\s/i.test(text) && !text.includes("\n")) return "";
     return null;
