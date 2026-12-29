@@ -308,9 +308,9 @@ def test_a_run_that_failed_inside_fuse_still_names_its_edits():
 
 # -- argument checks and error messages ------------------------------------------
 
-def _declared():
+def _declared(schema=code_mode.SCHEMA):
     """The parameters run_code's description declares for each helper: {name: {param: (type, optional)}}."""
-    desc = code_mode.SCHEMA["function"]["description"]
+    desc = schema["function"]["description"]
     out = {}
     # sh(command: string, a?: {...}) declares its options after the command.
     for m in re.finditer(r"declare function (\w+)\((?:command: string, )?a\??: \{", desc):
@@ -336,11 +336,16 @@ def _declared():
 
 
 def test_every_parameter_run_code_declares_is_one_the_real_tool_takes():
-    declared = _declared()
-    # The web, history and subagent helpers take their tools' arguments as they are; the description names them in a line.
+    # The catalog's short default still names these helpers in one line. The per-turn schema declares them.
     named = {"web_search", "fetch_url", "spawn_subagent", "get_subagent_output", "find_chat", "search_chats", "read_chat"}
     also = next(line for line in code_mode.SCHEMA["function"]["description"].splitlines() if line.startswith("Also: "))
-    assert set(declared) == (set(HELPERS) - named) | {"sh"} and all(name in also for name in named)
+    assert all(name in also for name in named)
+    schema = code_mode.schema_for(True, "main", helpers=HELPERS)
+    declared = _declared(schema)
+    assert "declare function list_subagents()" in schema["function"]["description"]
+    assert set(declared) == (set(HELPERS) - {"list_subagents"}) | {"sh"}
+    for name, params in _declared().items():
+        assert declared[name] == params
     declared["sh"]["command"] = ("string", False)
     for name, params in declared.items():
         real = code_mode._schema("run_terminal_command" if name == "sh" else name)["function"]["parameters"]
@@ -403,7 +408,8 @@ def test_every_refused_helper_call_names_the_helper_and_the_fix():
         "glob({pattern: '*', host: 'box', sort: 'name', depth: 1})": "glob has no argument depth",
         "sh({command: 'make', shell: 'bash'})": "run_terminal_command has no argument shell; it takes command",
         "sh('make', {dir: 'web'})": "run_terminal_command has no argument dir; it takes command",
-        "__h.__call('monitor', '{}')": "monitor is not available in run_code (available: read_file",
+        "__h.__call('monitor', '{}')": "monitor needs description",
+        "__h.__call('run_code', '{}')": "run_code is not available in run_code (available: read_file",
     }
     code = "const out = [];\n" + "".join(
         f"try {{ const r = await {js}; out.push(typeof r === 'string' && r.startsWith('{{') ? JSON.parse(r).error : 'ran'); }} "
@@ -550,6 +556,18 @@ def test_a_rejected_call_in_promise_all_stops_the_rest_and_says_how_many():
 
 
 # -- read_result -------------------------------------------------------------------
+
+def test_code_only_cut_note_offers_only_the_helper_and_both_forms_read_the_cut(kept, monkeypatch):
+    owner = (7, 70)
+    monkeypatch.setattr(code_mode, "VALUE_CHARS", 1000)
+    text, _ = asyncio.run(code_mode.run(json.dumps({"description": "Long value", "code": "'x'.repeat(2000)"}),
+                                        call=Runner(), only=True, owner=owner))
+    assert "await read_result(" in text and "as a call of its own" not in text
+    ident, = kept
+    text, _ = run_code(f'const id = "{ident}"; return [await read_result(id, {{limit: 2}}), '
+                       'await read_result({id, offset: 1999})]', Runner(), owner=owner)
+    assert json.loads(value_of(text)) == ["xx", "x"]
+
 
 def test_read_result_bounds_offsets_and_limits_and_names_bad_ones(kept):
     owner = (7, 70)

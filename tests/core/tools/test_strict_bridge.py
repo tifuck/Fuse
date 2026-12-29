@@ -1,0 +1,188 @@
+"""Real run_code worker, recording tools only. No commands or interactive effects run."""
+import asyncio
+import json
+import re
+
+from app import agent_catalog, chat_tools, code_mode, code_worker
+from tests.core.tools.test_code_mode import Runner, run_code, value_of
+from tests.core.tools.test_code_mode_repl import Moves
+
+
+CALLS = {
+    "search_tools": {"query": "skills"},
+    "load_skill": {"names": ["ponytail", "debug"], "host": "box"},
+    "propose_skill": {"name": "audit", "description": "Review", "body": "Review changes"},
+    "propose_task": {"name": "Check", "prompt": "Report", "trigger": {"kind": "daily", "at": "09:00"}},
+    "todo_write": {"todos": [{"content": "Read", "status": "completed"}]},
+    "monitor": {"description": "Watch progress", "command": "status", "pattern": "ready"},
+    "get_command_output": {"id": "job", "timeout_ms": 0},
+    "kill_command": {"id": "job"},
+    "list_subagents": {},
+    "kill_subagent": {"id": "agent", "reason": "Finished"},
+    "search_models": {"query": "glm"},
+    "remember": {"name": "format", "type": "project", "description": "Style", "body": "Two spaces"},
+    "recall": {"names": ["format"]},
+    "forget": {"name": "format"},
+    "create_artifact": {"title": "Guide", "path": "guide.md", "host": "box"},
+    "read_artifact": {"identifier": "guide", "offset": 1},
+    "edit_artifact": {"identifier": "guide", "edits": [{"old_string": "old", "new_string": "new"}]},
+    "update_artifact": {"identifier": "guide", "base_version": 2, "markdown": "Done"},
+}
+
+
+def test_registry_covers_all_tools_except_the_repl_itself_and_local_result_paging():
+    expected = set(agent_catalog.SCHEMAS) | set(chat_tools.SCHEMAS) | set(chat_tools.MEMORY_TOOL_IDS)
+    assert set(code_worker.HELPERS) == expected - {"run_code", "read_result"}
+    assert set(code_mode._EXAMPLE_ARGS) == set(code_worker.HELPERS)
+    assert code_mode.CODE_ONLY_DIRECT == {"run_code", "write_file", "search_replace"}
+    assert code_mode.CODE_ONLY_HIDDEN == (expected | {"read_result"}) - code_mode.CODE_ONLY_DIRECT
+    assert len(code_mode.CODE_ONLY_HIDDEN) == 32
+    assert set(code_worker.MUTATING) <= code_worker.CHECKPOINTED
+    assert (set(CALLS) - {"recall", "list_subagents", "search_models", "read_artifact"}
+            | {"spawn_subagent", "get_subagent_output"}) <= code_worker.CHECKPOINTED
+
+
+def test_per_turn_signatures_in_both_modes_match_permissions_and_do_not_leak_between_roles():
+    def offered(only, role, names):
+        schema = code_mode.schema_for(only, role, helpers=tuple(names))
+        text = schema["function"]["description"]
+        return set(re.findall(r"declare function (\w+)\(", text)) & set(code_worker.HELPERS), text
+
+    for only in (True, False):
+        allowed, text = offered(only, "main", (*code_worker.HELPERS, "read_result"))
+        assert allowed == set(code_worker.HELPERS)
+        assert "await load_skill({names:['ponytail','debug']})" in text and "declare function read_result(" in text
+        for kind, role in (("explore", agent_catalog.EXPLORE_TOOLS), ("plan", agent_catalog.PLAN_TOOLS)):
+            allowed, text = offered(only, kind, code_worker.HELPERS)
+            assert allowed == set(role) | {"search_tools", "load_skill", "todo_write"}
+            assert "declare function edit(" not in text and "spawn_subagent" not in text
+        allowed, text = offered(only, "main", ("recall", "search_tools", "read_result"))
+        assert allowed == {"recall", "search_tools"}
+        assert not any(name in text for name in ("remember", "forget", "web_search", "load_skill", "read_chat"))
+
+
+def test_every_new_helper_forwards_one_call_and_preserves_its_result_type():
+    structured = {"search_tools": {"skills": []}, "list_subagents": [{"id": "agent"}],
+                  "search_models": {"models": ["glm"]}, "recall": {"memories": []}}
+    commands = {"monitor": {"id": "job", "status": "running", "exit_code": None, "output": "ready"},
+                "get_command_output": {"id": "job", "status": "completed", "exit_code": 0, "output": "OK"}}
+
+    def answer(name, args):
+        if name == "monitor":
+            return "status: running\nid: job\n\nrecent output:\nready\nAdvice", {"status": "running", "output": "ready"}
+        if name == "get_command_output":
+            return "status: completed\nid: job\nexit_code: 0\n\nOK", {"status": "done", "exit_code": 0}
+        text = json.dumps(structured[name]) if name in structured else name
+        return text, {"status": "done"}
+
+    runner = Runner(answer)
+    code = ",\n".join(f"await {name}({json.dumps(args)})" for name, args in CALLS.items())
+    text, trace = run_code(f"return [{code}];", runner)
+    assert trace["status"] == "done" and trace["calls"] == 18, text
+    assert runner.calls == list(CALLS.items())
+    assert json.loads(value_of(text)) == [{**structured, **commands}.get(name, name) for name in CALLS]
+
+
+def test_non_json_results_and_skill_file_text_survive_and_failed_calls_throw():
+    def answer(name, args):
+        if name == "load_skill":
+            return "Reference text", {"status": "done"}
+        if name == "search_tools":
+            return '{"error":"not loaded"}', {"status": "error"}
+        return "plain text", {"status": "done"}
+
+    runner = Runner(answer)
+    text, _ = run_code("""
+const results = [await recall(), await list_subagents(), await search_models(),
+                 await load_skill({name: 'debug', file: 'docs.md'}), await load_skill('debug')];
+try { await search_tools({names: ['unknown']}); } catch (e) { results.push(e.message); }
+return results;""", runner)
+    results = json.loads(value_of(text))
+    assert results[:-1] == ["plain text"] * 3 + ["Reference text"] * 2
+    assert "search_tools" in results[-1] and "not loaded" in results[-1]
+    assert runner.calls[3:5] == [("load_skill", {"name": "debug", "file": "docs.md"}), ("load_skill", {"name": "debug"})]
+
+
+def test_bad_argument_names_empty_schema_and_invalid_batches_never_reach_runner():
+    runner = Runner()
+    bad = [f"{name}({{bogus: true}})" for name in CALLS]
+    bad += ["remember({name:'test'})", "forget()", "forget({name:42})", "recall({names:[null]})",
+            "monitor({description:'Watch'})", "load_skill()", "load_skill({names:[]})", "load_skill({name:'a',file:42})",
+            "load_skill({names:['a'],file:'doc'})", "load_skill({names:['a'],name:'b'})",
+            "load_skill({names:'a'})", "load_skill({names:[null]})", "load_skill({names:Array(9).fill('a')})"]
+    code = ",\n".join(f"await {call}.catch(e => e.message)" for call in bad)
+    text, trace = run_code(f"return [{code}]", runner)
+    assert trace["status"] == "done" and not runner.calls, text
+    messages = json.loads(value_of(text))
+    assert len(messages) == len(bad)
+    for call, message in zip(bad, messages):
+        assert message.startswith(call.split("(")[0]) and "e.g." in message, message
+
+
+def test_monitor_inspection_returns_job_state_not_the_settled_tool_or_advice():
+    def answer(name, args):
+        return ("status: running\nid: job\n\n[stderr]\nwarn\nMatching stdout lines are injected as events.",
+                {"status": "done", "execution_status": "running", "elapsed_ms": 3, "event_count": 1, "output": ""})
+
+    text, _ = run_code("await get_command_output('job', {timeout_ms:0})", Runner(answer))
+    assert json.loads(value_of(text)) == {"id": "job", "status": "running", "exit_code": None, "output": "",
+                                         "event_count": 1, "elapsed_ms": 3, "stderr": "warn"}
+
+
+def test_detached_snippet_cannot_invoke_interactive_or_control_helpers():
+    moves, runner = Moves(), Runner()
+    calls = ",\n".join(f"{name}({json.dumps(args)}).catch(e => e.message)" for name, args in CALLS.items())
+
+    async def go():
+        request = {"description": "Background calls", "background": True, "code": f"return Promise.all([{calls}])"}
+        text, _ = await code_mode.run(json.dumps(request), call=runner, kernel=("u", 1, ""),
+                                      background=moves.background, only=True)
+        return (await moves.jobs["j1"])[0] if moves.jobs else text
+
+    text = asyncio.run(go())
+    assert not moves.calls and not runner.calls
+    assert text.count("not available once run_code moved to the background") == len(CALLS)
+    assert "call it directly" not in text
+
+
+def test_host_failure_stops_monitor_but_not_cleanup_or_independent_effects():
+    seen = []
+    ready = asyncio.Event()
+
+    async def call(name, args):
+        seen.append(name)
+        if name == "write_file":
+            await asyncio.wait_for(ready.wait(), 2)
+            return "failed", {"status": "error"}
+        if name == "todo_write":
+            ready.set()
+        return "ok", {"status": "done"}
+
+    text, _ = run_code("""
+const r = await Promise.allSettled([write_file('a', 'body'), monitor({description:'Watch',command:'status'}),
+                                    kill_command({id:'job'}), todo_write({todos:[]})]);
+return r.map(x=> x.reason?.message || x.value);""", call)
+    assert seen == ["write_file", "todo_write", "kill_command"]
+    assert "Not run: write_file" in text
+
+
+def test_chat_effects_keep_order_within_each_resource_only():
+    groups = [("remember", "recall", "forget"), ("create_artifact", "edit_artifact", "read_artifact"),
+              ("todo_write", "todo_write"), ("kill_subagent", "list_subagents")]
+    entered, finished = [], []
+    ready = asyncio.Event()
+
+    async def call(name, args):
+        entered.append(name)
+        if len(entered) == len(groups):
+            assert set(entered) == {group[0] for group in groups}
+            ready.set()
+        await asyncio.wait_for(ready.wait(), 2)
+        finished.append(name)
+        return "ok", {"status": "done"}
+
+    calls = ",\n".join(f"{name}({json.dumps(CALLS[name])})" for group in groups for name in group)
+    text, trace = run_code(f"await Promise.all([{calls}]); 'done'", call)
+    assert trace["status"] == "done", text
+    for group in groups:
+        assert tuple(name for name in finished if name in group) == group
