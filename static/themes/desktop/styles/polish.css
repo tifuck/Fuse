@@ -116,7 +116,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* Their text reads at the work size, in the work greys. */
   & :is(.chat-step.is-dk-finish .dk-finish-line, .chat-step.is-dk-finish :is(.chat-step-open, .chat-console-report), .chat-error-continue, .chat-compact-mark) { font-size: var(--console-type); }
   & .chat-console-notice-text { color: var(--dk-mute, var(--mute)); }
-  & .chat-step.is-dk-finish .dk-finish-side { margin-left: 2px; color: var(--dk-mute, var(--mute)); font-size: inherit; }
+  & .chat-step.is-dk-finish .dk-finish-side { margin-left: 0; color: var(--dk-mute, var(--mute)); font-size: var(--console-type); }
   & .chat-compact-mark { border-color: var(--dk-card-line, var(--line)); color: var(--dk-mute, var(--mute)); }
   & .chat-compact-mark :is(b, strong) { color: var(--dk-soft); font-weight: 400; letter-spacing: 0; text-transform: none; }
   & .chat-compact-handoff > summary { margin: 0; list-style: none; cursor: pointer; }

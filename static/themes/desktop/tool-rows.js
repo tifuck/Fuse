@@ -152,9 +152,8 @@ function resultHtml(status) {
     if (edit && (edit[1] || edit[2])) {
       return [edit[1] && `<span class="dk-plus">+${edit[1]}</span>`, edit[2] && `<span class="dk-minus">−${edit[2]}</span>`].filter(Boolean).join(" ");
     }
-    return deps.consoleStatusHtml(text.replace(/^(Wrote \d[\d,]* lines?) to .+$/, "$1").replace(/^(Read|Found|Listed|Received|Did|Wrote|Created|Overwrote) (?=\d)/, "").replace(/^Ran (?=in the background)/, "")
+    return deps.consoleStatusHtml(text.replace(/^(Wrote \d[\d,]* lines?) to .+$/, "$1")
       .replace(/^Created .+ \(([^()]+)\)$/, "$1").replace(/^\((No output)\)$/, "$1").replace(/^Exit code (?=\d)/, "exit ")
-      .replace(/^\d+ search(?:es)? in /, "").replace(/^(?:Was still running|Still running)$/, "still running")
       .replace(/^(?:Error: )?artifact is at v\d+, not v\d+: it changed since you read it.*$/, "it changed after it was read")
       .replace(/^(?:Error: )?Unknown tool\b.*$/i, "")
       .replace(/^[a-z]+(?:_[a-z]+)+$/, (state) => state.replace(/_/g, " ")));
@@ -176,13 +175,13 @@ const ROW_ICON_PATHS = {
     other: '<circle cx="8" cy="8" r="2"/>',
   };
 const ROW_ICON_KIND = {
-    read_file: "read", read_transcript: "read", read_artifact: "read", search_replace: "edit", edit_artifact: "edit",
-    write_file: "write", copy_file: "write", create_artifact: "write", update_artifact: "write", grep: "search", glob: "search", list_dir: "list",
+    read_file: "read", read_transcript: "read", read_artifact: "read", read_chat: "read", read_result: "read", search_replace: "edit", edit_artifact: "edit",
+    write_file: "write", copy_file: "write", create_artifact: "write", update_artifact: "write", grep: "search", glob: "search", find_chat: "search", search_chats: "search", list_dir: "list",
     run_terminal_command: "shell", kill_command: "shell", get_command_output: "wait", monitor: "wait", fetch_url: "fetch", run_code: "code",
   };
 // Kinds the row draws with the step glyphs the theme already has.
 const ROW_STEP_ICON = {
-    todo_write: "todo", remember: "memory", recall: "memory", forget: "memory", load_skill: "skill", propose_skill: "skill", propose_task: "skill", search_models: "model",
+    todo_write: "todo", remember: "memory", recall: "memory", forget: "memory", load_skill: "skill", propose_skill: "skill", propose_task: "skill", search_models: "model", search_tools: "tools",
   };
 function rowIconHtml(trace) {
     const step = trace && ROW_STEP_ICON[trace.name];
@@ -206,7 +205,7 @@ function errorLine(text, target) {
 // "Interrupted · stopped; the process may still be running" ->
 // "Stopped before it finished. The process may still be running."
 function stopWord(text) {
-    return /^Interrupted · stopped/.test(text) ? "Stopped" : "Interrupted";
+    return /^Interrupted · stopped by user/.test(text) ? "stopped by user" : "stopped";
   }
 function stopNote(text) {
     const rest = String(text).replace(/^Interrupted · /, "");
@@ -293,7 +292,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // A failure keeps its reason on the line too.
       const exit = deps.shellExitCode(trace);
       const status = opts.oneLine && running
-        ? (deps.toolBackground(trace) ? "in the background" : presentation.statusLabel === "Stopping" ? "Stopping…" : "")
+        ? (deps.toolBackground(trace) ? "running in background" : presentation.statusLabel === "Stopping" ? "stopping…" : "")
         : stopText ? (deps.rowSaysStopped(trace, presentation) ? "" : stopWord(stopText))
         : fold.status || (opts.oneLine && (failed || dotState === "error")
           ? (exit !== null && exit !== 0 ? `Exit code ${exit}` : deps.ccNotRun(trace).replace(/^Not run: /, "") || errorLine(trace.error || trace.summary || trace.output, trace.path || trace.url) || "failed")

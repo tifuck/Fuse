@@ -455,6 +455,8 @@ export function createDesktopTheme(runtime) {
     get toolPresentation() { return rowPresentation; },
     get toolStepHtml() { return theme.toolStepHtml; },
     get tracesSig() { return runtime.tracesSig; },
+    get consoleResultLine() { return theme.consoleResultLine; },
+    get consoleStatusHtml() { return theme.consoleStatusHtml; },
   }));
   Object.assign(theme, createTranscript({
     get agentRun() { return runtime.agentRun; },

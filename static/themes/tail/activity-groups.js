@@ -1,3 +1,4 @@
+import { skillTally } from '../../chat/traces/results.js';
 import { transcriptTools } from '../../chat/traces/semantics.js';
 
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
@@ -526,7 +527,7 @@ function skillsHeadHtml(run, live) {
     const running = run.some(({ entry }) => deps.toolPresentation(entry.trace, live).running);
     const state = running ? "running" : "done";
     const line = `<span class="chat-console-call"><span class="chat-tool-action">skill</span><span class="chat-console-paren">(</span>` +
-      `<span class="chat-console-val">${run.length} skills</span><span class="chat-console-paren">)</span></span>`;
+      `<span class="chat-console-val">${skillTally(run.map(({ entry }) => entry.trace))}</span><span class="chat-console-paren">)</span></span>`;
     return (
       `<li class="chat-step is-console-call is-skill is-${state}" data-tool="load_skill" data-state="${state}" data-step="skills-${deps.escapeHtml(run[0].key)}">` +
       `<span class="chat-step-node" aria-hidden="true"></span><div class="chat-step-main">${deps.toolHeadHtml({ line, expandable: false, contextHost: "" })}</div></li>`

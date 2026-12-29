@@ -363,13 +363,45 @@ export function spawnCounts(traces) {
 }
 
 // The script footer includes calls omitted from the tree. Keep its totals,
-// but split the single spawn tool by what it actually did.
-export function scriptCallCounts(footer, calls) {
+// but split the single spawn tool by what it actually did, and count apart the
+// images it viewed. failed(trace) leaves out calls that did not do what the
+// words say; todo updates draw no row, so they are not counted either.
+const LIST_KINDS = { Hosts: "list_hosts", Skills: "list_skills", Providers: "list_providers", Memories: "list_memories", Chats: "list_chats" };
+function listingKind(trace) {
+  if (!trace) return "";
+  const query = String(trace.query || "").trim().toLowerCase();
+  if (trace.name === "search_tools") {
+    const label = query || String(trace.preview || "").toLowerCase();
+    if (["hosts", "host", "machines"].includes(label)) return LIST_KINDS.Hosts;
+    if (["skills", "skill"].includes(label)) return LIST_KINDS.Skills;
+  }
+  if (trace.name === "search_models" && trace.preview === "providers") return LIST_KINDS.Providers;
+  if (trace.name === "recall" && trace.title === "index") return LIST_KINDS.Memories;
+  if (trace.name === "find_chat" && trace.status !== "error" && !query) return LIST_KINDS.Chats;
+  return "";
+}
+
+export function scriptCallCounts(footer, calls, failed = () => false) {
   const counts = new Map(footer);
+  counts.delete("todo_write");
   for (const { trace } of calls) {
     const name = trace.backgroundResult && !trace.agentReport ? "get_command_output" : trace.name;
     if (!footer.length) counts.set(name, (counts.get(name) || 0) + 1);
-    if (name !== "spawn_subagent" || !counts.get(name)) continue;
+    if (!counts.get(name)) continue;
+    if (failed(trace)) {
+      counts.set(name, counts.get(name) - 1);
+      continue;
+    }
+    if (name === "read_file" && trace.image) {
+      counts.set(name, counts.get(name) - 1);
+      counts.set("view_image", (counts.get("view_image") || 0) + 1);
+    }
+    const listKind = listingKind(trace);
+    if (listKind) {
+      counts.set(name, counts.get(name) - 1);
+      counts.set(listKind, (counts.get(listKind) || 0) + 1);
+    }
+    if (name !== "spawn_subagent") continue;
     const action = spawnAction(trace);
     if (action !== "steered" && action !== "resumed") continue;
     counts.set(name, counts.get(name) - 1);
@@ -385,7 +417,7 @@ export function resultLabel(trace) {
   if (trace.status === "error") return "failed";
   const exit = shellExitCode(trace);
   if (exit !== null && exit !== 0) return `exit ${exit}`;
-  return trace.name === "monitor" ? "ended" : "finished";
+  return "finished";
 }
 
 function deliveryItems(text) {

@@ -1,13 +1,15 @@
 import { openAgentHtml } from '../agent-report.js';
+import { listingName } from '../../chat/traces/results.js';
 import { lookupVerbs } from '../../chat/traces/history.js';
 // tool-headers presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function consoleVerb(name, trace) {
+    const list = listingName(trace);
+    if (list) return list;
     if (Object.hasOwn(lookupVerbs, name)) return lookupVerbs[name];
     if (name === "fuse-steer") return "Notice";
     {
       if (name === "grep" || name === "glob") return "Search";
-      if (name === "spawn_subagent") return deps.ccAgentType(trace);
       if (name === "run_terminal_command" && deps.ccSedEdit(deps.displayCommand(trace))) return "Update";
     }
     if (deps.isSearchTool(name)) return "Web Search";
@@ -28,15 +30,16 @@ function consoleVerb(name, trace) {
     if (name === "run_code") return "Code";
     if (name === "search_models") return "Models";
     if (name === "load_skill") return "Skill";
-    if (name === "propose_skill") return "Draft";
-    if (name === "propose_task") return "Task";
+    if (name === "propose_skill") return "Draft Skill";
+    if (name === "propose_task") return "Draft Task";
     if (name === "grep") return "Grep";
     if (name === "glob") return "Glob";
     if (name === "todo_write") return "Update Todos";
     if (name === "remember") return "Remember";
     if (name === "recall") return "Recall";
     if (name === "forget") return "Forget";
-    if (name === "create_artifact" || name === "update_artifact" || name === "edit_artifact" || name === "read_artifact") return "Artifact";
+    const artifact = /^(create|update|edit|read)_artifact$/.exec(name);
+    if (artifact) return `${artifact[1][0].toUpperCase()}${artifact[1].slice(1)} Artifact`;
     if (name === "search_tools") return "Tools";
     if (name === "read_transcript") return "Transcript";
     // A name no view knows (a tool that does not exist) reads Tool(its name) (consoleCallHtml).
@@ -75,7 +78,7 @@ function toolHeadHtml({ line, title, result, running, failed, interrupted, expan
       : openRow
         ? `<span class="chat-step-caret" aria-hidden="true">${deps.STEP_CHEVRON}</span>`
         : toolCaretHtml(false);
-    const outcome = result ? `<span class="chat-console-took chat-console-stat">${deps.escapeHtml(result)}</span>` : "";
+    const outcome = result ? `<span class="chat-console-took chat-console-stat chat-state">${deps.escapeHtml(result)}</span>` : "";
     return `<div class="chat-step-head">${copy}${outcome}${toolStateHtml(running, failed, interrupted, statusLabel)}${toolOpenHtml(openKind, openId)}${caret}` +
       (contextHost && !openId ? `<span class="chat-step-host" title="Machine ${deps.escapeHtml(contextHost)}">@${deps.escapeHtml(contextHost)}</span>` : "") + `</div>`;
   }

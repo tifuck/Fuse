@@ -194,7 +194,12 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       const expandable = !verbose && Boolean(fold.full || command);
       // A finished write or edit is one line, as in Desktop and Tail:
       // Update(path) +3 −1, Write(path) 1.4 KB. Its diff opens under it.
-      const stat = !verbose && !running && !failed && !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleFileStatHtml(fold.status) : "";
+      // So is any count, measure or state: Models(glm) 15 models. Only output,
+      // errors and what a live call is doing go on the line under it.
+      const outputs = ["run_code", "run_terminal_command", "get_command_output"].includes(trace.name);
+      const beside = !verbose && !running && !failed && !trace.backgroundResult && Boolean(fold.status) && !preview && deps.consoleCallState(trace, presentation) !== "error" &&
+        (deps.isState(fold.status) ? trace.name !== "run_code" : !outputs);
+      const stat = !beside ? "" : !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleFileStatHtml(fold.status) : fold.statusHtml ?? deps.consoleStatusHtml(fold.status);
       const head = deps.toolHeadHtml({
         ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose) + (stat ? `<span class="chat-console-took chat-console-stat"> ${stat}</span>` : ""), title: toolTitle(trace, label), expandable, open: revealed, openKind, openId,
         result: trace.backgroundResult ? resultLabel(trace) : "", contextHost: "",
@@ -207,7 +212,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // Opened, a command reads top to bottom: "$ command", its output, then
       // how it ended. The folded line says the last first. Any other call
       // that words its line differently opened keeps it on top.
-      const openStatus = fold.openStatus && !verbose ? fold.openStatusHtml ?? deps.consoleStatusHtml(fold.openStatus) : "";
+      const openStatus = fold.openStatus && !verbose && !stat ? fold.openStatusHtml ?? deps.consoleStatusHtml(fold.openStatus) : "";
       const openLine = openStatus ? `<div class="chat-console-result-text is-open-only">${openStatus}</div>` : "";
       // A pending call names its deadline at the end of the line under it
       // ("Waiting for output… (timeout: 2m)"), and that line exists even when

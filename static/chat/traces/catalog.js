@@ -1,24 +1,33 @@
-// A nested search_tools describes helpers; only the direct tool can load a pack.
-export function catalogSummary(trace) {
-  const label = String(trace.query || trace.preview || "").toLowerCase();
-  if (["hosts", "host", "machines"].includes(label)) return "Listed connected hosts";
-  if (["skills", "skill"].includes(label)) return "Listed installed skills";
-  if (trace.preview === "index") return trace.parent ? "Listed available helpers" : "Listed available tools";
-  if (trace.parent) return trace.preview === "No matching helpers" ? trace.preview : "Checked available helpers";
-  const loaded = String(trace.preview || "").split(",").filter((v) => v.trim()).length;
-  return loaded ? `${loaded} tool${loaded === 1 ? "" : "s"} loaded` : "Checked available tools";
+function hostRows(text) {
+  const raw = String(text || "").trim();
+  const bound = (raw.match(/^This chat is bound to (\S+)/m) || [])[1] || "";
+  const rows = [];
+  for (const line of raw.split("\n")) {
+    const m = line.match(/^- (\S+)\s+(.+)$/);
+    if (!m) continue;
+    const [, alias, rest] = m;
+    const info = rest.replace(/^connector\s+/, "").replace(/\s{2,}/g, " · ");
+    rows.push({ title: alias, detail: alias === bound ? `bound · ${info}` : info });
+  }
+  return rows;
 }
 
-export function catalogHtml(data, kvListHtml) {
-  if (!data) return null;
+export function catalogHtml(data, kvListHtml, text = "") {
+  if (!data) {
+    const hosts = hostRows(text);
+    if (hosts.length) return kvListHtml(hosts, hosts.length);
+    if (/^No .*hosts\b/i.test(String(text || "").trim())) return '<p class="chat-tool-note">No connected hosts.</p>';
+    return null;
+  }
   const skills = Array.isArray(data.skills);
   const entries = skills ? data.skills : data.index || data.tools;
   if (Array.isArray(entries)) {
     const rows = entries.map((entry) => ({ title: entry?.name || entry?.slug, detail: entry?.description }));
-    return kvListHtml(rows, rows.length) || `<p class="chat-tool-note">${skills ? "No enabled skills." : "No matching helpers."}</p>`;
+    const omitted = Number(data.omitted) || 0;
+    return kvListHtml(rows, rows.length, omitted) || `<p class="chat-tool-note">${skills ? "No enabled skills." : "No matching helpers."}</p>`;
   }
   const loaded = [...(data.loaded || []), ...(data.already_loaded || [])];
-  return kvListHtml(loaded.map((title) => ({ title }))) || `<p class="chat-tool-note">No tools loaded.</p>`;
+  return kvListHtml(loaded.map((title) => ({ title }))) || '<p class="chat-tool-note">No tools loaded.</p>';
 }
 
 export function skillMarkdown(text) {
@@ -29,8 +38,19 @@ export function skillMarkdown(text) {
 }
 
 // Nested recall returns structured JSON so JS can inspect entries without parsing markdown.
-export function memoryHtml(data, kvListHtml, renderMarkdown) {
-  if (!data || !Array.isArray(data.memories)) return null;
+export function memoryHtml(data, kvListHtml, renderMarkdown, text = "") {
+  if (!data) {
+    const rows = [];
+    let scope = "";
+    for (const line of String(text || "").split("\n")) {
+      if (/^Global memories:/i.test(line)) { scope = "global"; continue; }
+      if (/^This project's memories:/i.test(line)) { scope = "project"; continue; }
+      const m = line.match(/^- (\S+) \[([^\]]+)\]\s+[—-]\s+(.+)$/);
+      if (m) rows.push({ title: m[1], detail: [m[2], scope, m[3]].filter(Boolean).join(" · ") });
+    }
+    return rows.length ? kvListHtml(rows, rows.length) : null;
+  }
+  if (!Array.isArray(data.memories)) return null;
   const missing = Array.isArray(data.missing) ? data.missing.filter((name) => typeof name === "string" && name) : [];
   const hasBodies = data.memories.some((item) => typeof item?.body === "string");
   if (hasBodies || missing.length) {
@@ -48,5 +68,5 @@ export function memoryHtml(data, kvListHtml, renderMarkdown) {
     title: item?.name,
     detail: [item?.type, item?.scope, item?.description].filter(Boolean).join(" · "),
   }));
-  return kvListHtml(rows, rows.length) || `<p class="chat-tool-note">No saved memories.</p>`;
+  return kvListHtml(rows, rows.length) || '<p class="chat-tool-note">No saved memories.</p>';
 }

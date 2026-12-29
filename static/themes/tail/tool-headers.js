@@ -1,20 +1,22 @@
 import { openAgentHtml } from '../agent-report.js';
+import { listingName } from '../../chat/traces/results.js';
 import { lookupVerbs } from '../../chat/traces/history.js';
 // tool-headers presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 // Tail: the verb column is one short lower-case word.
-const TAIL_VERBS = { Bash: "run", Update: "edit", "Web Search": "web", "Update Todos": "todos", "Stop Task": "stop", Monitor: "watch", Transcript: "history" };
+const TAIL_VERBS = { Bash: "run", Update: "edit", "Web Search": "web", "Update Todos": "todos", "Stop Task": "stop", Monitor: "watch", Transcript: "history", "Find Chat": "chats", "Search Chats": "chats", "Read Chat": "chat" };
 function consoleVerb(name, trace) {
     const verb = baseVerb(name, trace);
     return TAIL_VERBS[verb] || verb.toLowerCase();
   }
 
 function baseVerb(name, trace) {
+    const list = listingName(trace);
+    if (list) return list;
     if (Object.hasOwn(lookupVerbs, name)) return lookupVerbs[name];
     if (name === "fuse-steer") return "Notice";
     {
       if (name === "grep" || name === "glob") return "Search";
-      if (name === "spawn_subagent") return deps.ccAgentType(trace);
       if (name === "run_terminal_command" && deps.ccSedEdit(deps.displayCommand(trace))) return "Update";
     }
     if (deps.isSearchTool(name)) return "Web Search";

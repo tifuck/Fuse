@@ -28,8 +28,8 @@ function consoleVerb(name, trace) {
     if (name === "run_code") return "Code";
     if (name === "search_models") return "Models";
     if (name === "load_skill") return "Skill";
-    if (name === "propose_skill") return "Draft";
-    if (name === "propose_task") return "Task";
+    if (name === "propose_skill") return "Draft Skill";
+    if (name === "propose_task") return "Draft Task";
     if (name === "grep") return "Grep";
     if (name === "glob") return "Glob";
     if (name === "todo_write") return "Todos";

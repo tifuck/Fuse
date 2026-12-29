@@ -1,3 +1,4 @@
+import { listingName } from '../../chat/traces/results.js';
 // shell-semantics presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function ccShellSegments(command, singlePipeline = false) {
@@ -134,7 +135,8 @@ function ccToolClass(trace) {
     if (name === "grep" || name === "glob") return { kind: "search" };
     if (name === "list_dir") return { kind: "list" };
     if ((name === "search_tools" || name === "todo_write") && ["error", "failed"].includes(trace.status)) return null;
-    if (name === "search_tools") return { kind: "silent" };
+    // Loading tools is plumbing; a list of hosts or skills is something the user asked about.
+    if (name === "search_tools") return ["Hosts", "Skills"].includes(listingName(trace)) ? null : { kind: "silent" };
     if (name === "todo_write") return { kind: "silent" };
     if (name === "run_terminal_command") {
       if (trace.platform === "windows") return { kind: "bash" };
@@ -165,7 +167,7 @@ function ccExitMeaning(command, code) {
         break;
       }
       if (sub === "diff") note = "Files differ";
-      if (sub === "grep") note = "No matches found";
+      if (sub === "grep") note = "0 matches";
     }
     if (note === undefined) return { isError: true, message: "" };
     return { isError: code >= 2, message: code === 1 ? note : "" };
@@ -276,7 +278,7 @@ const CC_GLAB_MR = [["create", "created"], ["update", "edited"], ["merge", "merg
     ["close", "closed"], ["reopen", "reopened"]].map(([sub, action]) => [new RegExp(`\\bglab\\s+mr\\s+${sub}\\b`), action]);
 
 const CC_EXIT_NOTES = {
-    grep: "No matches found", rg: "No matches found", egrep: "No matches found", fgrep: "No matches found",
+    grep: "0 matches", rg: "0 matches", egrep: "0 matches", fgrep: "0 matches",
     find: "Some directories were inaccessible", diff: "Files differ", test: "Condition is false", "[": "Condition is false",
   };
 

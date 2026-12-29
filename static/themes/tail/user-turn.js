@@ -12,7 +12,7 @@ function consoleWakeNoticeHtml(trace) {
     const events = Number(trace.event_count) || 0;
     if (stopped || state === "timed_out") { text = "stopped"; tone = "gold"; }
     else if (trace.status === "done") {
-      text = events ? "ended" : "ended, no output";
+      text = "finished";
       tone = "green";
     }
     else { text = `failed${exit !== null ? ` (exit ${exit})` : ""}`; tone = "red"; }
@@ -21,9 +21,9 @@ function consoleWakeNoticeHtml(trace) {
     return (
       `<li class="chat-step is-console-notice is-${tone}" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-console-notice-text tail-note-call"><span class="tail-note-verb">monitor</span>` +
+      `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-console-notice-text tail-note-call"><span class="tail-note-verb">watch</span>` +
       `<span class="tail-note-subject">${deps.escapeHtml(label)}</span></span><span class="tail-note-leader" aria-hidden="true"></span>` +
-      `<span class="tail-note-result">${deps.escapeHtml(text)}${detail ? `<span class="chat-console-dim">${deps.escapeHtml(detail)}</span>` : ""}</span></div></div></li>`
+      `<span class="tail-note-result">${detail ? `<span class="chat-console-dim">${deps.escapeHtml(detail.trim())}</span> ` : ""}${deps.consoleStatusHtml(text + (events ? `, ${events} ${events === 1 ? "event" : "events"}` : ""))}</span></div></div></li>`
     );
   }
 

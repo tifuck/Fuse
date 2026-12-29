@@ -1,3 +1,4 @@
+import { skillTally } from '../../chat/traces/results.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
@@ -533,7 +534,9 @@ function scriptRowHtml(item, live, openMap) {
     const presentation = deps.toolPresentation(trace, live);
     const open = deps.stepOpenAt(openMap, key);
     const parts = deps.codeRunParts(trace);
-    const total = parts.calls.length ? parts.calls.reduce((n, [, k]) => n + k, 0) : calls.length;
+    // Subagent calls and todo updates draw no row here, so they are no step.
+    const ran = parts.calls.filter(([name]) => name !== "todo_write" && !AGENT_TOOLS.has(name));
+    const total = parts.calls.length ? ran.reduce((n, [, k]) => n + k, 0) : calls.length;
     // Steps, as the summary line counts them; a syntax error names its line.
     const steps = `${total} ${total === 1 ? "step" : "steps"}`;
     const notRun = deps.ccNotRun(trace);
@@ -576,7 +579,7 @@ function scriptRowHtml(item, live, openMap) {
     const rows = parts.code ? [codeRowHtml(trace, parts, `${key}:code`, deps.stepOpenAt(openMap, `${key}:code`), own)] : [];
     for (let at = 0; at < calls.length;) {
       let end = at;
-      const reading = (c) => c && c.trace.name === "read_file" && deps.toolPresentation(c.trace, live).state === "done";
+      const reading = (c) => c && c.trace.name === "read_file" && !c.trace.image && deps.toolPresentation(c.trace, live).state === "done";
       while (reading(calls[end])) end += 1;
       if (end - at >= 3) {
         rows.push(readsRowHtml(calls.slice(at, end), live, openMap));
@@ -642,12 +645,12 @@ function loadedSkill(entry, live) {
 // row per skill: its name, then what it is for. Each opens to its body.
 function skillsRowHtml(item, live, openMap) {
     const line = `${deps.rowIconHtml(item.entry.trace)}<span class="chat-console-call"><span class="chat-tool-action">Loaded</span><span class="chat-console-paren">(</span>` +
-      `<span class="chat-console-val"><span class="dk-base">${item.skills.length} skills</span></span><span class="chat-console-paren">)</span></span>`;
+      `<span class="chat-console-val"><span class="dk-base">${skillTally(item.skills.map((c) => c.trace))}</span></span><span class="chat-console-paren">)</span></span>`;
     const rows = item.skills.map((c) => {
       const k = deps.toolKey(c.trace, c.index);
-      const about = deps.ccFlat(c.trace.summary);
+      const about = deps.consoleResultLine(c.trace, deps.toolPresentation(c.trace, live)) || deps.ccFlat(c.trace.summary);
       const own = `<span class="chat-console-call"><span class="chat-console-val">${deps.escapeHtml(deps.ccFlat(c.trace.preview) || "skill")}</span></span>` +
-        (about ? `<span class="chat-console-result-text">${deps.escapeHtml(about)}</span>` : "");
+        (about ? `<span class="chat-console-result-text">${deps.consoleStatusHtml(about)}</span>` : "");
       return deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true, line: own });
     }).join("");
     return boxRowHtml(item.key, line, `<ol class="chat-timeline dk-script-calls">${rows}</ol>`, deps.stepOpenAt(openMap, item.key));
@@ -700,7 +703,7 @@ const AGENT_TOOLS = new Set(["spawn_subagent", "get_subagent_output", "kill_suba
 const OTHER_KIND = {
     search_chats: "chat-search", find_chat: "chat-lookup", read_chat: "chat-read", read_result: "result",
     fetch_url: "fetch", monitor: "monitor", get_command_output: "wait", kill_command: "stop", load_skill: "skill",
-    propose_skill: "draft", propose_task: "draft", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
+    propose_skill: "draft", propose_task: "task-draft", search_tools: "listing", create_artifact: "artifact", update_artifact: "artifact", edit_artifact: "artifact",
     read_artifact: "artifact-read", remember: "remember", recall: "recall", forget: "forget",
     read_transcript: "transcript", search_models: "models", run_code: "script", copy_file: "copy",
   };
@@ -710,7 +713,7 @@ const OTHER_WORDS = {
     fetch: ["fetched", "fetching", "page", "pages"], web: ["ran", "running", "web search", "web searches"],
     monitor: ["started", "starting", "monitor", "monitors"], wait: ["waited on", "waiting on", "command", "commands"],
     stop: ["stopped", "stopping", "command", "commands"], skill: ["loaded", "loading", "skill", "skills"],
-    draft: ["drafted", "drafting", "skill", "skills"], artifact: ["built", "building", "artifact", "artifacts"],
+    draft: ["drafted", "drafting", "skill", "skills"], "task-draft": ["drafted", "drafting", "task", "tasks"], listing: ["checked", "checking", "list", "lists"], artifact: ["built", "building", "artifact", "artifacts"],
     "artifact-read": ["read", "reading", "artifact", "artifacts"], remember: ["saved", "saving", "memory", "memories"],
     recall: ["recalled", "recalling", "memory", "memories"], forget: ["forgot", "forgetting", "memory", "memories"],
     transcript: ["read", "reading", "transcript", "transcripts"],
