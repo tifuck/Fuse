@@ -420,6 +420,13 @@ export function resultLabel(trace) {
   return "finished";
 }
 
+// The error a delivered result adds under its output: "" when the output, or
+// how the row says it ended ("exit 4", "timed out"), already is that error.
+export function resultError(trace, output) {
+  const error = String(trace.error || "");
+  return String(output || "").includes(error) || [trace.state, resultLabel(trace)].includes(error) ? "" : error;
+}
+
 function deliveryItems(text) {
   return envelopeItems(text).map((item) => item.tag === "task"
     ? { kind: "task", report: parseTaskReport(item) }

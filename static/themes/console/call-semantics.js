@@ -1,4 +1,4 @@
-import { shortError } from '../../chat/traces/results.js';
+import { shortError, withoutErrorLine } from '../../chat/traces/results.js';
 // call-semantics presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function consoleFreezeThoughtTimes(msg, live) {
@@ -211,17 +211,19 @@ function ccErrorFold(lines, tail = false) {
     if (!all.length) all.push("failed");
     // A provider failure (a subagent's model call) reads like the chat's error card.
     all[0] = deps.providerErrorLine(all[0]).replace(/^Error:\s*/i, "").trim() || "failed";
-    const rest = all.slice(1);
+    const rest = tail ? withoutErrorLine(all.slice(1), all[0]) : all.slice(1);
     const html = (rows) => `<div class="chat-console-lines is-error">${rows.map((line) => `<div class="chat-console-stdout">${deps.renderAnsi(line) || " "}</div>`).join("")}</div>`;
     // Folded: a few words only; opened: the full error and any output.
     const status = shortError(all[0]);
     const fullLine = ccFlat(all[0]);
     const cut = status !== fullLine;
+    // The whole error prints once: beside its output, or as the body itself.
+    if (cut && !rest.some((line) => line.trim())) return { status, preview: "", full: html([fullLine]), errorDetail: true, keep: true };
     return {
       status,
       ...(tail || cut ? { openStatus: fullLine } : {}),
       preview: "",
-      full: rest.some((line) => line.trim()) ? html(rest) : cut ? html([fullLine]) : "",
+      full: rest.some((line) => line.trim()) ? html(rest) : "",
       keep: true,
     };
   }

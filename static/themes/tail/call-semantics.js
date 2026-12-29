@@ -1,4 +1,4 @@
-import { shortError } from '../../chat/traces/results.js';
+import { shortError, withoutErrorLine } from '../../chat/traces/results.js';
 // call-semantics presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function consoleFreezeThoughtTimes(msg, live) {
@@ -211,7 +211,7 @@ function ccErrorFold(lines, tail = false) {
     if (!all[0]) all[0] = "failed";
     // A provider failure (a subagent's model call) reads like the chat's error card.
     all[0] = deps.providerErrorLine(all[0]).replace(/^Error:\s*/i, "").trim() || "failed";
-    const rest = all.slice(1);
+    const rest = tail ? withoutErrorLine(all.slice(1), all[0]) : all.slice(1);
     const html = (rows) => `<div class="chat-console-lines is-error">${rows.map((line) => `<div class="chat-console-stdout">${deps.renderAnsi(line) || " "}</div>`).join("")}</div>`;
     return { status: shortError(all[0]), preview: "", full: html(tail ? [...rest, all[0]] : all), errorDetail: true };
   }

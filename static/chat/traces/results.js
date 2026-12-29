@@ -190,6 +190,27 @@ export function resultHtml(text, escapeHtml) {
   return `<span class="chat-state${tone}">${escapeHtml(state)}</span>${bold(said.slice(state.length))}`;
 }
 
+// What a call's row opens to, without what its line already says (a draft's
+// name, a search's tally, a subagent's task) and without a preview that only
+// starts the summary under it.
+export function bodyText(trace, clean) {
+  const line = ["load_skill", "propose_skill", "propose_task", "search_chats"].includes(trace.name) ? trace.preview
+    : trace.name === "spawn_subagent" ? trace.description : "";
+  const said = [line, "still running", "background task started"].map((text) => String(text || "").trim());
+  const text = (value) => said.includes(String(value || "").trim()) ? "" : String(value || "");
+  if (typeof trace.output === "string" && trace.output) return text(trace.output) && clean(trace.output);
+  const [preview, summary] = [text(trace.preview), text(trace.summary)];
+  return [summary.startsWith(preview.trim()) ? "" : preview, summary].filter((value) => value.trim()).join("\n\n");
+}
+
+// A command's output without its last line when that line is the error again:
+// the row prints the error itself, once.
+export function withoutErrorLine(lines, error) {
+  const plain = (text) => String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/^\s*Error:\s*/i, "").replace(/\s+/g, " ").trim();
+  const at = lines.findLastIndex((line) => line.trim());
+  return at >= 0 && plain(lines[at]) === plain(error) ? lines.slice(0, at) : lines;
+}
+
 // Short, scannable error for a folded row — no "Error: " prefix, just a few words;
 // the full error opens when the row is expanded.
 export function shortError(text, trace = null) {

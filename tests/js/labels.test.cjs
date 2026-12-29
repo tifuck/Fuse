@@ -518,12 +518,51 @@ test('a Console folded error is its first sentence, cut short; the open keeps it
   const long = "Unknown tool 'read_result'. read_result is a function inside run_code's code, not a tool: call it there.";
   const fold = ccErrorFold([long]);
   assert.equal(fold.status, 'unknown tool');
-  assert.equal(fold.openStatus, long);
-  assert.ok(fold.full, 'the row opens to the whole error');
+  assert.equal((fold.full + (fold.openStatus || '')).split(long).length - 1, 1, 'the row opens to the whole error, once');
+  assert.equal(fold.errorDetail, true, 'which takes the place of the short one');
   assert.ok(ccErrorFold(['x'.repeat(200)]).status.length <= 36);
   const short = ccErrorFold(['HTTP 404']);
   assert.equal(short.status, 'HTTP 404');
   assert.equal(short.full, '', 'a short error has nothing to open');
+});
+
+test('a row prints its error once, whatever its output repeats, in every theme', async () => {
+  const { wakeStepTrace } = await import('../../static/chat/traces/semantics.js');
+  const long = 'the connector refused the request because the remote side closed its stream before the reply was complete';
+  const failed = { running: false, failed: true, interrupted: false };
+  for (const theme of ['console', 'tail', 'desktop']) {
+    const deps = { providerErrorLine: String, renderAnsi: String, escapeHtml: String, ccFlat: (text) => String(text || '').replace(/\s+/g, ' ').trim(),
+      cleanToolOutput: (_trace, text) => text, executionState: (trace) => trace.execution_status || '', executionIdentity: () => 'j1', toolBackground: () => false,
+      shellExitCode: () => null, ccExitMeaning: () => ({}), displayCommand: (trace) => trace.command, consoleTruncationNote: () => '', ccDuration: String,
+      consoleDetailHtml: (trace) => trace.output };
+    Object.assign(deps, (await import(`../../static/themes/${theme}/call-semantics.js`)).create(deps));
+    const { consoleOnlyFold, dkFinishLineHtml } = (await import(`../../static/themes/${theme}/call-progress.js`)).create(deps);
+    const opened = (trace) => { const fold = consoleOnlyFold(trace, failed); return (fold.openStatus || (fold.errorDetail ? '' : fold.status)) + fold.preview + fold.full; };
+    const times = (html, text) => html.split(text).length - 1;
+    for (const name of ['search_replace', 'copy_file', 'fetch_url']) {
+      assert.equal(times(opened({ name, status: 'error', error: long, output: `Error: ${long}` }), long), 1, `${theme}: ${name}`);
+    }
+    const command = { name: 'run_terminal_command', status: 'error', command: 'make', error: long, execution_status: 'failed' };
+    assert.equal(times(opened({ ...command, output: '' }), long), 1, `${theme}: a command with no output`);
+    const shell = opened({ ...command, output: `step one\n${long}` });
+    assert.equal(times(shell, long), 1, `${theme}: a command whose output ends in its error`);
+    assert.match(shell, /step one/, theme);
+    const copied = opened({ name: 'copy_file', status: 'error', error: 'copy failed on web2', output: 'Copied a.tgz\nweb2: No space left on device' });
+    assert.match(copied, /copy failed on web2/, theme);
+    assert.match(copied, /No space left on device/, `${theme}: the receipt stays`);
+    const ended = wakeStepTrace({ id: 'j1', tag: 'command_result', state: 'timed_out', command: 'make', output: 'step one', error: '', exit_code: null, duration_ms: null });
+    const body = theme === 'desktop' ? dkFinishLineHtml(ended, 'k', true) : consoleOnlyFold(ended, failed).full;
+    assert.doesNotMatch(body, /timed_out/, `${theme}: the row already says "timed out"`);
+  }
+});
+
+test('a row does not open to what its line says, nor to a preview its summary repeats', async () => {
+  const { bodyText } = await import('../../static/chat/traces/results.js');
+  assert.equal(bodyText({ name: 'propose_skill', preview: 'release-checklist' }, String), '');
+  assert.equal(bodyText({ name: 'search_chats', preview: '31 of 90 messages matched', output: '31 of 90 messages matched', summary: 'group_by=model' }, String), '');
+  assert.equal(bodyText({ name: 'spawn_subagent', description: 'Audit', preview: 'All good.', summary: 'All good. Two notes.' }, String), 'All good. Two notes.');
+  assert.equal(bodyText({ name: 'glob', preview: 'still running' }, String), '');
+  assert.equal(bodyText({ name: 'read_file', preview: 'one', output: 'one\ntwo' }, String), 'one\ntwo');
 });
 
 test('a Console or Tail todo row says what the call changed, naming a single todo', async () => {

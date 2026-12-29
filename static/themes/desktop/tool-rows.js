@@ -275,13 +275,15 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // note (not under its output as well).
       const stopText = opts.oneLine && interrupted && !running ? deps.ccInterruptedText(trace) : "";
       if (stopText) inner = inner.replace(/<div class="chat-console-result-text is-stop-note[^"]*">[^<]*<\/div>/g, "");
+      // "stopped by user" on the line needs no note that says it again.
+      const stopWhy = stopText && stopNote(stopText) !== "Stopped by user." ? stopNote(stopText) : "";
       const described = deps.shellDescription(trace, presentation, verbose);
       if (described && !opts.oneLine) inner = `<div class="dk-row-cmd">$ ${deps.escapeHtml(deps.displayCommand(trace))}</div>${inner}`;
       // An opened one-line row is one box (callBoxHtml); a call with an input
       // (a command, a path, a pattern) opens even with no output, to its input;
       // a file written with nothing kept to show has only its line.
       const input = opts.oneLine ? callInput(trace) : {};
-      const boxed = Boolean(opts.oneLine && (inner || described || (input.input && (trace.name !== "write_file" || failed)) || stopText));
+      const boxed = Boolean(opts.oneLine && (inner || described || (input.input && (trace.name !== "write_file" || failed)) || stopWhy));
       const expandable = !verbose && openKind !== "agent" && (Boolean(inner) || boxed);
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
       // A running one-line row already says what it is doing; its result
@@ -311,7 +313,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       if (boxed) {
         // Where: the machine, plus a command's directory.
         inner = callBoxHtml({
-          ...input, body: inner, note: stopText ? stopNote(stopText) : "", bad: failed || dotState === "error", stop: Boolean(stopText),
+          ...input, body: inner, note: stopWhy, bad: failed || dotState === "error", stop: Boolean(stopText),
           host: trace.name === "fetch_url" || deps.isSearchTool(trace.name) ? "" : trace.host || "", cwd: trace.name === "run_terminal_command" ? trace.cwd || "" : "",
         });
       }
@@ -389,5 +391,5 @@ const TOOL_KIND = {
     read_transcript: "read",
   };
 
-  return { toolImage, toolImageInfo, toolImageHtml, toolDetailHtml, detailSectionHtml, callBoxHtml, callInput, rowIconHtml, ROW_CHEV, toolRowLabel, toolStepHtml, fillLazyBody, TOOL_KIND };
+  return { toolImage, toolImageInfo, toolImageHtml, toolDetailHtml, detailSectionHtml, callBoxHtml, callInput, rowIconHtml, ROW_CHEV, ROW_CHEV_EMPTY, toolRowLabel, toolStepHtml, fillLazyBody, TOOL_KIND };
 }

@@ -389,7 +389,8 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       const head = `${deps.consoleCallHtml(c.trace, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${stat || (fold.statusHtml ?? consoleStatusHtml(meta))}</span>` : ""}`;
       const command = c.trace.name === "run_terminal_command" ? deps.displayCommand(c.trace) : "";
       const detail = (failure && fold.full) || (c.trace.startedOnly || /^0 /.test(meta) ? "" : consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, command ? false : p.failed, p.running));
-      const body = (command ? consoleCommandHtml(c.trace) : "") + detail;
+      // As on a call's own row: text that only repeats its line does not open.
+      const body = command ? consoleCommandHtml(c.trace) + detail : !failure && consoleSameText(detail, meta) ? "" : detail;
       return { key: c.key, head, body, state: failure ? "error" : p.state, tool: c.trace.name, title: toolTitle(c.trace) };
     };
     const items = [];
@@ -431,7 +432,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       const lines = out.split("\n");
       const said = lines.length === 1 ? deps.toolText(lines[0], 80) : `${lines.length} lines`;
       items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">returned</span><span class="chat-console-val">${deps.escapeHtml(said)}</span></span>`,
-        body: `<pre class="chat-console-out is-stdout">${deps.escapeHtml(parts.result)}</pre>${consoleTruncationNote(trace)}` });
+        body: said === out ? "" : `<pre class="chat-console-out is-stdout">${deps.escapeHtml(parts.result)}</pre>${consoleTruncationNote(trace)}` });
     }
     const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");
     const extra = failure?.child ? failure.rest : !failed && !parts.code && trace.backgroundResult ? out : "";
