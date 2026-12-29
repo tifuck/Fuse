@@ -73,17 +73,47 @@ SECRET_HITS = ".env-1-A=1\n.env:2:hit\n--\n.env:9:hit\n"
     # No '--' between files (grep's batches, the Windows connector).
     (".env:2:hit\na.py:2:hit\na.py-3-y\nb.py-1-x\nb.py:2:hit\n", ["a.py:2:hit", "a.py-3-y"], 1),
     ("a.py:2:hit\na.py-3-y\n.env:2:hit\na.py-9-z\na.py:10:hit\n", ["a.py:2:hit", "a.py-3-y"], 1),
-    # Context that runs on to the next match of the same file stays, and so
-    # does the rest of a line split at a form feed.
+    # Context that runs on to the next match of the same file stays, and a
+    # form feed does not end its line.
     (".env:2:hit\na.py:2:hit\na.py-3-y\na.py:4:hit\n", ["a.py:2:hit", "a.py-3-y"], 1),
-    (".env:2:hit\na.py:2:hit\na.py-3-y\fz\na.py-4-w\n--\nb.py-1-x\nb.py:2:hit\n",
-     ["a.py:2:hit", "a.py-3-y", "z", "a.py-4-w"], 1),
+    (".env:2:hit\na.py:2:hit\na.py-3-y\f2024-12-05\na.py-4-w\n--\nb.py-1-x\nb.py:2:hit\n",
+     ["a.py:2:hit", "a.py-3-y\f2024-12-05", "a.py-4-w"], 1),
 ])
 def test_a_capped_grep_leaves_no_context_without_its_match(out, kept, hidden):
     from app.workspace_ops.search_render import _format_search_lines
 
     assert _format_search_lines(out, root="", windows=False, grep=True, hide_secrets=True,
                                 cap_lines=2, probed=True) == (kept, hidden, True)
+
+
+@pytest.mark.parametrize("sep", ["\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_a_secret_line_is_withheld_whole_whatever_character_is_in_it(ssh_host, sep):
+    from app.workspace_ops.search_render import _filter_grep_include, _render_grep_output
+
+    out = f"./.env:1:A=1{sep}TOKEN=leaked\n./app.py:1:x{sep}y\r\n"
+    ssh_host.shell.on(lambda command: "FUSE_DL" in command, out=out)
+
+    body, rec = call(ssh_host, "grep", pattern="x", no_ignore=True)
+
+    assert "leaked" not in body + json.dumps(rec) and "(1 result(s) in secret-named files" in body
+    assert body.startswith(f"app.py:1:x{sep}y\n")
+    # An older connector's JSON events and an include filter keep the line whole too.
+    event = {"type": "match", "data": {"path": {"text": ".env"}, "line_number": 1,
+                                       "lines": {"text": f"A=1{sep}TOKEN=leaked\n"}}}
+    assert _render_grep_output(json.dumps(event, ensure_ascii=False) + "\n") == f".env:1:A=1{sep}TOKEN=leaked"
+    assert _filter_grep_include(out, "app.py") == f"./app.py:1:x{sep}y\r"
+
+
+def test_a_grep_of_exactly_the_line_limit_is_not_called_partial():
+    from app.workspace_ops.search_render import _GREP_MAX_LINES, _format_search_lines
+
+    def more(out):
+        return _format_search_lines(out, root="", windows=False, grep=True, hide_secrets=True,
+                                    cap_lines=_GREP_MAX_LINES + 5, probed=True)[2]
+
+    full = "".join(f"a.py:{i}:x\n" for i in range(1, _GREP_MAX_LINES + 1))
+    assert not more("") and not more(full) and not more(full[:-1])
+    assert more(full + "b.py:1:x\n") and more(full + "b.py:1:x")
 
 
 # -- read_file ---------------------------------------------------------------
