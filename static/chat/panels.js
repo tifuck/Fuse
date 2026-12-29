@@ -222,11 +222,19 @@ export function createPanels(ctx) {
       if (el && el.value !== next) el.value = next;
     }
     if (S.chatMemoryToggle) {
-      S.chatMemoryToggle.checked = S.memoryEnabled && !S.threadMemoryOff;
-      S.chatMemoryToggle.disabled = !S.memoryEnabled;
-      S.chatMemoryNote.textContent = S.memoryEnabled
-        ? "Saves and recalls notes across chats. Changes apply from the next message."
-        : "Off for your account. Turn it on in Settings › Memory.";
+      const available = S.memoryAvailable !== false;
+      const enabled = available && S.memoryEnabled;
+      S.chatMemoryToggle.checked = enabled && !S.threadMemoryOff;
+      S.chatMemoryToggle.disabled = !enabled;
+      if (!available) {
+        S.chatMemoryNote.textContent = "Disabled on this server.";
+      } else if (!S.memoryEnabled) {
+        S.chatMemoryNote.textContent = "Off for your account. Turn it on in Settings › Memory.";
+      } else if (S.memoryMode === "read") {
+        S.chatMemoryNote.textContent = "Recall only for this chat. Applies from the next message.";
+      } else {
+        S.chatMemoryNote.textContent = "Recalls notes and asks before saving. Applies from the next message.";
+      }
     }
     if (S.memoryPanel) S.memoryPanel.hidden = !S.memoryOpen;
     if (S.memoryBackdrop) S.memoryBackdrop.hidden = !S.memoryOpen;
@@ -459,6 +467,7 @@ export function createPanels(ctx) {
     const off = !on;
     const seq = ++memoryToggleSeq;
     S.threadMemoryOff = off;
+    S.memoryToggleError = null;
     syncMemoryUi();
     const id = S.currentId;
     if (!id) return;
@@ -477,13 +486,23 @@ export function createPanels(ctx) {
       }
       return data;
     });
+    S.memoryToggleTask = task;
     S.saveChain = task.catch(() => {});
     try {
       const data = await task;
-      if (id === S.currentId && seq === memoryToggleSeq && data) S.threadMemoryOff = Boolean(data.memory_off);
+      if (id === S.currentId && seq === memoryToggleSeq && data) {
+        S.threadMemoryOff = Boolean(data.memory_off);
+        S.memoryToggleError = null;
+      }
     } catch (error) {
-      if (id === S.currentId && seq === memoryToggleSeq) S.threadMemoryOff = !off;
+      if (id === S.currentId && seq === memoryToggleSeq) {
+        S.threadMemoryOff = !off;
+        // Fail closed on send if turning memory off failed to persist.
+        S.memoryToggleError = off ? error : null;
+      }
       sync.showFailure("Could not change memory for this chat", error);
+    } finally {
+      if (S.memoryToggleTask === task) S.memoryToggleTask = null;
     }
     syncMemoryUi();
   }

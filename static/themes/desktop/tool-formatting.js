@@ -1,4 +1,4 @@
-import { listingName, stateWord } from '../../chat/traces/results.js';
+import { bodyText, listingName, stateWord } from '../../chat/traces/results.js';
 import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
 import { catalogHtml, memoryHtml, skillMarkdown } from '../../chat/traces/catalog.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
@@ -529,14 +529,11 @@ function todoChangeText(before, now) {
 
 function consoleOutputText(trace, failed, running) {
     if (failed) return String(trace.error || trace.summary || trace.preview || "failed").trim();
-    if (typeof trace.output === "string" && trace.output) return cleanToolOutput(trace, trace.output);
-    const preview = [trace.preview, trace.summary].filter((value) => {
-      const text = String(value || "").trim();
-      return text && text !== "still running" && text !== "background task started";
-    }).join("\n\n");
-    if (preview) return preview;
+    const body = bodyText(trace, (text) => cleanToolOutput(trace, text));
+    if (body) return body;
     if (running) return "Running…";
-    if (trace.command) return String(trace.command);
+    // A described watch opens to its command. Any other row already shows it.
+    if (trace.command && trace.description && trace.name !== "run_terminal_command") return String(trace.command);
     return "";
   }
 

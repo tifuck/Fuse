@@ -610,14 +610,14 @@ function scriptRowHtml(item, live, openMap) {
     );
   }
 
-// A row whose body is one box under it, opened like a call row.
+// A row whose body is one box under it, opened like a call row; with no box, just the line.
 function boxRowHtml(key, line, box, open, cls = "") {
     return (
       `<li class="chat-step is-console-call is-done${cls}${open ? " is-console-expanded" : ""}" data-step="${deps.escapeHtml(key)}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main">${deps.toolHeadHtml({ line: line + deps.ROW_CHEV, title: "", expandable: true, open })}` +
-      `<div class="chat-step-reveal is-open"><div class="chat-step-reveal-inner"><div class="chat-console-hang is-body-only${open ? " is-expanded" : ""}">` +
-      `<span class="chat-console-branch" aria-hidden="true">└</span><div class="chat-console-hang-body">${box}</div></div></div></div></div></li>`
+      `<div class="chat-step-main">${deps.toolHeadHtml({ line: line + (box ? deps.ROW_CHEV : deps.ROW_CHEV_EMPTY), title: "", expandable: Boolean(box), open: open && Boolean(box) })}` +
+      (box ? `<div class="chat-step-reveal is-open"><div class="chat-step-reveal-inner"><div class="chat-console-hang is-body-only${open ? " is-expanded" : ""}">` +
+      `<span class="chat-console-branch" aria-hidden="true">└</span><div class="chat-console-hang-body">${box}</div></div></div></div>` : "") + `</div></li>`
     );
   }
 
@@ -677,7 +677,7 @@ function resultRowHtml(trace, parts, key, open) {
     const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">${deps.toolPresentation(trace, false).failed ? "Console" : "Returned"}</span></span>` +
       `<span class="chat-console-result-text">${deps.escapeHtml(meta)}</span>`;
     const body = `<div class="dk-code-part"><pre class="chat-console-out is-stdout">${deps.escapeHtml(parts.result)}</pre>${deps.consoleTruncationNote(trace)}</div>`;
-    return boxRowHtml(key, line, deps.callBoxHtml({ body }), open, " is-dk-coderow");
+    return boxRowHtml(key, line, meta === parts.result.trim() ? "" : deps.callBoxHtml({ body }), open, " is-dk-coderow");
   }
 
 // A settled thought: one line ("Thought for 4s" and its first words) that

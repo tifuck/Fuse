@@ -1,4 +1,4 @@
-import { resultLabel, spawnAction, toolKey, toolTitle } from '../../chat/traces/semantics.js';
+import { resultError, resultLabel, spawnAction, toolKey, toolTitle } from '../../chat/traces/semantics.js';
 import { transcriptTools } from '../../chat/traces/semantics.js';
 import { reportParts } from '../agent-report.js';
 import { agentLastCall as ccAgentLastCall } from '../../chat/agents/activity.js';
@@ -200,9 +200,8 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     // copy_file: its error, then the receipt of which hosts took the file.
     if (failed && name === "copy_file" && !deps.ccNotRun(trace)) {
-      const receipt = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
-      const error = String(trace.error || "failed").trim();
-      return deps.ccErrorFold([error, ...(receipt && receipt !== error ? receipt.split("\n") : [])]);
+      const { error, output } = ccFailure(trace);
+      return deps.ccErrorFold([...error.split("\n"), ...(output ? output.split("\n") : [])]);
     }
     if ((failed || (name === "get_command_output" && presentation.warning)) && name !== "run_terminal_command") {
       const failure = ccFailure(trace);
@@ -343,7 +342,7 @@ function dkFinishLineHtml(trace, key, open) {
       : deps.cleanToolOutput(trace, trace.output ?? trace.summary ?? "").trimEnd();
     const text = `<span class="dk-finish-dot" aria-hidden="true"></span><span class="dk-finish-name">${deps.escapeHtml(name)}</span>`;
     const state = `${side ? `<span class="dk-finish-side">${side}</span>` : ""}<span class="dk-finish-verb chat-state">${resultLabel(trace)}</span>`;
-    const error = !agent && trace.error && !String(output).includes(trace.error) ? trace.error : "";
+    const error = agent ? "" : resultError(trace, output);
     const body = agent ? `<div class="chat-console-report">${deps.escapeHtml(output).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div>`
       : `<pre class="chat-console-out is-stdout">${deps.renderAnsi([output, error].filter(Boolean).join("\n"))}</pre>`;
     const content = output || error;

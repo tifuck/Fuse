@@ -181,6 +181,22 @@ def _changed(user_id: int) -> None:
         _maps.pop(int(user_id), None)
 
 
+def cached_map(user_id) -> SecretMap | None:
+    """Return the cached map without touching the database, or None on a miss."""
+    if not user_id:
+        return _EMPTY
+    with _maps_lock:
+        return _maps.get(int(user_id))
+
+
+def noop_cached(user_id) -> bool:
+    """True when user_id is cached with no active masks and no test hook replaced map_for/mask_value."""
+    if map_for is not _ORIG_MAP_FOR or mask_value is not _ORIG_MASK_VALUE:
+        return False
+    m = cached_map(user_id)
+    return m is not None and not m.broken and not m.masks
+
+
 def map_for(user_id) -> SecretMap:
     """The user's map (cached until their registry changes). Blocking on a miss."""
     if not user_id:
@@ -318,6 +334,10 @@ async def outbound(user_id, body: dict) -> dict:
         return body
     messages = await asyncio.to_thread(mask_value, m, body["messages"])
     return body if messages is body["messages"] else {**body, "messages": messages}
+
+
+_ORIG_MAP_FOR = map_for
+_ORIG_MASK_VALUE = mask_value
 
 
 # -- stand-in -> real ---------------------------------------------------------------

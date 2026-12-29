@@ -1,4 +1,4 @@
-import { resultLabel, spawnAction, spawnCounts, toolKey, transcriptTools } from '../../chat/traces/semantics.js';
+import { resultError, resultLabel, spawnAction, spawnCounts, toolKey, transcriptTools } from '../../chat/traces/semantics.js';
 import { reportParts } from '../agent-report.js';
 import { agentLastCall as ccAgentLastCall } from '../../chat/agents/activity.js';
 
@@ -133,7 +133,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     if (trace.backgroundResult && name === "run_terminal_command") {
       const output = trace.output ?? trace.summary ?? trace.preview;
-      const error = trace.error && !String(output || "").includes(trace.error) ? trace.error : "";
+      const error = resultError(trace, output);
       const full = output ? deps.consoleDetailHtml(trace, false, false) : "";
       const note = error ? `<div class="chat-console-lines is-error">${deps.escapeHtml(error)}</div>` : "";
       return { status: resultLabel(trace), preview: "", full: full + note };
@@ -220,9 +220,8 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     // copy_file: its error, then the receipt of which hosts took the file.
     if (failed && name === "copy_file" && !deps.ccNotRun(trace)) {
-      const receipt = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
-      const error = String(trace.error || "failed").trim();
-      return deps.ccErrorFold([error, ...(receipt && receipt !== error ? receipt.split("\n") : [])]);
+      const { error, output } = ccFailure(trace);
+      return deps.ccErrorFold([...error.split("\n"), ...(output ? output.split("\n") : [])]);
     }
     if ((failed || (name === "get_command_output" && presentation.warning)) && name !== "run_terminal_command") {
       const failure = ccFailure(trace);

@@ -443,6 +443,7 @@ export function createDesktopTheme(runtime) {
     get isSearchTool() { return theme.isSearchTool; },
     get renderMarkdown() { return theme.renderMarkdown; },
     get ROW_CHEV() { return theme.ROW_CHEV; },
+    get ROW_CHEV_EMPTY() { return theme.ROW_CHEV_EMPTY; },
     get rowIconHtml() { return theme.rowIconHtml; },
     get runPhase() { return runtime.runPhase; },
     get shellExitCode() { return runtime.shellExitCode; },

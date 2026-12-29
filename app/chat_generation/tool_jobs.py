@@ -127,6 +127,20 @@ def _redact_edit(item):
 
 
 def _redact_tool_args(name: str, arguments: str) -> str:
+    if name == "remember":
+        try:
+            parsed = json.loads(arguments or "{}")
+        except (json.JSONDecodeError, ValueError, RecursionError):
+            return '{"body":"[redacted]"}'
+        if not isinstance(parsed, dict):
+            return '{"body":"[redacted]"}'
+        for key in ("description", "body"):
+            value = parsed.get(key)
+            if isinstance(value, str):
+                parsed[key] = f"[redacted, {len(value)} chars]"
+            elif value is not None:
+                parsed[key] = "[redacted]"
+        return json.dumps(parsed, ensure_ascii=False)
     if name not in ARTIFACT_TOOL_IDS:
         return arguments
     try:
@@ -806,10 +820,10 @@ def _running_event(job: ToolJob) -> dict:
             target = parsed.get("chat") if job.name == "read_chat" else parsed.get("id") or parsed.get("result_id")
             if isinstance(target, str):
                 event["identifier"] = target[:64]
-            options = ("match", "project", "role", "model", "user_model", "since", "before", "group_by", "archived",
-                       "cursor", "around", "last_n", "offset", "limit")
+            options = ("match", "project", "role", "model", "models", "user_model", "since", "before", "group_by",
+                       "archived", "cursor", "around", "last_n", "offset", "limit")
             if job.name == "search_chats":
-                options = ("chat", *options)
+                options = ("chat", "chats", *options)
             filters = [f"{key}={str(parsed[key])[:200]}" for key in options if key in parsed]
             if filters:
                 event["summary"] = ", ".join(filters)

@@ -153,12 +153,14 @@ def public_id_for(thread_pk, conn=None):
         return str(row["public_id"])
     return None
 def get_user_context(user_id: int) -> dict:
-    row = db.fetchone("SELECT chat_instructions,chat_profile,chat_context_revision,chat_recaps,chat_suggestions,chat_artifacts,chat_memory,chat_pick_model,chat_code_mode,chat_compact_at FROM users WHERE id=?", (user_id,))
+    row = db.fetchone("SELECT chat_instructions,chat_profile,chat_context_revision,chat_recaps,chat_suggestions,chat_artifacts,chat_memory,chat_memory_mode,chat_pick_model,chat_code_mode,chat_compact_at FROM users WHERE id=?", (user_id,))
     return _context_view(row)
 def _context_view(row):
-    from . import context_compact as ctxmod
+    from . import context_compact as ctxmod, memory as memory_mod
+    from .config import settings
 
     stored = (row["chat_instructions"] or "") if row else ""
+    mem_mode = memory_mod.account_mode(row)
     return {
         "instructions": effective_instructions(stored),
         "profile": _legacy_text(row["chat_profile"], CONTEXT_MAX) if row else "",
@@ -170,7 +172,9 @@ def _context_view(row):
         "suggestions": bool(row["chat_suggestions"]) if row and "chat_suggestions" in row.keys() else False,
         "artifacts": bool(row["chat_artifacts"]) if row and "chat_artifacts" in row.keys() else True,
         # Opt-in: off until the account turns it on (app/memory.py).
-        "memory": bool(row["chat_memory"]) if row and "chat_memory" in row.keys() else False,
+        "memory": mem_mode != "off",
+        "memory_mode": mem_mode,
+        "memory_available": bool(settings.memory_enabled),
         # Opt-in: new chats start with no model until one is picked (static/chat).
         "pick_model": bool(row["chat_pick_model"]) if row and "chat_pick_model" in row.keys() else False,
         # The code mode of every chat that has not picked its own (chat_tools.code_setting).
@@ -179,14 +183,15 @@ def _context_view(row):
         "compact_at": ctxmod.account_compact_at(row["chat_compact_at"]) if row else None,
     }
 def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=None, artifacts=None, memory=None,
-                     pick_model=None, code_mode=None, suggestions=None, compact_at=..., strict: bool = False, expected_revision=None,
-                     command_id=None) -> dict:
+                     memory_mode=None, pick_model=None, code_mode=None, suggestions=None, compact_at=..., strict: bool = False,
+                     expected_revision=None, command_id=None) -> dict:
     """Save the given account switches. compact_at takes None (the server's default), so leaving it out is `...`."""
-    from . import chat_checkpoint, chat_store as store, chat_tx, context_compact as ctxmod
+    from . import chat_checkpoint, chat_store as store, chat_tx, context_compact as ctxmod, memory as memory_mod
 
     with store.transaction() as conn:
         fingerprint, previous = store.command(conn, user_id, command_id,
             ["context", instructions, profile, recaps, artifacts, expected_revision, *([memory] if memory is not None else []),
+             *([["memory_mode", memory_mode]] if memory_mode is not None else []),
              *([["pick_model", pick_model]] if pick_model is not None else []),
              *([["code_mode", code_mode]] if code_mode is not None else []),
              *([["suggestions", suggestions]] if suggestions is not None else []),
@@ -218,6 +223,8 @@ def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=No
             stored_artifacts = 1 if artifacts else 0
         if memory is not None and not isinstance(memory, bool):
             raise ChatValidationError("memory must be true or false")
+        if memory_mode is not None and memory_mode not in memory_mod.MODES:
+            raise ChatValidationError("memory_mode must be off, read or confirm")
         if suggestions is not None and not isinstance(suggestions, bool):
             raise ChatValidationError("suggestions must be true or false")
         if pick_model is not None and not isinstance(pick_model, bool):
@@ -231,8 +238,12 @@ def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=No
                chat_context_revision=chat_context_revision+1 WHERE id=?""",
             (stored_instructions, stored_profile, stored_recaps, stored_artifacts, user_id),
         )
-        if memory is not None:
-            conn.execute("UPDATE users SET chat_memory=? WHERE id=?", (1 if memory else 0, user_id))
+        if memory_mode is not None:
+            # Keep legacy boolean chat_memory=0 so a rollback never treats read/confirm as unconfirmed writes.
+            conn.execute("UPDATE users SET chat_memory=0, chat_memory_mode=? WHERE id=?", (memory_mode, user_id))
+        elif memory is not None:
+            next_mode = "confirm" if memory else "off"
+            conn.execute("UPDATE users SET chat_memory=0, chat_memory_mode=? WHERE id=?", (next_mode, user_id))
         if pick_model is not None:
             conn.execute("UPDATE users SET chat_pick_model=? WHERE id=?", (1 if pick_model else 0, user_id))
         if code_mode is not None:

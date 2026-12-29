@@ -175,7 +175,7 @@ function consoleFold(trace, presentation, verbose) {
     {
       const own = deps.consoleOnlyFold(trace, presentation, verbose);
       if (own) {
-        if (presentation.failed && !own.full && !own.openStatus && own.status) {
+        if (consoleCallState(trace, presentation) === "error" && presentation.failed && !own.full && !own.openStatus && own.status) {
           return { ...own, errorDetail: true, full: `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(own.status)}</div></div>` };
         }
         return own;
@@ -477,14 +477,14 @@ function consoleTreeCall(trace, live) {
     // one on its line, which a narrow screen cuts however short it is. A
     // command prints it under its output, where its own row ends.
     const shell = ["run_terminal_command", "get_command_output"].includes(trace.name);
-    const errorFold = (p.failed || state === "error") && Boolean(fold.status);
+    const errorFold = state === "error" && Boolean(fold.status);
     const errorLine = errorFold ? `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(fold.openStatus || fold.status)}</div></div>` : "";
     const errorBody = fold?.errorDetail ? fold.full : !errorFold ? "" : shell ? fold.full + errorLine : errorLine + fold.full;
     const head = `${deps.consoleCallHtml(trace, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${metaHtml}</span>` : ""}`;
     const command = trace.name === "run_terminal_command" ? deps.displayCommand(trace) : "";
     // A failed command opens to its output: its line already says how it failed.
     // A launch opens to its command; the output is under the row that reports its end.
-    const detail = errorBody || (trace.startedOnly ? "" : consoleDetailHtml(command ? { ...trace, command: "" } : trace, command ? false : p.failed, p.running));
+    const detail = errorBody || (trace.startedOnly ? "" : consoleDetailHtml(command ? { ...trace, command: "" } : trace, command ? false : state === "error", p.running));
     // A command opens to itself and all its output, as its own row does: its
     // line may cut either at any width.
     const output = !errorBody && !command && consoleLooseSame(detail, meta) ? "" : detail;

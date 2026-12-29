@@ -305,6 +305,24 @@ CREATE TABLE `chat_queue` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `chat_recall_index` (
+  `thread_id` bigint(20) NOT NULL,
+  `revision` bigint(20) NOT NULL,
+  `msg_bytes` bigint(20) NOT NULL,
+  `msg_count` int(11) NOT NULL DEFAULT 0,
+  `user_count` int(11) NOT NULL DEFAULT 0,
+  `assistant_count` int(11) NOT NULL DEFAULT 0,
+  `tool_count` int(11) NOT NULL DEFAULT 0,
+  `first_at` varchar(32) NOT NULL DEFAULT '',
+  `last_at` varchar(32) NOT NULL DEFAULT '',
+  `models` text NOT NULL DEFAULT '[]',
+  `turns` mediumtext NOT NULL,
+  PRIMARY KEY (`thread_id`),
+  CONSTRAINT `chat_recall_index_thread` FOREIGN KEY (`thread_id`) REFERENCES `chat_threads` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin ROW_FORMAT=DYNAMIC;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `chat_recaps` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `user_id` bigint(20) NOT NULL,
@@ -1548,6 +1566,7 @@ CREATE TABLE `users` (
   `chat_code_mode` varchar(8) NOT NULL DEFAULT 'only',
   `chat_suggestions` bigint(20) NOT NULL DEFAULT 0,
   `chat_compact_at` smallint(6) DEFAULT NULL,
+  `chat_memory_mode` varchar(16) NOT NULL DEFAULT '',
   PRIMARY KEY (`id`),
   UNIQUE KEY `sqlite_autoindex_users_1` (`email`) USING HASH,
   KEY `users_email` (`email`(191))

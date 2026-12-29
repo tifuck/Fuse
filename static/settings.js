@@ -135,7 +135,7 @@
         profile: sentProfile,
         recaps: ctx.elements.recaps.checked,
         ...(ctx.elements.artifacts ? { artifacts: ctx.elements.artifacts.checked } : {}),
-        memory: ctx.elements.memory.checked,
+        ...(ctx.elements.memory_mode ? { memory_mode: ctx.elements.memory_mode.value } : {}),
         ...(ctx.elements.pick_model ? { pick_model: ctx.elements.pick_model.checked } : {}),
         ...(ctx.elements.suggestions ? { suggestions: ctx.elements.suggestions.checked } : {}),
         ...(ctx.elements.compact_at ? { compact_at: ctx.elements.compact_at.value === "" ? null : Number(ctx.elements.compact_at.value) } : {}),
@@ -152,10 +152,31 @@
     }
   });
 
-  // The Memory section's switch belongs to the Chat defaults form (its form
-  // attribute), but its change events do not bubble through that form.
-  const memSwitch = root.querySelector("[data-memory-switch]");
-  memSwitch?.addEventListener("change", () => saveCtx(memSwitch));
+  // The Memory section's mode select belongs to the Chat defaults form (its
+  // form attribute), but its change events do not bubble through that form.
+  const memMode = root.querySelector("[data-memory-mode]");
+  memMode?.addEventListener("change", () => saveCtx(memMode));
+
+  const memAdd = root.querySelector("[data-memory-add]");
+  if (memAdd) {
+    const out = memAdd.querySelector(".set-status");
+    memAdd.addEventListener("submit", (event) => {
+      event.preventDefault();
+      run(memAdd, out, async () => {
+        const projectId = memAdd.elements.project_id.value;
+        await api("/settings/memories", "POST", {
+          name: memAdd.elements.name.value,
+          type: memAdd.elements.type.value,
+          description: memAdd.elements.description.value,
+          body: memAdd.elements.body.value,
+          ...(projectId ? { project_id: Number(projectId) } : {}),
+        });
+        location.hash = "memory";
+        location.reload();
+        return "Added.";
+      });
+    });
+  }
 
   root.querySelectorAll("[data-memory-form]").forEach((form) => {
     const row = form.closest("[data-memory-id]");
@@ -164,11 +185,13 @@
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       run(form, out, async () => {
-        await api(`/settings/memories/${id}`, "PUT", {
+        const res = await api(`/settings/memories/${id}`, "PUT", {
           type: form.elements.type.value,
           description: form.elements.description.value,
           body: form.elements.body.value,
+          expected_updated_at: row.dataset.memoryUpdated || "",
         });
+        if (res && res.updated_at) row.dataset.memoryUpdated = res.updated_at;
         const desc = form.elements.description.value.trim().replace(/\s+/g, " ");
         row.querySelector("[data-memory-kind]").textContent = `${form.elements.type.value} / ${row.dataset.memoryScope}`;
         row.querySelector("[data-memory-about]").textContent = desc;
@@ -176,9 +199,10 @@
       });
     });
     form.querySelector("[data-memory-delete]").addEventListener("click", async () => {
-      if (!(await window.fuseConfirm("Delete this memory? Chats will no longer see it.", { confirmLabel: "Delete", danger: true }))) return;
+      if (!(await window.fuseConfirm("Delete this memory? Future turns will no longer load it from memory (past chat messages and backups are unchanged).", { confirmLabel: "Delete", danger: true }))) return;
       try {
-        await api(`/settings/memories/${id}`, "DELETE");
+        const stamp = encodeURIComponent(row.dataset.memoryUpdated || "");
+        await api(`/settings/memories/${id}?expected_updated_at=${stamp}`, "DELETE");
         row.remove();
         if (!root.querySelector("[data-memory-id]")) root.querySelector("[data-memory-empty]").hidden = false;
       } catch (err) {

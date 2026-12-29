@@ -312,6 +312,17 @@ export function createSend(ctx) {
         S.pendingCreate ||= sidebar.bindCreatePayload({ ...settings, messages: [], command_id: newSession() });
         const created = await net.api("/chat/threads", { method: "POST", headers: { "X-Fuse-History": "1" }, body: JSON.stringify(S.pendingCreate) });
         if (gen !== S.generation) return;
+        // If memory_off changed after an unconfirmed create kept S.pendingCreate,
+        // apply it to the created thread before starting the first turn (fail closed).
+        if (Boolean(created.memory_off) !== Boolean(S.threadMemoryOff)) {
+          const patched = await net.api(`/chat/threads/${encodeURIComponent(created.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ memory_off: Boolean(S.threadMemoryOff), expected_revision: created.revision }),
+          });
+          if (gen !== S.generation) return;
+          if (patched && patched.revision != null) created.revision = patched.revision;
+          created.memory_off = Boolean(patched ? patched.memory_off : S.threadMemoryOff);
+        }
         const createdDraft = draftKey();
         S.currentId = created.id;
         S.serverRevision = created.revision;
