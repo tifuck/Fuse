@@ -26,6 +26,66 @@ def put(h, rel, data):
     return h.fs.write(posixpath.join(h.root, rel), data)
 
 
+# -- grep --------------------------------------------------------------------
+
+@pytest.mark.parametrize("literal", [True, False])
+def test_grep_finds_a_protected_value_with_regex_characters(ssh_host, literal):
+    from app import secret_guard
+
+    real = "pa$$w0rd+x9.Kq2*Lm8?"
+    secret_guard.add_manual(ssh_host.uid, "ODD_PASSWORD", real)
+    [item] = secret_guard.map_for(ssh_host.uid).items
+    ssh_host.shell.on(lambda command: "FUSE_DL" in command, out=f"./conf.ini:1:{real}\n")
+
+    body, rec = call(ssh_host, "grep", pattern=item.fake, literal=literal)
+
+    assert rec["status"] == "done" and "conf.ini:1:" in body
+    [command] = ssh_host.shell.asked
+    assert r"-- 'pa\$\$w0rd\+x9\.Kq2\*Lm8\?' " in command  # each character escaped once
+
+
+def test_a_literal_grep_for_a_protected_value_of_several_lines_is_refused(ssh_host):
+    from app import secret_guard
+
+    real = "first+Qx7Lm2Vn9\nsecond.Zk3Jh6Fd1"
+    secret_guard.add_manual(ssh_host.uid, "TWO_LINES", real)
+    [item] = secret_guard.map_for(ssh_host.uid).items
+
+    body, rec = call(ssh_host, "grep", pattern=item.fake, literal=True)
+
+    assert rec["status"] == "error" and "literal search needs one line" in body
+    assert not any(part in body + json.dumps(rec) for part in real.split("\n"))
+    assert ssh_host.shell.asked == []
+
+
+SECRET_HITS = ".env-1-A=1\n.env:2:hit\n--\n.env:9:hit\n"
+
+
+@pytest.mark.parametrize("out,kept,hidden", [
+    # Only withheld matches before the cap: nothing of the next file is left.
+    (SECRET_HITS + "--\nb.py-1-x\nb.py:2:hit\n", [], 2),
+    (SECRET_HITS + "b.py-1-x\nb.py:2:hit\n", [], 2),
+    # A visible match keeps its own context, before and after withheld ones.
+    ("a.py-1-x\na.py:2:hit\na.py-3-y\n--\n.env:2:hit\n--\nb.py-1-x\nb.py:2:hit\n",
+     ["a.py-1-x", "a.py:2:hit", "a.py-3-y"], 1),
+    (".env:2:hit\n--\na.py-1-x\na.py:2:hit\na.py-3-y\n--\nb.py-1-x\nb.py:2:hit\n",
+     ["a.py-1-x", "a.py:2:hit", "a.py-3-y"], 1),
+    # No '--' between files (grep's batches, the Windows connector).
+    (".env:2:hit\na.py:2:hit\na.py-3-y\nb.py-1-x\nb.py:2:hit\n", ["a.py:2:hit", "a.py-3-y"], 1),
+    ("a.py:2:hit\na.py-3-y\n.env:2:hit\na.py-9-z\na.py:10:hit\n", ["a.py:2:hit", "a.py-3-y"], 1),
+    # Context that runs on to the next match of the same file stays, and so
+    # does the rest of a line split at a form feed.
+    (".env:2:hit\na.py:2:hit\na.py-3-y\na.py:4:hit\n", ["a.py:2:hit", "a.py-3-y"], 1),
+    (".env:2:hit\na.py:2:hit\na.py-3-y\fz\na.py-4-w\n--\nb.py-1-x\nb.py:2:hit\n",
+     ["a.py:2:hit", "a.py-3-y", "z", "a.py-4-w"], 1),
+])
+def test_a_capped_grep_leaves_no_context_without_its_match(out, kept, hidden):
+    from app.workspace_ops.search_render import _format_search_lines
+
+    assert _format_search_lines(out, root="", windows=False, grep=True, hide_secrets=True,
+                                cap_lines=2, probed=True) == (kept, hidden, True)
+
+
 # -- read_file ---------------------------------------------------------------
 
 def test_read_numbers_lines_and_says_where_the_file_ends(ssh_host):

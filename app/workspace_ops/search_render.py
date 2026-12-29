@@ -213,6 +213,23 @@ def _grep_match_flags(lines: list[str]) -> list[bool]:
     return flags
 
 
+def _grep_block_end(rows: list[str], last_match: int) -> int:
+    """Where the block of the last match ends. A '--', another file or a gap
+    in the line numbers ends it: not every host prints a '--' between files.
+    A line with no reading (text split at a form feed) belongs to the one
+    before it. Without a match (-1) there is no block to keep."""
+    if last_match < 0:
+        return 0
+    near: set[tuple[str, int]] = set()
+    for i in range(last_match, len(rows)):
+        here = {(p, n) for p, n, _m in _grep_line_parses(rows[i])}
+        if rows[i] == "--" or (near and here and not near & here):
+            return i
+        if here:
+            near = {(p, n + 1) for p, n in here}
+    return len(rows)
+
+
 def _format_search_lines(
     out: str,
     *,
@@ -241,19 +258,18 @@ def _format_search_lines(
     hidden = 0
     matches = 0
     more = probed and content and len(raw_lines) > _GREP_MAX_LINES
-    last_sep = last_match = -1
+    last_match = -1
     for line, match in zip(lines, is_match):
         if grep and line == "--":
             if rows and rows[-1] != "--":
-                last_sep = len(rows)
                 rows.append(line)
             continue
         if match and matches + hidden >= cap_lines:
             # rg -m counts per file and a context search's head cap is
             # lines: stop at cap_lines matches, without the leading
             # context already kept for this one.
-            if content and last_sep > last_match:
-                del rows[last_sep:]
+            if content:
+                del rows[_grep_block_end(rows, last_match):]
             more = True
             break
         if hide_secrets:

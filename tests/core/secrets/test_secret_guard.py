@@ -234,6 +234,22 @@ def test_the_tool_door_restores_typed_fields_and_nothing_else(owner):
     assert pattern == {"pattern": f"KEY={STRIPE}.*"}
 
 
+def test_a_grep_pattern_is_escaped_only_when_it_is_a_regex(owner):
+    uid, m = owner
+    fake = fake_of(m, SHELLY)
+    for literal in ({}, {"literal": False}, {"literal": "false"}):
+        args = {"pattern": f"^{fake}$", **literal}
+        assert secret_guard.restore_tool_args(uid, "grep", args) == ""
+        assert args == {"pattern": "^" + SHELLY.replace("$", "\\$") + "$", **literal}
+    # A literal search is escaped as a whole later: here it gets the value itself.
+    for literal in (True, "true", 1):
+        args = {"pattern": f"p={fake}", "literal": literal}
+        assert secret_guard.restore_tool_args(uid, "grep", args) == ""
+        assert args == {"pattern": f"p={SHELLY}", "literal": literal}
+    cut = {"pattern": fake_of(m, OPENAI)[:40], "literal": True}
+    assert "OPENAI_API_KEY is incomplete" in secret_guard.restore_tool_args(uid, "grep", cut)
+
+
 def test_a_cut_stand_in_never_reaches_a_machine(owner):
     uid, m = owner
     fake = fake_of(m, OPENAI)
