@@ -71,18 +71,19 @@ def test_raw_recall_shares_the_direct_tools_visibility_and_errors(fresh_db):
     assert call("recall", args, uid=uid, raw=True, session={"memory": "off"})[1]["kind"] == "disabled"
 
 
-def test_a_tainted_websocket_monitor_needs_egress_permission_before_workspace(monkeypatch):
+@pytest.mark.parametrize("kind,status", [("permission_denied", "error"), ("interrupted", "interrupted")])
+def test_a_tainted_websocket_monitor_needs_egress_permission_before_workspace(monkeypatch, kind, status):
     gate = object()
     args = {"url": "wss://socket.invalid", "description": "Watch status"}
 
     async def review(received_gate, name, received_args):
         assert received_gate is gate and name == "monitor" and received_args == args
-        return permissions.ReviewResult(allowed=False, kind="permission_denied", detail="read a secret")
+        return permissions.ReviewResult(allowed=False, kind=kind, detail="read a secret")
 
     monkeypatch.setattr(permissions, "review_egress", review)
     monkeypatch.setattr(workspace, "execute", lambda *a, **kw: pytest.fail("unexpected workspace call"))
     text, trace = call("monitor", args, gate=gate)
-    assert trace["kind"] == "permission_denied" and text == "read a secret"
+    assert (trace["kind"], trace["status"], text) == (kind, status, "read a secret")
 
 
 @pytest.fixture

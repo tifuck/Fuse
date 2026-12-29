@@ -642,12 +642,12 @@ def _signature(name: str) -> str:
     elif name in HISTORY_HELPERS:
         result = "object"
     elif name in ("monitor", "get_command_output"):
-        result = "{status: string, id?: string, exit_code: number | null, output: string, stderr?: string, elapsed_ms?: number, event_count?: number}"
+        result = "{status: string, id?: string, exit_code: number | null, output: string, error?: string, stderr?: string, elapsed_ms?: number, event_count?: number}"
     note = _HELPER_NOTES.get(name)
     return f"declare function {name}({arg}): Promise<{result}>;" + (f" // {note}" if note else "") + "\n"
 
 
-def _helper_description(text: str, helpers: tuple[str, ...]) -> str:
+def _helper_description(text: str, helpers: tuple[str, ...], *, full: bool) -> str:
     """Keep hand-written workspace signatures and add just this turn's other tools."""
     allowed = set(helpers)
     workspace = (*CODE_ONLY_WORKSPACE, "write_file", "search_replace", "copy_file", "read_result")
@@ -667,13 +667,21 @@ def _helper_description(text: str, helpers: tuple[str, ...]) -> str:
             text = text.partition("\nExample (")[0]
         if allowed.isdisjoint(("grep", "glob", "list_dir")):
             text = text.replace("A line in (parentheses) in grep, glob or list_dir text is a note, not a result. ", "")
-    extra = "".join(line for line in _WEB_HELPERS.splitlines(keepends=True)
-                    if (match := _DECLARED.match(line)) and match[1] in allowed)
-    if extra:
-        extra = _WEB_HELPERS.splitlines()[0] + "\n" + extra
-    for name in HELPERS:
-        if name in allowed and name not in workspace and name not in ("web_search", "fetch_url"):
-            extra += _signature(name)
+    others = [name for name in helpers if name not in workspace]
+    if full:
+        extra = "".join(line for line in _WEB_HELPERS.splitlines(keepends=True)
+                        if (match := _DECLARED.match(line)) and match[1] in allowed)
+        if extra:
+            extra = _WEB_HELPERS.splitlines()[0] + "\n" + extra
+        extra += "".join(_signature(name) for name in others if name not in ("web_search", "fetch_url"))
+    else:
+        # Mixed mode already sends full schemas for every one of these tools.
+        extra = "Other async helpers (same arguments as the tools): " + ", ".join(others) + ".\n" if others else ""
+        if "monitor" in allowed:
+            extra += "monitor and get_command_output return job objects like run_terminal_command.\n"
+        structured = [name for name in _JSON_RESULTS if name in allowed]
+        if structured:
+            extra += ", ".join(structured) + " return parsed JSON where available, otherwise text.\n"
     if allowed.issuperset(HISTORY_HELPERS):
         extra += _HISTORY_NOTE + "\n"
     elif not allowed.isdisjoint(HISTORY_HELPERS):
@@ -722,7 +730,7 @@ def schema_for(code_only: bool, kind: str, *, web: bool = True, spawn: bool = Tr
             old, new = _ALSO[had], _ALSO.get((web, spawn and had[1]), "")
             text = text.replace(f"Also: {old}; ", f"Also: {new}; " if new else "Also: ")
         if helpers is not None:
-            text = _helper_description(text, helpers)
+            text = _helper_description(text, helpers, full=code_only)
         if text != base["function"]["description"]:
             base = json.loads(json.dumps(base))
             base["function"]["description"] = text
@@ -894,6 +902,8 @@ def _value(name: str, text: str, trace: dict):
     if stderr:
         value["stderr"] = stderr
     if name != "run_terminal_command":
+        if trace.get("error"):
+            value["error"] = trace["error"]
         for key in ("elapsed_ms", "event_count"):
             if isinstance(trace.get(key), int):
                 value[key] = trace[key]
@@ -993,6 +1003,8 @@ def _bad_args(name: str, args: dict) -> str:
     if name == "monitor" and bool(args.get("url")) == bool(args.get("command")):
         return f"monitor needs either command or url, e.g. monitor({_EXAMPLE_ARGS[name]})."
     if name in ("remember", "recall", "forget", "load_skill"):
+        # Some providers fill omitted optional parameters with JSON null.
+        args = {k: v for k, v in args.items() if v is not None or k in required}
         for key, value in args.items():
             if key == "names" and (name == "load_skill" or
                                    isinstance(value, list) and all(isinstance(n, str) for n in value)):
@@ -1742,7 +1754,7 @@ class _Run:
                 # (only direct calls are split per host).
                 call_args["host"] = one = one[0]
             host = (one.strip().lower() if isinstance(one, str) else "") or self.bound
-            if name in ("copy_file", "kill_command") or (oversized and call_args is None) or not isinstance(one, (str, type(None))):
+            if name == "copy_file" or (oversized and call_args is None) or not isinstance(one, (str, type(None))):
                 host = ""  # multiple hosts or unknown: ordered against every host
             if name == "run_terminal_command" and isinstance(call_args, dict) and call_args.pop("nothrow", False):
                 # $`…`.nothrow() and sh(…, {nothrow}) send it; it is no argument of the tool.
@@ -1751,7 +1763,7 @@ class _Run:
                 message = ("Nothing sent. " + spawn_size_hint() if name == "spawn_subagent" else
                            f"{name}'s arguments are over {ARG_CHARS} characters; split the work into smaller calls.")
                 if self.only and name in CODE_ONLY_DIRECT:
-                    message += f" For long literal edits call {name} directly within its own limit."
+                    message += f" If {name} is offered directly, send long literal edits there within its own limit."
                 self.refuse(n, message, "args_too_big", name, host=host)
             elif not isinstance(call_args, dict):
                 self.refuse(n, f"{name} takes one argument object, e.g. {name}({_EXAMPLE_ARGS[name]}).", "args_not_object",
@@ -1775,8 +1787,7 @@ class _Run:
                     same = [(t, k) for t, h, k in self.mutated if not h or not host or h == host]
                     after = [t for t, _ in same if t is not None]
                     sent = {k for k in pending if isinstance(k, int)}
-                    if name != "kill_command":  # cleanup keeps its order but runs even after a failure
-                        gate = [k for _, k in same if k in sent]
+                    gate = [k for _, k in same if k in sent]
                 series = _SERIES.get(name)
                 if series in self.last:
                     after.append(self.last[series])
@@ -1835,6 +1846,10 @@ class _Run:
             self.crashed.append(exc)
             self.abort.set()
             text, trace = "Tool failed.", {"status": "error"}
+        if name == "get_command_output" and trace.get("state") in ("timed_out", "cancelled", "interrupted", "lost", "failed"):
+            # The lookup succeeded. Keep the job's terminal state in the result and UI,
+            # but do not reject the promise as we would for a missing or denied job.
+            trace = {**trace, "status": "done"}
         what = _failure(name, trace, call_args)
         if what and not (n in self.nothrow and what.startswith("exited")):
             self.failed[n] = " ".join(f"{name} {subject(call_args)} {what}".split())

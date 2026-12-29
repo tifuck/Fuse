@@ -1028,6 +1028,12 @@ def _normalize_todos(raw) -> list[dict]:
     return out
 
 
+def _egress_denied(name: str, verdict) -> tuple[str, dict]:
+    kind = verdict.get("kind") or "permission_denied"
+    status = "interrupted" if kind == "interrupted" else "error"
+    return verdict.detail, {"name": name, "status": status, "kind": kind, "error": verdict.detail}
+
+
 async def _load_skills(args: dict, *, user_id: int, session: dict, bound_host_id, bound_cwd: str,
                        thread_id, gate, cancel) -> tuple[str, dict]:
     from . import agent_catalog, skills
@@ -1037,9 +1043,9 @@ async def _load_skills(args: dict, *, user_id: int, session: dict, bound_host_id
         return message, {"name": "load_skill", "status": "error", "kind": "invalid_arguments", "error": message,
                          "_fuse_loaded_skills": []}
 
-    batch = "names" in args
+    batch = args.get("names") is not None
     names = args["names"] if batch else [args.get("name")]
-    if batch and ("name" in args or "file" in args):
+    if batch and (args.get("name") is not None or args.get("file") is not None):
         return invalid("Pass names for several skills, or name and optional file for one, not both.")
     if (not isinstance(names, list) or not 1 <= len(names) <= agent_catalog.MAX_SKILLS
             or any(not isinstance(n, str) or not n.strip() for n in names)):
@@ -1060,7 +1066,7 @@ async def _load_skills(args: dict, *, user_id: int, session: dict, bound_host_id
             return invalid("host must be a connected machine alias.")
     extra = ", ".join(f"{key}={value}" for key, value in (("file", file_name), ("host", host)) if value)
     loaded = []
-    rec = {"name": "load_skill", "status": "done", "preview": ", ".join(names)[:80], "_fuse_loaded_skills": loaded}
+    rec = {"name": "load_skill", "status": "done", "preview": ", ".join(names)[:800], "_fuse_loaded_skills": loaded}
     if file_name:
         rec["path"] = file_name[:400]
     parts = []
@@ -1516,8 +1522,7 @@ async def execute_tool(
             # WebSocket monitors can send data in their URL without going through shell review.
             verdict = await permissions_mod.review_egress(gate, name, args)
             if not verdict.allowed:
-                return verdict.detail, {"name": name, "status": "error", "kind": verdict.get("kind") or "permission_denied",
-                                        "error": verdict.detail}
+                return _egress_denied(name, verdict)
         from . import chats, workspace
 
         text, rec = await workspace.execute(
@@ -1595,8 +1600,7 @@ async def execute_tool(
             # In a run_code that read a secret, the prompt can carry it to a subagent, whose calls are not in that scope.
             verdict = await permissions_mod.review_egress(gate, name, args)
             if not verdict.allowed:
-                return verdict.detail, {"name": name, "status": "error", "kind": verdict.get("kind") or "permission_denied",
-                                        "error": verdict.detail}
+                return _egress_denied(name, verdict)
         return await agents.spawn(
             user=user,
             request=http_request,
@@ -1633,8 +1637,7 @@ async def execute_tool(
         # In a run_code that read a secret, a URL or a query can carry it out.
         verdict = await permissions_mod.review_egress(gate, name, args)
         if not verdict.allowed:
-            return verdict.detail, {"name": name, "status": "error", "kind": verdict.get("kind") or "permission_denied",
-                                    "error": verdict.detail}
+            return _egress_denied(name, verdict)
     if name == "web_search":
         queries = merge_queries(args)
         if not queries:

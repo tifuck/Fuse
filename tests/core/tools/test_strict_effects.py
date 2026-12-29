@@ -209,7 +209,7 @@ def test_skill_batch_preserves_bodies_and_private_labels_in_both_transcripts(ssh
     body = "".join(f"## {label}\n" + "a" * 24_000 for label in labels)
 
     async def execute(name, arguments, **kwargs):
-        return body, {"name": name, "status": "done", "_fuse_loaded_skills": labels, "preview": ", ".join(labels)[:80]}
+        return body, {"name": name, "status": "done", "_fuse_loaded_skills": labels, "preview": ", ".join(labels)[:800]}
 
     async def snippet(arguments, *, call, **kwargs):
         text, _ = await call("load_skill", args)

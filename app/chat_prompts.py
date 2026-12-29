@@ -1139,7 +1139,8 @@ def build_system_prompt(
             parts.append("Shell: use read-only commands, without prompts or scripts that write files. "
                          "Prefer quiet output or a bounded pipeline with `set -o pipefail` in bash.\n"
                          "Do not poll: a long command reports its result automatically. Before reporting, "
-                         "join needed jobs with `get_command_output` and stop unused ones with `kill_command`.")
+                         "join needed jobs with `get_command_output` and stop unused ones with `kill_command`"
+                         + (" inside `run_code`." if code_only else "."))
     if coding:
         hosts = _HOSTS.replace(_PRINT_SECRETS, _PRINT_SECRETS_PROTECTED) if secrets_protected else _HOSTS
         if kind == "explore":

@@ -1,5 +1,6 @@
 import { scriptCallCounts, toolTitle, writeSize } from '../../chat/traces/semantics.js';
 import { nestedResultHtml } from '../agent-report.js';
+import { catalogSummary } from '../../chat/traces/catalog.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
@@ -741,12 +742,7 @@ function consoleResultLine(trace, presentation) {
       return range ? `Read ${range}` : (preview || "Read transcript");
     }
     if (name === "propose_skill" || name === "propose_task") return "Drafted for your review";
-    if (name === "search_tools") {
-      if (String(trace.query || "") === "hosts") return "Listed connected hosts";
-      if (String(trace.query || "") === "skills") return "Listed installed skills";
-      const loaded = String(trace.preview || "").split(",").map((v) => v.trim()).filter(Boolean).length;
-      return loaded ? `${loaded} tool${loaded === 1 ? "" : "s"} loaded` : "Checked available tools";
-    }
+    if (name === "search_tools") return catalogSummary(trace);
     if (name === "get_command_output") {
       const text = preview && preview !== "still running" ? preview : "";
       return text && text !== deps.displayCommand(trace) ? deps.shortToolText(text, 100) : "No output";
