@@ -642,9 +642,9 @@ def _int_or_none(raw, name: str) -> int | None:
         return None
     try:
         value = int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ArtifactError(f"{name} must be a version number") from None
-    if value < 1:
+    if isinstance(raw, bool) or value < 1:
         raise ArtifactError(f"{name} must be a version number")
     return value
 
@@ -1126,6 +1126,8 @@ def edit(
     thread_id: int | None = None,
 ) -> dict:
     """Exact replacements in the latest version, published as a new version."""
+    from .workspace_ops.common import _as_bool
+
     row = get_owned(user_id, public_id)
     if not row:
         raise ArtifactError("artifact not found", 404)
@@ -1163,7 +1165,8 @@ def edit(
                 "Call read_artifact and copy the text exactly, indentation included"
             )
         hits = text.count(old)
-        if not item.get("replace_all"):
+        replace_all = _as_bool(item.get("replace_all"))
+        if not replace_all:
             if hits == 1 and text.find(old, first + 1) >= 0:
                 hits = 2  # overlapping occurrences (`aba` in `ababa`) are ambiguous too
             if hits > 1:
@@ -1173,7 +1176,7 @@ def edit(
                 )
         if len(text) + hits * (len(new) - len(old)) > HTML_MAX:
             raise ArtifactError(f"edit {i} of {total} makes the content too large (max {HTML_MAX} bytes)", 413)
-        text = text.replace(old, new) if item.get("replace_all") else text.replace(old, new, 1)
+        text = text.replace(old, new) if replace_all else text.replace(old, new, 1)
     return update(
         user_id,
         public_id,
@@ -1383,10 +1386,15 @@ def _tool_read(name: str, user_id: int, ident: str, parsed: dict) -> tuple[str, 
         raise ArtifactError("identifier is required")
 
     def number(key: str, default: int) -> int:
+        raw = parsed.get(key)
+        if isinstance(raw, bool):
+            raise ArtifactError(f"{key} must be a number")
         try:
-            return int(parsed.get(key) or default)
-        except (TypeError, ValueError):
+            value = int(raw or default)
+        except (TypeError, ValueError, OverflowError):
             raise ArtifactError(f"{key} must be a number") from None
+        # Below 1 means "unset", as read_file takes it.
+        return value if value >= 1 else default
 
     text, info = read_source(
         user_id,

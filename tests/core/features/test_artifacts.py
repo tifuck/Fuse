@@ -440,6 +440,37 @@ def test_edit_artifact_takes_one_edit_as_search_replace_does(fresh_db):
     assert trace["kind"] == "invalid_arguments" and "Escape quotes and newlines" in text
 
 
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan"), True, False, "x"])
+def test_artifact_tools_refuse_numbers_that_are_not_numbers(fresh_db, bad):
+    uid = quick_user()
+    ident = make(uid)["identifier"]
+    calls = [("read_artifact", {key: bad}, key) for key in ("version", "offset", "limit")]
+    calls.append(("edit_artifact", {"old_string": "v1", "new_string": "v2", "base_version": bad}, "base_version"))
+    for name, args, key in calls:
+        _, trace = artifacts.execute_from_tool(name, {"identifier": ident, **args}, user_id=uid, thread_id=None)
+        assert trace["status"] == "error" and trace["error"].startswith(f"{key} must be"), (name, args)
+    assert artifacts.get_owned(uid, ident)["current_version"] == 1
+
+
+@pytest.mark.parametrize("unset", [0, -5, "0", "", None])
+def test_read_artifact_takes_a_range_below_one_as_unset(fresh_db, unset):
+    uid = quick_user()
+    ident = artifacts.create(uid, title="T", html="<p>a</p>\n<p>b</p>\n<p>c</p>")["identifier"]
+    _, trace = artifacts.execute_from_tool("read_artifact", {"identifier": ident, "offset": unset, "limit": unset},
+                                           user_id=uid, thread_id=None)
+    assert trace["status"] == "done" and trace["preview"] == "v1 · lines 1-3 of 3"
+
+
+def test_replace_all_sent_as_text_is_read_as_a_flag(fresh_db):
+    uid = quick_user()
+    ident = artifacts.create(uid, title="T", html="<p>a</p><p>a</p>")["identifier"]
+    edit = {"old_string": "<p>a</p>", "new_string": "<p>b</p>"}
+    with pytest.raises(ArtifactError, match="matches 2 places"):
+        artifacts.edit(uid, ident, {**edit, "replace_all": "false"})
+    artifacts.edit(uid, ident, {**edit, "replace_all": "true"})
+    assert html_at(uid, ident) == "<p>b</p><p>b</p>"
+
+
 def test_inline_display_is_stored_traced_and_switchable(fresh_db):
     uid = quick_user()
     spec = {"type": "line", "x": "day", "y": "n", "data": [{"day": "2026-11-01", "n": 3}]}

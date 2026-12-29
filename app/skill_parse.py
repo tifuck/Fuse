@@ -42,7 +42,10 @@ def _unquote(raw: str) -> str:
     return text
 
 
-_QUOTED = re.compile(r"""^(?:'((?:[^']|'')*)'|"(.*?)")\s*(?:#.*)?$""", re.S)
+# The last form takes a double-quoted value with bare quotes inside (not YAML) as it stands.
+_QUOTED = re.compile(r"""^(?:'((?:[^']|'')*)'|"((?:[^"\\]|\\.)*)"|"(.*?)")\s*(?:#.*)?$""", re.S)
+_ESCAPE = re.compile(r'\\(["\\nt])')
+_ESCAPES = {'"': '"', "\\": "\\", "n": "\n", "t": "\t"}
 
 
 def _scalar(raw: str) -> str:
@@ -50,8 +53,12 @@ def _scalar(raw: str) -> str:
     text = raw.strip()
     quoted = _QUOTED.match(text)
     if quoted:
-        single = quoted.group(1)
-        return single.replace("''", "'") if single is not None else quoted.group(2)
+        single, double, loose = quoted.groups()
+        if single is not None:
+            return single.replace("''", "'")
+        if double is not None:
+            return _ESCAPE.sub(lambda m: _ESCAPES[m.group(1)], double)
+        return loose
     return re.split(r"\s#", text, maxsplit=1)[0].rstrip()
 
 

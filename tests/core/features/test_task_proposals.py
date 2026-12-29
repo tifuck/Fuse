@@ -132,10 +132,27 @@ def test_drafts_translate_every_trigger_kind(fresh_db):
     assert proj["target"] == "project" and proj["project_id"]
 
 
+def test_fractional_minutes_keep_their_seconds(fresh_db):
+    uid = quick_user()
+    pk = thread(uid)
+    make_host(uid)
+    watch = {"host": "box", "command": "uptime", "condition": "changed"}
+    card = draft(uid, pk, trigger={"kind": "watch"}, watch={**watch, "every_minutes": 1.5, "cooldown_minutes": 7.5})
+    assert "checked every 1 min 30 s" in card["watch_rule"] and card["watch_cooldown"] == 450
+    with pytest.raises(ScheduleError, match="between 1 minute and 1 day"):
+        draft(uid, pk, trigger={"kind": "watch"}, watch={**watch, "every_minutes": 0.5})
+    with pytest.raises(ScheduleError, match="cooldown must be at least 5 min"):
+        draft(uid, pk, trigger={"kind": "watch"}, watch={**watch, "cooldown_minutes": 4.6})
+
+
 @pytest.mark.parametrize("spec, why", [
     ({"trigger": {"kind": "sometimes"}}, "trigger.kind"),
     ({"trigger": {"kind": "every", "every_minutes": "inf"}}, "must be a number"),
+    ({"trigger": {"kind": "every", "every_minutes": 1e307}}, "must be a number"),
     ({"trigger": {"kind": "every", "every_minutes": 1}}, "frequent"),
+    ({"trigger": {"kind": "every", "every_minutes": 7.5}}, "whole minutes"),
+    ({"trigger": {"kind": "every", "every_minutes": 0}}, "whole minutes"),
+    ({"trigger": {"kind": "every", "every_minutes": -15}}, "whole minutes"),
     ({"trigger": {"kind": "watch"}, "watch": {"host": "nope", "command": "uptime", "condition": "changed"}},
      "connector"),
     ({"target": "project", "project": "missing"}, "not found"),

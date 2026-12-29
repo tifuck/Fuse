@@ -57,6 +57,19 @@ def test_frontmatter_parses_name_description_flags_and_body():
     assert parse_skill_md("---\nname: demo\ndescription: d\n---")["body"] == ""
 
 
+@pytest.mark.parametrize("raw, value", [
+    (r'"Run \"pytest\" on #target"', 'Run "pytest" on #target'),
+    (r'"Run \"a # b\" now" # comment', 'Run "a # b" now'),
+    (r'"a\nb\tc"', "a\nb\tc"),
+    (r'"C:\\new\\" # an escaped backslash ends it', "C:\\new\\"),
+    (r'"match \d+"', r"match \d+"),              # an escape we do not know stays as written
+    ('"Use "this" one" # c', 'Use "this" one'),  # bare quotes inside are not YAML, but common
+    (r"'it''s \n' # c", r"it's \n"),              # single quotes have no backslash escapes
+])
+def test_quoted_frontmatter_values_are_unescaped(raw, value):
+    assert parse_skill_md(f"---\nname: demo\ndescription: {raw}\n---\nbody\n")["description"] == value
+
+
 @pytest.mark.parametrize("text", [
     "no frontmatter at all",
     "---\nname: demo\ndescription: never closed\n",
@@ -309,6 +322,14 @@ def test_a_proposed_skill_is_saved_once_on_confirm(fresh_db, skills_dir):
     with pytest.raises(SkillError) as foreign:
         skill_proposals.confirm_proposal(quick_user("other@core.test"), _proposal(uid, name="other-one")["id"], {})
     assert foreign.value.status_code == 404
+
+
+@pytest.mark.parametrize("hint", [
+    """<file> "pattern" 'flags' #tag""", "it's # here", '"quoted"', "'quoted'", r"C:\new\temp",
+])
+def test_a_proposed_argument_hint_reads_back_as_written(hint):
+    _, files = skill_proposals.validate_draft(slug="demo", description="d", body="b", files={}, argument_hint=hint)
+    assert parse_skill_md(files["SKILL.md"])["argument_hint"] == hint
 
 
 def test_a_proposal_over_an_existing_skill_needs_replace(fresh_db, skills_dir):
