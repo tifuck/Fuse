@@ -39,7 +39,7 @@ def _render_grep_output(out: str) -> str:
     if not text.lstrip().startswith('{"type"'):
         return text
     rows: list[str] = []
-    for line in text.splitlines():
+    for line in text.split("\n"):
         line = line.strip()
         if not line.startswith("{"):
             continue
@@ -85,7 +85,7 @@ def _filter_grep_include(out: str, include: str) -> str:
     if not include or not out:
         return out
     rows: list[str] = []
-    for line in out.splitlines():
+    for line in out.split("\n"):
         loc = re.split(r":\d+:", line, maxsplit=1)[0].replace("\\", "/")
         name = loc.rsplit("/", 1)[-1]
         if fnmatch.fnmatch(name, include) or fnmatch.fnmatch(loc, include):
@@ -213,6 +213,23 @@ def _grep_match_flags(lines: list[str]) -> list[bool]:
     return flags
 
 
+def _grep_block_end(rows: list[str], last_match: int) -> int:
+    """Where the block of the last match ends. A '--', another file or a gap
+    in the line numbers ends it: not every host prints a '--' between files.
+    A line with no number (rg's note on a binary file) belongs to the one
+    before it. Without a match (-1) there is no block to keep."""
+    if last_match < 0:
+        return 0
+    near: set[tuple[str, int]] = set()
+    for i in range(last_match, len(rows)):
+        here = {(p, n) for p, n, _m in _grep_line_parses(rows[i])}
+        if rows[i] == "--" or (near and here and not near & here):
+            return i
+        if here:
+            near = {(p, n + 1) for p, n in here}
+    return len(rows)
+
+
 def _format_search_lines(
     out: str,
     *,
@@ -233,7 +250,11 @@ def _format_search_lines(
     otherwise a full cap may be partial."""
     from ..permissions import is_secret_path
 
-    raw_lines = (out or "").splitlines()
+    # Only "\n" ends a result. splitlines() also splits at a CR, form feed or
+    # U+2028 inside the text, and the rest would have no path to withhold it by.
+    raw_lines = (out or "").split("\n")
+    if not raw_lines[-1]:
+        raw_lines.pop()
     lines = [_relative_line(raw.rstrip("\r"), root, windows=windows) for raw in raw_lines if raw.strip()]
     content = grep and mode == "content"
     is_match = _grep_match_flags(lines) if content else [True] * len(lines)
@@ -241,19 +262,18 @@ def _format_search_lines(
     hidden = 0
     matches = 0
     more = probed and content and len(raw_lines) > _GREP_MAX_LINES
-    last_sep = last_match = -1
+    last_match = -1
     for line, match in zip(lines, is_match):
         if grep and line == "--":
             if rows and rows[-1] != "--":
-                last_sep = len(rows)
                 rows.append(line)
             continue
         if match and matches + hidden >= cap_lines:
             # rg -m counts per file and a context search's head cap is
             # lines: stop at cap_lines matches, without the leading
             # context already kept for this one.
-            if content and last_sep > last_match:
-                del rows[last_sep:]
+            if content:
+                del rows[_grep_block_end(rows, last_match):]
             more = True
             break
         if hide_secrets:
