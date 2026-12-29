@@ -505,6 +505,28 @@ def test_an_unresolvable_target_fails_closed(chat):
     assert asks(chat, "run_terminal_command", command="cat ./src/main.py", realpath=broken)
 
 
+def test_a_grant_never_covers_a_target_or_root_that_does_not_resolve(chat):
+    permissions.add_grant(chat.uid, chat.tid, chat.host, "dir", "/srv")
+
+    def unknown(*names):
+        def realpath(paths):
+            async def resolve():
+                return [None if not names or p in names else p for p in paths]
+            return resolve()
+        return realpath
+
+    for realpath in (unknown(), unknown(ROOT), unknown(f"{ROOT}/src/main.py")):
+        assert asks(chat, "read_file", path="src/main.py", realpath=realpath)
+        assert asks(chat, "run_terminal_command", command="cat src/main.py", realpath=realpath)
+    for realpath in (unknown(), unknown(ROOT)):
+        assert asks(chat, "run_terminal_command", command="cat link", realpath=realpath)  # bare words only
+        assert asks(chat, "run_terminal_command", command="cat /srv/other/a.txt", realpath=realpath)
+    # What resolves is still covered, and a bare word that names no file still never asks.
+    assert not asks(chat, "read_file", path="/srv/other/a.txt", realpath=_links({}))
+    assert not asks(chat, "run_terminal_command", command="cat /srv/other/a.txt", realpath=_links({}))
+    assert not asks(chat, "run_terminal_command", command="git status", realpath=unknown(f"{ROOT}/status"))
+
+
 def test_an_unresolvable_root_fails_closed(chat):
     def root_unknown(paths):
         async def resolve():
@@ -772,6 +794,113 @@ def test_windows_commands_that_hide_their_targets_ask(chat):
         "Get-Content steps.txt | iex",
     ):
         assert asks(chat, "run_terminal_command", command=command, root=WIN_ROOT, windows=True), command
+
+
+def test_every_powershell_cd_alias_moves_where_later_relative_paths_point(chat):
+    for cd in ("cd", "chdir", "sl", "Set-Location", "pushd", "Push-Location", "SL", "sl -LiteralPath"):
+        command = f"{cd} C:\\Windows; type .\\win.ini"
+        assert permissions.extract_shell_paths(command, WIN_ROOT, True) == [
+            ("C:\\Windows", True), ("C:\\Windows\\.\\win.ini", False)], command
+        assert asks(chat, "run_terminal_command", command=command, root=WIN_ROOT, windows=True), command
+        inside = f"{cd} src; type .\\a.txt"
+        assert not asks(chat, "run_terminal_command", command=inside, root=WIN_ROOT, windows=True), command
+        assert asks(chat, "run_terminal_command", command=f"{cd} src; type ..\\..\\x.txt", root=WIN_ROOT, windows=True), command
+    for command in ("sl -; type a.txt", "Push-Location; type a.txt", "Push-Location src; Pop-Location; type a.txt",
+                    "pushd src; popd; type a.txt"):
+        assert permissions.extract_shell_paths(command, WIN_ROOT, True) is None, command  # unknown directory
+    # bash has no such commands: the directory stays, so ../x is outside.
+    for cd in ("chdir", "sl", "set-location", "push-location", "CD"):
+        assert asks(chat, "run_terminal_command", command=f"{cd} src; cat ../x.txt"), cd
+    assert permissions.extract_shell_paths("pop-location; cat ./a.txt", ROOT, False) == [(f"{ROOT}/./a.txt", False)]
+
+
+def test_a_powershell_parameter_glued_to_its_directory_is_read(chat):
+    for root in ("~", WIN_ROOT):
+        for command in (r"sl -Path:C:\Windows", r"sl -Path:C:\Windows; type .\win.ini",
+                        r"chdir -LiteralPath:C:\Windows; type win.ini", r"Push-Location -Path:C:\Windows",
+                        r"cd -Path: C:\Windows; type win.ini", r"cd –Path:C:\Windows"):
+            assert ("C:\\Windows", True) in permissions.extract_shell_paths(command, root, True), command
+            assert asks(chat, "run_terminal_command", command=command, root=root, windows=True), (root, command)
+    assert permissions.extract_shell_paths(r"sl -Path:C:\Windows; type .\win.ini", WIN_ROOT, True)[1] == (
+        r"C:\Windows\.\win.ini", False)
+    assert not asks(chat, "run_terminal_command", command=r"sl -Path:src; type .\a.txt", root=WIN_ROOT, windows=True)
+    for command in ("sl -Path:; type a.txt", "sl -StackName s; type a.txt"):
+        assert asks(chat, "run_terminal_command", command=command, root=WIN_ROOT, windows=True), command
+
+
+def test_only_a_cd_in_command_position_moves_the_directory(chat):
+    for command in ("echo cd src; cat ../x.txt", "echo x cd src; cat ../x.txt", "echo '' cd src; cat ../x.txt",
+                    "sudo cd src; cat ../x.txt", ">log.txt cd ..; cat a.txt"):
+        assert asks(chat, "run_terminal_command", command=command), command
+    for command in ("(cd src; cat ../a.txt)", "{ cd src; cat ../a.txt; }", "if cd src; then cat ../a.txt; fi",
+                    "FOO=1 command -p cd src && cat ../a.txt", "2>/dev/null cd src; cat ../a.txt",
+                    "cd >/dev/null src; cat ../a.txt", "echo popd", "grep -n cd src/a.py"):
+        assert not asks(chat, "run_terminal_command", command=command), command
+    for command in ("cd src; { popd; }; cat a.txt", "! popd; cat a.txt", "function f { popd; }; f; cat a.txt"):
+        assert permissions.extract_shell_paths(command, ROOT, False) is None, command
+    # A bare cd goes home, its output redirected or not.
+    assert ("~", True) in permissions.extract_shell_paths("cd >/dev/null; cat a.txt", ROOT, False)
+
+    win = {"root": WIN_ROOT, "windows": True}
+    for command in (r"echo sl src; type ..\x.txt", r"echo { cd src }; type ..\x.txt", r"% {cd src}; type ..\x.txt"):
+        assert asks(chat, "run_terminal_command", command=command, **win), command
+    for command in (r"{ cd src; type ..\a.txt }", r"(sl src); type .\a.txt", "echo popd"):
+        assert not asks(chat, "run_terminal_command", command=command, **win), command
+
+
+def test_a_quoted_separator_or_brace_starts_no_command(chat):
+    for word in ("';'", '";"', "'|'", "'('", "'&&'", "'{'", "'}'", "'\n'", r"\;"):
+        assert asks(chat, "run_terminal_command", command=f"echo {word} cd src; cat ../x"), word
+        if word != r"\;":  # PowerShell escapes with a backtick
+            assert asks(chat, "run_terminal_command", command=f"echo {word} sl src; type ..\\x.txt",
+                        root=WIN_ROOT, windows=True), word
+    assert asks(chat, "run_terminal_command", command="'if' cd src; cat ../x")
+    for command in ("'cd' src; cat ../a.txt", r"\cd src; cat ../a.txt", "echo ';' x; cd 'src'; cat ../a.txt",
+                    "echo '>' x; cd src; cat ../a.txt", "X='a b' cd src; cat ../a.txt"):
+        assert not asks(chat, "run_terminal_command", command=command), command
+
+
+def test_a_brace_glued_to_a_powershell_keyword_opens_a_block(chat):
+    home = [("~", True), ("~/.\\x", False)]
+    assert permissions.extract_shell_paths(r"try{ cd; type .\x }catch{}", WIN_ROOT, True) == home
+    assert (r"C:\Windows\win.ini", False) in permissions.extract_shell_paths(
+        r"try{ cd\; type Windows\win.ini }catch{}", WIN_ROOT, True)
+    for command in ("try{ popd; type x }catch{}", "try{ cd -; type x }catch{}", "function f{ popd; }; f; type x",
+                    "if (1) {} else{ cd..; type x.txt }", "if (1) { ls } popd; type x", "if (1) {ls}popd; type x",
+                    r"echo { ls } cd src; type ..\x.txt"):
+        assert permissions.extract_shell_paths(command, WIN_ROOT, True) is None, command
+    for command in (r"try{ cd src; type ..\a.txt }catch{}", r"do{ sl src} while (0); type .\a.txt"):
+        assert not asks(chat, "run_terminal_command", command=command, root=WIN_ROOT, windows=True), command
+
+
+def test_bash_prefixes_do_not_hide_a_cd(chat):
+    for prefix in ("X+=1", "X[0]=1", "X=1 Y+=2", "command -p --", "command --", "builtin --", "time -p --", "! time",
+                   "X=1 command", "{fd}>x", ">|x", ">&x", "2>x", "{fd}>&1", "{fd}<&0", "{fd[0]}>&-", "command -pp",
+                   "command &>/dev/null -p", "&>>x", "ls & >x", "ls &&>x"):
+        assert ("~", True) in permissions.extract_shell_paths(f"{prefix} cd; cat ./x", ROOT, False), prefix
+        assert permissions.extract_shell_paths(f"{prefix} popd", ROOT, False) is None, prefix
+    for command in ("X+=1 cd; cat notes.txt", "{fd}>&1 cd; cat notes.txt", "{fd}<&0 cd; cat notes.txt",
+                    "command -pp cd; cat notes.txt", "command &>/dev/null -p cd; cat ./x", "cd &>/dev/null; cat notes.txt",
+                    "rm &>/dev/null /dev/null"):
+        assert asks(chat, "run_terminal_command", command=command), command
+    assert not asks(chat, "run_terminal_command", command="cd &>/dev/null src; cat ../a.txt")
+    assert permissions.extract_shell_paths("& {popd}>&1; type x", WIN_ROOT, True) is None  # a block, not a descriptor
+    # These run a program of that name, which moves nothing.
+    for prefix in ("a.b=1", "command if", "X=1 if", "command X=1", "builtin -p", "time -pp", "command -pv", "echo &>x"):
+        assert asks(chat, "run_terminal_command", command=f"{prefix} cd src; cat ../x"), prefix
+
+
+def test_powershell_cd_functions_and_a_bare_cd_move_out_of_the_root(chat):
+    for command, target, later in (("cd..; type x.env", "C:\\proj\\..", "C:\\x.env"),
+                                   (r"CD\; type Windows\win.ini", "C:\\", r"C:\Windows\win.ini")):
+        assert permissions.extract_shell_paths(command, WIN_ROOT, True) == [(target, True), (later, False)], command
+    for root in ("~", WIN_ROOT):
+        for command in ("cd..; type x.txt", r"cd\; type Windows\win.ini", r"cd \; type Windows\win.ini", r"type \Windows\win.ini"):
+            assert asks(chat, "run_terminal_command", command=command, root=root, windows=True), (root, command)
+    for cd in ("sl", "chdir", "cd", "Set-Location"):
+        for sep in (";", "&&", "|"):
+            assert permissions.extract_shell_paths(f"{cd} {sep} type .\\a.txt", WIN_ROOT, True) == [
+                ("~", True), ("~/.\\a.txt", False)], (cd, sep)
 
 
 def test_windows_trailing_dots_and_spaces_cannot_climb_out(chat):
