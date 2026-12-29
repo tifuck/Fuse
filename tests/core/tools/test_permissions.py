@@ -875,12 +875,18 @@ def test_a_brace_glued_to_a_powershell_keyword_opens_a_block(chat):
 
 def test_bash_prefixes_do_not_hide_a_cd(chat):
     for prefix in ("X+=1", "X[0]=1", "X=1 Y+=2", "command -p --", "command --", "builtin --", "time -p --", "! time",
-                   "X=1 command", "{fd}>x", ">|x", ">&x", "2>x"):
+                   "X=1 command", "{fd}>x", ">|x", ">&x", "2>x", "{fd}>&1", "{fd}<&0", "{fd[0]}>&-", "command -pp",
+                   "command &>/dev/null -p", "&>>x", "ls & >x", "ls &&>x"):
         assert ("~", True) in permissions.extract_shell_paths(f"{prefix} cd; cat ./x", ROOT, False), prefix
         assert permissions.extract_shell_paths(f"{prefix} popd", ROOT, False) is None, prefix
-    assert asks(chat, "run_terminal_command", command="X+=1 cd; cat notes.txt")
+    for command in ("X+=1 cd; cat notes.txt", "{fd}>&1 cd; cat notes.txt", "{fd}<&0 cd; cat notes.txt",
+                    "command -pp cd; cat notes.txt", "command &>/dev/null -p cd; cat ./x", "cd &>/dev/null; cat notes.txt",
+                    "rm &>/dev/null /dev/null"):
+        assert asks(chat, "run_terminal_command", command=command), command
+    assert not asks(chat, "run_terminal_command", command="cd &>/dev/null src; cat ../a.txt")
+    assert permissions.extract_shell_paths("& {popd}>&1; type x", WIN_ROOT, True) is None  # a block, not a descriptor
     # These run a program of that name, which moves nothing.
-    for prefix in ("a.b=1", "command if", "X=1 if", "command X=1", "builtin -p"):
+    for prefix in ("a.b=1", "command if", "X=1 if", "command X=1", "builtin -p", "time -pp", "command -pv", "echo &>x"):
         assert asks(chat, "run_terminal_command", command=f"{prefix} cd src; cat ../x"), prefix
 
 

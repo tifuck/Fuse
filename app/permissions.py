@@ -142,6 +142,8 @@ _REDIR_TOKENS = re.compile(r"([0-9&]*>>?|<<<?|<)")
 _SHELL_SEPARATORS = ";&|()\n"
 # File descriptor duplication (2>&1, >&2, <&0) names a descriptor, not a file.
 _FD_DUP = re.compile(r"\d*[<>]&(?:\d+|-)(?![\w./])")
+# bash may name the descriptor ({fd}>&1); PowerShell reads {popd}>&1 as a block.
+_BASH_FD_DUP = re.compile(r"(?:(?<![^\s;&|()]){[A-Za-z_]\w*(?:\[[^]]*\])?}|\d*)[<>]&(?:\d+|-)(?![\w./])")
 # Device files a command can only discard to or read noise from. They never
 # reach outside the project, so `2>/dev/null` is not a location to approve.
 _HARMLESS_DEVICES = frozenset({
@@ -943,7 +945,8 @@ def _token_paths(token: str, windows: bool, split: bool = True) -> list[str]:
 
 def _shell_tokens(text: str, windows: bool) -> list[str]:
     """shlex words with unquoted ; & | split off as their own tokens."""
-    lexer = shlex.shlex(_FD_DUP.sub(" ", text), posix=True, punctuation_chars=_SHELL_SEPARATORS)
+    lexer = shlex.shlex((_FD_DUP if windows else _BASH_FD_DUP).sub(" ", text), posix=True,
+                        punctuation_chars=_SHELL_SEPARATORS + _REDIRECT_AMP)
     if windows:
         lexer.escape = ""
     lexer.commenters = ""
@@ -953,15 +956,16 @@ def _shell_tokens(text: str, windows: bool) -> list[str]:
 
 
 # Private-use characters _marked_tokens writes: one where a quote or escape
-# begins, one for each quoted character that would mean something unquoted.
-_QUOTED, _QUOTED_META = "\ue000", "\ue001"
+# begins, one for each quoted character that would mean something unquoted, one
+# for the & of bash's &>file (in "a & >file" it ends a command).
+_QUOTED, _QUOTED_META, _REDIRECT_AMP = "\ue000", "\ue001", "\ue002"
 
 
 def _marked_tokens(text: str, windows: bool) -> list[str]:
     """The words of _shell_tokens, one for one, with their quoting still
     visible: an argument ';' or '{' is neither a separator nor a block."""
-    text = _FD_DUP.sub(" ", text)
-    if _QUOTED in text or _QUOTED_META in text:
+    text = (_FD_DUP if windows else _BASH_FD_DUP).sub(" ", text)
+    if any(ch in text for ch in (_QUOTED, _QUOTED_META, _REDIRECT_AMP)):
         raise ValueError("text holds a marker character")
 
     def hide(ch: str) -> str:
@@ -980,6 +984,8 @@ def _marked_tokens(text: str, windows: bool) -> list[str]:
         elif ch in "'\"":
             out.append(ch + _QUOTED)
             quote = ch
+        elif not windows and text[i - 1:i + 1] == "&>" and text[max(i - 2, 0):i - 1] not in tuple(_SHELL_SEPARATORS):
+            out.append(_REDIRECT_AMP)
         else:
             out.append(ch)
     return _shell_tokens("".join(out), windows)
@@ -1201,7 +1207,7 @@ def _cd_steps(tokens: list[str], marked: list[str], base: str, windows: bool) ->
     lead = cd = ""
     for tok, mark in zip(tokens, marked):
         here, target = base, None
-        if redirect and not windows and mark in ("|", "&"):  # >| file, >& file
+        if mark == _REDIRECT_AMP or (redirect and not windows and mark in ("|", "&")):  # &> file, >| file, >& file
             steps.append((here, None))
             continue
         pieces = _REDIR_TOKENS.split(mark)
@@ -1256,7 +1262,8 @@ def _cd_steps(tokens: list[str], marked: list[str], base: str, windows: bool) ->
                 start = body.lower() in _PS_CD_LEADS
             elif word in ("command", "builtin"):
                 lead, simple = word, True
-            elif (word == "--" and lead in ("time", "command", "builtin")) or (word == "-p" and lead in ("time", "command")):
+            elif ((word == "--" and lead in ("time", "command", "builtin")) or (word == "-p" and lead == "time")
+                    or (lead == "command" and re.fullmatch("-p+", word))):
                 pass  # their own options: the command is still to come
             elif lead not in ("command", "builtin") and _BASH_ASSIGNMENT.match(mark):
                 lead, simple = "", True
@@ -1302,6 +1309,8 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
         copy_dest.clear()
 
     for tok, mark, (base, target) in zip(tokens, marked, steps):
+        if mark == _REDIRECT_AMP:
+            continue
         if set(mark) <= set(_SHELL_SEPARATORS):
             end_command()
             verb, at_start = "", True
