@@ -166,29 +166,18 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-age
     --work-pad-r: 0.25rem;
   }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents {
-    grid-template-columns: minmax(0, auto) minmax(16ch, auto) minmax(0, 1fr) auto minmax(7ch, auto) calc(var(--work-act) + var(--work-pad-r));
+    grid-template-columns: minmax(0, auto) auto minmax(0, 1fr) auto minmax(7ch, auto) calc(var(--work-act) + var(--work-pad-r));
     max-height: calc(var(--work-main) + 5 * var(--work-row));
   }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-jobs { max-height: calc(3 * var(--work-row)); }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main) :is(.chat-agents-doing, .chat-agents-sum) { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main) .chat-agents-meta { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main) .chat-agents-name { max-width: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-model { max-width: 16ch; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-provider { display: none; }
 }
-/* Narrow phones: activity fits under the task without competing with its name. */
 @media (max-width: 520px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents {
-    max-height: calc(var(--work-main) + 6 * var(--work-row));
-    & .chat-agents-row:not(.is-main) {
-      height: calc(2 * var(--work-row));
-      & .chat-agents-pick { grid-template-rows: repeat(2, var(--work-row)); row-gap: 0; }
-      & .chat-agents-activity { grid-area: 2 / 1 / 3 / 5; padding-left: calc(2ch + var(--tree-gap) + 0.55rem); }
-      & .chat-agents-act { height: 100%; }
-    }
-  }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-meta,
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-noun { display: none; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents { grid-template-columns: minmax(0, auto) auto minmax(0, 1fr) auto minmax(7ch, auto) calc(var(--work-act) + var(--work-pad-r)); }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-model { max-width: 10ch; }
   /* Main's dot carries idle/working, like a subagent's here; the count keeps the room. */
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row.is-main .chat-agents-state { display: none; }

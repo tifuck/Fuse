@@ -107,8 +107,12 @@ def _pieces(text: str) -> int:
             if ch == "\\":
                 i += 1
             elif ch == "[":
-                # A set is one piece; ] first in it, or escaped, is a member.
-                end = i + 2
+                # A set is one piece; ] first in it (after any ^), or escaped, is a member.
+                end = i + 1
+                if text.startswith("^", end):
+                    end += 1
+                if text.startswith("]", end):
+                    end += 1
                 while end < len(text) and text[end] != "]":
                     end += 2 if text[end] == "\\" else 1
                 i = end

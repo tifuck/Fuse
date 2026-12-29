@@ -123,8 +123,8 @@ def _synthetic_md(slug: str, description: str, body: str, hint: str = "") -> str
     desc = "'" + " ".join((description or "").splitlines()).strip().replace("'", "''") + "'"
     hint = " ".join((hint or "").split())
     # The saved skill reads its hint back from this frontmatter only.
-    quote = "'" if '"' in hint else '"'
-    hint_line = f"argument-hint: {quote}{hint}{quote}\n" if hint else ""
+    hint = hint.replace("'", "''")
+    hint_line = f"argument-hint: '{hint}'\n" if hint else ""
     return f"---\nname: {slug}\ndescription: {desc}\n{hint_line}---\n\n{body or ''}\n"
 
 

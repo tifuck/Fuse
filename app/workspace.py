@@ -716,7 +716,7 @@ def _relax_paths(args: dict, base: str, windows: bool, name: str = "") -> None:
         raw = args.get(key)
         if not isinstance(raw, str) or not raw:
             continue
-        if raw.startswith(("/", "~", "$HOME", "%USERPROFILE%")):
+        if raw.startswith(("/", "~", "$HOME", "%USERPROFILE%")) or (windows and raw[:13].lower() == "%userprofile%"):
             continue
         if windows:
             raw2 = raw.replace("/", "\\")
@@ -1175,19 +1175,10 @@ def _shell_cwd(args: dict, root: str, *, windows: bool = False) -> str:
     from .permissions import expand_temp
 
     raw = expand_temp(str(args.get("cwd") or ""), windows)
-    if raw in ("$HOME", "%USERPROFILE%"):
-        return "~"
-    if raw.startswith("~"):
-        return raw
-    if raw.startswith("$HOME/"):
-        return "~/" + raw[6:]
-    if raw.startswith("$HOME\\"):
-        return "~\\" + raw[6:]
-    if raw.startswith("%USERPROFILE%"):
-        rest = raw[13:]
-        if rest.startswith("\\") or rest.startswith("/"):
-            return "~" + rest.replace("/", "\\")
-        return "~"
+    if raw == "$HOME" or raw.startswith(("$HOME/", "$HOME\\")):
+        raw = "~" + raw[5:]
+    elif raw.startswith("%USERPROFILE%") or (windows and raw[:13].lower() == "%userprofile%"):
+        raw = "~" + raw[13:]
     if raw:
         return _confine(raw, root, windows=windows)
     if root:

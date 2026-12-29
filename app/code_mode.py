@@ -201,14 +201,15 @@ def _forget(now: float) -> None:
 
 def _page(args: dict) -> tuple[int, int]:
     """read_result's offset and limit, read the same wherever they are reported:
-    numbers (a fraction rounds down), else ValueError."""
+    numbers (a fraction rounds down; a limit of 0 is the default one, any other
+    under 1 is 1), else ValueError."""
     def whole(key: str, default: int) -> int:
         value = args.get(key)
         if value is None:
             return default
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(key)
-        return int(value) or default
+        return int(value) if value else default
 
     return max(0, whole("offset", 0)), max(1, whole("limit", READ_PAGE))
 
@@ -1968,9 +1969,9 @@ def _unfenced(code: str) -> str | None:
     text = code.strip()
     head, newline, body = text[3:].partition("\n")
     if not (text.startswith("```") and newline and body.endswith("```")
-            and head.rstrip(" \t").lower() in ("", "js", "javascript")):
+            and head.rstrip(" \t\r").lower() in ("", "js", "javascript")):
         return None
-    return body[:-3].rstrip(" \t").removesuffix("\n")
+    return body[:-3].rstrip(" \t").removesuffix("\n").removesuffix("\r")
 
 
 async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=None,

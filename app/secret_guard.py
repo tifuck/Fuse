@@ -398,6 +398,11 @@ def restore_tool_args(user_id, name: str, args: dict) -> str:
     m = map_for(user_id)
     if not m.restores:
         return ""
+    if name == "grep":
+        from .workspace_ops.common import _as_bool
+
+        if _as_bool(args.get("literal")):
+            fields = (("pattern", "content"),)   # workspace._grep escapes a literal pattern itself
     targets = [(args, key, kind) for key, kind in fields]
     if name == "search_replace" and isinstance(args.get("edits"), list):
         targets += [(edit, key, "content") for edit in args["edits"] if isinstance(edit, dict)
