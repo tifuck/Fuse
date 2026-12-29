@@ -339,7 +339,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   white-space: nowrap;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-report-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-report-state { flex: none; color: var(--mute); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-report-state { flex: none; color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report.is-red .chat-report-state,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-error .chat-console-stat { color: var(--fault); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report.is-gold .chat-report-state,
