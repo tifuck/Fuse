@@ -516,7 +516,10 @@ def _openai_tools(names: list[str], *, coding: bool, extra: list[str] | None, al
         from . import agent_catalog, code_mode
 
         seen: set[str] = set()
-        for name in agent_catalog.ALWAYS_ON_CODING:
+        for name in (*agent_catalog.ALWAYS_ON_CODING,
+                     *(("read_transcript",) if agent_catalog.READ_TRANSCRIPT_ENABLED else ())):
+            if name in seen:
+                continue
             # Off for the rest of the process once its sandbox could not be set up.
             if name == "run_code" and not code_mode.available():
                 continue

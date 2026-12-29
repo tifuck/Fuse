@@ -880,7 +880,6 @@ async def run_tools(
                     emit({"event": "tool", **j.trace})
                     continue
             await persist_now()
-            runnable = [j for j in jobs if not j.done]
             # Independent calls run concurrently: the old phase chain (spawn →
             # join → shell → search) made a 75s foreground spawn or a long
             # join freeze every file/shell/search call in the same step.
@@ -945,15 +944,32 @@ async def run_tools(
             search_tasks: list[asyncio.Task] = []
             host_seen: list[tuple[asyncio.Task, bool, str]] = []
             artifact_seen: list[asyncio.Task] = []
-            ordered = [j for j in runnable if j.name != "fetch_url"] + [j for j in runnable if j.name == "fetch_url"]
+            active = [j for j in jobs if j.trace.get("kind") != "over_call_cap"]
+            ordered = [j for j in active if j.name != "fetch_url"] + [j for j in active if j.name == "fetch_url"]
             # The gate compares real hosts: an omitted host is the bound one, so a
             # failure on another named host stops nothing here. run_code names
             # no host and may change any, so it gates against every host.
             bound = ""
-            if sum(j.name in _HOST_MUTATING_TOOLS for j in runnable) > 1:
+            if sum(j.name in _HOST_MUTATING_TOOLS for j in active) > 1:
                 _, _, bound = await load_host_meta()
             async with asyncio.TaskGroup() as tg:
                 for j in ordered:
+                    if j.done:
+                        # A refused direct host change (not_in_mode) still blocks later
+                        # changes on that host, as if it had failed in run_job.
+                        if j.name in _HOST_MUTATING_TOOLS and j.name != "kill_command":
+                            if j.name in _ALL_HOSTS:
+                                gate_host = ""
+                            else:
+                                try:
+                                    raw_host = json.loads(j.arguments or "{}").get("host")
+                                except (ValueError, AttributeError, RecursionError):
+                                    raw_host = None
+                                gate_host = "" if isinstance(raw_host, list) else (
+                                    (raw_host.strip().lower() if isinstance(raw_host, str) else "") or bound
+                                )
+                            gate_seen.append((j, gate_host))
+                        continue
                     host = (_host_key(j.arguments) if j.name in (_HOST_MUTATING_TOOLS | _HOST_READ_TOOLS) - _ALL_HOSTS
                             else "")
                     if j.name == "fetch_url":

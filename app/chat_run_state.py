@@ -1069,12 +1069,12 @@ def _agent_progress(tools) -> dict:
     """Bounded, parent-facing labels only. A run_code's nested calls aren't separate steps."""
     recent, todo = [], None
     for trace in reversed(tools):
-        if not isinstance(trace, dict) or trace.get("parent"):
+        if not isinstance(trace, dict):
             continue
         if trace.get("name") == "todo_write":
             if todo is None and trace.get("status") == "done" and isinstance(trace.get("todos"), list):
                 todo = _todo_progress(trace["todos"])
-        elif len(recent) < 2:
+        elif not trace.get("parent") and len(recent) < 2:
             text = " ".join(str(trace.get("description") or trace.get("name") or "").split())[:80]
             if text and text not in recent:
                 recent.append(text)

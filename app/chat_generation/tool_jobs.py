@@ -194,9 +194,22 @@ def _is_preload_tool(m: dict) -> bool:
 
 
 def _has_load_skill_pair(messages: list[dict], name: str) -> bool:
-    want = (name or "").strip()
+    want = (name or "").strip().lower()
+    if not want:
+        return False
     for msg in messages:
-        if not isinstance(msg, dict) or msg.get("role") != "assistant":
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("role") == "tool":
+            for label in msg.get("_fuse_loaded_skills") or []:
+                if not isinstance(label, str):
+                    continue
+                slug, _, meta = label.partition(" (")
+                # A supporting file read (file=...) did not load SKILL.md itself.
+                if slug.strip().lower() == want and "file=" not in meta:
+                    return True
+            continue
+        if msg.get("role") != "assistant":
             continue
         for call in msg.get("tool_calls") or []:
             if not isinstance(call, dict):
@@ -208,7 +221,12 @@ def _has_load_skill_pair(messages: list[dict], name: str) -> bool:
                 args = json.loads(fn.get("arguments") or "{}")
             except (json.JSONDecodeError, ValueError, RecursionError):
                 args = {}
-            if isinstance(args, dict) and str(args.get("name") or "") == want:
+            if not isinstance(args, dict) or args.get("file"):
+                continue
+            if str(args.get("name") or "").strip().lower() == want:
+                return True
+            names = args.get("names")
+            if isinstance(names, list) and any(isinstance(n, str) and n.strip().lower() == want for n in names):
                 return True
     return False
 
