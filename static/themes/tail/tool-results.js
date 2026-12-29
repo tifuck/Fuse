@@ -1,3 +1,4 @@
+import { resultLabel, toolTitle, writeSize } from '../../chat/traces/semantics.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
@@ -216,7 +217,7 @@ function consoleFold(trace, presentation, verbose) {
         const added = Number(trace.added ?? trace.lines_added);
         const removed = Number(trace.removed ?? trace.lines_removed);
         const text = consoleChangeText(Number.isFinite(added) ? added : counted.added, Number.isFinite(removed) ? removed : counted.removed);
-        return { status: text || (name === "write_file" ? status : "Updated"), preview: "", full: consoleDiffHtml(diff, { numbers: name !== "search_replace" || /^@@\s+-\d+/.test(diff) }) };
+        return { status: name === "write_file" && status ? status : text || "Updated", preview: "", full: consoleDiffHtml(diff, { numbers: name !== "search_replace" || /^@@\s+-\d+/.test(diff) }) };
       }
       if (name === "search_replace") return { status, preview: "", full: "" };
       const body = typeof trace.content === "string" ? trace.content.replace(/\s+$/, "") : "";
@@ -238,14 +239,15 @@ function consoleFold(trace, presentation, verbose) {
       // output. Its saved state is the command's at that moment: "Still
       // running" only while the command still runs, else what happened then.
       const wait = name === "get_command_output";
-      const origin = wait && deps.executionState(trace) === "running" ? deps.commandOrigin(trace) : null;
+      const pending = wait && deps.executionPending(trace);
+      const origin = pending ? deps.commandOrigin(trace) : null;
       const stillRunning = !origin || deps.executionPending(origin) || deps.toolPresentation(origin, true).running;
       // A failure prints red with its "Error: " mark, like every other family
       // (ccErrorFold); an error that already carries a mark is kept verbatim.
       const reason = failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status;
       const failedHead = failed && !/^(Error|Cancelled|Not run): /.test(reason) ? `Error: ${reason}` : reason;
       const head = nonzero ? `Exit code ${exit}` : failed ? failedHead
-        : wait ? (deps.executionState(trace) !== "running" ? "" : stillRunning ? "Still running" : "Returned while the command was still running")
+        : wait ? (!pending ? "" : stillRunning ? "Still running" : "Was still running")
         : deps.toolBackground(trace) ? status : "";
       if (empty) return { status: head || "(No output)", preview: "", full: "", keep: nonzero };
       // Folded, one line: how it ended, else its newest line of output.
@@ -359,7 +361,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       : failed ? ended("", deps.escapeHtml(codeErrorShort(errorLine)))
       : interrupted ? ended(" is-stopped", "stopped")
       // A run moved to the background goes on after its turn; its result comes as a delivery of its own.
-      : running && deps.toolBackground(trace) && !trace.backgroundResult
+      : (running || trace.startedOnly) && deps.toolBackground(trace) && !trace.backgroundResult
         ? `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`
       : running ? (total ? `Running, <b>${total}</b> ${noun(total)} so far` : "Running…")
       : failures.length ? ended("", `${failures.length} failed`) : total ? callsHtml : "No calls";
@@ -377,18 +379,24 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const tree = (list) => list.map((r, i) => row(r.key, i === list.length - 1 ? "└" : "├", r.head, r.body, r.state, r.tool, r.title)).join("");
     const callRow = (c) => {
       const p = deps.toolPresentation(c.trace, live);
+      if (c.trace.agentReport) {
+        const trace = c.trace;
+        const head = deps.consoleCallHtml(trace, p, false) + `<span class="chat-console-dim chat-console-codemeta">${resultLabel(trace)}</span>`;
+        const body = consoleDetailHtml({ ...trace, output: trace.summary }, false, false) + consoleTruncationNote(trace);
+        return { key: c.key, head, body, state: p.state, tool: trace.name, title: trace.description };
+      }
       const exit = deps.shellExitCode(c.trace);
       const failure = failures.includes(c) || deps.ccNotRun(c.trace) ? consoleFold(c.trace, p, false) : null;
-      const meta = p.running ? "running…" : failure?.status || (c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p).replace(/^timed_out$/, "Timed out"));
+      const meta = p.running ? "running…" : c.trace.startedOnly ? "background" : failure?.status || (c.trace.name === "run_terminal_command" && !p.interrupted && exit !== null ? `exit ${exit}` : consoleResultLine(c.trace, p).replace(/^timed_out$/, "Timed out"));
       // As on a call's own row: a finished edit's line is its size.
-      const counts = p.state === "done" && ["search_replace", "write_file"].includes(c.trace.name) ? consoleEditCounts(c.trace) : null;
+      const counts = p.state === "done" && c.trace.name === "search_replace" ? consoleEditCounts(c.trace) : null;
       const stat = counts && (counts.added || counts.removed)
-        ? `<span class="tail-plus">+${counts.added}</span>${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
-      const head = `${deps.consoleCallHtml({ ...c.trace, host: "" }, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${stat || consoleStatusHtml(meta)}</span>` : ""}`;
+        ? `${counts.added ? `<span class="tail-plus">+${counts.added}</span>` : ""}${counts.removed ? ` <span class="tail-minus">−${counts.removed}</span>` : ""}` : "";
+      const head = `${deps.consoleCallHtml(c.trace, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${stat || consoleStatusHtml(meta)}</span>` : ""}`;
       const command = c.trace.name === "run_terminal_command" ? deps.displayCommand(c.trace) : "";
       const detail = failure?.full || consoleDetailHtml(command ? { ...c.trace, command: "" } : c.trace, command ? false : p.failed, p.running);
       const body = (command ? consoleCommandHtml(c.trace) : "") + detail;
-      return { key: c.key, head, body, state: failure ? "error" : p.state, tool: c.trace.name, title: command || c.trace.path || "" };
+      return { key: c.key, head, body, state: failure ? "error" : p.state, tool: c.trace.name, title: toolTitle(c.trace) };
     };
     const items = [];
     // In the order they happened: the code, the calls it made, then what it
@@ -579,15 +587,8 @@ function consoleResultLine(trace, presentation) {
       return hosts.length > 1 ? `Copied to ${hosts.length} hosts` : hosts.length ? `Copied to ${hosts[0]}` : "Copied";
     }
     if (name === "write_file") {
-      // The row's own line names the file: this says only what happened to it.
-      const n = typeof trace.content === "string" ? trace.content.replace(/\s+$/, "").split("\n").length : 0;
-      if (n) return `Wrote ${n} line${n === 1 ? "" : "s"}`;
-      // The write receipt says whether the file was created or replaced, and its size.
-      const receipt = typeof trace.output === "string"
-        ? deps.cleanToolOutput(trace, trace.output).trim().match(/^(created|wrote|overwrote) .+ \((\d+) bytes(?:; was (\d+) bytes)?\)$/) : null;
-      if (!receipt) return "";
-      const verb = { created: "Created", wrote: "Wrote", overwrote: "Overwrote" }[receipt[1]];
-      return `${verb} ${deps.ccBytes(Number(receipt[2]))}${receipt[3] ? ` (was ${deps.ccBytes(Number(receipt[3]))})` : ""}`;
+      const bytes = writeSize(trace);
+      return bytes == null ? "" : deps.ccBytes(bytes);
     }
     if (name === "search_replace") {
       const added = Number(trace.added ?? trace.lines_added);
@@ -655,16 +656,15 @@ function consoleResultLine(trace, presentation) {
     }
     if (name === "read_artifact") return trace.preview ? `Read ${deps.shortToolText(String(trace.preview), 80)}` : "Read source";
     if (name === "get_subagent_output") {
-      const subject = deps.agentSubject(trace) || "subagent";
       // A join that returned while its child was still going is stored done
       // with execution_status running (chat_runtime rewrites the call, not
       // the child). Same signal the bash Wait reads; "finished" here is a lie.
-      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") {
-        return `Agent "${subject}" still running`;
+      if (deps.executionPending(trace) || String(trace.preview || "") === "still running") {
+        return "Still running";
       }
       const took = consoleDurationLabel(trace);
       const verb = presentation.failed ? "failed" : presentation.interrupted ? "stopped" : "finished";
-      return took ? `Agent "${subject}" ${verb} in ${took}` : `Agent "${subject}" ${verb}`;
+      return took ? `${verb} in ${took}` : verb;
     }
     if (name === "monitor") {
       const n = Number(trace.event_count);

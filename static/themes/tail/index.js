@@ -434,6 +434,7 @@ export function createTailTheme(runtime) {
     get tracesSig() { return runtime.tracesSig; },
   }));
   Object.assign(theme, createTranscript({
+    get agentRun() { return runtime.agentRun; },
     get artifactInline() { return runtime.artifactInline; },
     get ccDoneAt() { return theme.ccDoneAt; },
     get ccFlat() { return theme.ccFlat; },
@@ -442,6 +443,7 @@ export function createTailTheme(runtime) {
     get liveElapsedSeconds() { return runtime.liveElapsedSeconds; },
     get modelName() { return runtime.modelName; },
     get toolSubject() { return theme.toolSubject; },
+    get consoleResultLine() { return theme.consoleResultLine; },
     get consoleEditCounts() { return theme.consoleEditCounts; },
     get ccToolClass() { return theme.ccToolClass; },
     get ccExitMeaning() { return theme.ccExitMeaning; },

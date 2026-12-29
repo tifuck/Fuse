@@ -319,9 +319,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-cli
 }
 
 
-/* A subagent report handed to the main agent (a wake turn or a delivery
-   inside a reply): Claude Code's `Agent "…" finished` line, the report's
-   first lines under it, and a quiet link that opens the agent's pane. */
+/* A joined or delivered report opens in place. Open goes to the agent. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head {
   display: flex;
   align-items: baseline;
@@ -332,10 +330,18 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head > .chat-console-notice-text {
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  gap: 1ch;
+  align-items: baseline;
   white-space: nowrap;
 }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-report-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-report-state { flex: none; color: var(--mute); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report.is-red .chat-report-state,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-error .chat-console-stat { color: var(--fault); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report.is-gold .chat-report-state,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-interrupted .chat-console-stat { color: var(--status-live); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report button.chat-console-notice-text:is(:hover, :focus-visible) .chat-report-state { color: var(--mist); }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head > .chat-step-open {
   display: inline;

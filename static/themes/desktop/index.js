@@ -413,6 +413,7 @@ export function createDesktopTheme(runtime) {
     get toolStepHtml() { return theme.toolStepHtml; },
   }));
   Object.assign(theme, createActivityGroups({
+    get dkFinishLineHtml() { return theme.dkFinishLineHtml; },
     get ccNotRun() { return theme.ccNotRun; },
     get activeRun() { return runtime.activeRun; },
     get agentLive() { return runtime.agentLive; },
@@ -457,6 +458,7 @@ export function createDesktopTheme(runtime) {
     get tracesSig() { return runtime.tracesSig; },
   }));
   Object.assign(theme, createTranscript({
+    get agentRun() { return runtime.agentRun; },
     get syncUserDate() { return theme.syncUserDate; },
     get artifactInline() { return runtime.artifactInline; },
     get STEP_ICONS() { return theme.STEP_ICONS; },

@@ -481,6 +481,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & li.chat-step.is-console-notice .tail-note-call { flex: 1 0 100% !important; margin-right: 0 !important; }
     & li.chat-step.is-console-notice .tail-note-result { max-width: none; margin-left: calc(var(--tl-verb) + 1ch); text-align: left; }
     & li.is-console-notice .chat-step-head > .chat-step-open .chat-open-target { display: none; }
+    & li.chat-step.is-agent-report > .chat-step-main > .chat-step-head { flex-wrap: nowrap; padding-block: 0 !important; }
+    & li.chat-step.is-agent-report .tail-note-call { flex: 1 1 auto !important; margin-right: 1ch !important; }
+    & li.chat-step.is-agent-report .tail-note-result { margin-left: 0; }
     & :is(.chat-console-thought, li.is-console-notice > .chat-step-main .chat-console-hang-body, .tail-agent-doing) { padding-left: var(--tl-g) !important; }
     & .chat-perm-queue, & .chat-queue:not([hidden]), & .chat-context-alert:not([hidden]) { margin: 0 0.5rem 0.5rem !important; }
     & .chat-todo-page { margin: 0 0.5rem 0.5rem !important; }

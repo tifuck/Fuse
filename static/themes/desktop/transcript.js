@@ -1,7 +1,9 @@
+import { createRowEntry } from '../../chat/traces/rows.js';
 import { transcriptTools } from '../../chat/traces/semantics.js';
 
 // transcript presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
+const rowEntry = createRowEntry(deps);
 const ARTIFACT_VERBS = { create_artifact: "Created", update_artifact: "Updated", edit_artifact: "Edited" };
 
 // One card per artifact a reply made or changed, from its latest call there.
@@ -255,7 +257,8 @@ function markerBlockHtml(block) {
 // Background results handed to the model mid-reply: the same rows a wake
 // turn shows for them (consoleAutoStepsHtml), at the point they landed.
 function deliveryBlockHtml(block, msg) {
-    const steps = deps.consoleAutoStepsHtml({ id: `${msg.id || ""}-d${block.segmentIndex}`, autoSteps: deps.deliveryTraces(block.text), stepOpen: msg.stepOpen });
+    const autoSteps = block.result ? [block.result] : deps.deliveryTraces(block.text);
+    const steps = deps.consoleAutoStepsHtml({ id: `${msg.id || ""}-d${block.segmentIndex}`, autoSteps, stepOpen: msg.stepOpen });
     return `<div class="chat-auto-steps is-delivery" data-delivery="${block.segmentIndex}" role="group" aria-label="Background results"${steps ? "" : " hidden"}>` +
       `<ol class="chat-timeline">${steps}</ol></div>`;
   }
@@ -396,7 +399,7 @@ function updateAssistant(article, msg, live) {
       if (part.type === "tool") {
         const found = toolById.get(part.id);
         if (!found) return [];
-        return [{ type: "tool", segmentIndex, ...found }];
+        return [rowEntry(found, segmentIndex)];
       }
       if (part.type === "permission") {
         const found = permById.get(part.id);
@@ -419,7 +422,7 @@ function updateAssistant(article, msg, live) {
         return;
       }
       if (part.type === "delivery") {
-        blocks.push({ kind: "delivery", text: part.text, segmentIndex: part.segmentIndex });
+        blocks.push({ kind: "delivery", text: part.text, segmentIndex: part.segmentIndex, result: part.result });
         return;
       }
       if (part.type === "notice") {
@@ -465,7 +468,7 @@ function updateAssistant(article, msg, live) {
     const blockSig = (block, blockIndex) => {
       if (block.kind === "activity") return entrySigs(block, blockIndex).join("~");
       if (block.kind === "marker") return `m:${block.markerKind}:${block.text}:${block.summary || ""}`;
-      if (block.kind === "delivery") return `d:${block.segmentIndex}:${block.text.length}`;
+      if (block.kind === "delivery") return `d:${block.segmentIndex}:${block.result ? deps.tracesSig([block.result]) : block.text.length}`;
       if (block.kind === "notices") return `n:${Boolean(live)}:${block.lines.join("\n")}`;
       if (block.kind === "permission") return `p:${block.entries[0] && block.entries[0].perm && block.entries[0].perm.id}`;
       return `c:${blockIndex}`;

@@ -582,7 +582,8 @@ function scriptRowHtml(item, live, openMap) {
       }
       const c = calls[at++];
       const k = deps.toolKey(c.trace, c.index);
-      rows.push(deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
+      rows.push(c.trace.agentReport ? deps.dkFinishLineHtml(c.trace, k, deps.stepOpenAt(openMap, k))
+        : deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
     }
     const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");
     if (detail) rows.push(`<li>${deps.callBoxHtml({ note: detail, bad: true })}</li>`);
