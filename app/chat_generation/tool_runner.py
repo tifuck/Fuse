@@ -24,11 +24,12 @@ from fastapi import Request
 
 from .. import chats, code_mode, injection_probe, tool_stats
 from ..chat_tools import ARTIFACT_TOOL_IDS, HISTORY_TOOL_IDS
+from ..code_worker import CHECKPOINTED
 
 from .parsing import _ARG_LIMIT_FILE, _ARG_OVERFLOW
 from .stream import _SENTINEL, HEARTBEAT_S
-from .tool_jobs import (CODE_RESULT_CHARS, MAX_TOOL_CALLS, ToolJob, _keep_calls_tail, _redact_tool_args, _running_event,
-                        jobs_from_calls)
+from .tool_jobs import (CODE_RESULT_CHARS, MAX_TOOL_CALLS, ToolJob, _child_summary_args, _keep_calls_tail,
+                        _redact_tool_args, _running_event, jobs_from_calls)
 
 logger = logging.getLogger(__name__)
 
@@ -78,9 +79,8 @@ _HOST_READ_TOOLS = frozenset({"read_file", "list_dir", "grep", "glob"})
 # run of hundreds of reads cannot fill the message's trace list.
 _CHILD_READ_OUTPUT_MAX = 1_000
 _CHILD_READ_ROWS = 40
-# run_code's calls of these ask workspace for raw results: read_file whole text without line numbers, grep and
-# glob a higher ceiling of results (the code filters them; only its value reaches the model).
-_RAW_FOR_CODE = frozenset({"read_file", "grep", "glob"})
+# Raw file text, higher search ceilings and structured catalog/memory results for the code to filter.
+_RAW_FOR_CODE = frozenset({"read_file", "grep", "glob", "search_tools", "recall"})
 
 
 def _host_key(arguments: str) -> str:
@@ -331,7 +331,10 @@ async def run_tools(
         oses, _, _ = await load_host_meta()
         return oses.get(_host_key(job.arguments), "")
     jobs = jobs_from_calls(calls, completion_i)
-    jobs = await asyncio.to_thread(_split_host_lists, jobs, user_id)
+    code_only = bool(session.get("code_only"))
+    helpers = session.get("code_helpers")
+    if not code_only:
+        jobs = await asyncio.to_thread(_split_host_lists, jobs, user_id)
     queue: asyncio.Queue = asyncio.Queue()
     cancel = asyncio.Event()
     persist_lock = asyncio.Lock()
@@ -365,6 +368,20 @@ async def run_tools(
         notify=emit,
         cancel=cancel,
     )
+
+    async def dispatch(job: ToolJob, gate, **kwargs):
+        # A REPL can outlive this turn's tool set. Check every call here,
+        # including calls made after a background handoff.
+        if job.parent and helpers is not None and job.name not in helpers:
+            text = f"{job.name} is not available to this agent in this session."
+            return text, {"name": job.name, "status": "error", "kind": "denied", "error": text}
+        return await execute_tool(
+            job.name, job.arguments, user_id=user_id, allowed_urls=allowed_urls, budgets=budgets,
+            thread_id=thread_id, bound_host_id=bound_host_id, bound_cwd=bound_cwd,
+            loaded=loaded, parent_run_id=parent_run_id, user=user, session=session,
+            enabled=session.get("enabled_tools"), gate=gate,
+            **({"raw": True} if job.parent and job.name in _RAW_FOR_CODE else {}), **kwargs,
+        )
 
     async def persist_now() -> None:
         if persist is None:
@@ -414,9 +431,10 @@ async def run_tools(
         if job.name == "run_code":
             # Kept on the row whether the run finishes, stops or fails.
             job.trace = {k: running[k] for k in ("description", "code") if k in running}
-        # A call run_code made that changes a host is checkpointed as it starts
-        # too: a resume names it as one whose outcome is unknown.
-        if not job.parent or job.name in _HOST_MUTATING_TOOLS:
+        # Save before each effect, even when it changes no host: a resume
+        # must know the call might have happened.
+        checkpoint = not job.parent or job.name in CHECKPOINTED
+        if checkpoint:
             await persist_now()
         raw_args = (job.arguments or "").strip()
         if raw_args:
@@ -433,7 +451,7 @@ async def run_tools(
                     job.text = "[Fuse] Arguments too large; nothing sent. " + code_mode.spawn_size_hint()
                 elif oversized and job.name == "run_code" and session.get("allow_spawn"):
                     job.text = (f"[Fuse] Snippet NOT executed: arguments exceeded {_ARG_LIMIT_FILE:,} JSON characters. "
-                                "Shorten the snippet or use a direct call. For delegation, " + code_mode.spawn_size_hint())
+                                "Shorten the snippet or split it across runs. For delegation, " + code_mode.spawn_size_hint())
                 elif oversized:
                     split = (
                         "publish a smaller page, then grow it with edit_artifact calls"
@@ -486,17 +504,25 @@ async def run_tools(
                     }
                 )
 
+            launch_save = None
+
             def on_started(trace):
+                nonlocal launch_save
                 job.trace = {**job.trace, **trace, "id": job.event_id}
-                emit({"event": "tool", "id": job.event_id, **trace})
+                emit({"event": "tool", **trace, "id": job.event_id})
+                # A command or subagent can outlive a restart during its
+                # foreground wait. Save its issued id, not just the intent.
+                if job.parent and checkpoint and trace.get("child_id") and launch_save is None and persist is not None:
+                    launch_save = asyncio.create_task(persist_now())
 
             def on_output(fields):
-                emit({"event": "tool", "id": job.event_id, "status": "progress", **fields})
+                emit({"event": "tool", "status": "progress", **fields, "id": job.event_id})
 
             run_coding = bool(session.get("coding")) if session else coding
             if job.name == "run_code" and not job.parent and session and session.get("code_mode") is False:
                 # The chat switched code mode off: the schema is gone, but a model may still call it.
-                text = "run_code is off in this chat: call the tools directly."
+                text = ("run_code is unavailable: stop and tell the user." if code_only else
+                        "run_code is off in this chat: call the tools directly.")
                 trace = {"name": "run_code", "status": "error", "kind": "unavailable", "error": text}
             elif job.name == "run_code" and not job.parent and run_coding:
                 # The chat's REPL; a subagent shares its parent's thread, so it gets one of its own
@@ -517,42 +543,27 @@ async def run_tools(
                     detach_s=code_mode.UNATTENDED_DETACH_S if session and session.get("unattended") else None,
                     bound=bound_alias,
                     # Code-only stays code-only when run_code cannot run: the agent retries it or tells the user.
-                    only=bool(session and session.get("code_only")),
+                    only=code_only,
                     model=stats["model"], stats=stats,
                 )
-            elif not job.parent and session and session.get("code_only") and job.name in code_mode.CODE_ONLY_HIDDEN:
-                # A code-only agent's file and shell tools exist only inside run_code.
-                text = (f"{job.name} is not a tool of its own in this session: call it inside run_code, e.g. "
-                        f"run_code({{code: \"await {job.name}({{...}})\", description: \"...\"}}).")
-                trace = {"name": job.name, "status": "error", "kind": "not_in_mode", "error": text}
             else:
-                text, trace = await execute_tool(
-                    job.name,
-                    arguments,
-                    user_id=user_id,
-                    allowed_urls=allowed_urls,
-                    on_query_done=on_progress if phase == "search" else None,
-                    cancel=cancel,
-                    budgets=budgets,
-                    thread_id=thread_id,
-                    bound_host_id=bound_host_id,
-                    bound_cwd=bound_cwd,
-                    coding=run_coding,
-                    loaded=loaded,
-                    parent_run_id=parent_run_id,
-                    http_request=request,
-                    user=user,
-                    session=session,
-                    enabled=session.get("enabled_tools") if session else None,
-                    on_started=on_started,
-                    on_output=on_output,
-                    # A run_code's calls share its scope: a secret one of them reads
-                    # makes the network ask for the others (permissions._TAINTED).
-                    gate=perm_gate.scoped(parent_scopes.get(job.parent, job.parent)) if job.parent else perm_gate,
-                    **({"raw": True} if job.parent and job.name in _RAW_FOR_CODE else {}),
-                )
+                # All helpers in this REPL share the secret-read taint scope.
+                gate = perm_gate.scoped(parent_scopes.get(job.parent, job.parent)) if job.parent else perm_gate
+                try:
+                    text, trace = await dispatch(
+                        job, gate, coding=run_coding, cancel=cancel, http_request=request,
+                        on_query_done=on_progress if job.name == "web_search" else None,
+                        on_started=on_started, on_output=on_output,
+                    )
+                finally:
+                    if launch_save is not None:
+                        await launch_save
             latency_ms = int((time.monotonic() - started) * 1000)
             trace = dict(trace)
+            job.loaded_skills = trace.pop("_fuse_loaded_skills", [])
+            if job.name == "load_skill" and len(running.get("preview", "")) > 80:
+                # Keep all the batch's names, not just one slug's worth.
+                trace["preview"] = running["preview"]
             image = trace.pop("image", None)
             if job.name == "read_file" and isinstance(image, dict) and not job.probe and trace.get("status") not in ("error", "interrupted"):
                 data = image.get("data")
@@ -571,7 +582,7 @@ async def run_tools(
                         trace["image"]["preview_url"] = f"/chat/runs/{run_id}/images/{job.event_id}"
                 else:
                     text = (text or "") + "\n[Image unavailable: invalid or oversized normalized image payload; no pixels delivered.]"
-            if job.name in ("get_command_output", "kill_command"):
+            if job.name in ("get_command_output", "kill_command") and (not job.parent or trace.get("status") != "error"):
                 args = json.loads(raw_args or "{}")
                 trace.setdefault("child_id", str(args.get("id") or args.get("child_id") or ""))
             try:
@@ -694,9 +705,7 @@ async def run_tools(
                 latency_ms=int((time.monotonic() - started) * 1000),
                 exception=traceback.format_exc(limit=30),
             )
-        # A read run_code made changes nothing a resume needs; its edits and
-        # commands are checkpointed like direct calls.
-        if not job.parent or job.name in _HOST_MUTATING_TOOLS:
+        if not job.parent:
             await persist_now()
         tool_trace = dict(job.trace)
         extra_perm = None
@@ -721,13 +730,15 @@ async def run_tools(
         emit({"event": "tool", "id": job.event_id, **tool_trace})
         if extra_perm:
             emit(extra_perm)
+        if job.parent and (checkpoint or job.loaded_skills):
+            await persist_now()
         return tool_truncated if "tool_truncated" in locals() else None
 
     async def run_child(parent: ToolJob, name: str, args: dict, probe: bool = False) -> tuple[str, dict]:
         """One run_code call as a job of this round, through run_job."""
         n = child_counts[parent.event_id] = child_counts.get(parent.event_id, 0) + 1
         child = ToolJob(orig_index=parent.orig_index, call_id=parent.call_id, name=name,
-                        arguments=json.dumps(args, ensure_ascii=False), event_id=f"{parent.event_id}_c{n}",
+                        arguments=json.dumps(args, ensure_ascii=False, separators=(",", ":")), event_id=f"{parent.event_id}_c{n}",
                         parent=parent.event_id, probe=probe)
         parents[child.event_id] = parent.event_id
         if name in _HOST_READ_TOOLS:
@@ -740,7 +751,10 @@ async def run_tools(
         # The code has the result now; the round keeps only what summaries
         # need (a 2 MB read or a 400 KB write must not stay for the round).
         text, child.text = child.text, ""
-        child.arguments = json.dumps({k: args[k] for k in ("path", "pattern", "command") if k in args}, ensure_ascii=False)
+        child.arguments = json.dumps(_child_summary_args(name, args), ensure_ascii=False)
+        if name == "get_command_output" and child.trace.get("execution_status") == "running":
+            # The wait's row is done; the code asked for the command's state.
+            return text, {**child.trace, "status": "running"}
         return text, child.trace
 
     def code_background(job: ToolJob, run_coding: bool, scope: str = "") -> code_mode.Background:
@@ -761,33 +775,17 @@ async def run_tools(
 
         async def call(name: str, args: dict, probe: bool = False) -> tuple[str, dict]:
             child = ToolJob(orig_index=job.orig_index, call_id=job.call_id, name=name,
-                            arguments=json.dumps(args, ensure_ascii=False), event_id=f"{job.event_id}_b{next(made)}",
+                            arguments=json.dumps(args, ensure_ascii=False, separators=(",", ":")), event_id=f"{job.event_id}_b{next(made)}",
                             parent=job.event_id, probe=probe)
             started = time.monotonic()
             try:
-                text, trace = await execute_tool(
-                    name,
-                    child.arguments,
-                    user_id=user_id,
-                    allowed_urls=allowed_urls,
-                    budgets=budgets,
-                    thread_id=thread_id,
-                    bound_host_id=bound_host_id,
-                    bound_cwd=bound_cwd,
-                    coding=run_coding,
-                    loaded=loaded,
-                    parent_run_id=parent_run_id,
-                    user=user,
-                    session=session,
-                    enabled=session.get("enabled_tools") if session else None,
-                    gate=gate,
-                    **({"raw": True} if name in _RAW_FOR_CODE else {}),
-                )
+                text, trace = await dispatch(child, gate, coding=run_coding)
             except Exception:
                 logger.exception("Background run_code call %s failed", name)
                 text, trace = "Tool failed.", {"name": name, "status": "error", "kind": "internal_exception",
                                                "error": "Tool failed."}
             trace = dict(trace)
+            trace.pop("_fuse_loaded_skills", None)
             latency_ms = int((time.monotonic() - started) * 1000)
             # A command's envelope has text even when its output is empty.
             if not isinstance(trace.get("output_chars"), int):
@@ -848,13 +846,23 @@ async def run_tools(
             # chat replies keep a tighter per-step cap.
             call_cap = MAX_TOOL_CALLS if coding else MAX_CALLS_PER_ROUND
             for j in jobs:
-                if j.orig_index >= call_cap:
-                    extra = "Too many tool calls in one step; extra calls were ignored."
+                over_cap = j.orig_index >= call_cap
+                if over_cap or (code_only and j.name not in code_mode.CODE_ONLY_DIRECT):
+                    # Refuse before ordering, running events or job lookups: a
+                    # hidden kill_command must not even settle a real job's row.
+                    if over_cap:
+                        extra = "Too many tool calls in one step; extra calls were ignored."
+                    elif j.name in code_mode.CODE_ONLY_HIDDEN and (helpers is None or j.name in helpers):
+                        example = 'read_result("id")' if j.name == "read_result" else f"{j.name}({{...}})"
+                        extra = (f"{j.name} is not a tool of its own in this session: call it inside run_code, "
+                                 f"e.g. `await {example}`.")
+                    else:
+                        extra = "This tool is not available in this session. Use only the tools and run_code helpers offered."
                     j.text = extra
                     j.trace = {
                         "name": j.name,
                         "status": "error",
-                        "kind": "over_call_cap",
+                        "kind": "over_call_cap" if over_cap else "not_in_mode",
                         "error": extra,
                         "id": j.event_id,
                     }
@@ -871,7 +879,7 @@ async def run_tools(
                     emit({"event": "tool", **j.trace})
                     continue
             await persist_now()
-            runnable = [j for j in jobs if j.orig_index < call_cap]
+            runnable = [j for j in jobs if not j.done]
             # Independent calls run concurrently: the old phase chain (spawn →
             # join → shell → search) made a 75s foreground spawn or a long
             # join freeze every file/shell/search call in the same step.
