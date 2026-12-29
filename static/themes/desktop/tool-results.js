@@ -393,7 +393,7 @@ function consoleResultLine(trace, presentation) {
     if (running && name === "run_terminal_command" && deps.toolBackground(trace)) return "Running in the background";
     if (running && name === "run_terminal_command") return `$ ${deps.displayCommand(trace) || "command"}`;
     if (running && name === "spawn_subagent") return deps.toolBackground(trace) ? "Backgrounded agent" : deps.ccAgentLastCall(trace.agent_recent) || "Initializing…";
-    if ((name === "monitor") && !failed) {
+    if (name === "monitor" && !failed && (!trace.parent || running)) {
       // The call returns at once; events print as their own rows. The watch's
       // deadline sits on the line under it, like every other pending call.
       const id = trace.command_id || trace.job_id || deps.executionIdentity(trace) || "";

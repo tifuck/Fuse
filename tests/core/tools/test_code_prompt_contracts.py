@@ -78,7 +78,10 @@ def test_prompt_example_keeps_good_reads_when_a_discovered_file_disappears():
 def test_eval_matches_the_capabilities_of_its_synthetic_session(only):
     app = tool_choice._load_app(tool_choice.ROOT, only)
     offered = {tool["function"]["name"]: tool for tool in app["tools"]}
-    assert offered["run_code"] == code_mode.schema_for(only, "main", web=False, spawn=False)
+    helpers = (*tool_choice.META, *tool_choice.WORK, "read_result")
+    assert offered["run_code"] == code_mode.schema_for(only, "main", web=False, spawn=False, history=False, helpers=helpers)
+    if only:
+        assert set(offered) == {"run_code", "write_file", "search_replace"}
     assert set(tool_choice.HIDDEN) == set(code_mode.CODE_ONLY_HIDDEN)
     assert (set(offered) & set(tool_choice.WORK)) == set(tool_choice.WORK) - (set(tool_choice.HIDDEN) if only else set())
 

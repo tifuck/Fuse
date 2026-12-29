@@ -37,14 +37,24 @@ import time
 from pathlib import Path
 
 HISTORY_HELPERS = ("find_chat", "search_chats", "read_chat")
-HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command", "copy_file",
-           "web_search", "fetch_url", "spawn_subagent", "get_subagent_output", *HISTORY_HELPERS)
-# Changes keep their order per host; the parent gates them against pending changes.
-MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file")
+BACKGROUND_HELPERS = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command",
+                      "copy_file", "web_search", "fetch_url", *HISTORY_HELPERS)
+AGENT_HELPERS = ("spawn_subagent", "get_subagent_output", "kill_subagent", "list_subagents", "search_models")
+HELPERS = (*BACKGROUND_HELPERS, *AGENT_HELPERS, "monitor", "get_command_output", "kill_command",
+           "search_tools", "load_skill", "propose_skill", "propose_task", "todo_write", "remember", "recall", "forget",
+           "create_artifact", "update_artifact", "read_artifact", "edit_artifact")
+# Host changes only: the parent gates them against pending changes. Other persistent effects (including
+# acknowledging a job on join) need recovery checkpoints too, but must not gate unrelated host writes.
+MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file", "monitor", "kill_command")
+CHECKPOINTED = frozenset((*MUTATING, "get_command_output", "spawn_subagent", "get_subagent_output", "kill_subagent",
+                          "load_skill", "propose_skill", "propose_task", "todo_write", "remember", "forget",
+                          "create_artifact", "update_artifact", "edit_artifact"))
 # The argument a bare string stands for: read_file("a.py"), grep("TODO").
 _STRING_ARG = {"read_file": "path", "list_dir": "path", "grep": "pattern", "glob": "pattern",
                "run_terminal_command": "command", "web_search": "query", "fetch_url": "url",
-               "get_subagent_output": "id", "find_chat": "query", "search_chats": "query", "read_chat": "chat"}
+               "get_subagent_output": "id", "find_chat": "query", "search_chats": "query", "read_chat": "chat",
+               "get_command_output": "id", "kill_command": "id", "kill_subagent": "id", "search_models": "query",
+               "search_tools": "query", "load_skill": "name", "read_artifact": "identifier", "forget": "name"}
 # Every name a run's code gets from its helpers. A top-level declaration of
 # one of these stays local to its run instead of replacing the helper for good.
 LOCAL = (*HELPERS, "sh", "read_result", "$", "edit", "replaceLines", "write", "file", "preview", "sleep", "log", "self",
@@ -622,7 +632,9 @@ const helpers = (run, shells) => {
     if (!reply.ok) throw new Error(reply.error);
     const value = reply.value;
     // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
-    if (name === "run_terminal_command" && plain(value)) Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
+    if (["run_terminal_command", "get_command_output", "monitor"].includes(name) && plain(value)) {
+      Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
+    }
     if (name !== "sleep" && name !== "exists") {
       const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
       st.kept += size;
@@ -647,7 +659,7 @@ const helpers = (run, shells) => {
     };
   }
   // The rest of an earlier run's cut result (the parent keeps it a while).
-  h.read_result = (id, opts) => send("read_result", Object.assign({}, opts || {}, {id}));
+  h.read_result = (id, opts) => send("read_result", plain(id) ? id : Object.assign({}, opts || {}, {id}));
   h.sleep = (ms) => send("sleep", {ms: Number(ms) || 0});
   // sh(command, options?): a step that must succeed. On top of run_terminal_command,
   // so the parent sees (and gates) a plain run_terminal_command call. The error

@@ -10,12 +10,11 @@ let memoryToggleSeq = 0;
 export function createPanels(ctx) {
   const { agents, artifacts, composer, net, overlays, perms, picker, sidebar, sync, transcript } = ctx;
 
-  // A chat's code mode (chat_tools.code_setting): run_code alone, beside the
-  // direct tools, or the direct tools alone. Stored with the chat's tools;
+  // A chat's code mode (chat_tools.code_setting) is stored with the chat's tools;
   // S.codeMode is "" while the chat follows the account default (S.codeDefault).
   const CODE_MODES = [
-    { id: "only", label: "Code only", desc: "Everything through run_code. Fewest steps." },
-    { id: "mixed", label: "Code + tools", desc: "run_code plus direct file and shell tools." },
+    { id: "only", label: "Code only", desc: "Use run_code except for direct file writes and edits." },
+    { id: "mixed", label: "Code + tools", desc: "Use run_code or call tools directly." },
     { id: "none", label: "Tools only", desc: "Direct tools only, one call at a time." },
   ];
   const CODE_NOTE = "Applies from the next message and to new subagents.";

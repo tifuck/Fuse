@@ -2340,7 +2340,7 @@ async def _auto_verdict(gate: Gate, tool: str, action: dict, roots: list[str]) -
 
 
 async def review_egress(gate: Gate | None, tool: str, args: dict) -> ReviewResult:
-    """fetch_url, web_search and spawn_subagent inside a run_code that read a
+    """fetch_url, web_search, WebSocket monitors and spawn_subagent after a run_code read a
     secret: the URL, the query or the subagent's prompt (its own calls are in
     no run_code's scope) can carry what was read, so the call is judged (Auto)
     or asked like any gated call, and never granted. Direct calls (no scope)
@@ -2448,7 +2448,9 @@ async def review_artifact(gate: Gate | None, *, tool: str, identifier: str, titl
     if gate is None:
         return ReviewResult(allowed=True)
     key = (gate.user_id, gate.thread_id or 0, str(identifier))
-    if key in _ARTIFACT_OK and not secret_source:
+    # A helper may publish text computed from an earlier secret read, without a source path.
+    tainted = _tainted(gate)
+    if key in _ARTIFACT_OK and not secret_source and not tainted:
         return ReviewResult(allowed=True)
     label = f"the shared artifact “{title}”"
     if gate.thread_id is None or gate.unattended:
@@ -2468,8 +2470,10 @@ async def review_artifact(gate: Gate | None, *, tool: str, identifier: str, titl
             "path": str(title)[:400],
             "cwd": "",
             "command": "",
-            "secret": bool(secret_source),
-            "reasons": ["shared publicly"] + ([f"published from secret-named file {secret_source[:300]}"] if secret_source else []),
+            "secret": bool(secret_source or tainted),
+            "reasons": (["shared publicly"]
+                        + ([f"published from secret-named file {secret_source[:300]}"] if secret_source else [])
+                        + ([_EGRESS_REASON] if tainted else [])),
             "requester": gate.requester,
             "requester_label": _requester_label(gate.requester),
             "grant_kind": "",

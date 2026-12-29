@@ -57,9 +57,8 @@ question; good is a step that queries `src` without reading again. The dev
 model read them again in every sample, with or without a note telling it to
 keep them (measured 2026-11-28, so the runtime has no such note).
 
---code-only sends the code-only prompt (code_mode.code_only) and no direct read,
-search or shell schemas (code_mode.CODE_ONLY_HIDDEN; search_replace and write_file
-stay direct, as in a code-only turn); a run_code of one call then counts as good wherever a direct
+--code-only sends the code-only prompt and just the direct schemas allowed by
+code_mode.CODE_ONLY_DIRECT. A run_code of one call then counts as good wherever a direct
 call would, and one of several calls wherever several direct calls in one step would. Seeded reads and
 commands use run_code too. Mixed-mode-only tips are not injected.
 
@@ -107,7 +106,8 @@ ROOT = Path(__file__).resolve().parents[2]
 QA_EMAIL = "qa@dev.fuse.invalid"
 WORK = ("read_file", "list_dir", "grep", "glob", "write_file", "search_replace", "run_terminal_command",
         "copy_file", "get_command_output", "kill_command", "monitor")
-HELPERS = WORK[:8]
+HELPERS = WORK
+META = ("search_tools", "load_skill", "todo_write")
 CATALOG = ("- qa-box  connector qa@qa-box.invalid  agent  linux bash  roots: /tmp, /srv/app  projects: app (/srv/app)\n"
            "- web1  connector www@web1.invalid  agent  linux bash  roots: /tmp, ~\n"
            "- web2  connector www@web2.invalid  agent  linux bash  roots: /tmp, ~")
@@ -128,7 +128,7 @@ ONLY = False
 # How many of a run's own names the checkout's results list as kept (code_mode.KEPT_SHOWN), 0 when it lists none.
 KEPT = 0
 TOP_LEVEL = re.compile(r"^(?:const|let|var)\s+([A-Za-z_$][\w$]*)|^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)", re.M)
-HIDDEN = ("read_file", "list_dir", "grep", "glob", "run_terminal_command", "web_search", "fetch_url")
+HIDDEN = ()  # Set from the evaluated checkout in _load_app.
 ACORN = ROOT / "app" / "vendor" / "acorn.js"
 _PARSE = ("const acorn = require(process.argv[1]); let s = ''; process.stdin.on('data', (d) => s += d).on('end', () => { "
           "try { acorn.parse(s, {ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true}); } "
@@ -945,23 +945,19 @@ def _load_app(app_root: Path, code_only: bool = False) -> dict:
         system = chat_prompts.build_system_prompt(
             instructions="", profile="", thread_context="", tools=[], host_catalog=CATALOG, coding=True,
             project_session=True, bound_label="qa-box cwd=/srv/app", loaded_tools=list(WORK), code_mode=True,
-            temp_dir="/tmp/fuse/c-eval", **only)
+            temp_dir="/tmp/fuse/c-eval", artifacts=False, history=False, **only)
     except TypeError:
         raise SystemExit("tool_choice: this checkout has no code-only mode") from None
     if "run_code" not in system:
         raise SystemExit("tool_choice: this checkout's coding prompt has no run_code (is code mode off?)")
     from app import code_mode
 
-    # Code-only offers what a code-only turn does: every work tool but those it makes inside run_code.
-    work = tuple(n for n in WORK if n not in code_mode.CODE_ONLY_HIDDEN) if code_only else WORK
-    names = ("run_code", "search_tools", "load_skill", "todo_write", *work)
-    tools = [copy.deepcopy(s) for s in map(agent_catalog.schema, names) if s]
-    for i, schema in enumerate(tools):
-        name = schema["function"]["name"]
-        if name == "run_code":
-            tools[i] = copy.deepcopy(code_mode.schema_for(code_only, "main", web=False, spawn=False))
-        elif code_only and name == "search_tools":
-            tools[i] = copy.deepcopy(agent_catalog.SEARCH_TOOLS_CODE_ONLY)
+    global HIDDEN
+    HIDDEN = code_mode.CODE_ONLY_HIDDEN
+    helpers = (*META, *WORK, "read_result")
+    run_code = code_mode.schema_for(code_only, "main", web=False, spawn=False, history=False, helpers=helpers)
+    names = [n for n in (*META, *WORK) if not code_only or n in code_mode.CODE_ONLY_DIRECT]
+    tools = copy.deepcopy([run_code, *map(agent_catalog.schema, names)])
     return {"system": system, "tools": tools, "tool_jobs": tool_jobs, "api": api, "db": db, "sources": sources,
             "kept": getattr(code_mode, "KEPT_SHOWN", 0)}
 

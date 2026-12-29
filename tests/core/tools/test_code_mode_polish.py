@@ -162,13 +162,13 @@ def test_refusals_name_only_what_code_takes_and_background_false_runs():
     text, _ = run_code("""
 const out = [];
 try { await run_terminal_command({command: "make", dir: "web"}); } catch (e) { out.push(e.message); }
-out.push(JSON.parse(await __h.__call("monitor", "{}")).error);
+out.push(JSON.parse(await __h.__call("unknown_tool", "{}")).error);
 out.push((await run_terminal_command({command: "make", background: "false"})).status);
 return out;""", runner)
 
     bad, missing, status = json.loads(value_of(text))
     assert bad.startswith("run_terminal_command has no argument dir; it takes command")
-    assert "read_result" in missing and status == "completed"
+    assert "read_result" in missing and "monitor" in missing and status == "completed"
     assert runner.calls == [("run_terminal_command", {"command": "make", "background": "false"})]
 
 

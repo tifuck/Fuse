@@ -148,10 +148,13 @@ def test_a_shared_artifact_published_from_a_secret_named_file_asks_every_time(ss
     ssh_host.fs.write(f"{ssh_host.root}/.env.html", "<p>API_KEY=dev</p>")
     _, tid = new_thread(ssh_host.uid)
 
-    def publish(path, *, answer=None, unattended=False):
+    def publish(path, *, answer=None, unattended=False, tainted=False):
         user = CardUser(ssh_host.uid, tid, answer)
         gate = permissions.Gate(user_id=ssh_host.uid, thread_id=tid, run_id="run-a", requester=None,
                                 unattended=unattended, notify=user, cancel=None)
+        if tainted:
+            gate = gate.scoped("snippet")
+            permissions._taint(gate)
         _, rec = asyncio.run(chat_tools.execute_tool(
             "update_artifact", json.dumps({"identifier": ident, "path": path}), user_id=ssh_host.uid,
             allowed_urls=set(), thread_id=tid, bound_host_id=ssh_host.host_id, bound_cwd=ssh_host.root,
@@ -162,6 +165,8 @@ def test_a_shared_artifact_published_from_a_secret_named_file_asks_every_time(ss
     assert rec["status"] == "done" and len(user.asks) == 1
     rec, _ = publish("page.html", unattended=True)
     assert rec["status"] == "done"  # this chat already approved changing it
+    rec, _ = publish("page.html", unattended=True, tainted=True)
+    assert rec["kind"] == "permission_denied"
     rec, _ = publish(".env.html", unattended=True)
     assert rec["kind"] == "permission_denied"
     assert "API_KEY" not in artifacts.view(artifacts.get_owned(ssh_host.uid, ident), include_html=True)["html"]

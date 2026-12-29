@@ -374,7 +374,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     } else if (["remember", "recall", "forget"].includes(name)) {
       inner = consoleArgText(trace.title || "memory", 90);
     } else if (name === "load_skill") {
-      // "Loaded the skill x", or "Read file.md from the skill x" for a
+      // "Loaded x, y", or "Read file.md from the skill x" for a
       // supporting file.
       const skill = trace.preview || "skill";
       prose = Boolean(trace.path);
@@ -414,7 +414,7 @@ const VERB_FORMS = {
   Read: ["Read", "Reading"], View: ["Viewed", "Viewing"], List: ["Listed", "Listing"], Write: ["Wrote", "Writing"], Copy: ["Copied", "Copying"],
   Edit: ["Edited", "Editing"], Run: ["Ran", "Running"], Monitor: ["Watched", "Watching"], Wait: ["Waited for", "Waiting for"],
   Stop: ["Stopped", "Stopping"], Search: ["Searched", "Searching"], "Web search": ["Searched the web for", "Searching the web for"],
-  Fetch: ["Fetched", "Fetching"], Skill: ["Loaded the skill", "Loading the skill"], Draft: ["Drafted the skill", "Drafting the skill"],
+  Fetch: ["Fetched", "Fetching"], Skill: ["Loaded", "Loading"], Draft: ["Drafted the skill", "Drafting the skill"],
   Remember: ["Remembered", "Remembering"], Recall: ["Recalled", "Recalling"],
   Forget: ["Forgot", "Forgetting"], Tools: ["Loaded tools", "Loading tools"], Transcript: ["Reread earlier messages", "Rereading earlier messages"],
   Models: ["Searched models for", "Searching models for"],
