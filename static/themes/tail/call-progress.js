@@ -6,7 +6,7 @@ import { agentLastCall as ccAgentLastCall } from '../../chat/agents/activity.js'
 export function create(deps) {
 function ccCallClockHtml(trace, presentation) {
     const name = trace && trace.name;
-    if (!name || deps.isSearchTool(name) || name === "spawn_subagent") return "";
+    if (!name || name === "spawn_subagent") return "";
     // A background launch returns at once; its clock runs only while its
     // process does. (A Wait on it is flagged background too and keeps its own.)
     // Its finish (backgroundResult) shows how long the command ran.
@@ -26,7 +26,7 @@ function ccCallClockHtml(trace, presentation) {
       : name === "run_terminal_command"
       ? trace.execution_duration_ms ?? trace.call_duration_ms ?? trace.duration_ms
       : name === "get_command_output" ? trace.call_duration_ms : trace.call_duration_ms ?? trace.duration_ms);
-    return Number.isFinite(ms) && ms >= 2000 ? `<span class="chat-console-took"> ${deps.escapeHtml(deps.ccDuration(ms))}</span>` : "";
+    return Number.isFinite(ms) && ms >= 1000 ? `<span class="chat-console-took"> ${deps.escapeHtml(deps.ccDuration(ms))}</span>` : "";
   }
 
 function ccCallName(item) {
@@ -126,7 +126,7 @@ function ccAgentDoneText(trace) {
 function consoleOnlyFold(trace, presentation, verbose) {
     const { running, failed, interrupted } = presentation;
     const name = trace && trace.name;
-    if (trace.startedOnly) return { status: name === "monitor" ? "started" : "started in background", preview: "", full: "" };
+    if (trace.startedOnly) return { status: name === "monitor" ? "started" : "in background", preview: "", full: "" };
     if (trace.backgroundResult && name === "run_terminal_command") {
       const output = trace.output ?? trace.summary ?? trace.preview;
       const error = trace.error && !String(output || "").includes(trace.error) ? trace.error : "";
@@ -168,21 +168,14 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     if (name === "run_terminal_command") {
       if (deps.toolBackground(trace)) {
-        if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "running in background", preview: "", full: "", keep: true };
+        if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "in background", preview: "", full: "", keep: true };
         if (["interrupted", "cancelled"].includes(trace.status)) return { ...ccInterruptedFold(trace, true), keep: true };
         // Ended: say how, not what the launch said, then its newest output
         // line. (Interrupted is above.)
         const out = deps.consoleDetailHtml(trace, false, false);
         const exit = deps.shellExitCode(trace);
-        const code = exit !== null ? ` (exit ${exit})` : "";
-        const status = failed ? (deps.executionState(trace) === "timed_out" ? "timed out" : `failed${code}`) : `finished${code}`;
-        const body = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
-        const line = body ? deps.consoleLastLine(body.split("\n")) : null;
-        return {
-          status: line ? `${status} — ${line.text}` : status,
-          statusHtml: line ? `${deps.consoleStatusHtml(status)}<span class="chat-console-dim"> — </span>${line.html}` : undefined,
-          preview: "", full: deps.consoleSameText(out, "") || (line && !line.more) ? "" : out, keep: true,
-        };
+        const status = failed ? (deps.executionState(trace) === "timed_out" ? "timed out" : exit !== null && exit !== 0 ? `exit ${exit}` : "failed") : "finished";
+        return { status, preview: "", full: deps.consoleSameText(out, "") ? "" : out, keep: true };
       }
       const raw = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output)
         : [trace.preview, trace.summary].find((value) => { const text = String(value || "").trim(); return text && text !== "still running" && text !== "background task started"; }) || "";
@@ -191,16 +184,14 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const exit = deps.shellExitCode(trace);
       const meaning = deps.ccExitMeaning(deps.displayCommand(trace), exit);
       if (failed || meaning.isError) {
-        if (exit !== null && exit !== 0) return deps.ccErrorFold([`Exit code ${exit}`, ...(empty ? [] : lines)], true);
+        if (exit !== null && exit !== 0) return deps.ccErrorFold([`exit ${exit}`, ...(empty ? [] : lines)], true);
         const failure = ccFailure(trace);
         return deps.ccErrorFold([deps.ccFlat(failure.error).replace(/^timed_out$/, "timed out"), ...(failure.output ? failure.output.split("\n") : [])], true);
       }
       // No file diff here: a working-tree snapshot around the call cannot tell
       // its edits from another agent's in the same repository.
-      if (empty) return { status: meaning.message || "(No output)", preview: "", full: "" };
-      // Folded, one line: the newest output line; the open prints it all.
-      const line = deps.consoleLastLine(lines);
-      return { status: line.text, statusHtml: line.html, preview: "", full: line.more ? deps.consoleDetailHtml(trace, false, false) : "" };
+      if (empty) return { status: meaning.message || "", preview: "", full: "" };
+      return { status: meaning.message || "", preview: "", full: deps.consoleDetailHtml(trace, false, false) };
     }
     if (name === "read_file" && !running && !failed && !interrupted) {
       const body = deps.consoleFileBody(trace);
@@ -215,7 +206,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     if ((failed || (name === "get_command_output" && presentation.warning)) && name !== "run_terminal_command") {
       const failure = ccFailure(trace);
       if (name === "get_command_output") {
-        const reason = failed ? failure.error : "Exit code " + deps.shellExitCode(trace);
+        const reason = failed ? failure.error : "exit " + deps.shellExitCode(trace);
         const output = failed ? failure.output : deps.cleanToolOutput(trace, trace.output || trace.preview || "").trimEnd();
         return deps.ccErrorFold([reason, ...(output ? output.split("\n") : [])], true);
       }
@@ -235,9 +226,8 @@ function consoleOnlyFold(trace, presentation, verbose) {
 function ccInterruptedFold(trace, shell) {
     const text = ccInterruptedText(trace);
     const kept = shell && typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
-    if (!kept) return { status: text, preview: "", full: "", keep: false };
-    // Folded, one line: why it stopped; the open prints the kept output.
-    return { status: text, preview: "", full: deps.consoleDetailHtml(trace, false, false), keep: true };
+    const detail = text !== "stopped" ? `<div class="chat-console-lines"><div class="chat-console-stdout">${deps.escapeHtml(text)}</div></div>` : "";
+    return { status: "stopped", preview: "", full: (kept ? deps.consoleDetailHtml(trace, false, false) : "") + detail, keep: Boolean(kept) };
   }
 
 // What a failed call prints as its error, and what as its output. A call that

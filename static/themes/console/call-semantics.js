@@ -1,3 +1,4 @@
+import { shortError } from '../../chat/traces/results.js';
 // call-semantics presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function consoleFreezeThoughtTimes(msg, live) {
@@ -209,26 +210,18 @@ function ccErrorFold(lines, tail = false) {
     const all = lines.map((line) => String(line ?? ""));
     if (!all.length) all.push("failed");
     // A provider failure (a subagent's model call) reads like the chat's error card.
-    all[0] = deps.providerErrorLine(all[0]);
-    if (!/^(Error|Cancelled|Not run): /.test(all[0])) all[0] = `Error: ${all[0]}`;
-    // Folded, one line: the error, and for a command its newest output line.
+    all[0] = deps.providerErrorLine(all[0]).replace(/^Error:\s*/i, "").trim() || "failed";
     const rest = all.slice(1);
-    // An error line that ends in a colon introduces the lines under it: the
-    // last of them is what went wrong ("regex parse error:" … "unclosed group").
-    const lead = /:\s*$/.test(all[0]);
-    const last = tail || lead ? ccFlat((rest.findLast((line) => line.trim()) || "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")) : "";
     const html = (rows) => `<div class="chat-console-lines is-error">${rows.map((line) => `<div class="chat-console-stdout">${deps.renderAnsi(line) || " "}</div>`).join("")}</div>`;
-    const said = last ? (lead ? `${all[0].replace(/\s+$/, "")} ${last}` : `${all[0]} — ${last}`) : all[0];
-    // Folded, the error is its first sentence, cut short; the open prints it whole.
-    const status = ccClip(ccFlat(said).replace(/^(.{12,}?[.!?])\s+\S.*$/, "$1"), 80);
-    const cut = status !== ccFlat(said);
+    // Folded: a few words only; opened: the full error and any output.
+    const status = shortError(all[0]);
+    const fullLine = ccFlat(all[0]);
+    const cut = status !== fullLine;
     return {
       status,
-      // Opened, a command's output comes first and the error under it; an
-      // error line that introduced the lines under it reads as it was.
-      ...(tail || (lead && last) ? { openStatus: all[0] } : cut ? { openStatus: ccFlat(all[0]) } : {}),
+      ...(tail || cut ? { openStatus: fullLine } : {}),
       preview: "",
-      full: rest.some((line) => line.trim()) ? html(rest) : cut ? html([]) : "",
+      full: rest.some((line) => line.trim()) ? html(rest) : cut ? html([fullLine]) : "",
       keep: true,
     };
   }

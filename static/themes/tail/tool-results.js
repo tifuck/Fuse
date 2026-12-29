@@ -178,7 +178,7 @@ function consoleFold(trace, presentation, verbose) {
       // One line says what the image is (or why the run stopped), the image
       // sits under it.
       const info = deps.toolImageInfo(trace);
-      return { status: presentation.interrupted ? deps.ccInterruptedText(trace) : info || "Image preview unavailable",
+      return { status: presentation.interrupted ? "stopped" : info || "no preview",
         preview: "", full: info ? deps.toolImageHtml(trace) : "" };
     }
     {
@@ -246,21 +246,12 @@ function consoleFold(trace, presentation, verbose) {
       const stillRunning = !origin || deps.executionPending(origin) || deps.toolPresentation(origin, true).running;
       // A failure prints red with its "Error: " mark, like every other family
       // (ccErrorFold); an error that already carries a mark is kept verbatim.
-      const reason = failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status;
-      const failedHead = failed && !/^(Error|Cancelled|Not run): /.test(reason) ? `Error: ${reason}` : reason;
-      const head = nonzero ? `Exit code ${exit}` : failed ? failedHead
+      const reason = (failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status).replace(/^Error:\s*/i, "").trim();
+      const head = nonzero ? `exit ${exit}` : failed ? reason
         : wait ? (!pending ? "" : stillRunning ? "still running" : "was still running")
         : deps.toolBackground(trace) ? status : "";
-      if (empty) return { status: head || "(No output)", preview: "", full: "", keep: nonzero };
-      // Folded, one line: how it ended, else its newest line of output.
-      const line = consoleLastLine(lines);
-      return {
-        status: head || line.text,
-        statusHtml: head ? undefined : line.html,
-        keep: Boolean(head),
-        preview: "",
-        full: head || line.more ? consoleDetailHtml(trace, false, running) : "",
-      };
+      if (empty) return { status: head, preview: "", full: "", keep: nonzero };
+      return { status: head, keep: Boolean(head), preview: "", full: consoleDetailHtml(trace, false, running) };
     }
     // Nothing found: nothing to open.
     if (/^0 /.test(status)) return { status, preview: "", full: "" };

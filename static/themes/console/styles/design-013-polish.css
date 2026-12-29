@@ -220,7 +220,7 @@ html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="tru
 
 /* How a call ended reads the same from every tool and in every place: one
    lower-case word in italics, stopped in amber, failed in red. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-state { font-style: italic; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-state { font-style: italic; padding-inline-end: 0.25em; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-state.is-stopped { color: var(--status-live); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-state.is-failed { color: var(--fault); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error :is(.chat-console-result-text, .chat-console-lines.is-error) { font-style: italic; }
@@ -233,8 +233,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 /* An opened script's count line wraps, with its failed count flowing at the end. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) { display: block; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text > :is(.chat-console-codesum, .chat-console-codeend) { display: inline; white-space: normal; overflow: visible; max-width: none; }
-/* Keep a command's duration distinct from its stdout on the same tree row. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not(.is-error) .chat-console-took + .chat-console-codemeta:not(:has(> .chat-state))::before { content: "·"; margin-right: 1ch; opacity: 0.6; flex: none; }
+/* Never slice the slant off italic endings ("started", "stopped", "finished"). */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-step-label > .chat-console-stat { padding-inline-end: 0.25em; }
+/* When a script made no calls, its source row sits flush under the hang's └. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree.is-sole { margin-top: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree.is-sole > .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-branch { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree.is-sole > .chat-console-codecall > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner { margin-left: 0; }
 /* Only the ending is italic, not the count of calls before it. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error .chat-console-codesum { font-style: normal; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-outcome { font-style: italic; }

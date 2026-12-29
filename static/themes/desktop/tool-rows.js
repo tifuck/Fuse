@@ -1,3 +1,4 @@
+import { shortError } from '../../chat/traces/results.js';
 import { toolTitle } from '../../chat/traces/semantics.js';
 // tool-rows presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -292,10 +293,10 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // A failure keeps its reason on the line too.
       const exit = deps.shellExitCode(trace);
       const status = opts.oneLine && running
-        ? (deps.toolBackground(trace) ? "running in background" : presentation.statusLabel === "Stopping" ? "stopping…" : "")
+        ? (deps.toolBackground(trace) ? "in background" : presentation.statusLabel === "Stopping" ? "stopping…" : "")
         : stopText ? (deps.rowSaysStopped(trace, presentation) ? "" : stopWord(stopText))
         : fold.status || (opts.oneLine && (failed || dotState === "error")
-          ? (exit !== null && exit !== 0 ? `Exit code ${exit}` : deps.ccNotRun(trace).replace(/^Not run: /, "") || errorLine(trace.error || trace.summary || trace.output, trace.path || trace.url) || "failed")
+          ? (exit !== null && exit !== 0 ? `exit ${exit}` : shortError(deps.ccNotRun(trace) || trace.error || trace.summary || trace.output || "failed", trace))
           : "");
       // A pending call names its deadline at the end of the line under it
       // ("Waiting for output… (timeout: 2m)"), and that line exists even when

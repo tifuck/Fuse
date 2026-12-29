@@ -32,13 +32,13 @@ test('a result is a count, never the action again', () => {
   const cases = [
     [{ name: 'read_file', output: 'one' }, '1 line'], [{ name: 'read_file', output: '(empty file)' }, '0 lines'],
     [{ name: 'grep', output: 'a.py:1:x\nb.py:2:x' }, '2 lines across 2 files'], [{ name: 'grep', output: '(no matches)' }, '0 matches'],
-    [{ name: 'web_search', results: [], latency_ms: 300 }, '0 results in 300ms'],
-    [{ name: 'fetch_url', bytes: 0, http_status: 204 }, '0 bytes (204)'],
+    [{ name: 'web_search', results: [], latency_ms: 300 }, '0 results'],
+    [{ name: 'fetch_url', bytes: 0, http_status: 204 }, '0 bytes'], [{ name: 'fetch_url', bytes: 0, http_status: 304 }, '0 bytes (304)'],
     [{ name: 'recall', title: 'a', preview: 'Recalled 1 memory, 1 not found' }, '1 memory, 1 not found'],
     [{ name: 'load_skill', summary: 'Loaded 1 of 2 skills. Failed: x.' }, '1 of 2 skills, 1 failed'],
     [{ name: 'load_skill', summary: 'What it does.' }, '1 skill'],
     [{ name: 'propose_skill', preview: 'x' }, '1 draft'],
-    [{ name: 'kill_command', preview: 'stop requested' }, 'stopped'], [{ name: 'kill_command', preview: 'already completed', exit_code: 0 }, 'already finished (exit 0)'],
+    [{ name: 'kill_command', preview: 'stop requested' }, 'stopped'], [{ name: 'kill_command', preview: 'already completed', exit_code: 0 }, 'already finished'],
     [{ name: 'kill_subagent', preview: 'already cancelled' }, 'already stopped'],
   ];
   for (const [trace, text] of cases) assert.equal(resultText(trace, deps), text, json(trace));
@@ -72,4 +72,15 @@ test('catalogHtml turns hosts, skills and tools into one aligned tree, closing o
   assert.match(hosts, /chat-kv-branch[^>]*>└<.*>web2</);
   const skills = catalogHtml({ skills: [{ slug: 'debug', description: 'Find bugs.' }, { slug: 'verify', description: 'Run it.' }], omitted: 5 }, kvListHtml);
   assert.match(skills, /├<.*>debug<.*├<.*>verify<.*└<.*… \+5 more/);
+});
+
+test('shortError drops Error: prefixes and condenses verbose failures to a few words', () => {
+  const { shortError } = require('../../static/chat/traces/results.js');
+  assert.equal(shortError('Error: No such file or directory'), 'not found');
+  assert.equal(shortError('Error: Exit code 2'), 'exit 2');
+  assert.equal(shortError('old_string was not found in app/net.py'), 'old_string not found');
+  assert.equal(shortError('This session cannot load the requested tools.'), 'not allowed');
+  assert.equal(shortError("Unknown tool 'frobnicate'."), 'unknown tool');
+  assert.equal(shortError('Not run: scripts/test.sh exited 1 earlier in this step'), 'not run');
+  assert.equal(shortError('HTTP 404'), 'HTTP 404');
 });

@@ -169,13 +169,13 @@ function consoleFold(trace, presentation, verbose) {
       // sits under it.
       const info = deps.toolImageInfo(trace);
       const shown = Boolean(deps.toolImage(trace));
-      return { status: presentation.interrupted ? deps.ccInterruptedText(trace) : info ? (shown ? info : `${info}, preview unavailable`) : "Image preview unavailable",
+      return { status: presentation.interrupted ? "stopped" : shown && info ? info : "no preview",
         preview: "", full: shown ? deps.toolImageHtml(trace) : "" };
     }
     {
       const own = deps.consoleOnlyFold(trace, presentation, verbose);
       if (own) {
-        if (presentation.failed && !own.full && !own.openStatus && /^Error: |^Not run: |^Cancelled: /.test(own.status)) {
+        if (presentation.failed && !own.full && !own.openStatus && own.status) {
           return { ...own, errorDetail: true, full: `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(own.status)}</div></div>` };
         }
         return own;
@@ -242,21 +242,12 @@ function consoleFold(trace, presentation, verbose) {
       const stillRunning = !origin || deps.executionPending(origin) || deps.toolPresentation(origin, true).running;
       // A failure prints red with its "Error: " mark, like every other family
       // (ccErrorFold); an error that already carries a mark is kept verbatim.
-      const reason = failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status;
-      const failedHead = failed && !/^(Error|Cancelled|Not run): /.test(reason) ? `Error: ${reason}` : reason;
-      const head = nonzero ? `Exit code ${exit}` : failed ? failedHead
+      const reason = (failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status).replace(/^Error:\s*/i, "").trim();
+      const head = nonzero ? `exit ${exit}` : failed ? reason
         : wait ? (!pending ? "" : stillRunning ? "still running" : "was still running")
         : deps.toolBackground(trace) ? status : "";
-      if (empty) return { status: head || "(No output)", preview: "", full: "", keep: nonzero };
-      // Folded, one line: how it ended, else its newest line of output.
-      const line = consoleLastLine(lines);
-      return {
-        status: head || line.text,
-        statusHtml: head ? undefined : line.html,
-        keep: Boolean(head),
-        preview: "",
-        full: head || line.more ? consoleDetailHtml(trace, false, running) : "",
-      };
+      if (empty) return { status: head, preview: "", full: "", keep: nonzero };
+      return { status: head, keep: Boolean(head), preview: "", full: consoleDetailHtml(trace, false, running) };
     }
     // Nothing found: nothing to open.
     if (/^0 /.test(status)) return { status, preview: "", full: "" };
@@ -370,11 +361,11 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const ownWhere = own && own.line ? ` on line ${own.line}` : "";
     // Folded, after the calls: where; with no calls before it, what as well.
     const ownShort = !own ? "" : !ownWhere ? `${ownLabel}: ${deps.escapeHtml(codeErrorShort(errorLine))}`
-      : `${ownLabel}${ownWhere}${items.length ? "" : `: ${deps.escapeHtml(deps.toolText(own.message, 60))}`}`;
+      : `${ownLabel}${ownWhere}${items.length ? "" : `: ${deps.escapeHtml(deps.toolText(String(own.message || "").replace(/^Error:\s*/i, "").trim(), 60))}`}`;
     const caught = failed || interrupted || running ? 0 : items.filter((item) => item.state === "error").length;
     const statusHtml = trace.startedOnly ? moved
       : notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
-      : failed ? ended("", ownShort || `Error: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
+      : failed ? ended("", ownShort || deps.escapeHtml(codeErrorShort(errorLine)))
       : interrupted ? ended(" is-stopped", "stopped")
       // A run moved to the background goes on after its turn; its result comes
       // as a delivery of its own, so this row keeps saying where it went.
@@ -383,13 +374,14 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       // A run that went on past calls that failed says how many did.
       : total ? (caught ? ended("", `${caught} failed`) : callsHtml) : said;
     // Folded, the source's line says what it holds; opened, the error is in it.
-    const sourceTag = own ? `<span class="chat-console-codemeta chat-console-codeerr">error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
+    const ownMsg = own ? String(own.message || "").replace(/^Error:\s*/i, "").trim() : "";
+    const sourceTag = own ? `<span class="chat-console-codemeta chat-console-codeerr">error${ownWhere}: ${deps.escapeHtml(ownMsg)}</span>` : "";
     const sourceBody = own
       ? `${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${consoleTruncationNote(trace)}`
       : `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`;
     const full = (items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "") +
       (value ? `<div class="chat-console-codetree is-value"><pre class="chat-console-out is-stdout${own || notRun ? " is-error" : ""}">${deps.escapeHtml(value)}</pre>${consoleTruncationNote(trace)}</div>` : "") +
-      (n ? `<div class="chat-console-codetree is-source">${row(`${key}:code`, "\u00a0", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>${sourceTag}`, sourceBody, "done")}</div>` : "");
+      (n ? `<div class="chat-console-codetree is-source${items.length ? "" : " is-sole"}">${row(`${key}:code`, items.length ? "\u00a0" : "", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>${sourceTag}`, sourceBody, "done")}</div>` : "");
     // Opened, a failed or interrupted script drops its top-line outcome tag
     // when the calls underneath carry it. A count of failed calls stays: it is
     // part of what the line adds up to.
@@ -485,7 +477,7 @@ function consoleTreeCall(trace, live) {
     // one on its line, which a narrow screen cuts however short it is. A
     // command prints it under its output, where its own row ends.
     const shell = ["run_terminal_command", "get_command_output"].includes(trace.name);
-    const errorFold = (p.failed || state === "error") && /^(Error|Cancelled|Not run): /.test(fold.status);
+    const errorFold = (p.failed || state === "error") && Boolean(fold.status);
     const errorLine = errorFold ? `<div class="chat-console-lines is-error"><div class="chat-console-stdout">${deps.escapeHtml(fold.openStatus || fold.status)}</div></div>` : "";
     const errorBody = fold?.errorDetail ? fold.full : !errorFold ? "" : shell ? fold.full + errorLine : errorLine + fold.full;
     const head = `${deps.consoleCallHtml(trace, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${metaHtml}</span>` : ""}`;

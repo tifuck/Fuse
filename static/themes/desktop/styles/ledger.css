@@ -358,7 +358,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
 /* How a call ended reads the same from every tool and in every place: one
    lower-case word in italics, stopped in amber, failed in red. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
-  & :is(.chat-state, .dk-tally) { font-style: italic; }
+  & :is(.chat-state, .dk-tally) { font-style: italic; padding-inline-end: 0.25em; }
+  & .chat-console-bundle .chat-step.is-console-call .chat-step-label > .chat-console-result-text { padding-inline-end: 0.25em; }
   & .chat-state.is-stopped { color: var(--dk-warn); }
   & .chat-state.is-failed { color: var(--call-fail); }
 }

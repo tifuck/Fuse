@@ -517,12 +517,12 @@ test('a Console folded error is its first sentence, cut short; the open keeps it
   const { ccErrorFold } = (await import('../../static/themes/console/call-semantics.js')).create({ providerErrorLine: String, renderAnsi: String });
   const long = "Unknown tool 'read_result'. read_result is a function inside run_code's code, not a tool: call it there.";
   const fold = ccErrorFold([long]);
-  assert.equal(fold.status, "Error: Unknown tool 'read_result'.");
-  assert.equal(fold.openStatus, `Error: ${long}`);
+  assert.equal(fold.status, 'unknown tool');
+  assert.equal(fold.openStatus, long);
   assert.ok(fold.full, 'the row opens to the whole error');
-  assert.ok(ccErrorFold(['x'.repeat(200)]).status.length <= 80);
-  const short = ccErrorFold(['No such file or directory']);
-  assert.equal(short.status, 'Error: No such file or directory');
+  assert.ok(ccErrorFold(['x'.repeat(200)]).status.length <= 36);
+  const short = ccErrorFold(['HTTP 404']);
+  assert.equal(short.status, 'HTTP 404');
   assert.equal(short.full, '', 'a short error has nothing to open');
 });
 
@@ -606,7 +606,7 @@ test('a failed Console run_code drops its top-line error when opened and skips a
   const withFailedChild = consoleCodeFold(base, failedPres, [
     { key: 'c0', trace: { name: 'search_replace', path: 'a.py', status: 'error', error: 'identical', output: 'Error: identical' } },
   ], false, {}, 'k0');
-  assert.equal(withFailedChild.status, '1 call Error: old_string and new_string are identical');
+  assert.equal(withFailedChild.status, '1 call old_string and new_string are identical');
   assert.equal(withFailedChild.openStatus, '1 call', 'a failed edit edited nothing');
   assert.doesNotMatch(withFailedChild.full, />Error<\/span>\(/);
 
@@ -619,7 +619,7 @@ test('a failed Console run_code drops its top-line error when opened and skips a
     ],
     false, {}, 'k2',
   );
-  assert.equal(grepMissing.status, '2 calls: ran 1 shell command Error: No such file or directory');
+  assert.equal(grepMissing.status, '2 calls: ran 1 shell command No such file or directory');
   assert.equal(grepMissing.openStatus, '2 calls: ran 1 shell command');
 
   const shFailed = consoleCodeFold(
@@ -628,7 +628,7 @@ test('a failed Console run_code drops its top-line error when opened and skips a
     [{ key: 'c0', trace: { name: 'run_terminal_command', status: 'error', command: 'scripts/test.sh js', exit_code: 1 } }],
     false, {}, 'k3',
   );
-  assert.equal(shFailed.status, '1 call Error: exit 1');
+  assert.equal(shFailed.status, '1 call exit 1');
 
   const scriptOnly = consoleCodeFold({ ...base, error: 'line 1: SyntaxError: bad' }, failedPres, [], false, {}, 'k1');
   // The script's own error names itself and its line; opened, it quotes that line.
