@@ -389,6 +389,25 @@ def test_read_result_reads_and_reports_a_float_offset_alike(monkeypatch):
         assert rec["status"] == "error", bad
 
 
+def test_read_result_limits_under_one_read_one_character_and_zero_the_default_page(monkeypatch):
+    monkeypatch.setattr(code_mode, "_kept", collections.OrderedDict())
+    monkeypatch.setattr(code_mode, "_kept_chars", 0)
+    ident = code_mode.keep((1, 1), "abcdef")
+
+    def page(limit):
+        return code_mode._read_kept((1, 1), json.dumps({"id": ident, "offset": 1, "limit": limit}))
+
+    assert [page(n)["value"] for n in (0.5, -0.5, -5, 1, 1.9)] == ["b"] * 5
+    assert [page(n)["value"] for n in (0, 0.0, None)] == ["bcdef"] * 3
+    assert not any(page(n)["ok"] for n in (float("nan"), float("inf"), float("-inf"), True, False, "1"))
+
+
+def test_a_markdown_fence_with_crlf_lines_comes_off():
+    for code in ("```js\r\nlet a = 1;\r\na\r\n```", "```JavaScript \r\nlet a = 1;\r\na\r\n  ```\r\n", "```\r\nlet a = 1;\r\na```"):
+        assert code_mode._unfenced(code) == "let a = 1;\r\na"
+    assert code_mode._unfenced("```python\r\nx\r\n```") is None
+
+
 def test_a_kernel_keeps_one_idle_check_at_a_time():
     async def go():
         k = code_mode._Kernel(("u", 1, ""))

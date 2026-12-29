@@ -281,3 +281,44 @@ def test_the_names_an_outcome_lists_are_bounded():
     names = ["n" * 65, *(f"n{i}" for i in range(5000))]
     out = code_worker._clip({"ok": True, "kept": names, "used": names, "held": [[n, "undefined"] for n in names]})
     assert out["kept"] == out["used"] == [n for n, _ in out["held"]] == [f"n{i}" for i in range(code_worker.NAMES)]
+
+
+def test_a_function_called_through_an_earlier_one_is_there_before_its_line():
+    assert runs("function a() { return b() }\nconst v = a();\nfunction b() { return 42 }\nv") == ["42"]
+    # Not the b an earlier run left; and the run's own b is what stays.
+    assert runs("function b() { return 'old' }\n1",
+                "function a() { return b() }\nconst v = a();\nfunction b() { return 'new' }\nv", "b()") == ["1", "new", "new"]
+
+
+def test_functions_are_hoisted_through_chains_defaults_recursion_and_helper_names():
+    assert runs("const v = c();\nfunction a() { return 1 }\nfunction b(x = a()) { return x + 1 }\n"
+                "function c() { return b() }\nv") == ["2"]
+    assert runs("function even(n) { return n ? odd(n - 1) : true }\nconst v = even(3);\n"
+                "function odd(n) { return n ? even(n - 1) : false }\nv", "[even(4), odd(4)].join()") == ["false", "true,false"]
+    assert runs("function grep() { return b() }\nconst v = grep();\nfunction b() { return 7 }\nv", "b()") == ["7", "7"]
+
+
+def test_a_function_only_later_code_calls_can_be_replaced_by_a_later_run():
+    assert runs("function a() { return b() }\nfunction b() { return 1 }\nfunction f(n) { return n ? f(n - 1) : 0 }\na()",
+                "function b() { return 2 }\na()", "function f() { return 3 }\nf()") == ["1", "2", "3"]
+
+
+def test_a_name_bound_inside_code_does_not_hoist_the_function_of_that_name():
+    assert runs("const v = a([{id: 1}]);\nfunction a(l) { return l.map(b => b.id)[0] }\nfunction c() { return b() }\n"
+                "function b() { return 1 }\nc()", "function b() { return 2 }\nc()") == ["1", "2"]
+    for inner in ("[1].map(b => b)", "(function b() { return b })", "(() => { if (1) { var b = 1 } return b })()",
+                  "(() => { try { throw 1 } catch (b) { return b } })()", "(() => { for (const b of [1]) b })()",
+                  "(() => { let {x: b} = {}; return b })()", "(() => { switch (1) { case 1: let b = 1; b } })()",
+                  "(() => { { function b() {} } return b })()", "class b { m() { return b } }"):
+        out = runs(f"const v = [{inner}];\nfunction c() {{ return b() }}\nfunction b() {{ return 1 }}\nc()",
+                   "function b() { return 2 }\nc()")
+        assert out == ["1", "2"], inner
+
+
+def test_a_function_read_outside_the_scope_that_shadows_its_name_is_hoisted():
+    for body in ("return l.map(b => b.id)[0] + b()", "{ let b = 1; b } return 1 + b()", "for (const b of l) b; return 1 + b()",
+                 "try { throw 1 } catch (b) { b } return 1 + b()", "switch (b()) { case 2: let b } return 1 + b()"):
+        out = runs(f"const v = a([{{id: 1}}]);\nfunction a(l) {{ {body} }}\nfunction b() {{ return 2 }}\nv")
+        assert out == ["3"], body
+    # A default sees the function, not the variable of that name in the body.
+    assert runs("const v = a();\nfunction a(x = b()) { var b = 1; return x + b }\nfunction b() { return 2 }\nv") == ["3"]
