@@ -317,7 +317,7 @@ function consoleCallHtml(trace, presentation, full = false) {
     // "in src" after a pattern: where it searched, quieter than the pattern.
     let tail = "";
     // A subject written as words (a description, a title) reads in prose type.
-    let prose = ["spawn_subagent", "get_subagent_output", "kill_subagent", "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "read_transcript", "remember", "recall", "forget"].includes(name);
+    let prose = isSearchTool(name) || ["spawn_subagent", "get_subagent_output", "kill_subagent", "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "read_transcript", "remember", "recall", "forget", "propose_skill", "propose_task", "search_models", "find_chat", "search_chats", "read_chat", "load_skill"].includes(name);
     // A wrapped path or command breaks after a slash, never inside a name.
     const path = ["read_file", "write_file", "search_replace", "list_dir", "run_terminal_command", "get_command_output"].includes(name);
     if (listingName(trace)) {
@@ -375,7 +375,7 @@ function consoleCallHtml(trace, presentation, full = false) {
       // "Loaded x, y", or "Read file.md from the skill x" for a
       // supporting file.
       const skill = trace.preview || "skill";
-      prose = Boolean(trace.path);
+
       inner = consoleArgText(trace.path ? `${String(trace.path).split("/").pop()} from the skill ${skill}` : skill, 90);
     } else if (unknownTool(trace, presentation)) {
       inner = consoleArgText(name, 90);

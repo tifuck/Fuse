@@ -36,6 +36,8 @@ test('a result is a count, never the action again', () => {
     [{ name: 'fetch_url', bytes: 0, http_status: 204 }, '0 bytes (204)'],
     [{ name: 'recall', title: 'a', preview: 'Recalled 1 memory, 1 not found' }, '1 memory, 1 not found'],
     [{ name: 'load_skill', summary: 'Loaded 1 of 2 skills. Failed: x.' }, '1 of 2 skills, 1 failed'],
+    [{ name: 'load_skill', summary: 'What it does.' }, '1 skill'],
+    [{ name: 'propose_skill', preview: 'x' }, '1 draft'],
     [{ name: 'kill_command', preview: 'stop requested' }, 'stopped'], [{ name: 'kill_command', preview: 'already completed', exit_code: 0 }, 'already finished (exit 0)'],
     [{ name: 'kill_subagent', preview: 'already cancelled' }, 'already stopped'],
   ];
@@ -49,6 +51,7 @@ test('only how a call ended is drawn as a state, stopped and failed in their own
   assert.equal(html('timed out'), '<span class="chat-state is-failed">timed out</span>');
   assert.equal(html('running…, 2 events'), '<span class="chat-state">running…</span>, <b>2</b> events');
   assert.equal(html('already stopped'), '<span class="chat-state">already stopped</span>');
+  assert.equal(html('in background'), '<span class="chat-state">in background</span>');
   assert.equal(html('1 of 2 skills, 1 failed'), '<b>1</b> of <b>2</b> skills, <span class="chat-state is-failed">1 failed</span>');
   assert.equal(html('88 app/net.py'), '88 app/net.py', 'command output is left as it is');
 });
@@ -58,4 +61,5 @@ test('a script counts what its calls did: no failed call, no hidden todo update,
   const footer = [['read_file', 3], ['todo_write', 1]];
   assert.deepEqual(scriptCallCounts(footer, calls), [['read_file', 2], ['view_image', 1]]);
   assert.deepEqual(scriptCallCounts(footer, calls, (trace) => trace.status === 'error'), [['read_file', 1], ['view_image', 1]]);
+  assert.deepEqual(scriptCallCounts([['search_tools', 2]], [{ trace: { name: 'search_tools', query: 'hosts' } }, { trace: { name: 'search_tools', query: 'skills' } }]), [['list_hosts', 1], ['list_skills', 1]]);
 });

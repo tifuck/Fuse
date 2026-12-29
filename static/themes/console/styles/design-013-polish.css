@@ -219,8 +219,11 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-step-label > .chat-console-stat { flex: 0 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"], [data-tool="get_command_output"]) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex: 0 0 auto; min-width: 0; max-width: 60%; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-console-stat b { font-weight: 700; }
-/* An opened script's count line wraps, so its count of failed calls stays in view. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text > .chat-console-codesum { white-space: normal; overflow: visible; }
+/* An opened script's count line wraps, with its failed count flowing at the end. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) { display: block; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text > :is(.chat-console-codesum, .chat-console-codeend) { display: inline; white-space: normal; overflow: visible; max-width: none; }
+/* Keep a command's duration distinct from its stdout on the same tree row. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not(.is-error) .chat-console-took + .chat-console-codemeta:not(:has(> .chat-state))::before { content: "·"; margin-right: 1ch; opacity: 0.6; flex: none; }
 /* Only the ending is italic, not the count of calls before it. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error .chat-console-codesum { font-style: normal; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-outcome { font-style: italic; }

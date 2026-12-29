@@ -196,20 +196,23 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle { cursor: pointer; }
   & .chat-console-codecall.is-result {
-    & > .chat-step-main > .chat-step-head { display: flex !important; align-items: center; gap: 1ch; }
+    & > .chat-step-main > .chat-step-head { display: flex !important; align-items: center; gap: 0; padding: 0 0.4rem !important; }
+    & > .chat-step-main > .chat-step-head > .chat-step-toggle { padding: 0 !important; }
     & > .chat-step-main > .chat-step-head > .chat-step-toggle { width: auto !important; flex: 1; }
     & .chat-console-codeline, & .chat-console-call { display: flex; min-width: 0; overflow: hidden; }
-    & .chat-report-state { flex: none; padding-right: 0.4rem; color: var(--mute); }
+    & .chat-console-val { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    & .chat-report-state { flex: none; margin-left: auto; padding-left: 0.75rem; color: var(--mute); }
+    & .chat-report-state::before { content: ""; display: inline-block; width: 1.3rem; margin-right: 0.75rem; border-bottom: 1px dotted var(--tl-leader); vertical-align: 0.1em; }
     &.is-error .chat-report-state { color: var(--fault); }
     &.is-interrupted .chat-report-state { color: var(--status-live); }
-    & .chat-step-head > .chat-step-open { all: unset; display: block; flex: none; font: inherit; color: var(--mute); cursor: pointer; }
+    & .chat-step-head > .chat-step-open { all: unset; display: block; flex: none; margin-left: 1ch; font: inherit; color: var(--mute); cursor: pointer; }
     & .chat-step-open:is(:hover, :focus-visible) { color: var(--mist); text-decoration: underline; }
     & .chat-report-counts { padding-left: 0.4rem; }
   }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle:hover,
   & .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle[aria-expanded="true"] { background: var(--tl-soft); }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:focus-visible { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
-  & .chat-console-codecall .chat-step-toggle > .chat-console-call { flex: 0 1 auto !important; display: flex !important; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--mist); }
+  & .chat-console-codecall .chat-step-toggle > .chat-console-call { flex: 0 3 auto !important; min-width: 18ch; display: flex !important; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--mist); }
   & .chat-console-codecall .chat-step-toggle .chat-console-val { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap !important; color: inherit; }
   & .chat-console-codecall .chat-step-toggle .chat-console-val wbr { display: none; }
   /* A row whose subject is plain text (a group of reads, the source) cuts with an ellipsis too. */
@@ -235,7 +238,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-console-codecall .chat-console-lines.is-error .chat-console-stdout { white-space: pre-wrap; overflow-wrap: anywhere; width: auto; min-width: 0; }
   & .chat-console-codecall .chat-step-toggle .chat-console-took { margin-left: 1ch; color: var(--tl-dim); }
   & .chat-console-codecall .chat-step-toggle > .chat-console-codemeta {
-    flex: 0 0 auto !important; display: block; width: auto !important; max-width: 50% !important; margin: 0 0 0 auto !important; padding: 0 0 0 0.75rem !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: 0 1 auto !important; display: block; width: auto !important; min-width: min(14ch, 35%); max-width: 62% !important; margin: 0 0 0 auto !important; padding: 0 0 0 0.75rem !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: var(--mute) !important; font-variant-numeric: tabular-nums; text-align: right;
   }
   & .chat-console-codecall .chat-step-toggle > .chat-console-codemeta::before { content: ""; display: inline-block; width: 1.3rem; margin-right: 0.75rem; border-bottom: 1px dotted var(--tl-leader); vertical-align: 0.1em; }

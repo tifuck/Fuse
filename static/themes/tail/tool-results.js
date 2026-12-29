@@ -271,6 +271,9 @@ function consoleFold(trace, presentation, verbose) {
 // its code, the calls it made and what it returned hang under it as a tree,
 // each opening to its own text.
 const CODE_CALL_WORDS = {
+    list_hosts: ["ran", "host lookup", "host lookups"], list_skills: ["ran", "skill lookup", "skill lookups"],
+    list_providers: ["ran", "provider lookup", "provider lookups"], list_memories: ["ran", "memory lookup", "memory lookups"],
+    list_chats: ["ran", "chat list", "chat lists"],
     search_tools: ["ran", "tool lookup", "tool lookups"], search_models: ["ran", "model search", "model searches"],
     load_skill: ["made", "skill request", "skill requests"], read_transcript: ["read", "transcript page", "transcript pages"],
     propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],

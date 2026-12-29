@@ -506,7 +506,7 @@ function ccSkillsGroupHtml(skills, key, live) {
       `<span class="chat-console-val">${skillTally(rows.map(({ trace }) => trace))}</span><span class="chat-console-paren">)</span></span>`;
     const head = deps.toolHeadHtml({ ...presentation, line, title: rows.map(({ trace }) => deps.ccFlat(trace.preview)).join(", "), expandable: false, contextHost: "" });
     const items = rows.map(({ trace, presentation: own }, index) => {
-      const about = own.failed ? deps.ccFlat(trace.error) || "failed" : deps.consoleResultLine(trace, own);
+      const about = own.failed ? deps.ccFlat(trace.error) || "failed" : (/^Loaded \d+ of \d+ skills\./.test(String(trace.summary || "")) ? deps.consoleResultLine(trace, own) : deps.ccFlat(trace.summary) || deps.consoleResultLine(trace, own));
       return `<li class="chat-console-agent${own.running ? " is-running" : ""}${own.failed ? " is-error" : ""}">` +
         `<span class="chat-console-branch" aria-hidden="true">${index === rows.length - 1 ? "└" : "├"}</span>` +
         `<span class="chat-console-agent-name"><b class="chat-console-agent-label">${deps.escapeHtml(deps.ccFlat(trace.preview) || "skill")}</b></span>` +

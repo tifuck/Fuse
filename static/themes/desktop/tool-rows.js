@@ -175,13 +175,13 @@ const ROW_ICON_PATHS = {
     other: '<circle cx="8" cy="8" r="2"/>',
   };
 const ROW_ICON_KIND = {
-    read_file: "read", read_transcript: "read", read_artifact: "read", search_replace: "edit", edit_artifact: "edit",
-    write_file: "write", copy_file: "write", create_artifact: "write", update_artifact: "write", grep: "search", glob: "search", list_dir: "list",
+    read_file: "read", read_transcript: "read", read_artifact: "read", read_chat: "read", read_result: "read", search_replace: "edit", edit_artifact: "edit",
+    write_file: "write", copy_file: "write", create_artifact: "write", update_artifact: "write", grep: "search", glob: "search", find_chat: "search", search_chats: "search", list_dir: "list",
     run_terminal_command: "shell", kill_command: "shell", get_command_output: "wait", monitor: "wait", fetch_url: "fetch", run_code: "code",
   };
 // Kinds the row draws with the step glyphs the theme already has.
 const ROW_STEP_ICON = {
-    todo_write: "todo", remember: "memory", recall: "memory", forget: "memory", load_skill: "skill", propose_skill: "skill", propose_task: "skill", search_models: "model",
+    todo_write: "todo", remember: "memory", recall: "memory", forget: "memory", load_skill: "skill", propose_skill: "skill", propose_task: "skill", search_models: "model", search_tools: "tools",
   };
 function rowIconHtml(trace) {
     const step = trace && ROW_STEP_ICON[trace.name];

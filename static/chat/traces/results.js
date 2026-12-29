@@ -132,7 +132,7 @@ export function resultText(trace, deps) {
   if (name === "load_skill") {
     if (trace.path) return "1 file";
     const { loaded, asked } = skillParts(trace);
-    if (!/^Loaded \d+ of \d+ skills\./.test(String(trace.summary || ""))) return null;
+    if (!/^Loaded \d+ of \d+ skills\./.test(String(trace.summary || ""))) return "1 skill";
     return loaded === asked ? count(asked, "skill") : `${loaded} of ${count(asked, "skill")}, ${asked - loaded} failed`;
   }
   if (name === "recall") {
@@ -152,7 +152,7 @@ export function resultText(trace, deps) {
   }
   if (name === "search_chats") return preview.replace(/ matched$/, "");
   if (name === "read_result") return preview.replace(/^\S+ (\d+)-(\d+ of \d+)$/, "$1–$2");
-  if (name === "propose_skill" || name === "propose_task") return "for your review";
+  if (name === "propose_skill" || name === "propose_task") return "1 draft";
   if (["create_artifact", "update_artifact", "edit_artifact"].includes(name)) return trace.version != null ? `v${trace.version}` : "";
   if (name === "read_artifact") return preview.replace(" · ", ", ").replace(/lines (\d+)-(\d+)/, "lines $1–$2");
   if (name === "kill_command" || name === "kill_subagent") {
@@ -172,7 +172,7 @@ export function resultText(trace, deps) {
 
 // How a call ended or stands: always this vocabulary, italic, with stopped and
 // failed in their own colour. What follows a comma is a count, not a state.
-const STATE = /^(?:(?:already |was )?(?:still )?(?:starting|started|resumed|steered|queued|running|waiting|stopping|stopped|finished|failed|timed out)(?=$|[…, :(])|moved to background|exit -?\d+$)[^,]*/;
+const STATE = /^(?:(?:already |was )?(?:still )?(?:starting|started|resumed|steered|queued|running|waiting|stopping|stopped|finished|failed|timed out)(?=$|[…, :(])|moved to background|in background|exit -?\d+$)[^,]*/;
 const FAILED = /^(?:failed|timed out|exit )/;
 const UNIT = "(?:KB|MB|GB|bytes?|lines?|entry|entries|files?|matche?s?|results?|hosts?|skills?|tools?|models?|providers?|memory|memories|chats?|projects?|messages?|agents?|events?|queued|running|finished|stopped|failed|not)";
 const MEASURE = new RegExp(`^\\d[\\d.,]* (?:of \\d+ )?${UNIT}\\b`);

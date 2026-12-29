@@ -377,8 +377,7 @@ function consoleResultLine(trace, presentation) {
     if (failed) return String(trace.error || trace.summary || "failed").replace(/\s+/g, " ").trim().replace(/^timed_out$/, "timed out");
     if (interrupted) return "stopped";
     if (trace.wake_state === "dropped") return "Report not delivered";
-    // The sentence already says it read one file of the skill.
-    const said = name === "load_skill" && trace.path ? "" : resultText(trace, deps);
+    const said = resultText(trace, deps);
     // "Stopped …" is the row's own verb.
     if (said === "stopped") return "";
     if (said !== null) return said;
@@ -404,8 +403,6 @@ function consoleResultLine(trace, presentation) {
       return preview && preview !== "still running" ? deps.shortToolText(preview, 100) : (deps.displayCommand(trace) || "finished");
     }
     if (name === "spawn_subagent") return deps.ccSpawnLine(trace);
-    // The row names the skill; a batch that did not all load says so.
-    if (name === "load_skill") return "";
     if (name === "get_command_output") {
       const text = preview && preview !== "still running" ? preview : "";
       return text && text !== deps.displayCommand(trace) ? deps.shortToolText(text, 100) : "(No output)";
