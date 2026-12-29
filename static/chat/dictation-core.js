@@ -46,7 +46,17 @@ export function splice(before, text, after) {
 }
 
 function phrase() {
-  return { chunks: [], samples: 0, voicedMs: 0, quietMs: 0, text: "", sent: 0, done: false };
+  return { chunks: [], samples: 0, onset: [], quietMs: 0, text: "", sent: 0, done: false };
+}
+
+// Each reply revises the whole phrase. Acknowledge the audio even on silence,
+// but don't let a blank or a collapsed hypothesis erase the last good words.
+export function applyTranscript(p, samples, text) {
+  if (typeof text !== "string") throw new Error("Invalid transcription response.");
+  const words = cleanTranscript(text);
+  p.sent = samples;
+  if (!words || words.length * 2 < p.text.length) return;
+  p.text = words;
 }
 
 // Cuts the mic stream into phrases at pauses, so each request is one short
@@ -60,27 +70,31 @@ export class Phrases {
     Object.assign(this, { pauseMs, shortPauseMs, minMs, softMs, maxMs });
     this.list = [];
     this.open = phrase();
-    // ponytail: energy gate over a slow noise floor; swap in Silero VAD if
-    // noisy rooms split phrases badly.
-    this.floor = 0.004;
+    this.floor = 0.003;
   }
 
   push(chunk) {
     const level = rms(chunk);
     const ms = chunk.length / PER_MS;
     this.floor = level < this.floor ? level : this.floor + (level - this.floor) * 0.002;
-    const voiced = level > Math.max(0.012, this.floor * 3);
+    // Start near the meter's -45 dB speech level. Steady background sound
+    // must not raise the threshold beyond normal speech until a mic restart.
+    const voiced = level > Math.max(0.0056, Math.min(0.012, this.floor * 1.5));
     const p = this.open;
     p.chunks.push(chunk);
     p.samples += chunk.length;
-    if (voiced) { p.voicedMs += ms; p.quietMs = 0; } else p.quietMs += ms;
-    if (p.voicedMs < 150) {
-      // Not speech yet: keep only a short lead-in so the first word is whole.
-      while (p.samples > 300 * PER_MS) p.samples -= p.chunks.shift().length;
-      if (!voiced) p.voicedMs = 0;
-      return voiced;
+    p.quietMs = voiced ? 0 : p.quietMs + ms;
+    if (!this.list.includes(p)) {
+      // Count 150 ms of voice anywhere in the last 300 ms. Keep the gaps
+      // in the audio so a soft consonant doesn't cut off the first word.
+      p.onset.push(voiced ? ms : 0);
+      while (p.samples > 300 * PER_MS) {
+        p.samples -= p.chunks.shift().length;
+        p.onset.shift();
+      }
+      if (p.onset.reduce((sum, n) => sum + n, 0) < 150) return voiced;
+      this.list.push(p);
     }
-    if (!this.list.includes(p)) this.list.push(p);
     const dur = p.samples / PER_MS;
     if (p.quietMs >= this.pauseMs || dur >= this.maxMs
       || (dur >= this.minMs && p.quietMs >= this.shortPauseMs)
@@ -105,5 +119,5 @@ export class Phrases {
 
   settled() { return this.list.every(p => p.done && p.sent >= p.samples); }
 
-  text() { return this.list.map(p => cleanTranscript(p.text)).filter(Boolean).join(" "); }
+  text() { return this.list.map(p => p.text).filter(Boolean).join(" "); }
 }

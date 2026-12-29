@@ -1,11 +1,12 @@
 // Dictation: the composer's mic. Speech streams into the message box as it
 // is recognised (the open phrase is re-decoded about once a second, each
 // phrase once more when it ends), under a small live overlay.
-import { Phrases, splice, wav } from './dictation-core.js';
+import { Phrases, applyTranscript, splice, wav } from './dictation-core.js';
 
 const BANDS = 14;
 const HOLD_MS = 400;
 const MAX_MS = 5 * 60 * 1000;
+const DECODE_MS = 10000;
 const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent);
 export const HOTKEY_LABEL = MAC ? "⌘⇧Space" : "Ctrl+Shift+Space";
 
@@ -72,23 +73,22 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
     run.writing = false;
   }
 
-  async function decode(p) {
+  async function decode(p, signal) {
     const samples = p.samples;
     const r = await fetch("/speech/transcribe", {
       method: "POST",
       headers: { "Content-Type": "audio/wav", "X-CSRF-Token": csrfToken() },
       body: wav(p.chunks.slice()),
-      signal: run.abort.signal,
+      signal,
     });
-    const data = await r.json().catch(() => ({}));
+    const data = await r.json().catch(() => null);
     if (!r.ok) {
-      const err = new Error((data.error && data.error.message) || `Dictation failed (${r.status}).`);
+      const err = new Error(data?.error?.message || `Dictation failed (${r.status}).`);
       // The server refused this audio: a retry decodes it no better.
       err.permanent = r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429;
       throw err;
     }
-    p.text = String(data.text || "").trim();
-    p.sent = samples;
+    applyTranscript(p, samples, data?.text);
   }
 
   // One request at a time, finished phrases first; GPU decodes take ~0.3 s.
@@ -97,34 +97,37 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
   // up (its words lost) only once dictation is stopping or the server refused
   // its audio: dropping it on a short outage lost what was said.
   async function pump() {
-    if (!run || run.busy) return;
+    if (!run || run.request) return;
     const p = run.phrases.next(run.stopping ? 0 : 500);
     if (!p) { if (run.stopping && run.phrases.settled()) settle(); return; }
-    run.busy = true;
     const current = run;
+    // Time out only this attempt. Cancelling the run must not retry it.
+    const request = current.request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), DECODE_MS);
     try {
-      await decode(p);
+      await decode(p, request.signal);
       if (run !== current) return;
+      if (p.text || current.failures) hint("");
       current.failures = 0;
-      hint("");
       if (screen && !current.stopping) screen.status.textContent = "Listening";
     } catch (err) {
-      if (current.abort.signal.aborted) return;
+      if (run !== current) return;
       current.failures += 1;
-      if (current.failures >= 3) {
-        const message = err.message || "Dictation failed.";
+      const message = request.signal.aborted ? "Speech server timed out." : err.message || "Dictation failed.";
+      if (request.signal.aborted || current.failures >= 3) {
         hint(message);
         if (screen) screen.status.textContent = message;
-        if (current.stopping || err.permanent) current.error = message;
       }
       if (current.failures >= 3 && (current.stopping || err.permanent)) {
+        current.error = message;
         p.sent = p.samples;
         current.failures = 0;
       } else {
         await new Promise(done => setTimeout(done, Math.min(300 * 2 ** (current.failures - 1), 5000)));
       }
     } finally {
-      current.busy = false;
+      clearTimeout(timeout);
+      current.request = null;
     }
     if (run !== current) return;
     write(current.phrases.text());
@@ -146,6 +149,12 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
     const loud = Math.min(1, Math.max(0, (db + 55) / 40));
     const elapsed = performance.now() - run.started;
     if (elapsed >= MAX_MS) { finish(); return; }
+    if (!run.checkedStart && elapsed >= 4000) {
+      run.checkedStart = true;
+      if (!run.failures && !run.phrases.text()) {
+        hint(run.phrases.list.length ? "Still waiting for words from the speech server." : "No speech detected. Check your microphone.");
+      }
+    }
     run.raf = requestAnimationFrame(frame);
     if (screen) {
       screen.avatar.style.setProperty("--voice-level", loud.toFixed(3));
@@ -167,7 +176,7 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
       const prev = run.levels[i];
       run.levels[i] = v > prev ? prev + (v - prev) * 0.6 : prev + (v - prev) * 0.2;
     }
-    overlay.classList.toggle("is-voiced", loud > 0.25);
+    overlay.classList.toggle("is-voiced", run.voiced);
     for (let i = 0; i < half; i++) {
       const edge = 1 - 0.55 * Math.pow(i / half, 1.6);
       const h = Math.max(0.1, run.levels[i] * edge);
@@ -211,7 +220,7 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
     const to = input.selectionEnd ?? value.length;
     const r = run = {
       key: draft?.draftKey(), original: value, before: value.slice(0, from), after: value.slice(to), written: value,
-      phrases: new Phrases(), abort: new AbortController(), busy: false, failures: 0,
+      phrases: new Phrases(), request: null, failures: 0, voiced: false, checkedStart: false,
       stopping: false, detached: false, started: performance.now(), levels: new Array(BANDS).fill(0),
     };
     overlay.classList.remove("is-finishing", "is-voiced");
@@ -242,7 +251,7 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
       const capture = new AudioWorkletNode(r.ctx, "dictation-capture");
       capture.port.onmessage = (event) => {
         if (run !== r || r.stopping) return;
-        r.phrases.push(event.data);
+        r.voiced = r.phrases.push(event.data);
         pump();
       };
       source.connect(r.analyser);
@@ -251,6 +260,13 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
       if (r.ctx.state === "suspended") await r.ctx.resume();
       if (run !== r) { release(r); return; }
       r.live = true;
+      const interrupted = () => {
+        if (run !== r || r.stopping) return;
+        r.error = "Microphone interrupted. Start dictation again.";
+        finish();
+      };
+      capture.onprocessorerror = interrupted;
+      for (const track of r.stream.getAudioTracks()) track.onended = interrupted;
     } catch (err) {
       if (run !== r) return;
       release(r);
@@ -270,7 +286,7 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
     const r = run;
     run = null;
     if (!r) return;
-    r.abort.abort();
+    r.request?.abort();
     release(r);
     hint("");
     showOverlay(false);
@@ -298,9 +314,11 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
 
   function settle() {
     const r = run;
-    write(r.phrases.text());
+    const text = r.phrases.text();
+    write(text);
     end();
     if (r.error) notify(r.error);
+    else if (!text && !r.detached) notify("No speech was recognized.");
     if (!r.detached && here(r) && matchMedia("(pointer: fine)").matches) input.focus({ preventScroll: true });
   }
 
