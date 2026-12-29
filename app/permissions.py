@@ -1132,6 +1132,14 @@ def _opaque_reason(command: str, windows: bool = False) -> str:
     return "its arguments could not be parsed (unbalanced quotes, or a path glued to a flag like -C/dir)"
 
 
+# Words that change the directory, lowercase for PowerShell (its names ignore
+# case). bash knows neither chdir, sl nor Set-Location: there they are ordinary
+# programs that move nothing.
+_CD_WORDS = ("cd", "pushd")
+_PS_CD_WORDS = ("cd", "pushd", "chdir", "sl", "set-location", "push-location")
+_PUSHD_WORDS = ("pushd", "push-location")
+
+
 def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str, bool]] | None:
     """Path-looking tokens as (path, is_dir). None = opaque command.
     is_dir marks cd/pushd targets (a directory by construction); everything
@@ -1154,6 +1162,8 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
     prev = ""
     expect_target = False
     verb, at_start = "", True
+    cds = _PS_CD_WORDS if windows else _CD_WORDS
+    popds = ("popd", "pop-location") if windows else ("popd",)
     copy_dest: list[int] = []  # entries of a cp/install's latest operand: its destination so far
 
     def end_command():
@@ -1165,9 +1175,9 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
         if set(tok) <= set(_SHELL_SEPARATORS):
             end_command()
             verb, at_start = "", True
-            if prev in ("pushd", "push-location"):
+            if prev in _PUSHD_WORDS:
                 return None
-            if prev in ("cd", "chdir", "sl", "set-location") and base != "~":
+            if prev in cds and base != "~":
                 out.append(("~", True, base, False))
                 base = "~"
             prev = ""
@@ -1197,13 +1207,14 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
             if stripped in (">", ">>", "2>", "2>>", "<", "&>", "&>>", "1>", "1>>", "0<"):
                 expect_target = True
                 continue
-            if stripped.lower() in ("cd", "pushd", "set-location", "popd"):
-                if stripped.lower() == "popd":
-                    return None  # back to a directory this command does not name
-                prev = stripped.lower()
+            word = stripped.lower() if windows else stripped
+            if word in popds:
+                return None  # back to a directory this command does not name
+            if word in cds:
+                prev = word
                 continue
-            if prev in ("cd", "pushd", "set-location"):
-                if stripped == "-" or (prev == "pushd" and stripped in ("&&", ";", "||", "&", "|")):
+            if prev in cds:
+                if stripped == "-" or (prev in _PUSHD_WORDS and stripped in ("&&", ";", "||", "&", "|")):
                     return None  # the previous directory (or the stack's next) is unknown here
                 if stripped.startswith("-") and stripped != "-":
                     continue  # cd -P dir, cd -- dir
@@ -1246,7 +1257,7 @@ def _bare_shell_words(command: str, base: str, windows: bool = False) -> list[st
     joined onto the directory they are read in (a cd moves it). Any of them may
     name a symlink that points out of the roots, so review probes where they
     really resolve."""
-    cds = ("cd", "pushd", "chdir", "sl", "set-location", "push-location") if windows else ("cd", "pushd")
+    cds = _PS_CD_WORDS if windows else _CD_WORDS
     try:
         tokens = _shell_tokens(_without_data_heredocs(str(command or "")), windows)
     except ValueError:
@@ -2807,6 +2818,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
                 if not real and i >= named and roots_ok:
                     continue
                 if not real:
+                    paths_resolved = False
                     unresolved.append(lexical)
                     reasons.append(f"cannot resolve where {lexical} points")
                     need = _path_grant("list_dir" if is_dir else "read_file", lexical, windows)

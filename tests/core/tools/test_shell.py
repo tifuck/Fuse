@@ -72,6 +72,50 @@ def test_commands_run_in_the_working_root_and_cwd_stays_inside_it(ssh_host):
     assert len(ssh_host.shell.raw) == 2
 
 
+def test_a_home_cwd_is_confined_like_any_other(ssh_host):
+    ssh_host.fs.makedirs(f"{ssh_host.home}/proj/sub")
+    ssh_host.shell.on("ls", out="a\n")
+
+    def ls(cwd, root):
+        return run_async(workspace.execute("run_terminal_command", json.dumps({"command": "ls", "cwd": cwd}),
+                                           user_id=ssh_host.uid, bound_host_id=ssh_host.host_id, bound_cwd=root))
+
+    for root in (ssh_host.root, "~/proj"):
+        for cwd in ("~", "$HOME", "~/other", "$HOME/other", "~/proj/../../etc", "$HOME/../../etc", "~root", "~\nid"):
+            text, rec = ls(cwd, root)
+            assert rec["status"] == "error", (root, cwd)
+    assert ssh_host.shell.raw == []
+
+    for cwd in ("~/proj/sub", "$HOME/proj/sub"):
+        _, rec = ls(cwd, "~/proj")
+        assert rec["status"] == "done" and 'cd -- "$HOME"/proj/sub || exit 1' in ssh_host.shell.raw[-1], cwd
+
+
+def test_an_approved_home_cwd_runs_but_a_climbing_one_never_does(ssh_host):
+    from app import permissions
+    from tests.core.tools._support import CardUser
+
+    ssh_host.fs.makedirs(f"{ssh_host.home}/other")
+    ssh_host.shell.on("ls", out="a\n")
+    _, tid = new_thread(ssh_host.uid)
+
+    def ls(cwd):
+        gate = permissions.Gate(user_id=ssh_host.uid, thread_id=tid, run_id="run-g", requester=None, unattended=False,
+                                notify=CardUser(ssh_host.uid, tid, "allow"), cancel=None)
+        return run_async(workspace.execute("run_terminal_command", json.dumps({"command": "ls", "cwd": cwd}), thread_id=tid,
+                                           user_id=ssh_host.uid, bound_host_id=ssh_host.host_id, bound_cwd=ssh_host.root,
+                                           gate=gate))
+
+    for cwd in ("~/other", "$HOME/other"):
+        text, rec = ls(cwd)
+        assert rec["status"] == "done", text
+    assert ssh_host.shell.reached == ["ls", "ls"]
+    for cwd in ("~/../../etc", "$HOME/../../etc", "~root", "~\nid"):
+        text, rec = ls(cwd)
+        assert rec["status"] == "error" and ("outside the project root" in text or "invalid path" in text), cwd
+    assert ssh_host.shell.reached == ["ls", "ls"]
+
+
 def test_a_missing_cwd_stops_the_command_instead_of_running_it_elsewhere(ssh_host):
     _, rec = run_async(tool(ssh_host, "run_terminal_command", command="make", cwd="nosuch"))
 

@@ -505,6 +505,28 @@ def test_an_unresolvable_target_fails_closed(chat):
     assert asks(chat, "run_terminal_command", command="cat ./src/main.py", realpath=broken)
 
 
+def test_a_grant_never_covers_a_target_or_root_that_does_not_resolve(chat):
+    permissions.add_grant(chat.uid, chat.tid, chat.host, "dir", "/srv")
+
+    def unknown(*names):
+        def realpath(paths):
+            async def resolve():
+                return [None if not names or p in names else p for p in paths]
+            return resolve()
+        return realpath
+
+    for realpath in (unknown(), unknown(ROOT), unknown(f"{ROOT}/src/main.py")):
+        assert asks(chat, "read_file", path="src/main.py", realpath=realpath)
+        assert asks(chat, "run_terminal_command", command="cat src/main.py", realpath=realpath)
+    for realpath in (unknown(), unknown(ROOT)):
+        assert asks(chat, "run_terminal_command", command="cat link", realpath=realpath)  # bare words only
+        assert asks(chat, "run_terminal_command", command="cat /srv/other/a.txt", realpath=realpath)
+    # What resolves is still covered, and a bare word that names no file still never asks.
+    assert not asks(chat, "read_file", path="/srv/other/a.txt", realpath=_links({}))
+    assert not asks(chat, "run_terminal_command", command="cat /srv/other/a.txt", realpath=_links({}))
+    assert not asks(chat, "run_terminal_command", command="git status", realpath=unknown(f"{ROOT}/status"))
+
+
 def test_an_unresolvable_root_fails_closed(chat):
     def root_unknown(paths):
         async def resolve():
@@ -772,6 +794,24 @@ def test_windows_commands_that_hide_their_targets_ask(chat):
         "Get-Content steps.txt | iex",
     ):
         assert asks(chat, "run_terminal_command", command=command, root=WIN_ROOT, windows=True), command
+
+
+def test_every_powershell_cd_alias_moves_where_later_relative_paths_point(chat):
+    for cd in ("cd", "chdir", "sl", "Set-Location", "pushd", "Push-Location", "SL", "sl -LiteralPath"):
+        command = f"{cd} C:\\Windows; type .\\win.ini"
+        assert permissions.extract_shell_paths(command, WIN_ROOT, True) == [
+            ("C:\\Windows", True), ("C:\\Windows\\.\\win.ini", False)], command
+        assert asks(chat, "run_terminal_command", command=command, root=WIN_ROOT, windows=True), command
+        inside = f"{cd} src; type .\\a.txt"
+        assert not asks(chat, "run_terminal_command", command=inside, root=WIN_ROOT, windows=True), command
+        assert asks(chat, "run_terminal_command", command=f"{cd} src; type ..\\..\\x.txt", root=WIN_ROOT, windows=True), command
+    for command in ("sl -; type a.txt", "Push-Location; type a.txt", "Push-Location src; Pop-Location; type a.txt",
+                    "pushd src; popd; type a.txt"):
+        assert permissions.extract_shell_paths(command, WIN_ROOT, True) is None, command  # unknown directory
+    # bash has no such commands: the directory stays, so ../x is outside.
+    for cd in ("chdir", "sl", "set-location", "push-location", "CD"):
+        assert asks(chat, "run_terminal_command", command=f"{cd} src; cat ../x.txt"), cd
+    assert permissions.extract_shell_paths("pop-location; cat ./a.txt", ROOT, False) == [(f"{ROOT}/./a.txt", False)]
 
 
 def test_windows_trailing_dots_and_spaces_cannot_climb_out(chat):
