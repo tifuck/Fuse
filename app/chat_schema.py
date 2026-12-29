@@ -1066,6 +1066,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
             "pattern",
             "background",
             "resumed",
+            "steered",
             "output", "output_chars", "output_bytes", "output_lines", "match_count", "truncated", "kind", "suggestion", "job_id", "execution_status",
             "command_id", "state", "termination_confirmed", "output_chars_exact", "output_retained_chars", "output_mode", "output_start",
             "project_root", "platform", "offset", "limit", "include", "max_matches", "call_duration_ms", "execution_duration_ms",
@@ -1199,8 +1200,6 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
                     rec[key] = _legacy_text(item[key], limit)
         if "background" in item:
             rec["background"] = bool(item["background"])
-        if isinstance(item.get("resumed"), bool):
-            rec["resumed"] = item["resumed"]
         if name == "ask_user":
             if isinstance(item.get("question"), str):
                 rec["question"] = item["question"][:400]
@@ -1208,7 +1207,7 @@ def _parse_tool_traces(raw, *, strict: bool = False, field: str = "tools") -> li
                 rec["options"] = [o[:80] for o in item["options"][:4] if isinstance(o, str)]
             if isinstance(item.get("ends_turn"), bool):
                 rec["ends_turn"] = item["ends_turn"]
-        for key in ("output_chars_exact", "termination_confirmed"):
+        for key in ("output_chars_exact", "termination_confirmed", "resumed", "steered"):
             if key in item and isinstance(item[key], bool):
                 rec[key] = item[key]
         for key in ("output_retained_chars", "output_start"):

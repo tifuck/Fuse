@@ -516,12 +516,16 @@ export function createView(ctx) {
         // work_ms accrues slower than wall time. Only within one live stretch:
         // a stamp kept from an idle row would count the idle gap once it runs.
         const prior = priorWork.get(String(row.id));
+        // A tool tick can lead its durable message by a checkpoint.
+        if (prior?.delivery_generation === row.delivery_generation && row.status === "running" &&
+            prior?.last_call?.index > (row.last_call?.index ?? -1)) row.last_call = prior.last_call;
         row._workAt = prior && prior.work_live && row.work_live && Number.isFinite(prior._workAt) && Number.isFinite(Number(prior.work_ms)) && Number.isFinite(Number(row.work_ms))
           ? prior._workAt + (Number(row.work_ms) - Number(prior.work_ms)) : receivedAt;
         S.agentLifecycle.set(String(row.id), row);
       });
       traces.reconcileAgentTraces(S.agentsRows, true);
       traces.settleOrphanTraces(["spawn_subagent"], S.agentsRows);
+      agentLiveUi.syncAgentReports();
       agentLiveUi.syncAgentsUi();
     } catch {
       if (tid === S.currentId && gen === S.generation) S.agentsFailCount += 1;

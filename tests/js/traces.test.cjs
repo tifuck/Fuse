@@ -63,6 +63,22 @@ test('saved tools retain script ownership, source and gate status', () => {
   assert.equal(script.kind, 'not_run');
 });
 
+test('a steer stays distinct from a new leg after events, settlement and saving', () => {
+  const m = merge();
+  const start = { name: 'spawn_subagent', child_id: 'a', status: 'running', background: true };
+  const steer = m.mergeToolEvent(null, { ...start, id: 'live', steered: true });
+  const legacy = { ...start, resumed: true, summary: 'Follow-up delivered' };
+  const refused = { ...start, status: 'error', kind: 'steer_failed', error: 'queue full' };
+  reset({ messages: [{ tools: [start, legacy, steer, refused] }] });
+  m.reconcileAgentTraces([{ id: 'a', status: 'completed', message: { content: 'Done' } }]);
+  assert.equal(start.status, 'done');
+  assert.equal(refused.error, 'queue full');
+  assert.deepEqual(sem.spawnCounts([start, legacy, m.persistToolTrace(steer), { ...start, resumed: true }, refused]),
+    [['steered', 2], ['started', 1], ['resumed', 1], ['could not steer', 1]]);
+  assert.equal(sem.spawnAction({ ...start, status: 'interrupted' }), 'stopped');
+  assert.equal(sem.spawnAction({ status: 'running' }), 'starting');
+});
+
 test('write sizes use the new file in the receipt, or the complete UTF-8 body', () => {
   assert.equal(sem.writeSize({ output: 'From host qa-box:\ncreated notes.md (1434 bytes)' }), 1434);
   assert.equal(sem.writeSize({ output: 'overwrote a (copy) (0 bytes; was 3600 bytes)', content: 'old' }), 0);

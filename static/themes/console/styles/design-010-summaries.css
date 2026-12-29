@@ -331,8 +331,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   flex: 0 1 auto;
   min-width: 0;
   display: flex;
-  gap: 1ch;
-  align-items: baseline;
   white-space: nowrap;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-report-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -341,17 +339,23 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-error .chat-console-stat { color: var(--fault); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report.is-gold .chat-report-state,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-interrupted .chat-console-stat { color: var(--status-live); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report button.chat-console-notice-text:is(:hover, :focus-visible) .chat-report-state { color: var(--mist); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report {
+  & button.chat-console-notice-text:is(:hover, :focus-visible) .chat-report-name { text-decoration: underline; }
+  & .chat-report-counts { display: flex; gap: 1ch; overflow-wrap: anywhere; color: color-mix(in srgb, var(--mist) 76%, var(--ink)); }
+  & .chat-report-counts > :first-child { color: var(--mute); user-select: none; }
+  & .chat-report-counts:has(> :empty) { display: none; }
+  & .chat-report-counts:not(:has(> :empty)) + .chat-step-reveal .chat-console-branch { visibility: hidden; }
+}
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head > .chat-step-open {
   display: inline;
   flex: none;
   white-space: nowrap;
-  margin-left: 0.6rem;
+  margin-left: 0;
   padding: 0;
   border: 0;
   background: none;
-  color: color-mix(in srgb, var(--mist) 58%, var(--ink));
+  color: color-mix(in srgb, var(--mist) 68%, var(--ink));
   font: inherit;
   max-width: none;
   cursor: pointer;

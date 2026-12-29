@@ -178,10 +178,34 @@ test('a subagent that reported stays running while its background commands run',
   assert.match(html, /dk-ar is-running is-running/);
 });
 
+test('agent activity uses the latest useful description or a short subject, not private output', () => {
+  const { agentLastCall } = require('../../static/chat/agents/activity.js');
+  const script = { name: 'run_code', status: 'running', description: 'Check\n the build' };
+  assert.equal(agentLastCall([script, { name: 'todo_write' }]), 'Check the build');
+  assert.equal(agentLastCall([script, { name: 'search_replace', path: 'C:\\repo\\src\\main.py' }]), 'Update main.py');
+  assert.equal(agentLastCall([{ name: 'read_file', path: '/repo/lib/api.js' }, { name: 'grep', kind: 'not_run' }]), 'Read api.js');
+  assert.equal(agentLastCall([{ name: 'run_terminal_command', command: 'private arguments', output: 'private' }]), 'Run command');
+  assert.equal(agentLastCall([null, { name: 'todo_write' }]), '');
+});
+
+test('a report uses the tally of its own leg, not the active or next leg', () => {
+  const { agentReportSummary } = require('../../static/chat/agents/activity.js');
+  const row = { status: 'running', delivery_generation: 'b', prior_counts: { '': { search_tools: 1, load_skill: 2, read_file: 24 } },
+    tool_counts: { run_code: 2, read_file: 1, todo_write: 3 } };
+  assert.equal(agentReportSummary(row), 'Ran 1 tool, 2 skills, 24 files');
+  assert.equal(agentReportSummary(row, 'b'), '');
+  row.status = 'completed';
+  assert.equal(agentReportSummary(row, 'b'), 'Ran 1 file');
+  assert.equal(agentReportSummary(row, 'other'), '');
+  assert.equal(agentReportSummary({ tool_counts: {} }), 'No tool calls');
+  assert.equal(agentReportSummary({ tool_counts: { run_code: 1 } }), 'Ran 1 script');
+  assert.equal(agentReportSummary(null), '');
+});
+
 test('agent activity counts are plural past one', () => {
   const { agentActivitySummary } = require('../../static/chat/agents/live.js');
   const row = { tool_counts: { read_file: 6, search_replace: 1, web_search: 2, recall: 3, search_tools: 1 } };
-  assert.equal(agentActivitySummary(row), 'Ran 6 files, 1 edit, 2 searches, 3 memories, 1 tools');
+  assert.equal(agentActivitySummary(row), 'Ran 6 files, 1 edit, 2 searches, 3 memories, 1 tool');
 });
 
 test('agent activity counts calls inside run_code but not run_code itself', () => {

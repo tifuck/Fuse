@@ -32,13 +32,13 @@ import { create as createFoldMotion } from './fold-motion.js';
 // Each renderer sees only its declared callbacks/state; nothing is published globally.
 export function createTailTheme(runtime) {
   const theme = {};
-  // A spawn's row says what was started and on which model, never how the
+  // A spawn's row says what action was taken, never how the
   // child is doing (running, its clock, how it ended): the agents strip, or
   // Desktop's inspector, shows that. A call refused before any child existed
   // keeps its failure. Only the row drawers get this; live state reads the real one.
   const rowPresentation = (trace, live) => {
     const p = runtime.toolPresentation(trace, live);
-    return trace?.name === "spawn_subagent" && !(p.failed && !trace.child_id)
+    return trace?.name === "spawn_subagent" && !(p.failed && (!trace.child_id || trace.kind === "steer_failed"))
       ? { ...p, running: false, failed: false, interrupted: false, warning: false, statusLabel: "Done", state: "done" } : p;
   };
   Object.assign(theme, createFoldMotion({
@@ -392,7 +392,6 @@ export function createTailTheme(runtime) {
     get shellExitCode() { return runtime.shellExitCode; },
     get toolBackground() { return runtime.toolBackground; },
     get toolPresentation() { return rowPresentation; },
-    get agentModelParts() { return runtime.agentModelParts; },
     get toolStepHtml() { return theme.toolStepHtml; },
   }));
   Object.assign(theme, createActivityGroups({
@@ -503,7 +502,6 @@ export function createTailTheme(runtime) {
     get transcriptDomOptions() { return runtime.transcriptDomOptions; },
   }));
   Object.assign(theme, createWorkPanels({
-    get agentActivitySummary() { return runtime.agentActivitySummary; },
     get agentResumeAvailable() { return runtime.agentResumeAvailable; },
     get agentDurationSeconds() { return runtime.agentDurationSeconds; },
     get agentModelParts() { return runtime.agentModelParts; },

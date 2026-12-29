@@ -289,7 +289,8 @@ function parseTaskReport(item) {
   // Older envelopes carry the report bare inside <task>.
   const bare = () => text.replace(/^<task [^>]*>/, "").replace(/<\/task>[\s\S]*$/, "")
     .replace(/<(summary|task_generation)>[\s\S]*?<\/\1>/g, "").trim();
-  return { id: item.id, state: attr, description, report: body ? body[2].trim() : bare(), failed: Boolean(body && body[1] === "task_error") };
+  const generation = text.slice(0, body?.index).match(/<task_generation>([^<]+)<\/task_generation>/)?.[1] || "";
+  return { id: item.id, generation, state: attr, description, report: body ? body[2].trim() : bare(), failed: Boolean(body && body[1] === "task_error") };
 }
 
 // A delivered subagent report, as a row: the child's id opens its pane.
@@ -302,6 +303,7 @@ function reportStepTrace(report) {
     agentReport: true,
     backgroundResult: true,
     child_id: report.id,
+    generation: report.generation || "",
     description: report.description,
     state,
     status: stopped ? "interrupted" : failed ? "error" : "done",
@@ -327,7 +329,7 @@ export function waitResult(trace) {
     // Older waits have just a summary. A lookup error or interrupted wait
     // without a child result stays a tool error or interruption.
     if (!report && !state && (trace.status !== "done" || !trace.summary)) return null;
-    const result = reportStepTrace({ id, state: report?.state || state || "completed", failed: report?.failed,
+    const result = reportStepTrace({ id, generation: report?.generation, state: report?.state || state || "completed", failed: report?.failed,
       description: trace.description || report?.description, report: report?.report || trace.summary || trace.error || "" });
     return { ...trace, ...result, preview: "" };
   }
@@ -336,6 +338,27 @@ export function waitResult(trace) {
   const code = !monitor && /^run_code: /.test(trace.command || "");
   return { ...trace, name: monitor ? "monitor" : code ? "run_code" : "run_terminal_command",
     status: mapAgentToolStatus(state), state, background: true, backgroundResult: true };
+}
+
+// The action belongs to this call, not the child's current state. Old live
+// follow-ups were marked resumed until their receipt identified the steer.
+export function spawnAction(trace) {
+  if (trace.kind === "steer_failed") return "could not steer";
+  if (trace.steered || trace.summary === "Follow-up delivered") return "steered";
+  if (trace.resumed) return "resumed";
+  if (trace.status === "interrupted" || trace.status === "cancelled") return "stopped";
+  if (trace.status === "error" || trace.status === "failed") return trace.child_id ? "failed" : "could not start";
+  return !trace.child_id && !SETTLED_TOOL_STATUS.has(trace.status) ? "starting" : "started";
+}
+
+export function spawnCounts(traces) {
+  const counts = new Map([["started", 0], ["resumed", 0], ["steered", 0]]);
+  for (const trace of traces) {
+    const action = spawnAction(trace);
+    counts.set(action, (counts.get(action) || 0) + 1);
+  }
+  return [...counts].filter(([, n]) => n).sort(([a, n], [b, m]) =>
+    Number(a.startsWith("could not")) - Number(b.startsWith("could not")) || m - n);
 }
 
 export function resultLabel(trace) {
@@ -373,7 +396,7 @@ function foldAutoCommandResults(rows) {
     msg.autoSteps = items.map((item) => item.kind === "task" ? reportStepTrace(item.report) : wakeStepTrace(item.result));
     for (const trace of msg.autoSteps) {
       if (!trace.agentReport) continue;
-      const key = JSON.stringify([trace.child_id, trace.state, trace.summary]);
+      const key = JSON.stringify([trace.child_id, trace.generation, trace.state, trace.summary]);
       if (shown.has(key)) trace.repeat = true;
       else shown.add(key);
     }

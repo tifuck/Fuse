@@ -6,7 +6,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
-from app import agents, chat_children, chat_runs, chat_store, chat_tools, chats, db, mysql_compat
+from app import agents, chat_children, chat_events, chat_runs, chat_store, chat_tools, chat_views, chats, db, mysql_compat
 from app.chat_store import SpawnCapError
 from tests.core.agents._support import (
     agent_of, child, children, coding_user, parent_and_thread, root_runs, routed_provider, set_running, start_root,
@@ -329,6 +329,39 @@ def _row(uid, pk, run_id):
     return next(r for r in chat_store.list_thread_agents(uid, pk) if r["id"] == run_id)
 
 
+def test_work_strip_keeps_the_batch_description_or_just_the_last_filename():
+    tools = [{"name": "run_code", "id": "batch", "description": "Check all targets", "code": "private"}]
+    tools.extend({"name": "read_file", "path": f"/repo/{i}.py", "parent": "batch"} for i in range(20))
+    assert chat_views.agent_last_call(tools) == {"name": "run_code", "index": 20, "description": "Check all targets"}
+    tools.extend([{"name": "search_replace", "path": r"C:\repo\file.js", "output": "private"},
+                  {"name": "todo_write"}, {"name": "write_file", "kind": "not_run"}])
+    last = chat_views.agent_last_call(tools)
+    assert last == {"name": "search_replace", "index": 21, "path": "file.js"}
+    event = {"id": 1, "type": "agent.progress", "thread_id": "t", "payload": {"run_id": "a", "last_call": last}}
+    assert chat_events._for_socket(event, None, "t", False)["payload"]["last_call"] == last
+    assert "last_call" not in chat_events._for_socket(event, None, "other", False)["payload"]
+
+
+def test_agent_tallies_follow_the_report_not_just_the_child_id(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent, background=True)
+    pk, ident = parent["thread_id"], worker["id"]
+    chat_store.save_turn_progress(ident, [{"role": "user", "content": "inspect"}, {"role": "assistant", "content": "a"}])
+    chat_store.finish_run(ident, {"content": "first", "tools": [{"name": "read_file", "status": "done", "path": "/app/main.py"}]}, "completed")
+    first = _row(uid, pk, ident)
+    assert first["last_call"]["path"] == "main.py"
+    child(uid, thread, parent, prompt="again", background=True, resume_from_id=ident)
+    chat_store.queue_followup(ident, "more")
+    chat_store.finish_run(ident, {"content": "second", "tools": [{"name": "grep", "status": "done"}]}, "completed")
+    second = _row(uid, pk, ident)
+    assert second["tool_counts"] == {"grep": 1}
+    assert chat_store.continue_child_with_followups(ident, chat_store.take_followups(ident))
+    third = _row(uid, pk, ident)
+    assert third["tool_counts"] == {}
+    assert third["prior_counts"] == {first["delivery_generation"]: {"read_file": 1}, second["delivery_generation"]: {"grep": 1}}
+
+
 def test_work_time_sums_active_legs_never_the_gap_between_them(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)
@@ -435,6 +468,7 @@ def test_an_earlier_spawn_of_a_resumed_child_stays_ended_but_a_follow_up_does_no
     with db.tx() as conn:
         chat_store.settle_spawn_traces(conn, uid, followed)
     assert followed[0]["tools"][0]["status"] == "running"
+    assert followed[1]["tools"][0]["steered"]
 
 
 def test_a_failed_spawn_row_carries_the_childs_error_not_its_status():

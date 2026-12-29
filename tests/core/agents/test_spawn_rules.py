@@ -443,6 +443,24 @@ def test_a_command_row_takes_no_task_id():
         assert _running_event(ToolJob(0, "c", name, json.dumps({"id": "job"}), "ts_0_0"))["child_id"] == "job"
 
 
+def test_steering_a_live_child_is_not_a_resume_even_after_settlement(fresh_db):
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    worker = child(uid, thread, parent, background=True)
+    _, steer = _spawn(uid, thread, parent, task_id=worker["id"], prompt="Check the lexer too")
+    assert steer["steered"] and not steer.get("resumed")
+    with patch.object(chat_store, "queue_followup", return_value=False):
+        _, refused = _spawn(uid, thread, parent, task_id=worker["id"], prompt="One more check")
+    assert refused["kind"] == "steer_failed" and not refused.get("steered")
+    chat_store.finish_run(worker["id"], {"content": "All checked"}, "completed")
+    messages = chats.parse_messages([{"role": "assistant", "content": "", "tools": [steer, refused]}], strict=True)
+    with db.tx() as conn:
+        chat_store.settle_spawn_traces(conn, uid, messages)
+    sent, rejected = messages[0]["tools"]
+    assert sent["steered"] and sent["summary"] == "All checked"
+    assert rejected["status"] == "error" and rejected["error"] == refused["error"]
+
+
 def test_a_resume_keeps_the_childs_title_and_is_marked_resumed(fresh_db):
     uid = coding_user()
     thread, parent = parent_and_thread(uid)

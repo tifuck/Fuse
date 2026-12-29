@@ -87,8 +87,7 @@ function toolSubject(trace) {
     if (name === "copy_file") return [String(trace.path || "").split(/[\\/]/).filter(Boolean).pop() || "file", [].concat(trace.to_host || []).join(", ")].filter(Boolean).join(" → ");
     if (["grep", "glob"].includes(name)) return [toolText(trace.pattern || trace.query || "pattern", 90), trace.path ? `in ${compactPath(trace.path, trace, 36)}` : ""].filter(Boolean).join(" ");
     if (["spawn_subagent", "get_subagent_output", "kill_subagent"].includes(name)) {
-      const label = toolText(agentDescriptionFor(trace) || "subagent", 120);
-      return name === "spawn_subagent" && trace.model ? `${label} (${toolText(trace.model, 40)})` : label;
+      return toolText(agentDescriptionFor(trace) || "subagent", 120);
     }
     if (name === "fetch_url") { try { const u = new URL(trace.url); return u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : compactPath(u.pathname, {}, 45)); } catch { return trace.url || "page"; } }
     if (isSearchTool(name)) {
@@ -234,7 +233,7 @@ function structuredToolHtml(trace, output) {
       const rows = list.map((row) => ({
         state: row.status === "running" || row.status === "queued" ? "live" : row.status === "completed" ? "done" : row.status === "failed" ? "fail" : "idle",
         title: row.description || row.id,
-        detail: [row.status, row.model].filter(Boolean).join(", "),
+        detail: row.status || "",
       }));
       return kvListHtml(rows) || `<p class="chat-tool-note">No subagents.</p>`;
     }

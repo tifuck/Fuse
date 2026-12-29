@@ -261,6 +261,7 @@ export function createStream(ctx) {
       const row = S.agentsRows.find((item) => String(item.id) === String(payload.run_id));
       if (row) {
         if (Object.prototype.hasOwnProperty.call(payload, "current")) row.current = payload.current;
+        if (payload.last_call) row.last_call = payload.last_call;
         row.quiet_s = 0;
         row.updated_at = new Date().toISOString();
         if (Date.now() - S._agentTickRenderAt > 1000) {
@@ -284,6 +285,10 @@ export function createStream(ctx) {
       if (S.agentsOpen && cid === S.agentViewId && (!S.agentRun || S.agentRun.restarted)) S.agentPendingEvents.push(event);
       if (cid && event.type !== "agent.progress") traces.reconcileAgentTraces([payload], event.type === "agent.started" || event.type === "agent.resumed");
       if (event.type === "agent.progress") {
+        if (payload.last_call) {
+          const row = S.agentsRows.find(item => String(item.id) === String(cid));
+          if (row) row.last_call = payload.last_call;
+        }
         if (Array.isArray(payload.permissions)) perms.syncPermQueueFromMessage({ permissions: payload.permissions });
         if (payload.run_id === S.agentViewId) S.agentLastEventAt = Date.now();
         if (S.agentsOpen && S.agentViewId && payload.run_id === S.agentViewId && S.agentRun && !S.agentRun.restarted && event.id > (S.agentRun.event_cursor || 0)) {

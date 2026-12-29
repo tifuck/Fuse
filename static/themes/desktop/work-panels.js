@@ -80,7 +80,7 @@ export function create(deps) {
     const err = String(row.error || "").trim();
     const wake = row.wake_state === "dropped" ? "report not delivered" : row.wake_state === "held" ? "report waits for your next message" : row.wake_state === "retrying" ? "report pending" : "";
     const alert = err || wake;
-    const lastCall = !alert && live ? deps.ccAgentLastCall(row.recent) : "";
+    const lastCall = !alert && live ? deps.ccAgentLastCall(row.last_call ? [row.last_call] : row.recent) : "";
     const status = deps.agentStatusText(row);
     const done = workDone(row);
     const commands = deps.jobsFor(row.id).length;
@@ -95,6 +95,7 @@ export function create(deps) {
     const title = [
       row.description || "Subagent",
       status,
+      lastCall,
       kind,
       row.model || "",
       ratio != null ? `${ratio}% context` : "",

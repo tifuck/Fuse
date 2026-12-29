@@ -20,12 +20,15 @@ function agentRowHtml(row, opts = {}) {
     const commands = deps.jobsFor(row.id).length;
     // Reported, but its background commands still run: the row stays running.
     const busy = !live && commands > 0;
-    // Its tool calls so far, not its state: the dot and the tooltip say that.
-    const doing = deps.agentActivitySummary(row);
+    const last = deps.ccAgentLastCall(row.last_call ? [row.last_call] : row.recent);
+    const doing = busy ? `${commands} command${commands === 1 ? "" : "s"} running`
+      : alert || (live && (row.cancel_requested || deps.agentIsStalled(row) || row.status === "queued") ? status
+        : last || (live && row.current === "thinking" ? "Thinking…" : live && row.current === "writing" ? "Writing…" : live ? "Working…" : status));
     const model = deps.agentModelParts(row);
     const title = [
       row.description || "Subagent",
       status,
+      doing !== status && doing !== alert ? doing : "",
       row.subagent_type && row.subagent_type !== "general-purpose" ? row.subagent_type : "",
       row.model || "",
       ctx,
@@ -34,9 +37,6 @@ function agentRowHtml(row, opts = {}) {
     ].filter(Boolean).join(" · ");
     const id = deps.escapeHtml(row.id);
     const who = deps.escapeHtml(row.description || "subagent");
-    // Each number is keyed so the runtime can bump the ones that changed.
-    let nth = 0;
-    const countsHtml = deps.escapeHtml(doing).replace(/\d+/g, (n) => `<b class="chat-count" data-count-key="${id}:${nth++}">${n}</b>`);
     // One connector per level: a line on through an ancestor with later
     // siblings, blank after a last one, then this row's tee or elbow.
     const glyphs = opts.tree ? [...opts.tree.ancestors.map((last) => last ? "blank" : "pipe"), opts.tree.last ? "elbow" : "tee"] : [];
@@ -56,7 +56,7 @@ function agentRowHtml(row, opts = {}) {
       (glyphs.length ? `<span class="chat-agents-tree" aria-hidden="true">${glyphs.map((kind) => `<i class="is-${kind}">${TREE_GLYPHS[kind] || ""}</i>`).join("")}</span>` : "") +
       '<span class="chat-agents-dot" aria-hidden="true"></span>' +
       `<span class="chat-agents-name">${deps.escapeHtml(row.description || "Subagent")}</span></span>` +
-      `<span class="chat-agents-meta"><span class="chat-agents-counts">${countsHtml}</span></span>` +
+      `<span class="chat-agents-meta"><span class="chat-agents-activity">${deps.escapeHtml(doing)}</span></span>` +
       (model ? `<span class="chat-agents-model">${model.provider ? `<span class="chat-agents-provider">${deps.escapeHtml(model.provider)}</span>` : ""}${deps.escapeHtml(model.name)}</span>` : "") +
       "</button>" +
       `<span class="chat-agents-time">${dur != null ? deps.formatActivityClock(dur) : ""}</span>` +
