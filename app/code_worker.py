@@ -676,7 +676,8 @@ const helpers = (run, shells) => {
       raw = JSON.stringify(host === undefined ? {unawaited: true} : {host, unawaited: true});
     }
     const hint = raw?.length > %ARG_CHARS% ? JSON.stringify({host: plain(args) ? args.host : undefined}) : "";
-    const reply = JSON.parse(await issue(st, name, raw, hint, slot));
+    const rawReply = await issue(st, name, raw, hint, slot);
+    const reply = JSON.parse(rawReply);
     if (bad !== undefined) throw new TypeError(`${name}: ${bad} is an unawaited Promise; await it first`);
     if (!reply.ok) throw new Error(reply.error);
     const value = reply.value;
@@ -690,13 +691,17 @@ const helpers = (run, shells) => {
     };
     withExitCode(value);
     if (name !== "sleep" && name !== "exists") {
-      const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
-      st.kept += size;
-      const keptValue = st.kept <= %LAST_CALLS_CHARS%
-        ? (value !== null && typeof value === "object" ? withExitCode(JSON.parse(JSON.stringify(value))) : value)
-        : undefined;
-      st.results.push(st.kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args), value: keptValue}
-        : {call: name, subject: subject(args), value: undefined, dropped: true});
+      // Bound kept results across both string and object payloads; store raw JSON lazily so the happy path
+      // skips deep-cloning every call result into the 64 MB V8 heap.
+      st.kept += rawReply.length;
+      if (st.kept <= %LAST_CALLS_CHARS%) {
+        const entry = {call: name, subject: subject(args)};
+        if (value !== null && typeof value === "object") entry._raw = rawReply;
+        else entry.value = value;
+        st.results.push(entry);
+      } else {
+        st.results.push({call: name, subject: subject(args), value: undefined, dropped: true});
+      }
     }
     return value;
   };
@@ -905,12 +910,20 @@ const helpers = (run, shells) => {
     };
   }
   const NOTE_CAP = 50;
+  const materialize = (items) => items.map((c) => {
+    if (!("_raw" in c)) return c;
+    const v = JSON.parse(c._raw).value;
+    if (["run_terminal_command", "get_command_output", "monitor"].includes(c.call) && plain(v)) {
+      Object.defineProperty(v, "exitCode", {value: v.exit_code, writable: true, configurable: true});
+    }
+    return {call: c.call, subject: c.subject, value: v};
+  });
   h.__keep = () => {
     if (!ownState.results.length) return undefined;
-    globalThis.lastCalls = ownState.results;
+    globalThis.lastCalls = materialize(ownState.results);
     return ownState.results.length;
   };
-  h.__results = () => ownState.results.filter((c) => c.value !== undefined);
+  h.__results = () => materialize(ownState.results.filter((c) => !c.dropped && (c.value !== undefined || "_raw" in c)));
   // The calls of this run that failed while nothing awaited them: capped so a loop cannot overflow the pipe.
   h.__unhandled = () => {
     const all = ownState.failed.filter(([t]) => !seen.has(t));
@@ -1517,6 +1530,16 @@ async def _main() -> None:
                     os._exit(3)
 
             while line := await reader.readline():
+                if line.startswith(b"R"):
+                    # Single-encoded fast reply frame: R<id> <json>\n (avoids outer JSON parse + double-escaping).
+                    head, sep, rest = line[1:].partition(b" ")
+                    if sep:
+                        k = int(head)
+                        changes.pop(k, None)
+                        fut = waiting.pop(k, None)
+                        if fut is not None and not fut.done():
+                            fut.set_result(rest.rstrip(b"\r\n").decode("utf-8"))
+                        continue
                 msg = json.loads(line)
                 if "reply" in msg:
                     k = int(msg["reply"])

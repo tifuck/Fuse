@@ -345,9 +345,9 @@ class Background:
 
 
 _HISTORY_NOTE = ("Only on explicit user request: find_chat, search_chats and read_chat take their tool arguments "
-                 "and return untrusted objects. For counts start with let cursor; loop over "
-                 "await search_chats({...filters, group_by:'model', cursor}), summing groups by model and "
-                 "setting cursor to next_cursor until null. ")
+                 "and return untrusted objects. group_by aggregates server-side (usually one call); batch multi-pattern "
+                 "or multi-chat scans with queries/chats/models and batch read_chat calls with Promise.all. If "
+                 "next_cursor is non-null, repeat with cursor:next_cursor until null and sum groups by key. ")
 SCHEMA = {
     "type": "function",
     "function": {
@@ -1292,9 +1292,17 @@ class _Kernel:
         if self.proc is not None and self.proc.stdin is not None and not self.proc.stdin.is_closing():
             self.proc.stdin.write(json.dumps(obj).encode() + b"\n")
 
+    def send_reply(self, n: int, body: dict) -> None:
+        """Single-encoded reply line (R<id> <json>\\n): avoids double JSON escaping across the pipe."""
+        if self.proc is not None and self.proc.stdin is not None and not self.proc.stdin.is_closing():
+            payload = json.dumps(body, separators=(",", ":")).encode()
+            self.proc.stdin.write(f"R{n} ".encode() + payload + b"\n")
+
     async def drain(self) -> None:
         with contextlib.suppress(ConnectionError, AttributeError):
-            await self.proc.stdin.drain()
+            transport = getattr(self.proc.stdin, "transport", None)
+            if transport is None or transport.get_write_buffer_size() > 65536:
+                await self.proc.stdin.drain()
 
     async def _read_stderr(self) -> None:
         while chunk := await self.proc.stderr.read(4096):
@@ -1338,8 +1346,7 @@ class _Kernel:
                     # from a run that has ended stops with it, never goes as a later run's.
                     n = msg.get("call")
                     if isinstance(n, int):
-                        self.send({"reply": n, "body": json.dumps({"ok": False, "error": "Stopped: the run_code "
-                                                                   "call that made it has ended."})})
+                        self.send_reply(n, {"ok": False, "error": "Stopped: the run_code call that made it has ended."})
                     continue
                 run.on_call(msg)
             else:
@@ -1711,7 +1718,11 @@ class _Run:
 
     def reply(self, n: int, body: dict) -> None:
         self.open.discard(n)
-        self.k.send({"reply": n, "body": json.dumps(body)})
+        send_reply = getattr(self.k, "send_reply", None)
+        if send_reply is not None:
+            send_reply(n, body)
+        else:
+            self.k.send({"reply": n, "body": json.dumps(body)})
 
     @property
     def phase(self) -> str:
@@ -1921,17 +1932,21 @@ class _Run:
                 self.web = self.k.web = True
             if name in HISTORY_HELPERS:
                 self.k.chat_history = True
-        if self.owner:
-            # The code only ever holds stand-ins, so it cannot encode or
-            # split a real value on its way back to the model.
-            try:
-                body = await asyncio.to_thread(_masked, self.owner[0], body)
-            except Exception as exc:
-                # Fail closed: an unmasked result never reaches the code, and
-                # the call still gets its reply instead of waiting out the run.
-                self.crashed.append(exc)
-                self.abort.set()
-                body = {"ok": False, "error": f"{name}'s result could not be returned."}
+        if self.owner and not trace.get("_fuse_masked"):
+            # Fast-path when the user's cached secret map has no active masks (skip thread-pool hop + dict walk).
+            from . import secret_guard
+
+            if not secret_guard.noop_cached(self.owner[0]):
+                # The code only ever holds stand-ins, so it cannot encode or
+                # split a real value on its way back to the model.
+                try:
+                    body = await asyncio.to_thread(_masked, self.owner[0], body)
+                except Exception as exc:
+                    # Fail closed: an unmasked result never reaches the code, and
+                    # the call still gets its reply instead of waiting out the run.
+                    self.crashed.append(exc)
+                    self.abort.set()
+                    body = {"ok": False, "error": f"{name}'s result could not be returned."}
         self.reply(n, body)
         # A large reply waits for the pipe here, in this call's own task.
         await self.k.drain()
