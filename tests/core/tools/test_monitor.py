@@ -41,6 +41,20 @@ def test_the_pattern_selects_lines_and_an_invalid_pattern_is_refused():
         monitor.compile_pattern("(unclosed")
 
 
+@pytest.mark.parametrize("chars", ["[a{100000}]", "[]a{100000}]", "[^]a{100000}]", r"[\]a{100000}]", r"[^\]a{100000}]",
+                                   r"[^]\]a{100000}]"])
+def test_a_repeat_counts_only_outside_a_character_set(chars):
+    assert monitor.compile_pattern(chars) is not None
+    with pytest.raises(ValueError, match="repeats too much"):
+        monitor.compile_pattern(chars + "{100000}")
+
+
+@pytest.mark.parametrize("unclosed", ["[", "[^", "[]", "[^]", "[\\", "[^]\\"])
+def test_an_unclosed_character_set_is_an_invalid_pattern(unclosed):
+    with pytest.raises(ValueError, match="invalid monitor pattern"):
+        monitor.compile_pattern(unclosed)
+
+
 def test_a_batch_keeps_bounded_lines_and_counts_what_it_drops():
     huge = "x" * (monitor.MAX_LINE_CHARS + 500)
     [batch] = batches_of([huge + "\n" + "".join(f"l{i}\n" for i in range(60))])

@@ -35,12 +35,12 @@ def _minutes(value, name: str) -> int:
     if isinstance(value, bool):
         raise ScheduleError(f"{name} must be a number of minutes")
     try:
-        minutes = float(value)
-        if not math.isfinite(minutes):
+        seconds = float(value) * 60
+        if not math.isfinite(seconds):
             raise ValueError
     except (TypeError, ValueError, OverflowError):
         raise ScheduleError(f"{name} must be a number of minutes") from None
-    return int(round(minutes)) * 60
+    return round(seconds)
 
 
 def _weekdays(raw) -> int:
