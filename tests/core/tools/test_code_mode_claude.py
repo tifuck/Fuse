@@ -72,8 +72,8 @@ def test_a_turn_for_a_code_only_model_offers_run_code_and_no_direct_file_tools(s
     assert {"search_replace", "write_file"} <= names
     run_code = next(t for t in sent["tools"] if t["function"]["name"] == "run_code")
     assert "declare function $(" in run_code["function"]["description"]
-    st = next(t for t in sent["tools"] if t["function"]["name"] == "search_tools")
-    assert "already available inside run_code" in st["function"]["description"]
+    assert names == {"run_code", "write_file", "search_replace"}
+    assert "search_tools" in run_code["function"]["description"]
     assert "`run_code` is your file and shell tool" in sent["messages"][0]["content"]
 
 
@@ -161,7 +161,7 @@ def test_the_three_code_modes_offer_run_code_alone_beside_the_tools_or_not_at_al
     hosts.set_settings(ssh_host.uid, agent_coding=True)
     project = make_project(ssh_host.uid, ssh_host.host_id, ssh_host.root)
     monkeypatch.setattr("app.search.egress.available", lambda uid: True)
-    direct = set(code_mode.CODE_ONLY_HIDDEN)
+    direct = set(code_mode.CODE_ONLY_WORKSPACE) | {"web_search", "fetch_url", "monitor", "load_skill", "copy_file"}
     names, system = _first_request(ssh_host, ["web_search"], project)
     assert "run_code" in names and not names & direct and "is your file and shell tool" in system
     assert "`web_search` and `fetch_url` only inside `run_code`" in system

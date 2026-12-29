@@ -289,7 +289,7 @@ function consoleFold(trace, presentation, verbose) {
 // each opening to its own text.
 const CODE_CALL_WORDS = {
     search_tools: ["ran", "tool lookup", "tool lookups"], search_models: ["ran", "model search", "model searches"],
-    load_skill: ["loaded", "skill", "skills"], propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
+    load_skill: ["made", "skill request", "skill requests"], propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
     todo_write: ["made", "todo update", "todo updates"], monitor: ["started", "monitor", "monitors"],
     get_command_output: ["waited for", "job", "jobs"], kill_command: ["stopped", "job", "jobs"],
     list_subagents: ["ran", "agent lookup", "agent lookups"], kill_subagent: ["stopped", "subagent", "subagents"],
@@ -642,7 +642,7 @@ function consoleResultLine(trace, presentation) {
     if (name === "load_skill") {
       if (trace.path) return `Loaded ${deps.shortToolText(trace.path, 100)}`;
       const about = deps.ccFlat(trace.summary) || skillBodyLead(trace.output);
-      return about ? deps.shortToolText(about, 160) : "Loaded skill";
+      return about ? deps.shortToolText(about, 160) : "Loaded";
     }
     if (name === "read_transcript") {
       const range = deps.transcriptRange(trace);

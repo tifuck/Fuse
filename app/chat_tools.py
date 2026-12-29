@@ -1050,7 +1050,15 @@ async def _load_skills(args: dict, *, user_id: int, session: dict, bound_host_id
     if batch and any(len(n) > NAME_MAX or not NAME_RE.fullmatch(n) for n in names):
         return invalid("Use skill slugs from the skills index.")
     file_name = (args.get("file") or "").strip() or None
-    extra = ", ".join(f"{key}={args[key]}" for key in ("file", "host") if args.get(key))
+    host = (args.get("host") or "").strip()
+    if host:
+        from .hosts import HostError, normalize_alias
+
+        try:
+            host = normalize_alias(host)
+        except HostError:
+            return invalid("host must be a connected machine alias.")
+    extra = ", ".join(f"{key}={value}" for key, value in (("file", file_name), ("host", host)) if value)
     loaded = []
     rec = {"name": "load_skill", "status": "done", "preview": ", ".join(names)[:80], "_fuse_loaded_skills": loaded}
     if file_name:
@@ -1079,7 +1087,7 @@ async def _load_skills(args: dict, *, user_id: int, session: dict, bound_host_id
                 if cancel and cancel.is_set():
                     return "Tool interrupted.", {**rec, "status": "interrupted", "kind": "interrupted"}
                 note = await skill_sync.sync(
-                    user_id, slug, host=args.get("host"), bound_host_id=bound_host_id, bound_cwd=bound_cwd,
+                    user_id, slug, host=host or None, bound_host_id=bound_host_id, bound_cwd=bound_cwd,
                     thread_id=thread_id, run_id=str(session.get("run_id") or ""), gate=gate,
                 )
                 if note == "Tool interrupted." or (cancel and cancel.is_set()):
@@ -1195,19 +1203,8 @@ async def execute_tool(
             names_arg = args.get("names") if isinstance(args.get("names"), list) else None
             state = session or {}
             if state.get("code_only") or raw:
-                helpers = state.get("code_helpers")
-                kind = state.get("subagent_type")
-                readonly = kind in ("explore", "plan")
-                if helpers is None:
-                    # Older sessions have only the loaded bucket.
-                    extra = set(loaded or ())
-                    if readonly:
-                        extra.intersection_update(agent_catalog.default_loaded_for_child(kind))
-                    if state.get("artifacts") is False:
-                        extra.difference_update(ARTIFACT_TOOL_IDS)
-                    if not state.get("allow_skill_author"):
-                        extra.difference_update(("propose_skill", "propose_task"))
-                    helpers = (*agent_catalog.ALWAYS_ON_CODING, *sorted(extra), "read_result")
+                helpers = state.get("code_helpers", ())
+                readonly = state.get("subagent_type") in ("explore", "plan")
                 packed, preview = agent_catalog.helper_search_result(helpers, q, names_arg, readonly=readonly)
                 return packed, {"name": "search_tools", "status": "done", "preview": preview[:800]}
             found = agent_catalog.search(query, names_arg)

@@ -142,6 +142,7 @@ def test_stopping_a_batch_prevents_later_copies(owner, monkeypatch):
 
 @pytest.mark.parametrize("args", [
     {"names": []}, {"names": "alpha"}, {"names": ["alpha", 3]}, {"names": ["alpha"] * 9},
+    {"names": ["alpha"], "host": "a\nb"},
     {"names": ["alpha"], "file": "ref.md"}, {"names": ["alpha"], "name": "beta"},
 ])
 def test_invalid_batches_never_start_loading(args, monkeypatch):

@@ -28,27 +28,42 @@ def test_spawn_and_resume_in_each_tool_mode(fresh_db, monkeypatch, mode, helper)
         return tool_call_frames([(call_id, "spawn_subagent", args)])
 
     def resume(body):
-        task_id = re.search(r'<task id="([^"]+)"', tool_result(body, "start")).group(1)
+        result = tool_result(body, "retry" if len(attempts) > 1 else "start")
+        task_id = re.search(r'<task id="([^"]+)"', result).group(1)
         return spawn("again", task_id=task_id, prompt="check the lexer")
 
     start = spawn("start", description="Audit the parser", prompt="check the parser", subagent_type="explore")
-    with routed_provider(delegate=[start, resume, text_frames("done")],
+    attempts = [start]
+    if mode == "code_only" and not helper:
+        # A direct attempt must be rejected without starting a second child.
+        helper = True
+        attempts.append(spawn("retry", description="Audit the parser", prompt="check the parser", subagent_type="explore"))
+    with routed_provider(delegate=[*attempts, resume, text_frames("done")],
                          **{"check the parser": [text_frames("parser OK"), text_frames("lexer OK")]}) as provider:
         _, run = run_async(run_turn(uid, "delegate", thread=thread))
     assert run["status"] == "completed" and len(children(uid, run["thread_id"])) == 1
-    first, _, last = provider.bodies["delegate"]
+    first, *steps, last = provider.bodies["delegate"]
+    if len(attempts) > 1:
+        assert "call it inside run_code" in tool_result(steps[0], "start")
     assert "lexer OK" in tool_result(last, "again")
     system = first["messages"][0]["content"]
     assert {"code_none": "Tools only", "code_only": "Code only", "code_mixed": "Code + tools"}[mode] in system
     assert "100,000" in system and "400,000" in system and "`scratch`" not in system
     assert ("run_code" in tool_names(first)) == (mode != "code_none")
-    spec = next(t["function"] for t in first["tools"] if t["function"]["name"] == "spawn_subagent")
-    assert spec["parameters"]["required"] == ["prompt"] and "scratch" not in spec["parameters"]["properties"]
-    assert spec["parameters"]["properties"]["prompt"]["maxLength"] == chats.CONTENT_MAX
+    if mode == "code_only":
+        assert tool_names(first) == {"run_code", "write_file", "search_replace"}
+        assert "spawn_subagent" in first["tools"][0]["function"]["description"]
+        assert "Prefer direct" not in system
+    else:
+        spec = next(t["function"] for t in first["tools"] if t["function"]["name"] == "spawn_subagent")
+        assert spec["parameters"]["required"] == ["prompt"] and "scratch" not in spec["parameters"]["properties"]
+        assert spec["parameters"]["properties"]["prompt"]["maxLength"] == chats.CONTENT_MAX
     child, resumed = provider.bodies["check the parser"]
     for body in (first, child, resumed):
         assert "scratch" not in tool_names(body)
     assert "spawn_subagent" not in tool_names(resumed)
+    if mode == "code_only":
+        assert tool_names(child) == tool_names(resumed) == {"run_code"}
     messages = [m["content"] for m in resumed["messages"] if m["role"] != "system"]
     assert messages[0].startswith("check the parser") and messages[1] == "parser OK"
     assert messages[2].startswith("check the lexer")

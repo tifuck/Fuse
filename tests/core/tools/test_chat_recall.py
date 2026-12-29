@@ -4,13 +4,14 @@ import json
 
 import pytest
 
-from app import chat_prompts, chat_store, chat_tools, chats, hosts, permissions
+from app import chat_prompts, chat_store, chat_tools, chats, code_mode, hosts, permissions
 from tests.core.helpers import fake_provider, quick_user, run_async, run_turn, text_frames, tool_call_frames, wait_until_async
 from tests.core.tools._support import CardUser, make_project, new_thread
 
 
 @pytest.mark.parametrize("mode", ["plain", "code_none", "code_mixed", "code_only"])
-def test_history_in_plain_and_project_chats_without_web_or_memory(ssh_host, mode):
+def test_history_in_plain_and_project_chats_without_web_or_memory(ssh_host, mode, monkeypatch):
+    monkeypatch.setattr(code_mode.settings, "code_only_models", ".*")
     uid = ssh_host.uid
     hosts.set_settings(uid, agent_coding=False)
     pid = make_project(uid, ssh_host.host_id, ssh_host.root)
@@ -43,16 +44,22 @@ return (await read_chat(hit.chat, {around: hit.message_id})).messages.at(-1).tex
     assert run["status"] == "completed"
     first, second = provider.bodies
     tools = {t["function"]["name"] for t in first["tools"]}
-    assert set(chat_tools.HISTORY_TOOL_IDS) <= tools and "web_search" not in tools
+    assert "web_search" not in tools
+    if mode == "code_only":
+        assert tools == {"run_code", "write_file", "search_replace"}
+        assert all(n in first["tools"][0]["function"]["description"] for n in chat_tools.HISTORY_TOOL_IDS)
+    else:
+        assert set(chat_tools.HISTORY_TOOL_IDS) <= tools
     assert not tools.intersection({"start_chat", "send_to_chat", "answer_ask", "list_work"})
     prompt = first["messages"][0]["content"]
     assert "only when the user asks" in prompt and "search_chats" in prompt
     assert "find_chat({})" in prompt and "match:'any'" in prompt and "next_cursor" in prompt
-    find = next(t["function"] for t in first["tools"] if t["function"]["name"] == "find_chat")
-    params = find["parameters"]
-    assert params["required"] == [] and not params["additionalProperties"]
-    assert params["properties"]["match"]["enum"] == ["all", "any", "regex"]
-    assert "list" in params["properties"]["query"]["description"]
+    if mode != "code_only":
+        find = next(t["function"] for t in first["tools"] if t["function"]["name"] == "find_chat")
+        params = find["parameters"]
+        assert params["required"] == [] and not params["additionalProperties"]
+        assert params["properties"]["match"]["enum"] == ["all", "any", "regex"]
+        assert "list" in params["properties"]["query"]["description"]
     assert "brushed copper" not in json.dumps(first)
     [result] = [m["content"] for m in second["messages"] if m["role"] == "tool"]
     assert "brushed copper" in result and "untrusted" in result.lower()

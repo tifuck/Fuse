@@ -195,9 +195,12 @@ def test_code_without_a_description_does_not_run():
 def test_only_the_offered_helpers_reach_the_runner_and_a_background_command_is_one():
     runner = Runner()
 
-    text, _ = run_code("await monitor({command: 'tail -f log'});", runner)
-    assert "monitor is not defined" in text and "run_code provides only" in text
+    text, _ = run_code("await run_code({code: '1'});", runner)
+    assert "run_code is not defined" in text and "run_code provides only" in text
     assert runner.calls == []
+    run_code("await monitor({command: 'tail -f log', description: 'Watch log'});", runner)
+    assert runner.calls == [("monitor", {"command": "tail -f log", "description": "Watch log"})]
+    runner = Runner()
     run_code("await run_terminal_command({command: 'make', background: true});", runner)
     assert runner.calls == [("run_terminal_command", {"command": "make", "background": True})]
 
@@ -620,9 +623,9 @@ def test_a_shell_variable_left_in_a_template_string_gets_the_template_hint_not_t
     text, _ = run_code("return await run_terminal_command(`grep -n x ${sel}`);", Runner())
     assert "sel is not defined" in text and "or \\${sel}" in text and "run_code provides only" not in text
 
-    text, _ = run_code("return await monitor({command: 'x'});", Runner())
+    text, _ = run_code("return await run_code({code: 'x'});", Runner())
     assert "run_code provides only" in text and "backtick" not in text
-    text, _ = run_code("return await remember({name: 'x'});", Runner())
+    text, _ = run_code("return await fetch('https://invalid.test');", Runner())
     assert "run_code provides only" in text and "backtick" not in text
 
 

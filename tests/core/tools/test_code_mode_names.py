@@ -81,7 +81,7 @@ def test_a_name_taken_for_held_gets_the_names_the_repl_holds():
     ("const s = r'''\nx\n''';", "That line is Python"),
     ("return await file('a.py').then((x) => x);", "file(path) is not a promise"),
     ("return await read_file('a').nothrow();", "Only $`…` and sh(…) take .nothrow()"),
-    ("return await get_command_output({id: 'j1'});", "get_command_output is a tool of its own: call it directly"),
+    ("return await get_command_output({job: 'j1'});", "get_command_output has no argument job"),
 ])
 def test_a_slip_from_another_language_or_helper_gets_its_own_fix(code, hint):
     text, _ = run_code(code, Runner())

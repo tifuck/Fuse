@@ -449,9 +449,13 @@ async def run_tools(
                 oversized = raw_args == _ARG_OVERFLOW or len(raw_args) > _ARG_LIMIT_FILE
                 if oversized and job.name == "spawn_subagent":
                     job.text = "[Fuse] Arguments too large; nothing sent. " + code_mode.spawn_size_hint()
-                elif oversized and job.name == "run_code" and session.get("allow_spawn"):
+                elif oversized and job.name == "run_code":
                     job.text = (f"[Fuse] Snippet NOT executed: arguments exceeded {_ARG_LIMIT_FILE:,} JSON characters. "
-                                "Shorten the snippet or split it across runs. For delegation, " + code_mode.spawn_size_hint())
+                                "Shorten the snippet or split it across runs.")
+                    if helpers and "write_file" in helpers:
+                        job.text += " Send large file text via write_file or search_replace outside run_code."
+                    if session.get("allow_spawn"):
+                        job.text += " For delegation, " + code_mode.spawn_size_hint()
                 elif oversized:
                     split = (
                         "publish a smaller page, then grow it with edit_artifact calls"

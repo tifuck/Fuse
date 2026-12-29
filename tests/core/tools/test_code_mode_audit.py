@@ -41,10 +41,9 @@ BASE = dict(instructions="", profile="", thread_context="", coding=True, project
 def test_the_prompt_says_which_tools_code_can_call():
     only = chat_prompts.build_system_prompt(**BASE, tools=[], code_mode=True, code_only=True)
     mixed = chat_prompts.build_system_prompt(**BASE, tools=["web_search"], spawn_tools=True, code_mode=True)
-    # monitor and get_command_output are no functions in run_code: called directly.
-    assert "Loaded tools: monitor, get_command_output. Call them directly;" in only
-    assert "or inside `run_code`" not in only and "or inside `run_code`" not in mixed
-    assert "the file and shell ones also inside `run_code`" in mixed
+    assert "Loaded tools: run_code." in only and "Call them directly" not in only
+    assert "Inside `run_code`, use `await search_tools({names:['todo_write']})`" in only
+    assert "Call them directly or as async functions inside `run_code`" in mixed
     # A host list is a direct call's: in code, one call per host; a code-only agent has no direct call to list them in.
     assert "one call per host under `Promise.all`" in only and "host list" not in only
     assert "one run_terminal_command host list (one call per OS); in code, make one call per host" in mixed

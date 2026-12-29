@@ -47,7 +47,7 @@ HELPERS = (*BACKGROUND_HELPERS, *AGENT_HELPERS, "monitor", "get_command_output",
 # acknowledging a job on join) need recovery checkpoints too, but must not gate unrelated host writes.
 MUTATING = ("write_file", "search_replace", "run_terminal_command", "copy_file", "monitor", "kill_command")
 CHECKPOINTED = frozenset((*MUTATING, "get_command_output", "spawn_subagent", "get_subagent_output", "kill_subagent",
-                          "search_tools", "load_skill", "propose_skill", "propose_task", "todo_write", "remember", "forget",
+                          "load_skill", "propose_skill", "propose_task", "todo_write", "remember", "forget",
                           "create_artifact", "update_artifact", "edit_artifact"))
 # The argument a bare string stands for: read_file("a.py"), grep("TODO").
 _STRING_ARG = {"read_file": "path", "list_dir": "path", "grep": "pattern", "glob": "pattern",

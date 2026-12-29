@@ -601,7 +601,7 @@ _ALSO = {(True, True): "web_search, fetch_url, spawn_subagent and get_subagent_o
 _OFFERED: dict = {}
 _JSON_RESULTS = ("search_tools", "search_models", "list_subagents", "recall")
 _HELPER_NOTES = {
-    "search_tools": "hosts, skills or a tool pack; pass names for full schemas. Newly loaded helpers work next step.",
+    "search_tools": "Query hosts, skills or index; pass names for helper schemas. Discovery does not grant access.",
     "load_skill": "name + optional file, or 1–8 names without file: await load_skill({names:['ponytail','debug']}). "
                   "Returns labeled, untrusted text; load each skill once.",
     "propose_skill": "Draft only; requires user confirmation.",
@@ -1000,11 +1000,13 @@ def _bad_args(name: str, args: dict) -> str:
             if not isinstance(value, str):
                 return f"{name} needs text for {key}, e.g. {name}({_EXAMPLE_ARGS[name]})."
     if name == "load_skill":
+        from .agent_catalog import MAX_SKILLS
+
         names = args.get("names")
         if "names" in args:
-            if ("name" in args or "file" in args or not isinstance(names, list) or not 1 <= len(names) <= 8
+            if ("name" in args or "file" in args or not isinstance(names, list) or not 1 <= len(names) <= MAX_SKILLS
                     or not all(isinstance(s, str) and s.strip() for s in names)):
-                return f"load_skill takes 1–8 names without name or file, e.g. load_skill({_EXAMPLE_ARGS[name]})."
+                return f"load_skill takes 1–{MAX_SKILLS} names without name or file, e.g. load_skill({_EXAMPLE_ARGS[name]})."
         elif not args.get("name", "").strip():
             return 'load_skill needs name (optional file) or names, e.g. load_skill({name: "debug"}).'
     return ""
@@ -1613,9 +1615,10 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
 # Within each resource, preserve issue order even across Promise.all. These are not host changes:
 # a failed write must not suppress a plan update, artifact, or subagent cancellation (or vice versa).
 _SERIES = {name: group[0] for group in (
-    ("todo_write",), ("search_tools",), ("load_skill",), ("propose_skill",), ("propose_task",),
+    ("todo_write",), ("load_skill",), ("propose_skill",), ("propose_task",),
     ("remember", "recall", "forget"), ("create_artifact", "update_artifact", "read_artifact", "edit_artifact"),
-    ("spawn_subagent", "kill_subagent", "list_subagents", "get_subagent_output"),
+    # A foreground spawn or join can wait minutes. Neither may block another launch or cancellation.
+    ("kill_subagent", "list_subagents", "get_subagent_output"),
 ) for name in group}
 
 

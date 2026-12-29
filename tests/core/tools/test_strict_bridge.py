@@ -38,7 +38,7 @@ def test_registry_covers_all_tools_except_the_repl_itself_and_local_result_pagin
     assert code_mode.CODE_ONLY_HIDDEN == (expected | {"read_result"}) - code_mode.CODE_ONLY_DIRECT
     assert len(code_mode.CODE_ONLY_HIDDEN) == 32
     assert set(code_worker.MUTATING) <= code_worker.CHECKPOINTED
-    assert (set(CALLS) - {"recall", "list_subagents", "search_models", "read_artifact"}
+    assert (set(CALLS) - {"recall", "list_subagents", "search_models", "search_tools", "read_artifact"}
             | {"spawn_subagent", "get_subagent_output"}) <= code_worker.CHECKPOINTED
 
 
@@ -164,6 +164,24 @@ const r = await Promise.allSettled([write_file('a', 'body'), monitor({descriptio
 return r.map(x=> x.reason?.message || x.value);""", call)
     assert seen == ["write_file", "todo_write", "kill_command"]
     assert "Not run: write_file" in text
+
+
+def test_independent_agents_can_start_and_be_stopped_while_another_spawn_waits():
+    started = set()
+    ready = asyncio.Event()
+
+    async def call(name, args):
+        started.add(args.get("prompt") or name)
+        if len(started) == 3:
+            ready.set()
+        await asyncio.wait_for(ready.wait(), 2)
+        return "ok", {"status": "done"}
+
+    text, trace = run_code("""
+await Promise.all([spawn_subagent({description:'Review UI', prompt:'UI'}),
+                   spawn_subagent({description:'Review API', prompt:'API'}),
+                   kill_subagent({id:'earlier'})]);""", call)
+    assert trace["status"] == "done" and started == {"UI", "API", "kill_subagent"}, text
 
 
 def test_chat_effects_keep_order_within_each_resource_only():

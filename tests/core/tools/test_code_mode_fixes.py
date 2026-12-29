@@ -189,7 +189,7 @@ def test_two_runs_of_a_chat_waiting_for_a_slot_share_one_kernel(monkeypatch):
     assert a is b and starts == [("u", 7, "")]
 
 
-def test_search_tools_in_a_code_only_session_does_not_offer_what_lives_inside_run_code():
+def test_search_tools_in_a_code_only_session_describes_helpers_without_loading_direct_tools():
     async def search(query, session):
         text, rec = await chat_tools.execute_tool(
             "search_tools", json.dumps({"query": query}), user_id=1, allowed_urls=set(), coding=True,
@@ -200,12 +200,12 @@ def test_search_tools_in_a_code_only_session_does_not_offer_what_lives_inside_ru
         return ({t["name"] for t in payload.get("tools") or []} | set(payload.get("loaded") or [])
                 | set(payload.get("already_loaded") or []))
 
-    payload, rec = asyncio.run(search("workspace", {"code_only": True}))
-    names = offered(payload)
-    assert not names & set(code_mode.CODE_ONLY_HIDDEN) and "get_command_output" in names
-    assert "functions inside run_code" in payload["note"] and rec["status"] == "done"
-    payload, rec = asyncio.run(search("files", {"code_only": True}))
-    assert payload["loaded"] == [] and "read_file" in payload["note"] and rec["status"] == "done"
+    session = {"code_only": True, "code_helpers": agent_catalog.WORKSPACE_NAMES}
+    for group in ("workspace", "files"):
+        payload, rec = asyncio.run(search(group, session))
+        assert offered(payload) == set(agent_catalog.PACKS[group])
+        assert not payload.get("loaded") and not payload.get("already_loaded")
+        assert "inside run_code" in payload["usage"] and rec["status"] == "done"
     payload, _ = asyncio.run(search("files", {}))
     assert "read_file" in offered(payload)
 
@@ -414,7 +414,7 @@ def test_one_users_kept_results_do_not_evict_anothers(monkeypatch):
 def test_a_kept_value_the_worker_cut_is_named_as_its_first_part(monkeypatch):
     monkeypatch.setattr(code_mode, "_kept", collections.OrderedDict())
     monkeypatch.setattr(code_mode, "_kept_chars", 0)
-    one = SimpleNamespace(done=[], web=False, k=SimpleNamespace(web=False), owner=(1, 1), detached=False, assistant=False)
+    one = SimpleNamespace(done=[], web=False, k=SimpleNamespace(web=False), owner=(1, 1), detached=False, assistant=False, only=False)
     outcome = {"ok": True, "value": "v", "full": "x" * 10}
     text, _ = code_mode._result("1", {"name": "run_code"}, {**outcome, "full_cut": True}, "", one, [])
     assert f"The first {code_mode.RESULT_CHARS:,} characters of the value: " in text
