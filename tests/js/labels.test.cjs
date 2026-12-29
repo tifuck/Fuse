@@ -702,11 +702,13 @@ test('an opened running Console command does not print its command twice', async
   assert.equal(talking.openPreview, undefined, 'output of its own still follows the command');
 });
 
-test('Console Open button keeps the arrow outside the mobile-hidden target word', async () => {
-  const { toolOpenHtml } = (await import('../../static/themes/console/tool-headers.js')).create({ escapeHtml: String });
-  assert.equal(
-    toolOpenHtml('agent', 'a1'),
-    '<button type="button" class="chat-step-open" data-open-agent="a1" aria-label="Open subagent">Open<span class="chat-open-target">&nbsp;subagent</span>&nbsp;↗</button>',
-  );
+test('Open keeps the arrow visible and the subagent target in its accessible label', async () => {
+  for (const theme of ['console', 'tail', 'desktop']) {
+    const { toolOpenHtml } = (await import(`../../static/themes/${theme}/tool-headers.js`)).create({ escapeHtml: String });
+    assert.equal(
+      toolOpenHtml('agent', 'a1'),
+      '<button type="button" class="chat-step-open" data-open-agent="a1" aria-label="Open subagent">Open&nbsp;↗</button>',
+    );
+  }
 });
 

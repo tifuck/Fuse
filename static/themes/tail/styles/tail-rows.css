@@ -23,9 +23,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   /* The burst rows' leader: a short run of dots just before the result. */
   & .tail-note-leader { flex: 0 1 1.3rem; min-width: 0.75rem; margin: 0 0.75rem 0 auto; border-bottom: 1px dotted var(--tl-leader); transform: translateY(0.25em); }
   & .tail-note-call { flex-shrink: 100 !important; margin-right: 0.75rem !important; }
-  /* An agent row keeps room for its task: a result that does not fit beside it takes the next line, under the task. */
-  & .tail-agent-row { flex-wrap: wrap; padding-left: calc(var(--tl-g) + var(--tl-verb) + 1ch) !important; }
-  & .tail-agent-row > .tail-note-call { flex: 1 1 0 !important; min-width: calc(min(100%, 24ch) + var(--tl-verb) + 1ch); max-width: calc(100% + var(--tl-verb) + 1ch); margin-left: calc(-1 * (var(--tl-verb) + 1ch)) !important; }
+  /* The short action stays on the same line as the task. */
+  & .tail-agent-row > .tail-note-call { flex: 1 1 auto !important; min-width: 0; }
   & .tail-note-result { flex: none; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mute); font-variant-numeric: tabular-nums; text-align: right; }
   & .tail-note-result .chat-console-dim { color: var(--tl-dim) !important; }
   & li.is-console-notice.is-red .tail-note-result, & .chat-console-agent.is-error .tail-note-result { color: var(--fault); }

@@ -1,3 +1,4 @@
+import { openAgentHtml } from '../agent-report.js';
 import { lookupVerbs } from '../../chat/traces/history.js';
 // tool-headers presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -57,9 +58,8 @@ function toolStateHtml(running, failed, interrupted, statusLabel) {
 
 function toolOpenHtml(kind, id) {
     if (!id) return '<span class="chat-step-open is-empty" aria-hidden="true">Open</span>';
-    const attr = kind === "artifact" ? "data-open-artifact" : "data-open-agent";
-    if (kind === "agent") return `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(id)}" aria-label="Open subagent">Open&nbsp;↗</button>`;
-    return `<button type="button" class="chat-step-open" ${attr}="${deps.escapeHtml(id)}" aria-label="Open ${kind === "artifact" ? "artifact" : "subagent"}">Open${(`<span class="chat-open-target">&nbsp;${kind === "artifact" ? "artifact" : "subagent"} ↗</span>`)}</button>`;
+    if (kind === "agent") return openAgentHtml(id, deps.escapeHtml);
+    return `<button type="button" class="chat-step-open" data-open-artifact="${deps.escapeHtml(id)}" aria-label="Open artifact">Open<span class="chat-open-target">&nbsp;artifact ↗</span></button>`;
   }
 
 function toolCaretHtml(expandable, open) {

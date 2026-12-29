@@ -1,3 +1,4 @@
+import { openAgentHtml } from '../agent-report.js';
 import { lookupVerbs } from '../../chat/traces/history.js';
 // tool-headers presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -50,8 +51,8 @@ function toolStateHtml(running, failed, interrupted, statusLabel) {
 
 function toolOpenHtml(kind, id) {
     if (!id) return '<span class="chat-step-open is-empty" aria-hidden="true">Open</span>';
-    const attr = kind === "artifact" ? "data-open-artifact" : "data-open-agent";
-    return `<button type="button" class="chat-step-open" ${attr}="${deps.escapeHtml(id)}" aria-label="Open ${kind === "artifact" ? "artifact" : "subagent"}">Open<span class="chat-open-target">&nbsp;${kind === "artifact" ? "artifact" : "subagent"}</span>&nbsp;↗</button>`;
+    if (kind === "agent") return openAgentHtml(id, deps.escapeHtml);
+    return `<button type="button" class="chat-step-open" data-open-artifact="${deps.escapeHtml(id)}" aria-label="Open artifact">Open<span class="chat-open-target">&nbsp;artifact</span>&nbsp;↗</button>`;
   }
 
 function toolCaretHtml(expandable, open) {
@@ -59,7 +60,7 @@ function toolCaretHtml(expandable, open) {
     return `<span class="chat-step-caret" aria-hidden="true">${deps.STEP_CHEVRON}</span>`;
   }
 
-function toolHeadHtml({ line, title, running, failed, interrupted, expandable, open, openKind, openId, kind, statusLabel, openRow, contextHost }) {
+function toolHeadHtml({ line, title, result, running, failed, interrupted, expandable, open, openKind, openId, kind, statusLabel, openRow, contextHost }) {
     const label = `<span class="chat-step-label"${title ? ` title="${deps.escapeHtml(title)}"` : ""}>${line}</span>`;
     const inner = kind
       ? `<span class="chat-step-copy"><span class="chat-step-kind">${deps.escapeHtml(kind)}</span>${label}</span>`
@@ -74,7 +75,8 @@ function toolHeadHtml({ line, title, running, failed, interrupted, expandable, o
       : openRow
         ? `<span class="chat-step-caret" aria-hidden="true">${deps.STEP_CHEVRON}</span>`
         : toolCaretHtml(false);
-    return `<div class="chat-step-head">${copy}${toolStateHtml(running, failed, interrupted, statusLabel)}${toolOpenHtml(openKind, openId)}${caret}` +
+    const outcome = result ? `<span class="chat-console-took chat-console-stat">${deps.escapeHtml(result)}</span>` : "";
+    return `<div class="chat-step-head">${copy}${outcome}${toolStateHtml(running, failed, interrupted, statusLabel)}${toolOpenHtml(openKind, openId)}${caret}` +
       (contextHost && !openId ? `<span class="chat-step-host" title="Machine ${deps.escapeHtml(contextHost)}">@${deps.escapeHtml(contextHost)}</span>` : "") + `</div>`;
   }
 
