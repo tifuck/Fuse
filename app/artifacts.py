@@ -1156,17 +1156,21 @@ def edit(
             raise ArtifactError(f"edit {i} of {total} needs a non-empty old_string and a new_string")
         if old == new:
             raise ArtifactError(f"edit {i} of {total}: old_string and new_string are the same")
-        hits = text.count(old)
-        if hits == 0:
+        first = text.find(old)
+        if first < 0:
             raise ArtifactError(
                 f"edit {i} of {total}: old_string was not found in v{current}. "
                 "Call read_artifact and copy the text exactly, indentation included"
             )
-        if hits > 1 and not item.get("replace_all"):
-            raise ArtifactError(
-                f"edit {i} of {total}: old_string matches {hits} places; add surrounding text to make it unique, "
-                "or set replace_all"
-            )
+        hits = text.count(old)
+        if not item.get("replace_all"):
+            if hits == 1 and text.find(old, first + 1) >= 0:
+                hits = 2  # overlapping occurrences (`aba` in `ababa`) are ambiguous too
+            if hits > 1:
+                raise ArtifactError(
+                    f"edit {i} of {total}: old_string matches {hits} places; add surrounding text to make it unique, "
+                    "or set replace_all"
+                )
         if len(text) + hits * (len(new) - len(old)) > HTML_MAX:
             raise ArtifactError(f"edit {i} of {total} makes the content too large (max {HTML_MAX} bytes)", 413)
         text = text.replace(old, new) if item.get("replace_all") else text.replace(old, new, 1)

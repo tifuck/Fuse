@@ -549,3 +549,24 @@ def test_windows_project_instructions_that_link_out_of_the_project_are_not_loade
     assert load() == (("AGENTS.md", "Be kind."), "loaded")
     reals[ntpath.join(root, "AGENTS.md")] = None  # unresolved: fail closed
     assert load()[1] == "host"
+
+
+def test_replace_lines_sha256_guard_rejects_concurrent_changes_and_empty_file_race(ssh_host):
+    import hashlib
+
+    path = put(ssh_host, "a.txt", "one\nold\n")
+    sha_old = hashlib.sha256(b"one\nold\n").hexdigest()
+    # Concurrent prepend outside the edited line is caught by _expected_sha256.
+    put(ssh_host, "a.txt", "extra\none\nold\n")
+    text, rec = call(ssh_host, "search_replace", path="a.txt", old_string="one\nold\n",
+                     new_string="one\nnew\n", _expected_sha256=sha_old)
+    assert rec["status"] == "error" and "changed" in text
+    assert ssh_host.fs.read(path) == b"extra\none\nold\n"
+
+    # Empty-file write_file with _expected_sha256 refuses to overwrite concurrent content.
+    sha_empty = hashlib.sha256(b"").hexdigest()
+    empty_path = put(ssh_host, "empty.txt", "concurrent\n")
+    text, rec = call(ssh_host, "write_file", path="empty.txt", content="new\n", _expected_sha256=sha_empty)
+    assert rec["status"] == "error" and "changed" in text
+    assert ssh_host.fs.read(empty_path) == b"concurrent\n"
+

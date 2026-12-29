@@ -495,3 +495,16 @@ def test_a_new_spawn_repeating_a_resumable_childs_label_says_how_to_resume_it(fr
     assert f"Note: earlier subagent {old['id']} 'Fix Login' (failed)" in text and f"task_id={old['id']}" in text
     text, _ = _spawn(uid, thread, parent, description="Audit", background=True)
     assert "Note:" not in text
+
+
+def test_version_token_never_resolves_to_another_model_version(fresh_db):
+    catalog = [
+        {"id": "gpt-4.1", "name": "GPT 4.1", "type": "chatgpt"},
+        {"id": "gpt-4.5", "name": "GPT 4.5", "type": "chatgpt"},
+    ]
+    with patch("app.opencode.model_options", new=AsyncMock(return_value=catalog)):
+        model, err = run_async(agents.resolve_spawn_model(user_id=1, slug="gpt-5", parent_model="offline"))
+    assert model == "" and "Unknown model 'gpt-5'" in err
+    assert agents._match_entries(catalog, "gpt-5") == []
+    assert [m["id"] for m in agents._match_entries(catalog, "gpt-4.1")] == ["gpt-4.1"]
+

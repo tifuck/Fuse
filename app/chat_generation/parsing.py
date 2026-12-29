@@ -751,14 +751,18 @@ def _take_calls(bucket: dict, raw) -> bool:
         fn = item.get("function") if isinstance(item.get("function"), dict) else {}
         name = fn.get("name")
         # Providers that reuse one index for parallel calls tell them apart
-        # only by id: a named call with a new id opens a record filed after
-        # the index's newest one, and the fragments that follow land there.
+        # only by id: match an existing sibling with the same id first so
+        # interleaved or resent deltas land on that call instead of duplicating it.
         siblings = [key for key in bucket if math.floor(key) == idx]
-        key = max(siblings, default=idx)
-        held = bucket.get(key)
         item_id = str(item.get("id") or "")[:128]
-        if held and item_id and held["id"] and item_id != held["id"] and held["function"]["name"] and name:
-            key = idx + len(siblings) / (len(siblings) + 1)
+        matched = next((k for k in siblings if item_id and bucket[k]["id"] == item_id), None)
+        if matched is not None:
+            key = matched
+        else:
+            key = max(siblings, default=idx)
+            held = bucket.get(key)
+            if held and item_id and held["id"] and item_id != held["id"] and held["function"]["name"] and name:
+                key = idx + len(siblings) / (len(siblings) + 1)
         rec = bucket.setdefault(
             key,
             {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},

@@ -1344,15 +1344,42 @@ def _looks_html(raw: str) -> bool:
     )
 
 
+_JSON_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^\s{}\[\]:,"]+')
+
+
 def _pretty_json(raw: str) -> str:
-    parsed = json.loads(raw)
-    parts = []
+    # Validate syntax without turning numbers into binary floats (which rounds
+    # high-precision decimals and turns values like 1e400 into invalid Infinity).
+    json.loads(raw, parse_float=str)
+    it = (m.group(0) for m in _JSON_TOKEN.finditer(raw))
+    nxt = next(it, None)
+    parts: list[str] = []
     size = 0
-    for part in json.JSONEncoder(indent=2, ensure_ascii=False).iterencode(parsed):
-        size += len(part)
+    depth = 0
+    while nxt is not None:
+        tok = nxt
+        nxt = next(it, None)
+        if tok in "{[":
+            close = "}" if tok == "{" else "]"
+            if nxt == close:
+                piece = tok + close
+                nxt = next(it, None)
+            else:
+                depth += 1
+                piece = tok + "\n" + "  " * depth
+        elif tok in "}]":
+            depth = max(0, depth - 1)
+            piece = "\n" + "  " * depth + tok
+        elif tok == ",":
+            piece = ",\n" + "  " * depth
+        elif tok == ":":
+            piece = ": "
+        else:
+            piece = tok
+        size += len(piece)
         if size > MAX_FULL_TEXT:
             return raw
-        parts.append(part)
+        parts.append(piece)
     return "".join(parts)
 
 

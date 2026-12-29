@@ -512,8 +512,9 @@ async def run_tools(
 
             def on_started(trace):
                 nonlocal launch_save
-                job.trace = {**job.trace, **trace, "id": job.event_id}
-                emit({"event": "tool", **trace, "id": job.event_id})
+                clean = {k: v for k, v in trace.items() if k != "_fuse_stderr"}
+                job.trace = {**job.trace, **clean, "id": job.event_id}
+                emit({"event": "tool", **clean, "id": job.event_id})
                 # A command or subagent can outlive a restart during its
                 # foreground wait. Save its issued id, not just the intent.
                 if job.parent and checkpoint and trace.get("child_id") and launch_save is None and persist is not None:
@@ -565,6 +566,9 @@ async def run_tools(
             latency_ms = int((time.monotonic() - started) * 1000)
             trace = dict(trace)
             job.loaded_skills = trace.pop("_fuse_loaded_skills", [])
+            fuse_stderr = trace.pop("_fuse_stderr", None)
+            if fuse_stderr is not None:
+                job._fuse_stderr = fuse_stderr
             image = trace.pop("image", None)
             if job.name == "read_file" and isinstance(image, dict) and not job.probe and trace.get("status") not in ("error", "interrupted"):
                 data = image.get("data")
@@ -753,10 +757,13 @@ async def run_tools(
         # need (a 2 MB read or a 400 KB write must not stay for the round).
         text, child.text = child.text, ""
         child.arguments = json.dumps(_child_summary_args(name, args), ensure_ascii=False)
-        if name == "get_command_output" and child.trace.get("execution_status") == "running":
+        child_trace = child.trace
+        if hasattr(child, "_fuse_stderr"):
+            child_trace = {**child_trace, "_fuse_stderr": child._fuse_stderr}
+        if name == "get_command_output" and child_trace.get("execution_status") == "running":
             # The wait's row is done; the code asked for the command's state.
-            return text, {**child.trace, "status": "running"}
-        return text, child.trace
+            return text, {**child_trace, "status": "running"}
+        return text, child_trace
 
     def code_background(job: ToolJob, run_coding: bool, scope: str = "") -> code_mode.Background:
         """How a run_code of this round moves to the background: the calls it
@@ -787,6 +794,7 @@ async def run_tools(
                                                "error": "Tool failed."}
             trace = dict(trace)
             trace.pop("_fuse_loaded_skills", None)
+            fuse_stderr = trace.pop("_fuse_stderr", None)
             latency_ms = int((time.monotonic() - started) * 1000)
             # A command's envelope has text even when its output is empty.
             if not isinstance(trace.get("output_chars"), int):
@@ -801,6 +809,8 @@ async def run_tools(
                 child.trace = trace
                 await _record_failure(job=child, trace=trace, diag=diag, user_id=user_id, thread_id=thread_id,
                                       phase="code_bg", latency_ms=latency_ms)
+            if fuse_stderr is not None:
+                return text, {**trace, "_fuse_stderr": fuse_stderr}
             return text, trace
 
         async def launch(description: str, finish) -> str:

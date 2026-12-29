@@ -521,7 +521,7 @@ the text in the wrong place), so the old text is never written out. An edit whos
 and errors keep the edit numbers of the model's own list. When the code throws
 after calls finished, their results stay in the REPL global `lastCalls` (up to
 `LAST_CALLS_CHARS` of values) until a later run succeeds, and the error says
-so, so the retry reuses them instead of calling again. `$` and `sh` treat exit 1 from grep, rg, find,
+so, so the retry reuses them instead of calling again. `$` and `sh` treat exit 1 from grep, rg,
 diff or test as no match, not a failure. `sh(…)` takes `$`'s chained options (`.nothrow()`, `.cwd()`, `.timeout()`,
 `.host()`, `.env()`, `.lines()`, `.json()`) and still resolves to the output text: it starts one tick later, so
 they land first (models wrote `sh(…).nothrow()`). `$` also has `.background()`. `nothrow` travels with the call

@@ -475,3 +475,22 @@ def test_invalid_history_arguments_fail_closed(adb):
                 {"query": "x", "project": False}, {"query": "x", "project": None}, {"query": "x", "hours": 24}):
         with pytest.raises(ValueError):
             chat_recall.search(uid, bad)
+
+
+def test_user_model_uses_reply_timestamp_and_unicode_snippets_stay_aligned(adb):
+    uid = quick_user()
+    jan, feb = "2025-01-31T23:59:00Z", "2025-02-01T00:01:00Z"
+    _, public = chat(uid, messages=[
+        {"role": "assistant", "id": "r1", "content": "Answer", "model": "oak", "endedAt": jan},
+        {"role": "user", "id": "u1", "content": "İ " * 60 + "lamp thanks", "endedAt": feb},
+        {"role": "assistant", "id": "r2", "content": "Welcome", "model": "beech", "endedAt": "2025-02-01T00:02:00Z"},
+    ])
+    prev = chat_recall.search(uid, {"chat": public, "role": "user", "user_model": "previous", "query": "lamp"})
+    assert len(prev["matches"]) == 1
+    hit = prev["matches"][0]
+    assert (hit["model"], hit["at"]) == ("oak", jan)
+    assert "lamp" in hit["text"]
+    jan_only = chat_recall.search(uid, {"chat": public, "role": "user", "user_model": "previous",
+                                        "since": "2025-01-01", "before": "2025-02-01"})
+    assert [m["message_id"] for m in jan_only["matches"]] == ["u1"]
+

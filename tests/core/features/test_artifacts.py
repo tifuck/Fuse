@@ -681,3 +681,12 @@ def test_a_pin_never_lands_on_a_version_pruned_meanwhile(fresh_db):
     assert raced and gone.value.status_code == 404
     row = artifacts.get_owned(uid, ident)
     assert row["shared_version"] is None and 1 not in artifacts.view(row)["versions"]
+
+
+def test_edit_artifact_refuses_overlapping_matches_without_replace_all(fresh_db):
+    uid = quick_user()
+    ident = make(uid, body="ababa")["identifier"]
+    with pytest.raises(ArtifactError, match="matches 2 places"):
+        artifacts.edit(uid, ident, [{"old_string": "aba", "new_string": "X"}])
+    assert artifacts.get_owned(uid, ident)["current_version"] == 1
+

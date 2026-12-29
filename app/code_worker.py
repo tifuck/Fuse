@@ -95,9 +95,10 @@ PRELUDE = r"""(() => {
 // Strict: a stack trace hands the code no function of ours.
 "use strict";
 // The code may replace any of these for its whole REPL: what follows keeps the ones the context started with.
-const {Array, Boolean, Error, Map, Math, Number, Object, Promise, Set, String, Symbol, TypeError, WeakMap, WeakSet} = globalThis;
+const {Array, Boolean, Error, Map, Math, Number, Object, Promise, RangeError, Set, String, Symbol, TypeError, WeakMap, WeakSet} = globalThis;
 const JSON = {parse: globalThis.JSON.parse, stringify: globalThis.JSON.stringify};
 const then = Promise.prototype.then;
+const mapEntries = Map.prototype.entries;
 const call = globalThis.__fuse_call;
 delete globalThis.__fuse_call;
 const acorn = globalThis.acorn;
@@ -140,8 +141,12 @@ const flat = (x) => x instanceof ShellOutput ? x.output : x;
 // One JSON form for the return value and console.log, for what JSON drops or refuses.
 let settlingPromise = false;
 const isThenable = (v) => v !== null && typeof v === "object" && typeof v.then === "function";
+const mapJson = (v) => {
+  const items = [...mapEntries.call(v)];
+  return items.every(([mk]) => typeof mk === "string") ? Object.fromEntries(items) : items;
+};
 const json = (k, v) => isThenable(v) ? (settlingPromise = true, "[object Promise]")
-  : v instanceof Error ? String(v) : v instanceof Map ? Object.fromEntries(v)
+  : v instanceof Error ? String(v) : v instanceof Map ? mapJson(v)
   : v instanceof Set ? [...v] : typeof v === "bigint" ? String(v) : v;
 // An object's entries as [label, text, key, multi-line]; keys JSON leaves out (undefined, functions) are left out.
 const fields = (v) => Object.entries(v).map(([k, x]) => isText(x) ? [`--- ${k} ---\n`, x, k, true] : [`${k}: `, JSON.stringify(x, json), k, false])
@@ -194,7 +199,7 @@ const shape = (v, budget, part) => {
 // Exit 1 that means "no match" or "they differ": only for one pipeline whose last
 // command is one of these (or after one simple `cd <dir> &&` when cd did not fail).
 // After any other && or ; an exit 1 may be an earlier command's.
-const NO_MATCH = /^(?:grep|egrep|fgrep|rg|find|diff|test|\[|git\s+(?:diff|grep))(?:\s|$)/;
+const NO_MATCH = /^(?:grep|egrep|fgrep|rg|diff|test|\[|git\s+(?:diff|grep))(?:\s|$)/;
 const CD_PREFIX = /^cd\s+(?:\S+)\s*&&\s*/;
 const CD_ERR = /\bcd:|no such file|not a directory|cannot find/i;
 const ROBOCOPY = /^robocopy(?:\.exe)?(?:\s|$)/i;
@@ -218,8 +223,9 @@ const stripSafeCd = (top, out) => {
 const noMatch = (command, code, out) => {
   const top = stripSafeCd(unquoted(String(command)), out);
   if (code !== 1 || /&&|\|\||[;&\n]/.test(top.replace(/[0-9]*>&[0-9]+/g, ""))) return false;
+  if (/^!(?:\s|$)/.test(top.trimStart())) return false;
   const parts = top.split("|").map((s) => s.trim()).filter(Boolean);
-  const last = (parts.length ? parts[parts.length - 1] : "").replace(/^(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, "");
+  const last = (parts.length ? parts[parts.length - 1] : "").replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, "");
   return NO_MATCH.test(last);
 };
 const okExitNote = (command, code, out) => {
@@ -535,9 +541,17 @@ const stackNow = (depth) => {
 // A promise an earlier run left in a top-level name (or up to NESTED_DEPTH levels into its value) gets one of our own
 // in its place when a run starts, which settles with it through functions: V8 ends an async stack there. Code behind
 // it that still goes then never has the run that awaits it on its stack, and stops as its own ended run does.
-const NESTED_DEPTH = 2, apart = new WeakSet();
+const NESTED_DEPTH = 2, apart = new WeakSet(), wrapped = new WeakMap();
 // Keep the callbacks from capturing a loop variable on every property scan.
-const wrapPromise = (p) => new Promise((res, rej) => { then.call(p, (x) => res(x), (e) => rej(e)); });
+const wrapPromise = (p) => {
+  let w = wrapped.get(p);
+  if (!w) {
+    w = new Promise((res, rej) => { then.call(p, (x) => res(x), (e) => rej(e)); });
+    wrapped.set(p, w);
+    apart.add(w);
+  }
+  return w;
+};
 const setApart = (holder, depth, scanned) => {
   // A shallower alias can reach promises beyond the first visit's depth limit.
   const previous = scanned.get(holder);
@@ -552,7 +566,6 @@ const setApart = (holder, depth, scanned) => {
       if (v === null || typeof v !== "object" || apart.has(v)) continue;
       if (Object.getPrototypeOf(v) === Promise.prototype) {
         holder[key] = wrapPromise(v);
-        apart.add(holder[key]);
       } else if (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v))) setApart(v, depth + 1, scanned);
     } catch (_) {}
   }
@@ -619,7 +632,7 @@ const helpers = (run, shells) => {
   // retry reuses them instead of calling again. Values past LAST_CALLS_CHARS are not kept.
   const subject = (a) => String(typeof a === "string" ? a : !plain(a) ? "" : a.path || a.pattern || a.command || a.query
     || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.task_id || a.id || a.prompt || "").slice(0, 200);
-  const send = async (name, args, st = activeState(), slot) => {
+  const send = async (name, args, st = activeState(), slot, meta) => {
     let bad;
     let raw = JSON.stringify(args === undefined ? {} : args, (k, v) => isThenable(v) ? (bad ??= k || "argument", undefined) : v);
     if (bad !== undefined) {
@@ -631,14 +644,22 @@ const helpers = (run, shells) => {
     if (bad !== undefined) throw new TypeError(`${name}: ${bad} is an unawaited Promise; await it first`);
     if (!reply.ok) throw new Error(reply.error);
     const value = reply.value;
+    if (meta && typeof reply.sha256 === "string") meta.sha256 = reply.sha256;
     // $'s result has exit_code and exitCode, so this one takes both too (exitCode left out of its JSON).
-    if (["run_terminal_command", "get_command_output", "monitor"].includes(name) && plain(value)) {
-      Object.defineProperty(value, "exitCode", {value: value.exit_code, writable: true, configurable: true});
-    }
+    const withExitCode = (obj) => {
+      if (["run_terminal_command", "get_command_output", "monitor"].includes(name) && plain(obj)) {
+        Object.defineProperty(obj, "exitCode", {value: obj.exit_code, writable: true, configurable: true});
+      }
+      return obj;
+    };
+    withExitCode(value);
     if (name !== "sleep" && name !== "exists") {
       const size = typeof value === "string" ? value.length : plain(value) && typeof value.output === "string" ? value.output.length : 0;
       st.kept += size;
-      st.results.push(st.kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args), value}
+      const keptValue = st.kept <= %LAST_CALLS_CHARS%
+        ? (value !== null && typeof value === "object" ? withExitCode(JSON.parse(JSON.stringify(value))) : value)
+        : undefined;
+      st.results.push(st.kept <= %LAST_CALLS_CHARS% ? {call: name, subject: subject(args), value: keptValue}
         : {call: name, subject: subject(args), value: undefined, dropped: true});
     }
     return value;
@@ -741,7 +762,8 @@ const helpers = (run, shells) => {
     if (typeof path !== "string" || !Number.isInteger(start) || !Number.isInteger(end) || typeof text !== "string")
       throw new Error("replaceLines takes (path, start, end, text, {expect?, host?}): whole line numbers from grep or a read, "
         + "and the new lines as one string, e.g. await replaceLines(\"a.py\", 10, 12, \"new lines\").");
-    const body = String(await h.read_file(Object.assign({path}, host)));
+    const readMeta = {};
+    const body = String(await send("read_file", Object.assign({path}, host), activeState(), undefined, readMeta));
     const lines = body.split("\n");
     const n = body === "" ? 0 : body.endsWith("\n") ? lines.length - 1 : lines.length;
     const shown = (a, b) => lines.slice(Math.max(0, a - 1), Math.min(n, b)).map((l, i) => (Math.max(1, a) + i) + ": " + l.replace(/\r$/, "")).join("\n");
@@ -762,8 +784,8 @@ const helpers = (run, shells) => {
     const count = (s) => { let c = 0; for (let i = body.indexOf(s); i >= 0 && c < 2; i = body.indexOf(s, i + 1)) c++; return c; };
     let lo = start - 1, hi = end, steps = 0;
     const old = () => lines.slice(lo, hi).join("\n");
-    // Context: a line at least when lines go in or out (so their newline goes with them), more until the old text is unique.
-    while ((hi === lo || (!fresh.length && lo === start - 1 && hi === end) || count(old()) !== 1) && (lo > 0 || hi < lines.length)) {
+    // Context: at least one neighbouring line on each side when available, more until the old text is unique.
+    while ((hi === lo || (lo === start - 1 && hi === end) || count(old()) !== 1) && (lo > 0 || hi < lines.length)) {
       if (++steps > 200) throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " are not unique enough to place safely; "
         + "use edit() with more context.");
       if (lo > 0) lo--;
@@ -779,12 +801,18 @@ const helpers = (run, shells) => {
     const before = old(), after = updated.join("\n");
     const done = {ok: true, from: start, to: start + fresh.length - 1};
     if (before === after) return done;
+    const guard = readMeta.sha256 ? {_expected_sha256: readMeta.sha256} : {};
     if (before === "") {
-      await h.write_file(Object.assign({path, content: after}, writeOptions(opts)));
+      try {
+        await send("write_file", Object.assign({path, content: after}, writeOptions(opts), guard));
+      } catch (e) {
+        throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " changed between its read and its edit (another "
+          + "edit in flight? await each edit before the next): " + String(e.message).split("\n")[0]);
+      }
       return done;
     }
     try {
-      await h.search_replace(Object.assign({path, old_string: before, new_string: after}, writeOptions(opts)));
+      await send("search_replace", Object.assign({path, old_string: before, new_string: after}, writeOptions(opts), guard));
     } catch (e) {
       throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " changed between its read and its edit (another "
         + "edit in flight? await each edit before the next): " + String(e.message).split("\n")[0]);
@@ -807,7 +835,15 @@ const helpers = (run, shells) => {
       text,
       lines: () => track(async () => { const l = (await text()).split("\n"); if (l.length && l[l.length - 1] === "") l.pop(); return l; }),
       json: () => track(async () => JSON.parse(await text())),
-      slice: (offset, limit) => h.read_file(Object.assign({path, offset: offset || 1}, limit ? {limit} : {}, host)),
+      slice: (offset, limit) => {
+        if (limit !== undefined && limit !== null) {
+          const n = Number(limit);
+          if (!Number.isFinite(n) || n < 0) return track(async () => { throw new RangeError("file().slice limit must be a non-negative number"); });
+          if (n === 0) return track(async () => "");
+          return h.read_file(Object.assign({path, offset: offset || 1, limit: Math.floor(n)}, host));
+        }
+        return h.read_file(Object.assign({path, offset: offset || 1}, host));
+      },
       exists: () => track(() => send("exists", Object.assign({path}, host))),
     };
   };
@@ -891,7 +927,7 @@ const __fuse_transform = (source) => {
         return "await on a plain string runs nothing; run a shell command with await sh(...) or await $`...`";
       }
     }
-    if (node.type === "MemberExpression" && node.object && node.object.type === "TemplateLiteral"
+    if (node.type === "MemberExpression" && !node.computed && node.object && node.object.type === "TemplateLiteral"
         && node.property && node.property.type === "Identifier"
         && ["then", "catch", "finally", "nothrow", "cwd", "timeout", "host", "env", "background", "text", "lines", "json"].includes(node.property.name)) {
       const first = (node.object.quasis && node.object.quasis[0] && node.object.quasis[0].value.raw) || "";
@@ -915,6 +951,32 @@ const __fuse_transform = (source) => {
   const bad = badAwait(ast);
   if (bad) return JSON.stringify({ok: false, reject: `SyntaxError: ${bad}`});
   const edits = [], hoisted = [], kept = [], declared = [];
+  const fnCounts = new Map(), earlyRead = new Set();
+  const collectIds = (node, out) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach((item) => collectIds(item, out)); return; }
+    if (node.type === "Identifier") { out.add(node.name); return; }
+    for (const k of Object.keys(node)) {
+      if (k === "loc" || (k === "label" && (node.type === "LabeledStatement" || node.type === "BreakStatement" || node.type === "ContinueStatement"))
+          || (k === "property" && node.type === "MemberExpression" && !node.computed)
+          || (k === "key" && node.type === "Property" && !node.computed && !node.shorthand)
+          || (k === "key" && (node.type === "MethodDefinition" || node.type === "PropertyDefinition") && !node.computed)) continue;
+      collectIds(node[k], out);
+    }
+  };
+  for (const s of ast.body) {
+    if (s.type === "FunctionDeclaration" && s.id && !LOCAL.has(s.id.name)) {
+      fnCounts.set(s.id.name, (fnCounts.get(s.id.name) || 0) + 1);
+    }
+  }
+  const hoistedFns = new Set();
+  for (const s of ast.body) {
+    if (s.type === "FunctionDeclaration" && s.id && !LOCAL.has(s.id.name)) {
+      if (earlyRead.has(s.id.name) || fnCounts.get(s.id.name) > 1) hoistedFns.add(s.id.name);
+    } else {
+      collectIds(s, earlyRead);
+    }
+  }
   for (const s of ast.body) {
     if (s.type === "VariableDeclaration") {
       const bound = s.declarations.flatMap((d) => names(d.id, []));
@@ -925,14 +987,25 @@ const __fuse_transform = (source) => {
       edits.push([s.start, s.declarations[0].start, ";" + code.slice(s.start + 1, s.declarations[0].start).replace(/[^\n]/g, " ")]);
       for (const d of s.declarations) {
         if (d.id.type === "ObjectPattern") edits.push([d.start, d.start, "("], [d.end, d.end, ")"]);
-        if (!d.init) edits.push([d.id.end, d.id.end, " = undefined"]);
+        if (!d.init) {
+          if (s.kind === "var" && d.id.type === "Identifier") {
+            const key = JSON.stringify(d.id.name);
+            edits.push([d.id.start, d.id.end, LOCAL.has(d.id.name) ? "void 0" : `(${key} in globalThis ? void 0 : (globalThis[${key}] = undefined))`]);
+          } else {
+            edits.push([d.id.end, d.id.end, " = undefined"]);
+          }
+        }
       }
       // An assignment can continue across a newline where a declaration ended (let x followed by [...]).
       if (code[s.end - 1] !== ";") edits.push([s.end, s.end, ";"]);
     } else if ((s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") && s.id && LOCAL.has(s.id.name)) {
       kept.push(s.id.name);
     } else if (s.type === "FunctionDeclaration" && s.id) {
-      hoisted.push(s.id.name);
+      if (hoistedFns.has(s.id.name)) {
+        if (!hoisted.includes(s.id.name)) hoisted.push(s.id.name);
+      } else {
+        edits.push([s.start, s.start, `;${s.id.name} = `], [s.id.start, s.id.end, ""], [s.end, s.end, ";"]);
+      }
       declared.push(s.id.name);
     } else if (s.type === "ClassDeclaration" && s.id) {
       edits.push([s.start, s.start, `;${s.id.name} = `], [s.end, s.end, ";"]);
@@ -979,7 +1052,8 @@ const __fuse_transform = (source) => {
   edits.map((e, i) => [...e, i]).sort((a, b) => b[0] - a[0] || b[3] - a[3])
     .forEach(([start, end, text]) => { out = out.slice(0, start) + text + out.slice(end); });
   // A statement first: a "use strict" the code starts with is then no directive, and its declarations can become globals.
-  const head = [";", ...hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`)].join(" ");
+  const sync = hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`).join(" ");
+  const head = hoisted.length ? `; ${sync} __h.__sync = () => { ${sync} };` : ";";
   return JSON.stringify({ok: true, code: out, head, shift, kept, names: declared, used});
 };
 
@@ -1084,12 +1158,13 @@ return {__fuse_transform, __fuse_run, __fuse_held, __fuse_end};
 # one line before the code: the code's line n is the script's line OFFSET + n.
 # Its helpers are its own (calls carry its number); `let` so code may reassign
 # one for itself.
-HEAD = "(async (__h) => { let {" + ", ".join(LOCAL) + "} = __h; return await (async () => {\n"
-TAIL = f"\n}})(); }})\n//# sourceURL=run-%RUN%/{SOURCE}"
+HEAD = "(async (__h) => { let {" + ", ".join(LOCAL) + "} = __h; try { return await (async () => {\n"
+TAIL = f"\n}})(); }} finally {{ if (__h.__sync) __h.__sync(); }} }})\n//# sourceURL=run-%RUN%/{SOURCE}"
 OFFSET = HEAD.count("\n")
 # A run's script is run-N/code.js to V8, so a call's stack names the runs it went
 # through (PRELUDE owner); positions leave the worker as code.js.
 _RUN_SOURCE = re.compile(rf"\brun-\d+/(?={re.escape(SOURCE)})")
+_LOG_RUN_SOURCE = re.compile(rf"(?:(?<=\bat )|(?<=\())run-\d+/(?={re.escape(SOURCE)}:\d+:\d+)")
 
 
 def _write(obj) -> None:
@@ -1155,7 +1230,7 @@ def _clip(outcome: dict) -> dict:
                 # The parent's note must not call what read_result keeps the whole value.
                 outcome["full_cut"] = True
     logs = outcome.get("logs")
-    logs = _RUN_SOURCE.sub("", "\n".join(str(item) for item in logs) if isinstance(logs, list) else "")
+    logs = _LOG_RUN_SOURCE.sub("", "\n".join(str(item) for item in logs) if isinstance(logs, list) else "")
     if len(logs) > LOG_CHARS:
         logs = logs[:LOG_CHARS] + f"\n[console output cut; {len(logs)} characters total]"
     outcome["logs"] = logs

@@ -78,12 +78,14 @@ def _monitor_trace_fields(rec: dict) -> dict:
     source = str(rec.get("source") or ("ws" if rec.get("url") else "command"))
     url = str(rec.get("url") or "")[:2000]
     pattern = str(rec.get("pattern") or "")[:200]
+    err = monitor.stderr_tail(rec).strip()
     return {
         "source": source,
         "event_count": int(rec.get("event_count") or 0),
         "url": url,
         "pattern": pattern,
         "max_events": int(rec.get("max_events") or 1),
+        "_fuse_stderr": err[-800:] if err else "",
     }
 
 

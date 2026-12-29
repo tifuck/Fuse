@@ -312,3 +312,13 @@ def test_watch_output_reaches_the_prompt_as_untrusted_data(fresh_db):
 
 def test_watch_event_displays_literal_angle_brackets_as_text():
     assert "Items &lt; 10" in schedules._event_block("Items < 10", "box")
+
+
+def test_enabled_clock_schedule_refuses_unreachable_next_fire(fresh_db):
+    uid = quick_user()
+    with clock("2026-12-29T00:00:00Z"):
+        item = make_schedule(uid, recur_kind="cron", cron_expr="0 9 */31 3 0", timezone="UTC")
+        assert item["next_fire_at"] == "2037-03-01T09:00:00Z"
+        with patch.object(schedules.cron, "next_fire", return_value=None), pytest.raises(schedules.ScheduleError, match="future run time"):
+            make_schedule(uid, recur_kind="cron", cron_expr="0 9 * * *", timezone="UTC")
+

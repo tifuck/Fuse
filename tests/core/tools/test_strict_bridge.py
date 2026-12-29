@@ -284,3 +284,22 @@ def test_long_waits_and_copies_pause_the_deadline_and_stay_in_foreground():
         assert trace["status"] == "done" and not trace.get("background"), text
         assert not moves.jobs and not moves.calls
         assert seen[1] == "create_artifact" and "ok:create_artifact" in text
+
+
+def test_monitor_stdout_containing_stderr_marker_is_not_misclassified():
+    from app.command_render import render
+
+    def answer(name, args):
+        err = "real warn" if args["id"] == "with_err" else ""
+        return render({"status": "completed", "id": args["id"], "out": "ready\n\n[stderr]\nstdout tail",
+                       "err": err, "exit_code": 0, "background": True, "kind": "monitor", "event_count": 1}, tool=name)
+
+    text, trace = run_code(
+        "return [await get_command_output('no_err'), await get_command_output('with_err')];",
+        Runner(answer),
+    )
+    assert trace["status"] == "done", text
+    no_err, with_err = json.loads(value_of(text))
+    assert no_err["output"] == "ready\n\n[stderr]\nstdout tail" and "stderr" not in no_err
+    assert with_err["output"] == "ready\n\n[stderr]\nstdout tail" and with_err["stderr"] == "real warn"
+

@@ -170,3 +170,66 @@ def test_sigkill_ended_kind_is_killed_not_cpu():
 
     assert code_mode._ended_kind("the system killed it (server out of memory, or its lifetime CPU limit)") == "killed"
     assert code_mode._ended_kind("it used its CPU limit") == "cpu"
+
+
+def test_replace_lines_rejects_shifted_or_substring_concurrent_edits():
+    for mutated in ("one\nnew\nold\n", "one\nold copy\n"):
+        files = Files(sample="one\nold\n")
+        orig_call = files.__call__
+
+        async def racing(name, args):
+            if name == "search_replace":
+                files.files["sample"] = mutated
+            return await orig_call(name, args)
+
+        text, trace = run_code("await replaceLines('sample', 2, 2, 'fixed', {expect: 'old'})", racing)
+        assert trace["status"] == "error" and "changed between its read and its edit" in text
+        assert files.files["sample"] == mutated
+
+
+def test_v8_repl_preserves_var_reassigned_fn_promise_aliases_maps_and_snapshots():
+    # Finding 8: non-string Map keys serialize as entry pairs without dropping collisions.
+    out = runs("new Map([[1, 'num'], ['1', 'str'], [{}, 'a'], [{}, 'b']])")
+    assert json.loads(out[0]) == [[1, "num"], ["1", "str"], [{}, "a"], [{}, "b"]]
+
+    # Finding 9 & 10: uninitialized var keeps its value; reassigned functions persist across snippets.
+    out = runs(
+        "var keep = 73; var keep; function f() { return 1; } const callF = () => f(); f = () => 2; [keep, f(), callF()]",
+        "[keep, f(), callF()]",
+        "const r = h(); function h() { return 5; } h = () => 9; [r, h()]",
+        "h()",
+    )
+    assert json.loads(out[0]) == [73, 2, 2]
+    assert json.loads(out[1]) == [73, 2, 2]
+    assert json.loads(out[2]) == [5, 9]
+    assert out[3] == "9"
+
+    # Finding 11: saved promise aliases stay identical after isolation.
+    out = runs("const p = Promise.resolve(42), q = p, box = {p}; 0", "[p === q, p === box.p, await p, await box.p]")
+    assert json.loads(out[1]) == [True, True, 42, 42]
+
+    # Finding 16 & 18: computed template indexing works; literal filenames in logs are untouched.
+    text, trace = run_code("const text = 1; log('run-42/code.js:22'); return `abc`[text];", Runner())
+    assert trace["status"] == "done" and value_of(text) == "b" and "run-42/code.js:22" in text
+
+    # Finding 7: mutating a returned tool object does not alter recovered output.
+    runner = Runner(command_answer(0, "real"))
+    text, trace = run_code("const r = await run_terminal_command('true'); r.exit_code = 17; r.output = 'fake'; return;", runner)
+    assert trace["status"] == "done"
+    recovered = json.loads(value_of(text).split("\n", 1)[1])
+    assert recovered["exit_code"] == 0 and recovered["output"] == "real"
+
+    # Finding 15: slice(offset, 0) returns empty string without reading the file; negative rejects.
+    runner = Runner()
+    out = runs("await file('a.txt').slice(1, 0)", "await file('a.txt').slice(1, -1).catch((e) => e.message)", runner=runner)
+    assert out[0] == "" and "non-negative" in out[1] and runner.calls == []
+
+    # Finding 3 in worker: negated commands and find exit 1 throw instead of resolving as no-match.
+    runner = Runner(command_answer(1, "err"))
+    out = runs(
+        "await sh('! test 2 -gt 1').catch((e) => e.message.split('\\n')[0])",
+        "await sh('find missing -name x').catch((e) => e.message.split('\\n')[0])",
+        runner=runner,
+    )
+    assert out[0] == "sh ! test 2 -gt 1: exited 1" and out[1] == "sh find missing -name x: exited 1"
+

@@ -22,6 +22,7 @@ import asyncio
 import collections
 import contextlib
 import dataclasses
+import hashlib
 import importlib.util
 import json
 import logging
@@ -390,7 +391,7 @@ SCHEMA = {
             "declare function sh(command: string, a?: {cwd?: string, timeout?: number, description?: string, "
             "host?: string, env?: string[], nothrow?: boolean}): Promise<string>; // the output text; throws (exit code, output) unless "
             "the command exits 0 (or nothrow: true), and the code stops there: for steps that must succeed before the next (edit, "
-            "test, commit); exit 1 from grep, rg, find, diff or test alone is no failure; sh`cmd ${x}` works like $\n"
+            "test, commit); exit 1 from grep, rg, diff or test alone is no failure; sh`cmd ${x}` works like $\n"
             "declare function read_result(id: string, a?: {offset?: number, limit?: number}): Promise<string>; "
             f"// the rest of an earlier result that was cut (the cut note names its id; kept {KEEP_S // 60} minutes): "
             "the text that run returned, so take only the part you need\n"
@@ -460,7 +461,7 @@ _HELPERS_FULL = (
     "/** The shell of the call's host. Each ${} value reaches the shell quoted as one argument (an array: one "
     "argument per item), so write ${x} bare, never inside quotes of your own; $.raw(s) splices s unquoted. "
     "$(command, ms) runs a plain string. A non-zero exit throws an Error carrying stdout and exitCode, unless "
-    ".nothrow(); exit 1 of a command line that is one grep, rg, find, diff, test or [ (no match, or a difference) "
+    ".nothrow(); exit 1 of a command line that is one grep, rg, diff, test or [ (no match, or a difference) "
     "resolves with a note instead. A command still running at its timeout (2 minutes unless .timeout(ms) says, up to "
     "10) moves to the background and resolves with exitCode null and running.id: its result arrives later as a "
     "command result, so do not run it again. */\n"
@@ -764,7 +765,7 @@ def subject(args: dict) -> str:
     return text[:80] + ("…" if len(text) > 80 else "")
 
 
-_SEARCHES = re.compile(r"^(?:grep|egrep|fgrep|rg|find|diff|test|\[|git\s+(?:diff|grep))(?:\s|$)")
+_SEARCHES = re.compile(r"^(?:grep|egrep|fgrep|rg|diff|test|\[|git\s+(?:diff|grep))(?:\s|$)")
 _CD_PREFIX = re.compile(r"^cd\s+\S+\s*&&\s*")
 _CD_ERR = re.compile(r"\bcd:|no such file|not a directory|cannot find", re.I)
 _ROBOCOPY = re.compile(r"^robocopy(?:\.exe)?(?:\s|$)", re.I)
@@ -804,14 +805,16 @@ def _unquoted(text: str) -> str:
 
 
 def no_match(command, exit_code, output: str = "") -> bool:
-    """Exit 1 of one pipeline whose last command is a search (grep, rg, find,
+    """Exit 1 of one pipeline whose last command is a search (grep, rg,
     diff, test, [, git diff or git grep), or after a simple `cd <dir> &&` that
     did not fail, or robocopy exit 1-7 (success). The same rule as $ and sh in
     the code (code_worker okExitNote)."""
     top = _strip_safe_cd(_unquoted(str(command)), output)
     if exit_code == 1 and not re.search(r"&&|\|\||[;&\n]", re.sub(r"[0-9]*>&[0-9]+", "", top)):
+        if re.match(r"^!(?:\s|$)", top.lstrip()):
+            return False
         parts = [part.strip() for part in top.split("|") if part.strip()]
-        last = re.sub(r"^(?:!\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*", "", parts[-1] if parts else "")
+        last = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*", "", parts[-1] if parts else "")
         if _SEARCHES.match(last):
             return True
     if type(exit_code) is int and 1 <= exit_code <= 7:
@@ -883,8 +886,16 @@ def _value(name: str, text: str, trace: dict):
     if name not in ("run_terminal_command", "monitor", "get_command_output"):
         return body
     stderr = ""
+    structured_stderr = "_fuse_stderr" in trace
     if name != "run_terminal_command" and "event_count" in trace:
-        body, _, stderr = body.partition("\n\n[stderr]\n")
+        if structured_stderr:
+            stderr = str(trace.get("_fuse_stderr") or "")
+            if stderr:
+                marker = "\n\n[stderr]\n" + stderr
+                if body.endswith(marker):
+                    body = body[:-len(marker)]
+        else:
+            body, _, stderr = body.partition("\n\n[stderr]\n")
     head, _, output = body.partition("\n\n")
     if trace.get("output_chars") == 0:
         # It printed nothing: "(no output)" is the model's placeholder, not the command's output.
@@ -903,7 +914,8 @@ def _value(name: str, text: str, trace: dict):
         # The rendered body mixes recent output with advice about joining the job.
         value["output"] = str(trace.get("output") or "")[-RUNNING_TAIL_CHARS:]
         ident = ident or trace.get("job_id") or trace.get("command_id") or trace.get("child_id")
-        stderr = stderr.partition("\nMatching stdout lines are injected")[0]
+        if not structured_stderr:
+            stderr = stderr.partition("\nMatching stdout lines are injected")[0]
     if stderr:
         value["stderr"] = stderr
     if name != "run_terminal_command":
@@ -1773,6 +1785,12 @@ class _Run:
             if name == "run_terminal_command" and isinstance(call_args, dict) and call_args.pop("nothrow", False):
                 # $`…`.nothrow() and sh(…, {nothrow}) send it; it is no argument of the tool.
                 self.nothrow.add(n)
+            expected_sha256 = None
+            if (name in ("write_file", "search_replace") and isinstance(call_args, dict)
+                    and "_expected_sha256" in call_args):
+                candidate = call_args.get("_expected_sha256")
+                if isinstance(candidate, str) and len(candidate) == 64 and all(c in "0123456789abcdef" for c in candidate):
+                    expected_sha256 = call_args.pop("_expected_sha256")
             if oversized:
                 message = ("Nothing sent. " + spawn_size_hint() if name == "spawn_subagent" else
                            f"{name}'s arguments are over {ARG_CHARS} characters; split the work into smaller calls.")
@@ -1794,6 +1812,8 @@ class _Run:
             elif self.received >= RESULT_BUDGET:
                 self.over_budget(n, name, host)
             else:
+                if expected_sha256 is not None:
+                    call_args["_expected_sha256"] = expected_sha256
                 self.started += 1
                 after, gate = [], []
                 if name in MUTATING:
@@ -1891,7 +1911,10 @@ class _Run:
         elif trace.get("status") in ("error", "interrupted"):
             body = {"ok": False, "error": _call_error(name, call_args, _unlabel(text, trace))}
         else:
-            body = {"ok": True, "value": _value(name, text, trace)}
+            val = _value(name, text, trace)
+            body = {"ok": True, "value": val}
+            if name == "read_file" and not probe and isinstance(val, str):
+                body["sha256"] = hashlib.sha256(val.encode("utf-8", "surrogatepass")).hexdigest()
             if name in ("web_search", "fetch_url"):
                 self.web = self.k.web = True
             if name in HISTORY_HELPERS:

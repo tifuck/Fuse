@@ -358,3 +358,29 @@ def test_a_stop_while_the_stream_read_unwinds_still_cancels_the_run():
         assert isinstance(outcome, asyncio.CancelledError)
 
     asyncio.run(body())
+
+
+def test_take_calls_reuses_existing_sibling_by_call_id_on_shared_index():
+    # Resent named delta for an earlier id on the same index must not duplicate the call.
+    calls = {}
+    for item in (
+        {"index": 0, "id": "A", "function": {"name": "read_file", "arguments": '{"path":"a"}'}},
+        {"index": 0, "id": "B", "function": {"name": "read_file", "arguments": '{"path":"b"}'}},
+        {"index": 0, "id": "A", "function": {"name": "read_file", "arguments": '{"path":"a"}'}},
+    ):
+        parsing._take_calls(calls, [item])
+    ordered = [calls[k] for k in sorted(calls)]
+    assert [(c["id"], c["function"]["arguments"]) for c in ordered] == [("A", '{"path":"a"}'), ("B", '{"path":"b"}')]
+
+    # Interleaved nameless fragments sharing index 0 route by call id.
+    calls = {}
+    for item in (
+        {"index": 0, "id": "A", "function": {"name": "read_file", "arguments": '{"path":"'}},
+        {"index": 0, "id": "B", "function": {"name": "read_file", "arguments": '{"path":"'}},
+        {"index": 0, "id": "A", "function": {"arguments": 'a"}'}},
+        {"index": 0, "id": "B", "function": {"arguments": 'b"}'}},
+    ):
+        parsing._take_calls(calls, [item])
+    ordered = [calls[k] for k in sorted(calls)]
+    assert [(c["id"], c["function"]["arguments"]) for c in ordered] == [("A", '{"path":"a"}'), ("B", '{"path":"b"}')]
+

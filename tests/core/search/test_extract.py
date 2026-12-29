@@ -203,3 +203,14 @@ def test_query_selects_the_relevant_section_with_an_offset_to_read_on():
     pricing = "# Intro\n\nGeneral words about the product.\n\n# Pricing\n\nThe pro plan costs $20 per month."
     assert "$20 per month" in best_excerpt(pricing, "pro plan price per month", 500)
     assert best_excerpt(pricing, "zzz unrelated", 40).startswith("# Intro"), "no match falls back to the opening"
+
+
+def test_json_extraction_preserves_exact_decimal_and_large_exponent_literals():
+    raw = '{"amount":90071992547409.93,"huge":1e400,"neg":-0.00,"empty":{},"arr":[]}'
+    out = extract_page(raw, content_type="application/json")
+    assert out.kind == "json"
+    assert "90071992547409.93" in out.text
+    assert "1e400" in out.text and "Infinity" not in out.text
+    assert "-0.00" in out.text
+    assert '"empty": {}' in out.text and '"arr": []' in out.text
+

@@ -159,3 +159,11 @@ def test_iso_without_an_offset_is_wall_time_in_the_given_zone():
     assert cron.parse_iso_utc("2026-11-20T09:00") == utc(2026, 11, 20, 9, 0)
     assert cron.parse_iso_utc("2026-11-20T09:00", "America/New_York") == utc(2026, 11, 20, 14, 0)
     assert cron.parse_iso_utc("2026-11-20T09:00Z", "America/New_York") == utc(2026, 11, 20, 9, 0)
+
+
+def test_sparse_dom_and_dow_cron_finds_next_fire_beyond_eight_years():
+    # March 1 on a Sunday: 2026-03-01, then 2037-03-01 (11-year gap).
+    assert cron.next_fire("0 9 */31 3 0", "UTC", utc(2026, 12, 29)) == utc(2037, 3, 1, 9, 0)
+    # Unreachable date still returns None quickly.
+    assert cron.next_fire("0 0 31 2 *", "UTC", utc(2026, 12, 29)) is None
+

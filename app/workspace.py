@@ -6,6 +6,7 @@ import base64
 import codecs
 import contextlib
 import functools
+import hashlib
 import json
 import logging
 import ntpath
@@ -3656,6 +3657,9 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
     size = len(content.encode("utf-8"))
     if size > 400_000:
         raise WorkspaceError("content exceeds 400000 UTF-8 bytes; split the write")
+    expected_sha256 = args.get("_expected_sha256")
+    if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
+        expected_sha256 = None
     if await _is_agent(user_id, host_id):
         existed = old_size = None
         from .permissions import in_fuse_temp
@@ -3665,7 +3669,7 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
         if receipt_requested:
             payload["receipt"] = True
         # Fuse temp directories still need the private-parent ownership checks.
-        probe = not receipt_requested or in_fuse_temp(path, windows)
+        probe = not receipt_requested or in_fuse_temp(path, windows) or expected_sha256 is not None
         info = await _agent_probe_file(user_id, host_id, path, windows=windows) if probe else None
         if info is not None:
             if info.get("kind") == "dir":
@@ -3674,6 +3678,14 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
             old_size = info.get("size")
             if info.get("parent") == "dmiss":
                 await _agent_mkdir_parent(user_id, host_id, path, windows=windows)
+        if expected_sha256 is not None:
+            if expected_sha256 == hashlib.sha256(b"").hexdigest():
+                if info is None or info.get("kind") != "file" or info.get("size") != 0:
+                    raise _changed_during_edit(path)
+            else:
+                current, _ = await _read_raw(user_id, host_id, alias, {"path": path}, root, windows=windows, max_chars=_RAW_READ_MAX)
+                if hashlib.sha256(current.encode("utf-8", "surrogatepass")).hexdigest() != expected_sha256:
+                    raise _changed_during_edit(path)
 
         async def attempt() -> dict:
             try:
@@ -3723,9 +3735,20 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
         if attrs is not None and stat.S_ISLNK(attrs.permissions or 0):
             raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
         expected = _sftp_version(attrs) if attrs is not None else None
+        prior = None
+        if expected_sha256 is not None:
+            if attrs is None or not stat.S_ISREG(attrs.permissions or 0):
+                raise _changed_during_edit(path)
+            if getattr(attrs, "size", 0) and attrs.size > _REPLACE_FILE_MAX:
+                raise _changed_during_edit(path)
+            async with asyncio.timeout(30):
+                async with _sftp_handle(sftp, path, "rb") as handle:
+                    prior = await handle.read(_REPLACE_FILE_MAX + 1)
+            if hashlib.sha256(prior).hexdigest() != expected_sha256:
+                raise _changed_during_edit(path)
         data = content.encode()
         try:
-            await _sftp_publish(user_id, host_id, sftp, path, data, attrs=attrs, expected=expected)
+            await _sftp_publish(user_id, host_id, sftp, path, data, attrs=attrs, expected=expected, prior=prior)
         except WorkspaceError as exc:
             if attrs is not None or not exc.detail.startswith("parent directory"):
                 raise
@@ -3792,7 +3815,14 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
     kept = [n for n in range(1, total + 1) if n not in skipped]
     skip_note = (f"\n(Skipped edit{'s' if len(skipped) > 1 else ''} {', '.join(map(str, skipped))} of {total}: "
                  "its old_string and new_string are identical.)" if skipped else "")
+    expected_sha256 = args.get("_expected_sha256")
+    if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
+        expected_sha256 = None
     if await _is_agent(user_id, host_id):
+        if expected_sha256 is not None:
+            current, _ = await _read_raw(user_id, host_id, alias, {"path": path}, root, windows=windows, max_chars=_RAW_READ_MAX)
+            if hashlib.sha256(current.encode("utf-8", "surrogatepass")).hexdigest() != expected_sha256:
+                raise _changed_during_edit(path)
         if multi and len(edits) > 1 and not await _connector_supports(user_id, host_id, "multi_edit"):
             raise await _outdated_connector(user_id, host_id, "Several edits in one call")
         payload: dict = {"path": path}
@@ -3926,6 +3956,8 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
             if _sftp_transport_error(exc):
                 raise
             raise _sftp_error(exc, path, "edit") from exc
+        if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+            raise _changed_during_edit(path)
         encoded, count, snippet, preview = await asyncio.to_thread(_prepare_ssh_edit, path, data, edits, kept, total)
         await _sftp_publish(user_id, host_id, sftp, path, encoded, attrs=attrs, expected=expected, prior=data)
     label = f"updated {path} ({count} replacement{'s' if count != 1 else ''}"

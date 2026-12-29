@@ -231,15 +231,18 @@ def test_a_change_on_the_bound_host_does_not_wait_for_one_on_another_host():
 
 def test_exit_1_of_a_lone_search_is_no_match_and_does_not_stop_later_changes():
     for command in ("grep foo a.txt", "cat a | grep x", "grep x a 2>&1", "grep 'a;b' f", 'grep "a|b" f',
-                    "grep a\\;b f", "! LC_ALL=C grep x f", "FOO='a b' rg x", "git diff --quiet", "[ -f a ]",
-                    "test -f a", "find . -name x", "diff a b", "fgrep x f", "git  grep x"):
+                    "grep a\\;b f", "LC_ALL=C grep x f", "FOO='a b' rg x", "git diff --quiet", "[ -f a ]",
+                    "test -f a", "diff a b", "fgrep x f", "git  grep x"):
         assert code_mode.no_match(command, 1), command
     for command in ("grep x a | wc -l", "grep x a && echo y", "grep x a; true", "grep x a || true", "grep x a &",
-                    "grep x\nls", "make test", "grepx a", "git log", 'grep "x" a; grep y b'):
+                    "grep x\nls", "make test", "grepx a", "git log", 'grep "x" a; grep y b',
+                    "! test 2 -gt 1", "! LC_ALL=C grep x f", "! cat a | grep x", "find . -name x"):
         assert not code_mode.no_match(command, 1), command
     assert not code_mode.no_match("grep foo a.txt", 2) and not code_mode.no_match(None, 1)
     trace = {"status": "done", "exit_code": 1}
     assert code_mode._failure("run_terminal_command", trace, {"command": "grep x a"}) == ""
+    assert code_mode._failure("run_terminal_command", trace, {"command": "! test 2 -gt 1"}) == "exited 1"
+    assert code_mode._failure("run_terminal_command", trace, {"command": "find missing -name x"}) == "exited 1"
     assert code_mode._failure("run_terminal_command", trace, {"command": "make"}) == "exited 1"
 
 
