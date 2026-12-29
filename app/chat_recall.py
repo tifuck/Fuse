@@ -283,7 +283,7 @@ def _turn(conn, uid, tid, rows, start, index, total, masks, previous=False):
     if not isinstance(reply, dict) or reply.get("role") != "assistant":
         reply = {}
     model = safe(masks, reply.get("model"))
-    at = msg.get("endedAt") or reply.get("endedAt")
+    at = reply.get("endedAt")
     return {"model": model if model and len(model) <= 200 else None,
             "at": at if isinstance(at, str) and len(at) <= 64 and chat_schema._ENDED_AT.fullmatch(at) else None}
 
@@ -402,13 +402,19 @@ def _matcher(query, match):
         return match_pattern
     if match != "phrase" and len(query.split()) > 8:
         raise ValueError("use 1 to 8 words or match=phrase for a longer literal")
-    words = [query.strip().lower()] if match == "phrase" else chat_threads.search_words(query)
+    raw_words = [query.strip()] if match == "phrase" else list({w.casefold(): w for w in query.split()}.values())
+    patterns = [regex.compile(regex.escape(word), regex.IGNORECASE) for word in raw_words]
 
     def literal(text):
-        lower = text.lower()
-        found = [(i, word) for word in words if (i := lower.find(word)) >= 0]
-        if found and (match == "any" or len(found) == len(words)):
-            return *min(found), sum(lower.count(word) for _, word in found)
+        found = []
+        for pat in patterns:
+            hits = pat.finditer(text)
+            first = next(hits, None)
+            if first is not None:
+                found.append((first.start(), first[0], 1 + sum(1 for _ in hits)))
+        if found and (match == "any" or len(found) == len(patterns)):
+            anchor = min(found, key=lambda item: item[0])
+            return anchor[0], anchor[1], sum(item[2] for item in found)
 
     return literal
 

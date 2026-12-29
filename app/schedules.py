@@ -593,6 +593,8 @@ def _normalize(user_id: int, raw: dict, *, existing: dict | None = None, conn=No
         item["next_fire_at"] = existing["next_fire_at"]
     else:
         item["next_fire_at"] = _compute_first(item)
+    if item["enabled"] and not item["paused"] and item["recur_kind"] != "watch" and not item["next_fire_at"]:
+        raise ScheduleError("could not find a future run time for this schedule")
     if ends_at and item["next_fire_at"] and item["next_fire_at"] > ends_at:
         raise ScheduleError("ends_at is before the first run")
     return item

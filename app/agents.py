@@ -163,12 +163,18 @@ def _match_score(item: dict, q: str, providers: set[str]) -> int | None:
         return 3
     if q in blob or (q_compact and q_compact in compact):
         return 4
-    tokens = [t.replace(".", "") for t in q.split("-") if len(t) >= 2]
-    if len(tokens) > 1 and all(t in compact for t in tokens):
-        return 4
-    if tokens and all(t in compact for t in tokens):
-        return 4
-    return None
+    tokens = [t for t in q.split("-") if t and (len(t) >= 2 or t.isdigit())]
+    if not tokens:
+        return None
+    for tok in tokens:
+        if tok[0].isdigit() and all(ch.isdigit() or ch == "." for ch in tok):
+            # Match version tokens on numeric boundaries so `gpt-5` never matches `gpt-4.1` or `gpt-4.5`.
+            pat = r"(?<![0-9.])" + r"[.-]".join(re.escape(part) for part in tok.split(".") if part) + r"(?![0-9])"
+            if not re.search(pat, blob):
+                return None
+        elif tok.replace(".", "") not in compact:
+            return None
+    return 4
 
 
 def _match_entries(entries: list[dict], query: str) -> list[dict]:

@@ -174,13 +174,16 @@ def next_fire(expr: str, tz_name: str, after_utc: datetime) -> datetime | None:
     if after_utc.tzinfo is None:
         after_utc = after_utc.replace(tzinfo=timezone.utc)
     cursor = (after_utc.replace(second=0, microsecond=0) + timedelta(minutes=1))
-    # At least one leap day lies within 8 years (e.g. 2096-02-29 -> 2104-02-29).
-    limit = after_utc + timedelta(days=366 * 8)
+    # Leap days and weekday alignments repeat on a 28-year cycle (up to 40 years
+    # across a non-leap century such as 2096-02-29 -> 2136-02-29 for a fixed weekday).
+    limit = after_utc + timedelta(days=366 * 40)
     while cursor <= limit:
         local = cursor.astimezone(tz)
         if fixed and _gap_had_slot(cursor, local, tz, fields, date_or):
             return cursor
-        if local.month not in month or not _date_ok(local, dom, dow, date_or):
+        if local.month not in month:
+            wall = datetime(local.year + (local.month == 12), 1 if local.month == 12 else local.month + 1, 1)
+        elif not _date_ok(local, dom, dow, date_or):
             wall = datetime(local.year, local.month, local.day) + timedelta(days=1)
         elif local.hour not in hour:
             # A shift can start partway through this hour (e.g. Chatham
@@ -193,10 +196,12 @@ def next_fire(expr: str, tz_name: str, after_utc: datetime) -> datetime | None:
             continue
         else:
             return cursor
-        # Skip whole days/hours that cannot match. A jump whose target falls in
-        # a DST gap has no local instant, so step a minute instead; the loop
-        # re-derives local fields and jumps again past the gap.
+        # Skip whole days/months that cannot match. A jump whose target falls in
+        # a DST gap has no local instant, so land one minute before the gap (or
+        # step a minute) so the next iteration crosses the gap and catches up fixed slots.
         nxt = _local_utc(wall, tz)
+        if nxt is None:
+            nxt = _local_utc(wall - timedelta(minutes=1), tz)
         cursor = nxt if nxt is not None and nxt > cursor else cursor + timedelta(minutes=1)
     return None
 
