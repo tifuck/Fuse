@@ -58,6 +58,7 @@ function toolStateHtml(running, failed, interrupted, statusLabel) {
 function toolOpenHtml(kind, id) {
     if (!id) return '<span class="chat-step-open is-empty" aria-hidden="true">Open</span>';
     const attr = kind === "artifact" ? "data-open-artifact" : "data-open-agent";
+    if (kind === "agent") return `<button type="button" class="chat-step-open" data-open-agent="${deps.escapeHtml(id)}" aria-label="Open subagent">Open&nbsp;↗</button>`;
     return `<button type="button" class="chat-step-open" ${attr}="${deps.escapeHtml(id)}" aria-label="Open ${kind === "artifact" ? "artifact" : "subagent"}">Open${(`<span class="chat-open-target">&nbsp;${kind === "artifact" ? "artifact" : "subagent"} ↗</span>`)}</button>`;
   }
 

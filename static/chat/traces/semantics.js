@@ -312,10 +312,11 @@ function reportStepTrace(report) {
   };
 }
 
-// A wait is a snapshot. Only a wait that actually received the result takes
+// A wait is a snapshot. Only a call that actually received the result takes
 // the place of a delivery. Never infer it from the launch's later state.
 export function waitResult(trace) {
-  const agent = trace.name === "get_subagent_output";
+  const foreground = trace.name === "spawn_subagent" && !toolBackground(trace) && !trace.steered;
+  const agent = foreground || trace.name === "get_subagent_output";
   if (!agent && trace.name !== "get_command_output") return null;
   const id = executionIdentity(trace);
   if (!id || !SETTLED_TOOL_STATUS.has(trace.status) || executionPending(trace) || trace.kind === "not_run") return null;
@@ -325,7 +326,7 @@ export function waitResult(trace) {
     const start = text.indexOf('<task id="');
     if (start >= 0 && !text.startsWith(`<task id="${id}"`, start)) return null;
     const report = start < 0 ? null : parseTaskReport({ id, text: text.slice(start) });
-    if (executionPending(report) || (!report && trace.preview === "still running")) return null;
+    if (executionPending(report) || (!report && (foreground || trace.preview === "still running"))) return null;
     // Older waits have just a summary. A lookup error or interrupted wait
     // without a child result stays a tool error or interruption.
     if (!report && !state && (trace.status !== "done" || !trace.summary)) return null;
@@ -359,6 +360,22 @@ export function spawnCounts(traces) {
   }
   return [...counts].filter(([, n]) => n).sort(([a, n], [b, m]) =>
     Number(a.startsWith("could not")) - Number(b.startsWith("could not")) || m - n);
+}
+
+// The script footer includes calls omitted from the tree. Keep its totals,
+// but split the single spawn tool by what it actually did.
+export function scriptCallCounts(footer, calls) {
+  const counts = new Map(footer);
+  for (const { trace } of calls) {
+    const name = trace.backgroundResult && !trace.agentReport ? "get_command_output" : trace.name;
+    if (!footer.length) counts.set(name, (counts.get(name) || 0) + 1);
+    if (name !== "spawn_subagent" || !counts.get(name)) continue;
+    const action = spawnAction(trace);
+    if (action !== "steered" && action !== "resumed") continue;
+    counts.set(name, counts.get(name) - 1);
+    counts.set(action, (counts.get(action) || 0) + 1);
+  }
+  return [...counts].filter(([, n]) => n);
 }
 
 export function resultLabel(trace) {

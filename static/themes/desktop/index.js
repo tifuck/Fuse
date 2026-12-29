@@ -38,7 +38,7 @@ export function createDesktopTheme(runtime) {
   // keeps its failure. Only the row drawers get this; live state reads the real one.
   const rowPresentation = (trace, live) => {
     const p = runtime.toolPresentation(trace, live);
-    return trace?.name === "spawn_subagent" && !(p.failed && (!trace.child_id || trace.kind === "steer_failed"))
+    return trace?.name === "spawn_subagent" && !trace.agentReport && !(p.failed && (!trace.child_id || trace.kind === "steer_failed"))
       ? { ...p, running: false, failed: false, interrupted: false, warning: false, statusLabel: "Done", state: "done" } : p;
   };
   Object.assign(theme, createProviderError({
@@ -452,7 +452,7 @@ export function createDesktopTheme(runtime) {
     get toolBackground() { return runtime.toolBackground; },
     get toolHeadHtml() { return theme.toolHeadHtml; },
     get toolKey() { return runtime.toolKey; },
-    get toolPresentation() { return runtime.toolPresentation; },
+    get toolPresentation() { return rowPresentation; },
     get toolStepHtml() { return theme.toolStepHtml; },
     get tracesSig() { return runtime.tracesSig; },
   }));

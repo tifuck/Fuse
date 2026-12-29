@@ -77,6 +77,9 @@ test('a steer stays distinct from a new leg after events, settlement and saving'
     [['steered', 2], ['started', 1], ['resumed', 1], ['could not steer', 1]]);
   assert.equal(sem.spawnAction({ ...start, status: 'interrupted' }), 'stopped');
   assert.equal(sem.spawnAction({ status: 'running' }), 'starting');
+  assert.deepEqual(sem.scriptCallCounts([['spawn_subagent', 3], ['read_file', 25]],
+    [{ trace: steer }, { trace: { ...start, resumed: true } }]),
+    [['spawn_subagent', 1], ['read_file', 25], ['steered', 1], ['resumed', 1]]);
 });
 
 test('write sizes use the new file in the receipt, or the complete UTF-8 body', () => {
@@ -204,6 +207,35 @@ test('a joined subagent carries the same report as delivery, not the preview or 
   assert.equal(sem.waitResult({ ...trace, output: text.replace('completed', 'running') }), null);
   assert.equal(sem.waitResult({ ...trace, child_id: 'other' }), null);
   assert.equal(trace.name, 'get_subagent_output');
+  const foreground = { ...trace, name: 'spawn_subagent', output: text };
+  assert.equal(sem.waitResult(foreground).summary, 'Full\nreport');
+  assert.equal(sem.waitResult({ ...foreground, output: '' }), null);
+  assert.equal(sem.waitResult({ ...foreground, background: true }), null);
+});
+
+test('a receipt identifies its generation even if a resumed child reports the same text', () => {
+  const report = id => `<task id="c" state="completed"><task_generation>${id}</task_generation><task_result>Ready</task_result></task>`;
+  const wake = ['one', 'one', 'two'].map(id => ({ role: 'user', auto: true, content: report(id) }));
+  sem.foldAutoCommandResults(wake);
+  assert.deepEqual(wake.map(msg => !!msg.autoSteps[0].repeat), [false, true, false]);
+  const join = sem.waitResult({ name: 'get_subagent_output', child_id: 'c', status: 'done', output: report('two') });
+  assert.equal(join.generation, 'two');
+  assert.equal(join.summary, 'Ready');
+});
+
+test('nested waits keep their place and outcome, early snapshots stay historical', () => {
+  const { createRowEntry } = require('../../static/chat/traces/rows.js');
+  const agent = { name: 'get_subagent_output', child_id: 'a', status: 'done', preview: 'still running' };
+  const join = { name: 'get_subagent_output', child_id: 'a', status: 'done', summary: 'Done' };
+  const command = { name: 'get_command_output', parent: 's', command_id: 'j', status: 'done', state: 'completed', exit_code: 4 };
+  const row = createRowEntry({ messages: [{ tools: [agent, join, command] }], toolPresentation: merge().toolPresentation });
+  const nested = row({ trace: command }, 2);
+  assert.equal(nested.type, 'tool');
+  assert.equal(nested.trace.parent, 's');
+  assert.equal(nested.trace.backgroundResult, true);
+  assert.equal(sem.resultLabel(nested.trace), 'exit 4');
+  assert.equal(row({ trace: agent }, 0).trace.waitEnded, true);
+  assert.equal(agent.waitEnded, undefined);
 });
 
 test('pending, missing and abandoned waits never turn into completions', () => {

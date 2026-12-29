@@ -1,4 +1,5 @@
-import { resultLabel, toolTitle, writeSize } from '../../chat/traces/semantics.js';
+import { scriptCallCounts, toolTitle, writeSize } from '../../chat/traces/semantics.js';
+import { nestedResultHtml } from '../agent-report.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
@@ -300,6 +301,7 @@ const CODE_CALL_WORDS = {
     list_dir: ["listed", "directory", "directories"], search_replace: ["edited", "file", "files"], write_file: ["wrote", "file", "files"], copy_file: ["copied", "file", "files"],
     run_terminal_command: ["ran", "shell command", "shell commands"], read_result: ["read", "kept result", "kept results"],
     web_search: ["ran", "web search", "web searches"], fetch_url: ["read", "web page", "web pages"],
+    steered: ["steered", "subagent", "subagents"], resumed: ["resumed", "subagent", "subagents"],
     spawn_subagent: ["started", "subagent", "subagents"], get_subagent_output: ["waited for", "subagent", "subagents"],
   };
 // An opened shell row's first lines: the command, "$ " before its first
@@ -314,7 +316,7 @@ function consoleCommandHtml(trace) {
 function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const { running, failed, interrupted } = presentation;
     const parts = deps.codeRunParts(trace);
-    const counts = parts.calls.length ? parts.calls : [...calls.reduce((m, c) => m.set(c.trace.name, (m.get(c.trace.name) || 0) + 1), new Map())];
+    const counts = scriptCallCounts(parts.calls, calls);
     const total = counts.reduce((n, [, k]) => n + k, 0);
     const merged = new Map();
     for (const [name, n] of counts) {
@@ -345,7 +347,10 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // One line per call: the call, then how it ended; a long command is cut
     // on its line and wraps whole when the row opens.
     // The last row of a level closes the branch (└); the rest continue it (├).
-    const tree = (list) => list.map((r, i) => row(r.key, i === list.length - 1 ? "└" : "├", r.head, r.body, r.state, r.tool, r.title)).join("");
+    const tree = (list) => list.map((r, i) => {
+      const branch = i === list.length - 1 ? "└" : "├";
+      return r.result ? nestedResultHtml(r, branch, openMap, deps) : row(r.key, branch, r.head, r.body, r.state, r.tool, r.title);
+    }).join("");
     const callRow = (c) => ({ key: c.key, ...consoleTreeCall(c.trace, live) });
     const items = [];
     for (let at = 0; at < calls.length;) {
@@ -475,10 +480,13 @@ function consoleWithTruncNote(trace, html) {
 // on its line, opened or not; the open prints it whole above its output.
 function consoleTreeCall(trace, live) {
     const p = deps.toolPresentation(trace, live);
-    if (trace.agentReport) {
-      const head = deps.consoleCallHtml(trace, p, false) + `<span class="chat-console-dim chat-console-codemeta">${resultLabel(trace)}</span>`;
-      const body = consoleDetailHtml({ ...trace, output: trace.summary }, false, false) + consoleTruncationNote(trace);
-      return { head, body, state: p.state, tool: trace.name, title: trace.description };
+    if (trace.backgroundResult) {
+      const head = deps.consoleCallHtml(trace, p, false);
+      const title = trace.agentReport ? trace.description || deps.agentSubject(trace) || "subagent" : toolTitle(trace, trace.description);
+      const body = trace.agentReport
+        ? consoleDetailHtml({ ...trace, output: trace.summary }, false, false) + consoleTruncationNote(trace)
+        : consoleCommandHtml(trace) + consoleFold(trace, p, false).full;
+      return { head, body, state: p.state, tool: trace.name, title, result: trace };
     }
     const state = consoleCallState(trace, p);
     const fold = p.running ? null : consoleFold(trace, p, false);
@@ -753,7 +761,7 @@ function consoleResultLine(trace, presentation) {
       // returned while its child was still going is stored done with
       // execution_status running (chat_runtime rewrites the call, not the
       // child). Same signal the bash Wait reads; "finished" here is a lie.
-      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") return "Still running";
+      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") return trace.waitEnded ? "Was still running" : "Still running";
       const took = consoleDurationLabel(trace);
       const verb = presentation.failed ? "Failed" : presentation.interrupted ? "Stopped" : "Finished";
       return took ? `${verb} in ${took}` : verb;

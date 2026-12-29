@@ -128,7 +128,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     if (trace.startedOnly) return { status: name === "monitor" ? "" : "in the background", preview: "", full: "" };
     if (interrupted && !running) return ccInterruptedFold(trace, name === "run_terminal_command");
     if (name === "get_subagent_output" && (running || (!failed && (deps.executionPending(trace) || trace.preview === "still running")))) {
-      return { status: running ? "Waiting for the agent…" : "Still running", preview: "", full: "" };
+      return { status: running ? "Waiting for the agent…" : trace.waitEnded ? "Was still running" : "Still running", preview: "", full: "" };
     }
     // Wait (Fuse's get_command_output) blocks on a background command; a terminal
     // agent has no such call, so it reads as what it does.

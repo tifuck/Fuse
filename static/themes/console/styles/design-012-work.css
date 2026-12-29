@@ -322,6 +322,18 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   white-space: nowrap;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle { cursor: pointer; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-result {
+  & > .chat-step-main > .chat-step-head { display: flex; align-items: baseline; gap: 1ch; }
+  & > .chat-step-main > .chat-step-head > .chat-step-toggle { flex: 0 1 auto; min-width: 0; width: auto; }
+  & .chat-report-state { color: var(--mute); flex: none; }
+  &.is-error .chat-report-state { color: var(--fault); }
+  &.is-interrupted .chat-report-state { color: var(--status-live); }
+  & .chat-step-head > .chat-step-open { all: unset; display: block; font: inherit; color: var(--mute); cursor: pointer; flex: none; }
+  & .chat-step-open:is(:hover, :focus-visible) { color: var(--brass); text-decoration: underline; }
+  & .chat-report-counts { display: flex; margin-left: 2.06ch; gap: 1ch; color: var(--mute); overflow-wrap: anywhere; }
+  & .chat-report-counts:has(> :empty) { display: none; }
+  & .chat-report-counts:not(:has(> :empty)) + .chat-step-reveal > .chat-step-reveal-inner::before { visibility: hidden; }
+}
 /* One single line per tree call at every width, folded or opened: the call
    and its meta each ellipsize on their own row instead of wrapping onto a fake
    second line. */

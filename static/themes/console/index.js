@@ -37,7 +37,7 @@ export function createConsoleTheme(runtime) {
   // keeps its failure. Only the row drawers get this; live state reads the real one.
   const rowPresentation = (trace, live) => {
     const p = runtime.toolPresentation(trace, live);
-    return trace?.name === "spawn_subagent" && !(p.failed && (!trace.child_id || trace.kind === "steer_failed"))
+    return trace?.name === "spawn_subagent" && !trace.agentReport && !(p.failed && (!trace.child_id || trace.kind === "steer_failed"))
       ? { ...p, running: false, failed: false, interrupted: false, warning: false, statusLabel: "Done", state: "done" } : p;
   };
   Object.assign(theme, createProviderError({
@@ -182,6 +182,7 @@ export function createConsoleTheme(runtime) {
     get toolPresentation() { return rowPresentation; },
   }));
   Object.assign(theme, createToolResults({
+    get agentsRows() { return runtime.agentsRows; },
     get ccExitMeaning() { return theme.ccExitMeaning; },
     get ccNotRun() { return theme.ccNotRun; },
     get providerErrorLine() { return theme.providerErrorLine; },
