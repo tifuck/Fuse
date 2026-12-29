@@ -553,3 +553,14 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & li.chat-step.is-console-call.is-error .chat-console-hang-body > .chat-console-result-text,
   & li.chat-step.is-console-call > .chat-step-main .chat-console-lines.is-error { font-style: italic; padding-inline-end: 0.2em; }
 }
+
+/* Structured lists (hosts, skills, tools, models, agents, memories): one aligned ├ / └ tree. */
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
+  & .chat-kv-list { display: grid; grid-template-columns: auto max-content minmax(0, 1fr); gap: 0; min-width: 0; font: var(--tl-fs)/1.6 var(--mono); white-space: nowrap; }
+  & .chat-console-out.is-structured .chat-kv-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; gap: 0; padding: 0; min-width: 0; font: inherit; }
+  & .chat-kv-branch { grid-column: 1; padding-right: 1ch; color: var(--tl-dim); user-select: none; }
+  & .chat-kv-title { grid-column: 2; display: inline-flex; align-items: center; gap: 0.5ch; max-width: 24ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--mist); font-weight: 500; }
+  & .chat-kv-detail { grid-column: 3; min-width: 0; padding-left: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); font: inherit; }
+  & .chat-kv-more { grid-column: 2 / -1; color: var(--tl-dim); }
+  & .chat-console-codecall > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner:has(> .chat-console-out.is-structured > .chat-kv-list) { border-left: 0 !important; padding-left: 0 !important; margin-left: 0.4rem !important; }
+}

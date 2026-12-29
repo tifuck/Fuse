@@ -92,9 +92,20 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 /* A thought's headings and bold stand out. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-thought :is(strong, b, h1, h2, h3, h4, h5, h6) { font-weight: 700; }
 
-/* A list row keeps its name; its details give way first on a narrow screen. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-title { flex: 0 0 auto; max-width: 70%; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Structured lists (hosts, skills, tools, models, agents, memories) draw as
+   one aligned ├ / └ tree, matching grouped Skill(N skills) rows. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-list { display: grid; grid-template-columns: auto max-content minmax(0, 1fr); gap: 0; width: auto; min-width: 0; font: var(--console-type)/var(--console-leading) var(--mono); white-space: nowrap; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-out.is-structured .chat-kv-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; gap: 0; padding: 0; min-width: 0; font: var(--console-type)/var(--console-leading) var(--mono); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-branch { grid-column: 1; padding-right: 1ch; color: color-mix(in srgb, var(--mist) 40%, var(--ink)); user-select: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-title { grid-column: 2; display: inline-flex; align-items: center; gap: 0.5ch; max-width: 34ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--mist); font-weight: 700; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-detail { grid-column: 3; min-width: 0; padding-left: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--mist) 58%, var(--ink)); font: inherit; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-kv-more { grid-column: 2 / -1; color: color-mix(in srgb, var(--mist) 42%, var(--ink)); }
+/* The list supplies its own ├ / └ branches; drop the redundant outer └. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-body-only.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-out.is-structured > .chat-kv-list) { grid-template-columns: minmax(0, 1fr); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-body-only.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-out.is-structured > .chat-kv-list) > .chat-console-branch { display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-body-only.is-expanded:has(> .chat-console-hang-body > .chat-console-full > .chat-console-out.is-structured > .chat-kv-list) > .chat-console-hang-body > .chat-console-full > .chat-console-out.is-structured { margin-top: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner:has(> .chat-console-out.is-structured > .chat-kv-list) { padding-left: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner:has(> .chat-console-out.is-structured > .chat-kv-list)::before { content: none; }
 
 /* A delivered subagent report's code spans. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-console-report code { color: var(--mist); font: inherit; }

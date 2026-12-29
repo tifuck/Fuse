@@ -63,3 +63,13 @@ test('a script counts what its calls did: no failed call, no hidden todo update,
   assert.deepEqual(scriptCallCounts(footer, calls, (trace) => trace.status === 'error'), [['read_file', 1], ['view_image', 1]]);
   assert.deepEqual(scriptCallCounts([['search_tools', 2]], [{ trace: { name: 'search_tools', query: 'hosts' } }, { trace: { name: 'search_tools', query: 'skills' } }]), [['list_hosts', 1], ['list_skills', 1]]);
 });
+
+test('catalogHtml turns hosts, skills and tools into one aligned tree, closing on └ or the omitted row', async () => {
+  const { catalogHtml } = await import('../../static/chat/traces/catalog.js');
+  const { kvListHtml } = (await import('../../static/themes/console/tool-formatting.js')).create({ escapeHtml: String });
+  const hosts = catalogHtml(null, kvListHtml, 'This chat is bound to web1 cwd=/srv/demo.\nHosts:\n- web1  connector qa@web1  agent  linux bash\n- web2  connector qa@web2  agent  linux bash');
+  assert.match(hosts, /chat-kv-branch[^>]*>├<.*>web1<.*bound · qa@web1 · agent · linux bash/);
+  assert.match(hosts, /chat-kv-branch[^>]*>└<.*>web2</);
+  const skills = catalogHtml({ skills: [{ slug: 'debug', description: 'Find bugs.' }, { slug: 'verify', description: 'Run it.' }], omitted: 5 }, kvListHtml);
+  assert.match(skills, /├<.*>debug<.*├<.*>verify<.*└<.*… \+5 more/);
+});

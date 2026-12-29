@@ -362,3 +362,13 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-state.is-stopped { color: var(--dk-warn); }
   & .chat-state.is-failed { color: var(--call-fail); }
 }
+
+/* Structured lists (hosts, skills, tools, models, agents, memories): one aligned ├ / └ tree. */
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
+  & .dk-call-box .chat-kv-list { display: grid; grid-template-columns: auto max-content minmax(0, 1fr); gap: 0; min-width: 0; font: var(--dk-code)/1.6 var(--code, var(--mono)); white-space: nowrap; }
+  & .dk-call-box .chat-console-out.is-structured .chat-kv-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; gap: 0; padding: 0; min-width: 0; font: inherit; }
+  & .dk-call-box .chat-kv-branch { grid-column: 1; padding-right: 1ch; color: var(--dk-faint, var(--mute)); user-select: none; }
+  & .dk-call-box .chat-kv-title { grid-column: 2; display: inline-flex; align-items: center; gap: 0.5ch; max-width: 32ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dk-text, var(--mist)); font-weight: 600; }
+  & .dk-call-box .chat-kv-detail { grid-column: 3; min-width: 0; padding-left: 2ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dk-mute, var(--mute)); font: inherit; }
+  & .dk-call-box .chat-kv-more { grid-column: 2 / -1; color: var(--dk-mute, var(--mute)); }
+}
