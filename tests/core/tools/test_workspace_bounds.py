@@ -48,7 +48,11 @@ def test_a_windows_home_or_temp_cwd_is_confined():
         assert cwd(raw, "~\\proj") == cwd(raw, "%USERPROFILE%\\proj") == cwd(raw, "") == "~\\proj\\src"
         with pytest.raises(workspace.WorkspaceError, match="outside the project root"):
             cwd(raw, "C:\\proj")
-    assert [cwd(raw, "") for raw in ("~", "$HOME", "%USERPROFILE%", "")] == ["~"] * 4
+    assert cwd("%userprofile%\\proj\\src", "~\\proj") == "~\\proj\\src"
+    for raw in ("%userprofile%\\x", "%UserProfile%\\..\\x"):
+        with pytest.raises(workspace.WorkspaceError):
+            cwd(raw, "C:\\proj")
+    assert [cwd(raw, "") for raw in ("~", "$HOME", "%USERPROFILE%", "%userprofile%", "")] == ["~"] * 5
 
 
 def test_large_edit_diff_is_omitted():

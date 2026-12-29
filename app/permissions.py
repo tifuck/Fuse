@@ -806,7 +806,7 @@ def _resolve_for_scope(target: str, base: str, windows: bool, *, normalize: bool
         return "~"
     if raw.startswith("$HOME"):
         raw = "~" + raw[5:]
-    if raw.startswith("%USERPROFILE%"):
+    if raw.startswith("%USERPROFILE%") or (windows and raw[:13].lower() == "%userprofile%"):
         raw = "~" + raw[13:]
     if windows:
         raw = _win_trim(raw)
@@ -1138,6 +1138,80 @@ def _opaque_reason(command: str, windows: bool = False) -> str:
 _CD_WORDS = ("cd", "pushd")
 _PS_CD_WORDS = ("cd", "pushd", "chdir", "sl", "set-location", "push-location")
 _PUSHD_WORDS = ("pushd", "push-location")
+# PowerShell functions that name their target themselves.
+_PS_CD_FUNCTIONS = {"cd..": "..", "cd\\": "\\", "cd~": "~"}
+# Words after which the shell still expects a command.
+_CD_LEADS = frozenset({"{", "if", "then", "elif", "else", "while", "until", "do", "!", "time", "command", "builtin"})
+_PS_CD_LEADS = frozenset({"{", "}", "else", "try", "catch", "finally", "do", "."})
+# A PowerShell parameter, with the value a colon binds to it (any of its dashes).
+_PS_PARAM = re.compile("[-\u2013\u2014\u2015]([A-Za-z]+)(?::(?!:)(.*))?", re.S)
+
+
+def _cd_steps(tokens: list[str], base: str, windows: bool) -> list[tuple[str, str | None]] | None:
+    """Per token: the directory it is read in, and the target when it moves the
+    shell to another one (for a bare cd, the token that ends it). None: the
+    directory cannot be known (popd, cd -, a PowerShell block or parameter that
+    hides it). Only a word where a command starts counts: echo cd src moves nothing."""
+    cds = _PS_CD_WORDS if windows else _CD_WORDS
+    popds = ("popd", "pop-location") if windows else ("popd",)
+    leads = _PS_CD_LEADS if windows else _CD_LEADS
+    moves = {*cds, *popds, *(_PS_CD_FUNCTIONS if windows else ())}
+    steps: list[tuple[str, str | None]] = []
+    start, redirect, block = True, False, False
+    lead = cd = ""
+    for tok in tokens:
+        here, target = base, None
+        pieces = _REDIR_TOKENS.split(tok)
+        head = pieces[0].strip("'\"")
+        if windows and head != "}":
+            head = head.rstrip("}") if cd or "{" not in head else head
+        ends = not tok or set(tok) <= set(_SHELL_SEPARATORS)
+        if ends or (cd and windows and head == "}"):
+            if cd in _PUSHD_WORDS:
+                return None
+            if cd and base != "~":
+                target = "~"  # a bare cd goes home
+            start, redirect, block, lead, cd = bool(tok), False, False, "", ""
+        elif redirect or not head:
+            redirect = len(pieces) > 1 and not pieces[-1]  # an operator, or the file it names
+        else:
+            redirect = len(pieces) > 1 and not pieces[-1]
+            if cd:
+                param = _PS_PARAM.fullmatch(head) if windows else None
+                if param:
+                    name, value = param.group(1).lower(), param.group(2)
+                    if "path".startswith(name) or "literalpath".startswith(name) or name in ("lp", "pspath"):
+                        target = value or None
+                    elif value or not "passthru".startswith(name):
+                        return None
+                elif head == "-" or head[0] == "+" or (windows and head[0] == "-"):
+                    return None  # the previous directory (or one of the stack) is unknown here
+                elif head[0] != "-":  # cd -P dir, cd -- dir
+                    target = head
+                if target is not None:
+                    cd = ""
+            else:
+                word = head.lower() if windows else head
+                _, brace, inner = word.rpartition("{")
+                if (windows and brace and inner.rstrip("}") in moves) or (block and word in moves):
+                    return None  # {cd x}, % { cd x }: a block that may or may not run here
+                block = word == "{" and not start
+                if not start:
+                    start = windows and word == "}"
+                elif word in popds:
+                    return None  # back to a directory this command does not name
+                elif word in cds:
+                    cd, start = word, False
+                elif windows and word in _PS_CD_FUNCTIONS:
+                    target, start = _PS_CD_FUNCTIONS[word], False
+                else:
+                    start = (word in leads or (not windows and bool(_ASSIGNED_VALUE.match(tok)))
+                             or (word in ("-p", "--") and lead in ("time", "command", "builtin")))
+                    lead = word
+        if target is not None:
+            base = _resolve_for_scope(target, base, windows)
+        steps.append((here, target))
+    return steps
 
 
 def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str, bool]] | None:
@@ -1158,12 +1232,11 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
     # (path, is_dir, the directory a relative path is resolved in, changed by
     # a mutating verb): a cd moves where later relative operands point.
     out: list[tuple[str, bool, str, bool]] = []
-    base = cwd or "~"
-    prev = ""
+    steps = _cd_steps(tokens, cwd or "~", windows)
+    if steps is None:
+        return None
     expect_target = False
     verb, at_start = "", True
-    cds = _PS_CD_WORDS if windows else _CD_WORDS
-    popds = ("popd", "pop-location") if windows else ("popd",)
     copy_dest: list[int] = []  # entries of a cp/install's latest operand: its destination so far
 
     def end_command():
@@ -1171,16 +1244,12 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
             out[i] = out[i][:3] + (True,)
         copy_dest.clear()
 
-    for tok in tokens:
+    for tok, (base, target) in zip(tokens, steps):
         if set(tok) <= set(_SHELL_SEPARATORS):
             end_command()
             verb, at_start = "", True
-            if prev in _PUSHD_WORDS:
-                return None
-            if prev in cds and base != "~":
-                out.append(("~", True, base, False))
-                base = "~"
-            prev = ""
+            if target is not None:
+                out.append((target, True, base, False))
             expect_target = False
             continue
         elif at_start and not (_ASSIGNED_VALUE.match(tok) or tok in ("sudo", "nohup", "time", "command", "exec")):
@@ -1188,9 +1257,12 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
         # shlex keeps redirect operators glued to operands (echo x>/f), so
         # split them out; the piece after > or < is a path target.
         for piece in _REDIR_TOKENS.split(tok):
+            if target is not None:
+                out.append((target, True, base, False))
+                target = None
+                continue
             stripped = piece.strip('"\'')
             if not stripped:
-                prev = ""
                 continue
             if _ATTACHED_FLAG_PATH.match(stripped):
                 # -C/dir, -o./x, -I~: the path is fused to the flag and can
@@ -1202,28 +1274,9 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
                 # operator: judge its words, not the whole piece as one name.
                 if not re.search(r"\s", stripped):
                     out.append((stripped, False, base, False))
-                    prev = ""
                     continue
             if stripped in (">", ">>", "2>", "2>>", "<", "&>", "&>>", "1>", "1>>", "0<"):
                 expect_target = True
-                continue
-            word = stripped.lower() if windows else stripped
-            if word in popds:
-                return None  # back to a directory this command does not name
-            if word in cds:
-                prev = word
-                continue
-            if prev in cds:
-                if stripped == "-" or (prev in _PUSHD_WORDS and stripped in ("&&", ";", "||", "&", "|")):
-                    return None  # the previous directory (or the stack's next) is unknown here
-                if stripped.startswith("-") and stripped != "-":
-                    continue  # cd -P dir, cd -- dir
-                prev = ""
-                if stripped in ("&&", ";", "||", "&", "|"):
-                    base = "~"  # a bare cd goes home
-                    continue
-                out.append((stripped, True, base, False))
-                base = _resolve_for_scope(stripped, base, windows)
                 continue
             writes = verb in _MUTATING_VERBS or (verb == "dd" and stripped.startswith("of="))
             if _ASSIGNED_VALUE.match(stripped):
@@ -1242,7 +1295,9 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
     for item, is_dir, base, writes in out:
         cand = item
         if not (cand.startswith(("/", "~")) or cand.startswith("$HOME") or cand.startswith("%")
-                or _WIN_DRIVE.match(cand) or cand.startswith("\\\\") or (windows and _PS_PROVIDER.match(cand))):
+                or _WIN_DRIVE.match(cand) or cand.startswith("\\\\") or (windows and _PS_PROVIDER.match(cand))
+                # \x is on the drive's root, whatever drive the home is on.
+                or (windows and cand.startswith("\\") and _is_home_marker(base))):
             cand = (ntpath.join(base, cand) if windows else posixpath.join(base, cand)) if not _is_home_marker(base) else "~/{}".format(cand)
         if not writes and _harmless_device(cand, windows):
             continue
@@ -1257,20 +1312,12 @@ def _bare_shell_words(command: str, base: str, windows: bool = False) -> list[st
     joined onto the directory they are read in (a cd moves it). Any of them may
     name a symlink that points out of the roots, so review probes where they
     really resolve."""
-    cds = _PS_CD_WORDS if windows else _CD_WORDS
     try:
         tokens = _shell_tokens(_without_data_heredocs(str(command or "")), windows)
     except ValueError:
         return []
     out: list[str] = []
-    after_cd = False
-    for tok in tokens:
-        next_base = base
-        if after_cd and not (tok.startswith("-") and tok != "-"):
-            after_cd = False
-            next_base = "~" if tok in (";", "&&", "||", "&", "|") else _resolve_for_scope(tok, base, windows)
-        elif (tok.lower() if windows else tok) in cds:
-            after_cd = True
+    for tok, (base, _) in zip(tokens, _cd_steps(tokens, base, windows) or []):
         for piece in _REDIR_TOKENS.split(tok):
             piece = piece.strip("'\"")
             if _REDIR_TOKENS.fullmatch(piece):
@@ -1283,7 +1330,6 @@ def _bare_shell_words(command: str, base: str, windows: bool = False) -> list[st
                 if (word and word[0] not in "-+&|;" and "://" not in word and lexical not in out
                         and not _token_paths(word, windows)):
                     out.append(lexical)
-        base = next_base
     return out
 
 

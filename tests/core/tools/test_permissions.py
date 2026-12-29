@@ -814,6 +814,53 @@ def test_every_powershell_cd_alias_moves_where_later_relative_paths_point(chat):
     assert permissions.extract_shell_paths("pop-location; cat ./a.txt", ROOT, False) == [(f"{ROOT}/./a.txt", False)]
 
 
+def test_a_powershell_parameter_glued_to_its_directory_is_read(chat):
+    for root in ("~", WIN_ROOT):
+        for command in (r"sl -Path:C:\Windows", r"sl -Path:C:\Windows; type .\win.ini",
+                        r"chdir -LiteralPath:C:\Windows; type win.ini", r"Push-Location -Path:C:\Windows",
+                        r"cd -Path: C:\Windows; type win.ini", r"cd –Path:C:\Windows"):
+            assert ("C:\\Windows", True) in permissions.extract_shell_paths(command, root, True), command
+            assert asks(chat, "run_terminal_command", command=command, root=root, windows=True), (root, command)
+    assert permissions.extract_shell_paths(r"sl -Path:C:\Windows; type .\win.ini", WIN_ROOT, True)[1] == (
+        r"C:\Windows\.\win.ini", False)
+    assert not asks(chat, "run_terminal_command", command=r"sl -Path:src; type .\a.txt", root=WIN_ROOT, windows=True)
+    for command in ("sl -Path:; type a.txt", "sl -StackName s; type a.txt"):
+        assert asks(chat, "run_terminal_command", command=command, root=WIN_ROOT, windows=True), command
+
+
+def test_only_a_cd_in_command_position_moves_the_directory(chat):
+    for command in ("echo cd src; cat ../x.txt", "echo x cd src; cat ../x.txt", "echo '' cd src; cat ../x.txt",
+                    "sudo cd src; cat ../x.txt", ">log.txt cd ..; cat a.txt"):
+        assert asks(chat, "run_terminal_command", command=command), command
+    for command in ("(cd src; cat ../a.txt)", "{ cd src; cat ../a.txt; }", "if cd src; then cat ../a.txt; fi",
+                    "FOO=1 command -p cd src && cat ../a.txt", "2>/dev/null cd src; cat ../a.txt",
+                    "cd >/dev/null src; cat ../a.txt", "echo popd", "grep -n cd src/a.py"):
+        assert not asks(chat, "run_terminal_command", command=command), command
+    for command in ("cd src; { popd; }; cat a.txt", "! popd; cat a.txt", "function f { popd; }; f; cat a.txt"):
+        assert permissions.extract_shell_paths(command, ROOT, False) is None, command
+    # A bare cd goes home, its output redirected or not.
+    assert ("~", True) in permissions.extract_shell_paths("cd >/dev/null; cat a.txt", ROOT, False)
+
+    win = {"root": WIN_ROOT, "windows": True}
+    for command in (r"echo sl src; type ..\x.txt", r"echo { cd src }; type ..\x.txt", r"% {cd src}; type ..\x.txt"):
+        assert asks(chat, "run_terminal_command", command=command, **win), command
+    for command in (r"{ cd src; type ..\a.txt }", r"(sl src); type .\a.txt", "echo popd"):
+        assert not asks(chat, "run_terminal_command", command=command, **win), command
+
+
+def test_powershell_cd_functions_and_a_bare_cd_move_out_of_the_root(chat):
+    for command, target, later in (("cd..; type x.env", "C:\\proj\\..", "C:\\x.env"),
+                                   (r"CD\; type Windows\win.ini", "C:\\", r"C:\Windows\win.ini")):
+        assert permissions.extract_shell_paths(command, WIN_ROOT, True) == [(target, True), (later, False)], command
+    for root in ("~", WIN_ROOT):
+        for command in ("cd..; type x.txt", r"cd\; type Windows\win.ini", r"cd \; type Windows\win.ini", r"type \Windows\win.ini"):
+            assert asks(chat, "run_terminal_command", command=command, root=root, windows=True), (root, command)
+    for cd in ("sl", "chdir", "cd", "Set-Location"):
+        for sep in (";", "&&", "|"):
+            assert permissions.extract_shell_paths(f"{cd} {sep} type .\\a.txt", WIN_ROOT, True) == [
+                ("~", True), ("~/.\\a.txt", False)], (cd, sep)
+
+
 def test_windows_trailing_dots_and_spaces_cannot_climb_out(chat):
     for path in ("C:\\proj\\.. ", "C:\\proj\\.. \\secret.txt", "C:\\proj\\src\\... \\..\\..\\x.txt",
                  "%TEMP%\\.. \\.. \\x.txt"):
