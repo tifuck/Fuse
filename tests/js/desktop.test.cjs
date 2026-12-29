@@ -247,6 +247,8 @@ test('skills loaded together are one row; a skill file load stays apart', async 
     STEP_ICONS: {},
     stepOpenAt: () => false,
     toolStepHtml: () => '',
+    consoleResultLine: (trace) => trace.summary,
+    consoleStatusHtml: (text) => text,
   };
   const desktop = (await import('../../static/themes/desktop/activity-groups.js')).create(deps).consoleActivityRows(entries, {}, false);
   assert.deepEqual(desktop[0].rows.map((row) => row.key), ['tool-a:skills', 'tool-c']);
@@ -274,6 +276,7 @@ test('console: spawns that started nothing fold into one row that opens to each 
     consoleCallState: (trace, presentation) => presentation.state,
     toolHeadHtml: ({ line }) => line,
     toolIcon: () => '',
+    consoleStatusHtml: (text) => text,
   };
   const agents = [
     { key: 'a', entry: { trace: { name: 'spawn_subagent', status: 'running', child_id: 'c1', description: 'Map', model: 'zai/glm-5.4', agent_work_ms: 2000 } } },
@@ -282,24 +285,24 @@ test('console: spawns that started nothing fold into one row that opens to each 
   ];
   const { ccAgentsGroupHtml } = (await import('../../static/themes/console/call-progress.js')).create(deps);
   const html = ccAgentsGroupHtml(agents, false, { 'agents-a:fails': true });
-  assert.ok(html.includes('>Agent<') && html.includes('>spawned 1, <') && html.includes('2 could not start'));
+  assert.ok(html.includes('>Agent<') && html.includes('>1 started, <') && html.includes('2 could not start'));
   // Only the agents strip names the model and shows the clock.
   assert.ok(html.includes('>started<') && !html.includes('data-cc-clock') && !html.includes('2s'));
   assert.doesNotMatch(html, /zai|glm/i);
   const steer = ccAgentsGroupHtml([{ key: 'd', entry: { trace: { ...agents[0].entry.trace, steered: true } } }], true, {});
-  assert.ok(steer.includes('>steered 1<') && steer.includes('>steered<'));
+  assert.ok(steer.includes('>1 steered<') && steer.includes('>steered<'));
   assert.doesNotMatch(steer, /resumed|zai|glm/i);
   assert.equal((html.match(/data-spawn-fails=/g) || []).length, 1);
   assert.ok(html.includes('prompt is required ×2') && html.includes('is-fails-open'));
   assert.equal((html.match(/chat-console-agent-why/g) || []).length, 2);
   assert.ok(ccAgentsGroupHtml(agents.slice(1), false, {}).includes('>2 could not start<'));
-  // The larger count comes first; a tie reads spawned first.
+  // The larger count comes first; a tie reads started first.
   const mix = (...resumed) => ccAgentsGroupHtml(resumed.map((on, i) => ({ key: 'm' + i,
     entry: { trace: { name: 'spawn_subagent', status: 'done', child_id: 'c' + i, resumed: on } } })), false, {});
-  assert.ok(mix(false, true, false).includes('>spawned 2, resumed 1<'));
-  assert.ok(mix(true, false, true).includes('>resumed 2, spawned 1<'));
-  assert.ok(mix(true, false).includes('>spawned 1, resumed 1<'));
-  assert.ok(mix(true).includes('>resumed 1<'));
+  assert.ok(mix(false, true, false).includes('>2 started, 1 resumed<'));
+  assert.ok(mix(true, false, true).includes('>2 resumed, 1 started<'));
+  assert.ok(mix(true, false).includes('>1 started, 1 resumed<'));
+  assert.ok(mix(true).includes('>1 resumed<'));
 });
 
 test('desktop: the Finished divider follows the family, not the row', async () => {

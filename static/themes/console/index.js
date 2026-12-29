@@ -78,6 +78,8 @@ export function createConsoleTheme(runtime) {
     get setToolReveal() { return runtime.setToolReveal; },
     get shellExitCode() { return runtime.shellExitCode; },
     get tailConsoleOutput() { return theme.tailConsoleOutput; },
+    get noticeCallHtml() { return theme.noticeCallHtml; },
+    get consoleStatusHtml() { return theme.consoleStatusHtml; },
   }));
   Object.assign(theme, createAttachmentsAndSources({
     get escapeHtml() { return runtime.escapeHtml; },
@@ -302,6 +304,7 @@ export function createConsoleTheme(runtime) {
     get toolSubject() { return theme.toolSubject; },
     get toolText() { return theme.toolText; },
     get webResultsHtml() { return theme.webResultsHtml; },
+    get isState() { return theme.isState; },
   }));
   Object.assign(theme, createAssistantDisclosure({
     get ccToolClass() { return theme.ccToolClass; },
@@ -395,6 +398,7 @@ export function createConsoleTheme(runtime) {
     get toolHeadHtml() { return theme.toolHeadHtml; },
     get toolIcon() { return theme.toolIcon; },
     get toolStepHtml() { return theme.toolStepHtml; },
+    get consoleStatusHtml() { return theme.consoleStatusHtml; },
   }));
   Object.assign(theme, createActivityGroups({
     get STEP_ICONS() { return theme.STEP_ICONS; },
@@ -437,6 +441,8 @@ export function createConsoleTheme(runtime) {
     get toolStepHtml() { return theme.toolStepHtml; },
     get tracesSig() { return runtime.tracesSig; },
     get usageInOut() { return runtime.usageInOut; },
+    get consoleResultLine() { return theme.consoleResultLine; },
+    get consoleStatusHtml() { return theme.consoleStatusHtml; },
   }));
   Object.assign(theme, createTranscript({
     get agentRun() { return runtime.agentRun; },

@@ -450,7 +450,7 @@ test('desktop rows read as sentences: a described command in the past tense once
   assert.equal(text(run), 'Ranthe test suite twice', 'the inflected verb is its own word, the rest the subject');
   assert.equal(text({ ...run, exit_code: 2 }, { state: 'warning' }), 'Failed to runthe test suite twice', 'a failed one says so: it did not do what it says');
   assert.equal(text(run, { state: 'interrupted', interrupted: true }), 'Stopped runningthe test suite twice', 'so does one cut short');
-  assert.equal(text({ name: 'read_file', path: 'app/main.py' }, { state: 'error', failed: true }), 'Readmain.py in app');
+  assert.equal(text({ name: 'read_file', path: 'app/main.py' }, { state: 'error', failed: true }), 'Failed to readmain.py in app', 'a failed read did not read');
   assert.equal(text({ ...run, description: 'Unit tests' }), 'RanUnit tests', 'no verb to inflect: the verb stays its own word');
   assert.equal(text({ name: 'read_file', path: 'app/main.py' }), 'Readmain.py in app');
   assert.equal(text({ name: 'read_file', path: 'README.md' }), 'ReadREADME.md');
@@ -490,8 +490,8 @@ test('a copy_file row names the file and where it went, then how many hosts took
     assert.equal(toolSubject(done), 'app.tar.gz → web1, web2', theme);
     assert.equal(toolSubject({ name: 'copy_file', path: 'C:\\builds\\app.zip', to_host: ['win1'] }), 'app.zip → win1', `${theme}: a Windows path by its name too`);
     const { consoleResultLine } = (await import(`../../static/themes/${theme}/tool-results.js`)).create({ isSearchTool: () => false });
-    assert.equal(consoleResultLine(done, {}), 'Copied to 2 hosts', theme);
-    assert.equal(consoleResultLine({ ...done, to_host: ['web1'], dests: [done.dests[0]] }, {}), 'Copied to web1', `${theme}: one host by name`);
+    assert.equal(consoleResultLine(done, {}), '2 hosts', theme);
+    assert.equal(consoleResultLine({ ...done, to_host: ['web1'], dests: [done.dests[0]] }, {}), '1 host', `${theme}: the call names it`);
     assert.equal(consoleResultLine({ ...done, status: 'running', dests: undefined, output: 'Copying 48.0 MB of 800.0 MB\nCopying 120.0 MB of 800.0 MB' }, { running: true }),
       'Copying 120.0 MB of 800.0 MB', `${theme}: the newest progress line`);
     assert.equal(consoleResultLine({ ...done, status: 'error', error: 'web2: permission denied' }, { failed: true }), 'web2: permission denied', theme);
@@ -606,8 +606,8 @@ test('a failed Console run_code drops its top-line error when opened and skips a
   const withFailedChild = consoleCodeFold(base, failedPres, [
     { key: 'c0', trace: { name: 'search_replace', path: 'a.py', status: 'error', error: 'identical', output: 'Error: identical' } },
   ], false, {}, 'k0');
-  assert.equal(withFailedChild.status, '1 call: edited 1 file Error: old_string and new_string are identical');
-  assert.equal(withFailedChild.openStatus, '1 call: edited 1 file');
+  assert.equal(withFailedChild.status, '1 call Error: old_string and new_string are identical');
+  assert.equal(withFailedChild.openStatus, '1 call', 'a failed edit edited nothing');
   assert.doesNotMatch(withFailedChild.full, />Error<\/span>\(/);
 
   const grepMissing = consoleCodeFold(
@@ -619,8 +619,8 @@ test('a failed Console run_code drops its top-line error when opened and skips a
     ],
     false, {}, 'k2',
   );
-  assert.equal(grepMissing.status, '2 calls: ran 1 shell command, searched for 1 pattern Error: No such file or directory');
-  assert.equal(grepMissing.openStatus, '2 calls: ran 1 shell command, searched for 1 pattern');
+  assert.equal(grepMissing.status, '2 calls: ran 1 shell command Error: No such file or directory');
+  assert.equal(grepMissing.openStatus, '2 calls: ran 1 shell command');
 
   const shFailed = consoleCodeFold(
     { ...base, error: 'Error: sh scripts/test.sh js: exited 1' },
@@ -628,7 +628,7 @@ test('a failed Console run_code drops its top-line error when opened and skips a
     [{ key: 'c0', trace: { name: 'run_terminal_command', status: 'error', command: 'scripts/test.sh js', exit_code: 1 } }],
     false, {}, 'k3',
   );
-  assert.equal(shFailed.status, '1 call: ran 1 shell command Error: exit 1');
+  assert.equal(shFailed.status, '1 call Error: exit 1');
 
   const scriptOnly = consoleCodeFold({ ...base, error: 'line 1: SyntaxError: bad' }, failedPres, [], false, {}, 'k1');
   // The script's own error names itself and its line; opened, it quotes that line.

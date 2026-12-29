@@ -1,3 +1,4 @@
+import { agentListRows, listingName, stateWord } from '../../chat/traces/results.js';
 import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
 import { catalogHtml, memoryHtml, skillMarkdown } from '../../chat/traces/catalog.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
@@ -203,23 +204,6 @@ function fileBodyHtml(trace, body, limit) {
     return consoleNumberedHtml(parsed ? parsed.text : body, { limit, lang: consoleLangForPath(trace.path), start: parsed ? parsed.start : 1 });
   }
 
-// list_subagents' payload as rows: {"live": [...], "finished": [...]}, whose
-// entries are objects, or bare ids when the list was too large to send whole
-// (a bare live id is running; a bare finished one has no status). null when
-// the output is not that payload; retained output cut mid-payload keeps its
-// complete objects.
-function agentListRows(output) {
-    const text = String(output || "").trim();
-    let data = null;
-    try { data = JSON.parse(text); } catch (_) { data = null; }
-    if (data && typeof data === "object" && (Array.isArray(data.live) || Array.isArray(data.finished))) {
-      const row = (item, live) => item && typeof item === "object" ? item : { id: String(item), status: live ? "running" : "" };
-      return [...(data.live || []).map((item) => row(item, true)), ...(data.finished || []).map((item) => row(item, false))];
-    }
-    const salvaged = (text.match(/\{[^{}]*\}/g) || []).map((raw) => { try { return JSON.parse(raw); } catch (_) { return null; } }).filter((row) => row && row.id && row.status);
-    return salvaged.length ? salvaged : null;
-  }
-
 function kvListHtml(rows, limit = 12) {
     const items = rows.filter((row) => row && row.title).map((row) =>
       `<div class="chat-kv-row">${row.state ? `<span class="chat-kv-dot is-${deps.escapeHtml(row.state)}" aria-hidden="true"></span>` : ""}` +
@@ -251,7 +235,7 @@ function structuredToolHtml(trace, output) {
       const rows = list.map((row) => ({
         state: row.status === "running" || row.status === "queued" ? "live" : row.status === "completed" ? "done" : row.status === "failed" ? "fail" : "idle",
         title: row.description || row.id,
-        detail: row.status || "",
+        detail: stateWord(row.status),
       }));
       return kvListHtml(rows) || `<p class="chat-tool-note">No subagents.</p>`;
     }
@@ -259,6 +243,7 @@ function structuredToolHtml(trace, output) {
       const data = json();
       const models = data && Array.isArray(data.models) ? data.models : objects().filter((row) => row.id);
       if (!models.length && !data) return null;
+      if (data?.providers?.length) return kvListHtml(data.providers.map((row) => ({ title: row.id, detail: `${row.count} ${row.count === 1 ? "model" : "models"}` })));
       return kvListHtml(models.map((row) => ({ title: row.name || row.id, detail: [row.id, row.provider].filter(Boolean).join(", ") }))) || `<p class="chat-tool-note">No matching models.</p>`;
     }
     if (name === "search_tools") return catalogHtml(json(), kvListHtml);
@@ -299,16 +284,9 @@ function consoleArgText(value, cap = 90) {
 
 function consoleCallHtml(trace, presentation, full = false) {
     const name = trace && trace.name;
-    const running = Boolean(presentation && presentation.running);
     const clock = (presentation) ? deps.ccCallClockHtml(trace, presentation) : "";
-    // Console: a running call reads as Claude Code's live line, one row
-    // counting up ("Running npm test | 12s"); it prints as Bash(…) once done.
-    const pending = /^(queued|stopping)$/i.test(presentation && presentation.statusLabel);
     // A running call reads like a finished one (Read(path), Bash(description)),
     // its clock ticking and what it is doing on the line under it.
-    if ((running) && name === "run_terminal_command" && pending) {
-      return `<span class="chat-console-call is-live">${deps.escapeHtml(/^cancelling$/i.test(presentation.statusLabel) ? "Stopping" : presentation.statusLabel)}</span>${clock}`;
-    }
     let verb = deps.consoleVerb(name, trace);
     let inner = "";
     // A described command reads as what it does; the command itself shows
@@ -316,7 +294,9 @@ function consoleCallHtml(trace, presentation, full = false) {
     let described = "";
     // A wrapped path or command breaks after a slash, never inside a name.
     const path = ["read_file", "write_file", "search_replace", "list_dir", "run_terminal_command", "get_command_output"].includes(name);
-    if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
+    if (listingName(trace)) {
+      inner = "list";
+    } else if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
       inner = consoleArgText(compactPath(trace.path || ".", trace, 88), 88);
     } else if ((name === "run_terminal_command") && deps.ccSedEdit(displayCommand(trace))) {
       inner = consoleArgText(compactPath(deps.ccSedEdit(displayCommand(trace)).file, trace, 88), 88);
@@ -350,8 +330,6 @@ function consoleCallHtml(trace, presentation, full = false) {
       const todos = Array.isArray(trace.todos) ? trace.todos : [];
       const doing = todos.find((item) => item && item.status === "in_progress");
       inner = doing ? consoleArgText(doing.content || doing.text || "", 90) : todos.length ? `${todos.length} ${todos.length === 1 ? "todo" : "todos"}` : "Clear the list";
-    } else if (name === "list_subagents") {
-      inner = "Check on subagents";
     } else if (["create_artifact", "update_artifact", "edit_artifact", "read_artifact"].includes(name)) {
       inner = consoleArgText(trace.title || "artifact", 80);
     } else if (name === "read_transcript") {
@@ -646,5 +624,5 @@ function codeRunParts(trace) {
     return { result, code, calls };
   }
 
-  return { codeRunParts, isSearchTool, stackSpec, stackKey, toolIcon, shortToolPath, compactPath, displayCommand, toolSubject, toolAction, pageHost, stripPreview, relatedTrace, agentDescriptionFor, commandFor, commandOrigin, agentSubject, toolText, shortToolText, cleanToolOutput, splitNumberedLines, fileBodyHtml, agentListRows, kvListHtml, structuredToolHtml, webResultsHtml, transcriptRange, consoleArgText, consoleCallHtml, consoleOutputText, consoleMatchCount, consoleLineCount, consoleLangForPath, consoleNumberedHtml, STEP_ICONS, TOOL_ICON, STACK, visibleTraces, groupTraces, normErr, failNoteHtml, stepOpenAt, searchCountFor, searchQueries };
+  return { codeRunParts, isSearchTool, stackSpec, stackKey, toolIcon, shortToolPath, compactPath, displayCommand, toolSubject, toolAction, pageHost, stripPreview, relatedTrace, agentDescriptionFor, commandFor, commandOrigin, agentSubject, toolText, shortToolText, cleanToolOutput, splitNumberedLines, fileBodyHtml, kvListHtml, structuredToolHtml, webResultsHtml, transcriptRange, consoleArgText, consoleCallHtml, consoleOutputText, consoleMatchCount, consoleLineCount, consoleLangForPath, consoleNumberedHtml, STEP_ICONS, TOOL_ICON, STACK, visibleTraces, groupTraces, normErr, failNoteHtml, stepOpenAt, searchCountFor, searchQueries };
 }

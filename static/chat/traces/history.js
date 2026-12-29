@@ -1,10 +1,10 @@
 // The three history tools and direct reads of a retained run_code result.
-export const lookupVerbs = { find_chat: "Find", search_chats: "Search", read_chat: "Read", read_result: "Result" };
+export const lookupVerbs = { find_chat: "Find Chat", search_chats: "Search Chats", read_chat: "Read Chat", read_result: "Result" };
 
 export function lookupSubject(trace) {
   const listing = trace.name === "find_chat" && !String(trace.query || "").trim();
   const target = listing ? "chat and project list" : trace.query ? JSON.stringify(trace.query) : trace.identifier;
-  const fallback = trace.name === "read_result" ? trace.preview || "kept result" : trace.name === "read_chat" ? "chat" : "chats";
+  const fallback = trace.name === "read_result" ? String(trace.preview || "").split(" ")[0] || "kept result" : trace.name === "read_chat" ? "chat" : "chats";
   return [target || fallback, trace.summary].filter(Boolean).join(", ");
 }
 

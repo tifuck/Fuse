@@ -27,8 +27,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-agent-row > .tail-note-call { flex: 1 1 auto !important; min-width: 0; }
   & .tail-note-result { flex: none; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mute); font-variant-numeric: tabular-nums; text-align: right; }
   & .tail-note-result .chat-console-dim { color: var(--tl-dim) !important; }
-  & li.is-console-notice.is-red .tail-note-result, & .chat-console-agent.is-error .tail-note-result { color: var(--fault); }
-  & li.is-console-notice.is-gold .tail-note-result, & .chat-console-agent.is-stopped .tail-note-result { color: var(--status-live); }
   & li.is-console-notice.is-red .tail-note-verb, & .chat-console-agent.is-error .tail-note-verb { color: var(--fault); }
   & li.is-console-notice.is-event > .chat-step-main > .chat-step-head:has(> button.tail-note-call:hover) { background: var(--tl-soft); }
   & .chat-report-counts { display: flex; padding: 0 0.5rem 0.3rem var(--tl-g); color: var(--mute); overflow-wrap: anywhere; }
@@ -201,7 +199,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & > .chat-step-main > .chat-step-head { display: flex !important; align-items: center; gap: 1ch; }
     & > .chat-step-main > .chat-step-head > .chat-step-toggle { width: auto !important; flex: 1; }
     & .chat-console-codeline, & .chat-console-call { display: flex; min-width: 0; overflow: hidden; }
-    & .chat-report-state { flex: none; color: var(--mute); }
+    & .chat-report-state { flex: none; padding-right: 0.4rem; color: var(--mute); }
     &.is-error .chat-report-state { color: var(--fault); }
     &.is-interrupted .chat-report-state { color: var(--status-live); }
     & .chat-step-head > .chat-step-open { all: unset; display: block; flex: none; font: inherit; color: var(--mute); cursor: pointer; }
@@ -540,4 +538,15 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-notice.is-live .chat-notice-line.is-current::before { animation: none !important; }
+}
+
+/* How a call ended reads the same from every tool and in every place: one
+   lower-case word in italics, stopped in amber, failed in red. */
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
+  & .chat-state { font-style: italic; }
+  & .chat-state.is-stopped { color: var(--status-live); }
+  & .chat-state.is-failed { color: var(--fault); }
+  & .chat-console-codeerr.is-stopped { font-style: italic; }
+  & li.chat-step.is-console-call.is-error .chat-console-hang-body > .chat-console-result-text,
+  & li.chat-step.is-console-call > .chat-step-main .chat-console-lines.is-error { font-style: italic; padding-inline-end: 0.2em; }
 }

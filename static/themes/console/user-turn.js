@@ -6,22 +6,17 @@ function consoleWakeNoticeHtml(trace) {
     const state = deps.executionState(trace);
     const exit = deps.shellExitCode(trace);
     const stopped = trace.status === "interrupted" || ["cancelled", "interrupted", "lost"].includes(state);
-    let text;
-    let tone = "dim";
+    const tone = stopped || state === "timed_out" ? "gold" : trace.status === "done" ? "green" : "red";
     const events = Number(trace.event_count) || 0;
-    if (stopped || state === "timed_out") { text = `Monitor "${label}" stopped`; tone = "gold"; }
-    else if (trace.status === "done") {
-      text = events ? `Monitor "${label}" stream ended` : `Monitor "${label}" ended without producing output`;
-      tone = "green";
-    }
-    else { text = `Monitor "${label}" script failed${exit !== null ? ` (exit ${exit})` : ""}`; tone = "red"; }
+    const said = tone === "gold" ? "stopped" : tone === "green" ? "finished" : `failed${exit !== null ? ` (exit ${exit})` : ""}`;
+    const count = events ? `, ${events} ${events === 1 ? "event" : "events"}` : "";
     const took = Number(trace.latency_ms ?? trace.duration_ms);
-    const detail = Number.isFinite(took) && took > 0 ? ` ${deps.ccDuration(Math.max(1000, took))}` : "";
+    const clock = Number.isFinite(took) && took > 0 ? `<span class="chat-console-dim"> ${deps.escapeHtml(deps.ccDuration(Math.max(1000, took)))}</span>` : "";
     return (
       `<li class="chat-step is-console-notice is-${tone}" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}">` +
       `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main"><span class="chat-console-notice-text">${deps.escapeHtml(text)}` +
-      (detail ? `<span class="chat-console-dim">${deps.escapeHtml(detail)}</span>` : "") + `</span></div></li>`
+      `<div class="chat-step-main"><span class="chat-console-notice-text">${deps.noticeCallHtml("Monitor", label)}${clock}` +
+      `<span class="chat-console-dim"> ${deps.consoleStatusHtml(said + count)}</span></span></div></li>`
     );
   }
 

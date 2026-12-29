@@ -1,3 +1,4 @@
+import { listingName, stateWord } from '../../chat/traces/results.js';
 import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
 import { catalogHtml, memoryHtml, skillMarkdown } from '../../chat/traces/catalog.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
@@ -234,7 +235,7 @@ function structuredToolHtml(trace, output) {
       const rows = list.map((row) => ({
         state: row.status === "running" || row.status === "queued" ? "live" : row.status === "completed" ? "done" : row.status === "failed" ? "fail" : "idle",
         title: row.description || row.id,
-        detail: row.status || "",
+        detail: stateWord(row.status),
       }));
       return kvListHtml(rows) || `<p class="chat-tool-note">No subagents.</p>`;
     }
@@ -242,6 +243,7 @@ function structuredToolHtml(trace, output) {
       const data = json();
       const models = data && Array.isArray(data.models) ? data.models : objects().filter((row) => row.id);
       if (!models.length && !data) return null;
+      if (data?.providers?.length) return kvListHtml(data.providers.map((row) => ({ title: row.id, detail: `${row.count} ${row.count === 1 ? "model" : "models"}` })));
       return kvListHtml(models.map((row) => ({ title: row.name || row.id, detail: [row.id, row.provider].filter(Boolean).join(" · ") }))) || `<p class="chat-tool-note">No matching models.</p>`;
     }
     if (name === "search_tools") return catalogHtml(json(), kvListHtml);
@@ -293,9 +295,6 @@ function consoleCallHtml(trace, presentation, full = false) {
       return `<span class="chat-console-call is-live">${deps.escapeHtml(presentation.statusLabel)}</span>${clock}`;
     }
     const verb = sentenceVerb(deps.consoleVerb(name, trace), name, presentation, trace);
-    if (name === "list_subagents") {
-      return `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span></span>${clock}`;
-    }
     if (name === "todo_write") {
       // The row says what the call changed: "Added 3 todos, marked 1 finished".
       const said = running ? "Updating todos" : presentation?.failed ? "Could not update todos" : todoChange(trace);
@@ -321,7 +320,10 @@ function consoleCallHtml(trace, presentation, full = false) {
     let prose = ["spawn_subagent", "get_subagent_output", "kill_subagent", "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "read_transcript", "remember", "recall", "forget"].includes(name);
     // A wrapped path or command breaks after a slash, never inside a name.
     const path = ["read_file", "write_file", "search_replace", "list_dir", "run_terminal_command", "get_command_output"].includes(name);
-    if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
+    if (listingName(trace)) {
+      prose = true;
+      inner = listingName(trace).toLowerCase();
+    } else if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
       // The project folder itself reads by its name, not ".".
       const short = compactPath(trace.path || ".", trace, 88);
       inner = consoleArgText(short === "." ? String(trace.path || "").split(/[\\/]/).filter(Boolean).pop() || "." : short, 88);
@@ -408,13 +410,14 @@ function shellDescription(trace, presentation, full) {
 // failed ones as attempts, and running ones as they happen ("Searching the web for …").
 const VERB_FORMS = {
   Read: ["Read", "Reading"], View: ["Viewed", "Viewing"], List: ["Listed", "Listing"], Write: ["Wrote", "Writing"], Copy: ["Copied", "Copying"],
-  Edit: ["Edited", "Editing"], Run: ["Ran", "Running"], Monitor: ["Watched", "Watching"], Wait: ["Waited for", "Waiting for"],
-  Stop: ["Stopped", "Stopping"], Search: ["Searched", "Searching"], "Web search": ["Searched the web for", "Searching the web for"],
-  Fetch: ["Fetched", "Fetching"], Skill: ["Loaded", "Loading"], Draft: ["Drafted the skill", "Drafting the skill"],
+  Edit: ["Edited", "Editing"], Run: ["Ran", "Running"], Monitor: ["Watched", "Watching", "watch"], Wait: ["Waited for", "Waiting for"],
+  Stop: ["Stopped", "Stopping"], Search: ["Searched", "Searching"], "Web search": ["Searched the web for", "Searching the web for", "search the web for"],
+  Fetch: ["Fetched", "Fetching"], Skill: ["Loaded", "Loading", "load"], "Draft Skill": ["Drafted the skill", "Drafting the skill"], "Draft Task": ["Drafted the task", "Drafting the task"],
   Remember: ["Remembered", "Remembering"], Recall: ["Recalled", "Recalling"],
-  Forget: ["Forgot", "Forgetting"], Tools: ["Checked tools", "Checking tools"], Transcript: ["Reread earlier messages", "Rereading earlier messages"],
-  Models: ["Searched models for", "Searching models for"],
-  Find: ["Looked for", "Looking for"], Result: ["Read saved result", "Reading saved result"],
+  Forget: ["Forgot", "Forgetting"], Tools: ["Checked tools", "Checking tools", "check tools"], Transcript: ["Reread earlier messages", "Rereading earlier messages", "reread earlier messages"],
+  Models: ["Searched models for", "Searching models for", "search models for"],
+  "Find Chat": ["Looked for", "Looking for", "look for"], "Search Chats": ["Searched chats for", "Searching chats for", "search chats for"],
+  "Read Chat": ["Read chat", "Reading chat"], Result: ["Read saved result", "Reading saved result"],
 };
 const ARTIFACT_VERBS = { create_artifact: "Create", update_artifact: "Update", edit_artifact: "Edit", read_artifact: "Read" };
 const ARTIFACT_FORMS = { Create: ["Created", "Creating"], Update: ["Updated", "Updating"], Edit: ["Edited", "Editing"], Read: ["Read", "Reading"] };
@@ -430,11 +433,16 @@ function sentenceVerb(verb, name, presentation, trace) {
       if (unknownTool(trace, presentation)) return "Tried a tool that doesn't exist";
       if (name === "kill_command" && /^already /.test(String(trace.preview || ""))) return "Tried to stop";
       if (name === "get_command_output" && deps.executionState(trace) === "running") return "Checked on";
+      if (name === "monitor" && trace.startedOnly) return "Started watching";
       if (name === "monitor" && (presentation?.interrupted || (presentation?.failed && deps.executionState(trace) === "timed_out"))) return "Stopped watching";
       if (name === "write_file" && !presentation?.failed && /^created /.test(cleanToolOutput(trace, String(trace.output || "")).trim())) return "Created";
       if (name === "load_skill" && trace.path) return "Read";
     }
-    if ((presentation?.failed || shellExitError(trace, presentation)) && ["Run", "Write", "Edit", "Copy", "Fetch", "List", "Search"].includes(verb)) return `Failed to ${verb.toLowerCase()}`;
+    if (listingName(trace)) return presentation?.failed ? "Failed to list" : VERB_FORMS.List[running ? 1 : 0];
+    // A search of the chats with only filters has no words to search for.
+    if (verb === "Search Chats" && !trace?.query) verb = "Search";
+    // A row never claims what did not happen: "Failed to read missing.py".
+    if ((presentation?.failed || shellExitError(trace, presentation)) && VERB_FORMS[verb]) return `Failed to ${VERB_FORMS[verb][2] || verb.toLowerCase()}`;
     if (name === "load_skill" && trace?.path) return "Reading";
     const forms = artifact ? ARTIFACT_FORMS[artifact] : VERB_FORMS[verb];
     const word = !forms ? (artifact || verb) : forms[running ? 1 : 0];

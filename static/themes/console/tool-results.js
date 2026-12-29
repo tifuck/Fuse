@@ -1,6 +1,6 @@
 import { scriptCallCounts, toolTitle, writeSize } from '../../chat/traces/semantics.js';
 import { nestedResultHtml } from '../agent-report.js';
-import { catalogSummary } from '../../chat/traces/catalog.js';
+import { isState, resultHtml, resultText } from '../../chat/traces/results.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
@@ -78,7 +78,7 @@ function skillBodyLead(text) {
   }
 
 function consoleFileBody(trace) {
-    if (typeof trace.output === "string" && trace.output) return deps.cleanToolOutput(trace, trace.output);
+    if (typeof trace.output === "string" && trace.output) return /^\(empty file\)$/.test(trace.output.trim()) ? "" : deps.cleanToolOutput(trace, trace.output);
     const preview = String(trace.preview || "").trim();
     if (preview && preview !== "still running" && preview !== "background task started" && !deps.looksLikeDiff(preview)) return preview;
     return "";
@@ -186,7 +186,7 @@ function consoleFold(trace, presentation, verbose) {
     const shell = name === "run_terminal_command" || name === "get_command_output";
     if (verbose && running && shell && !deps.toolBackground(trace)) {
       const out = consoleDetailHtml(trace, failed, running);
-      return { status: "Running…", preview: "", full: consoleSameText(out, "Running…") ? "" : out };
+      return { status: "running…", preview: "", full: consoleSameText(out, "Running…") ? "" : out };
     }
     const status = consoleResultLine(trace, presentation);
     const detail = () => {
@@ -245,7 +245,7 @@ function consoleFold(trace, presentation, verbose) {
       const reason = failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status;
       const failedHead = failed && !/^(Error|Cancelled|Not run): /.test(reason) ? `Error: ${reason}` : reason;
       const head = nonzero ? `Exit code ${exit}` : failed ? failedHead
-        : wait ? (!pending ? "" : stillRunning ? "Still running" : "Was still running")
+        : wait ? (!pending ? "" : stillRunning ? "still running" : "was still running")
         : deps.toolBackground(trace) ? status : "";
       if (empty) return { status: head || "(No output)", preview: "", full: "", keep: nonzero };
       // Folded, one line: how it ended, else its newest line of output.
@@ -258,27 +258,8 @@ function consoleFold(trace, presentation, verbose) {
         full: head || line.more ? consoleDetailHtml(trace, false, running) : "",
       };
     }
-    if (name === "grep" || name === "glob" || name === "list_dir") {
-      const body = String(trace.output ? deps.cleanToolOutput(trace, trace.output) : trace.preview || "").trim();
-      // The server's empty results are parenthesised: "(no matches)"
-      // (grep, glob), "(no matching files)" (grep files_with_matches).
-      const none = !body || /^\(?no (matches|matching files?|files?|entries)( found)?\)?\.?$/i.test(body);
-      const n = none ? 0 : name === "list_dir" ? deps.consoleLineCount(trace) : deps.consoleMatchCount(trace);
-      const unit = name === "list_dir" ? (n === 1 ? "entry" : "entries")
-        : name === "grep" && /:\d+:/.test(body) ? (n === 1 ? "line" : "lines") : (n === 1 ? "file" : "files");
-      // Content matches name their files too: "Found 12 lines across 3 files".
-      const files = (name === "grep") && n && /:\d+:/.test(body)
-        ? new Set(body.split("\n").map((line) => (line.match(/^(.*?):\d+:/) || [])[1]).filter(Boolean)).size : 0;
-      const across = files ? ` across ${files} ${files === 1 ? "file" : "files"}` : "";
-      return { status: `${name === "list_dir" ? "Listed" : "Found"} ${n} ${unit}${across}`, preview: "", full: n ? detail() : "" };
-    }
-    if (deps.isSearchTool(name)) {
-      const n = deps.searchCountFor(trace);
-      const ms = Number(trace.latency_ms ?? trace.duration_ms ?? trace.call_duration_ms);
-      const took = Number.isFinite(ms) && ms > 0 ? ` in ${ms >= 1000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms)}ms`}` : "";
-      const hits = !failed && trace.results?.length ? detail() : "";
-      return { status: `Did ${n} search${n === 1 ? "" : "es"}${took}`, preview: "", full: hits };
-    }
+    // Nothing found: nothing to open.
+    if (/^0 /.test(status)) return { status, preview: "", full: "" };
     return { status, preview: "", full: detail() };
   }
 
@@ -299,7 +280,7 @@ const CODE_CALL_WORDS = {
     remember: ["saved", "memory", "memories"], recall: ["ran", "memory search", "memory searches"], forget: ["forgot", "memory", "memories"],
     search_chats: ["ran", "chat search", "chat searches"], find_chat: ["ran", "chat lookup", "chat lookups"],
     read_chat: ["read", "chat", "chats"],
-    glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"],
+    glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"], view_image: ["viewed", "image", "images"],
     list_dir: ["listed", "directory", "directories"], search_replace: ["edited", "file", "files"], write_file: ["wrote", "file", "files"], copy_file: ["copied", "file", "files"],
     run_terminal_command: ["ran", "shell command", "shell commands"], read_result: ["read", "kept result", "kept results"],
     web_search: ["ran", "web search", "web searches"], fetch_url: ["read", "web page", "web pages"],
@@ -318,8 +299,9 @@ function consoleCommandHtml(trace) {
 function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const { running, failed, interrupted } = presentation;
     const parts = deps.codeRunParts(trace);
-    const counts = scriptCallCounts(parts.calls, calls);
-    const total = counts.reduce((n, [, k]) => n + k, 0);
+    const failedCall = (call) => consoleCallState(call, deps.toolPresentation(call, live)) === "error";
+    const total = scriptCallCounts(parts.calls, calls).reduce((n, [, k]) => n + k, 0);
+    const counts = scriptCallCounts(parts.calls, calls, failedCall);
     const merged = new Map();
     for (const [name, n] of counts) {
       const words = CODE_CALL_WORDS[name] || ["used", name.replaceAll("_", " "), name.replaceAll("_", " ")];
@@ -329,15 +311,16 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const noun = (n) => `${n === 1 ? "call" : "calls"}`;
     // A failed or stopped run reads like a finished one, its calls first, then
     // how it ended on the same line.
-    const callsHtml = total ? `<span class="chat-console-codecount"><b>${total}</b> ${noun(total)}:</span> ${what}` : "";
+    const callsHtml = total ? `<span class="chat-console-codecount"><b>${total}</b> ${noun(total)}${what ? ":" : ""}</span>${what ? ` ${what}` : ""}` : "";
     // A run with no calls says what it gave back instead.
     const out = parts.result.trim();
     const outLines = out.split("\n");
-    const said = !out ? "nothing" : outLines.length === 1 ? deps.escapeHtml(deps.toolText(outLines[0], 80)) : `<b>${outLines.length}</b> lines`;
+    const said = !out ? "(No output)" : outLines.length === 1 ? deps.escapeHtml(deps.toolText(outLines[0], 80)) : `<b>${outLines.length}</b> lines`;
     const notRun = deps.ccNotRun(trace);
     const errorLine = String(notRun || trace.error || out || "run_code failed").split("\n").find((line) => line.trim()) || "run_code failed";
     // One the step gate held back never started: it says only that.
-    const moved = `Moved to the background${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`;
+    const state = (text) => consoleStatusHtml(text);
+    const moved = `${state("moved to background")}${total ? `, <b>${total}</b> ${noun(total)} before` : ""}`;
     // Calls come first, then a short summarized error/stopped tag behind them;
     // CSS keeps the trailing tag visible on narrow screens while the call list
     // ellipsizes.
@@ -373,8 +356,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
         body: `<div class="chat-console-codetree">${tree(group.map(callRow))}</div>` });
       at = end;
     }
-    const failure = failed && !notRun ? scriptFailure(trace, parts, calls.filter(({ trace: call }) =>
-      consoleCallState(call, deps.toolPresentation(call, live)) === "error").map((c) => c.trace)) : null;
+    const failure = failed && !notRun ? scriptFailure(trace, parts, calls.map((c) => c.trace).filter(failedCall)) : null;
     const own = failure?.child ? null : failure;
     // A child owns its failure, but not the script's separate console logs.
     const value = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n")
@@ -390,13 +372,13 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     const statusHtml = trace.startedOnly ? moved
       : notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
       : failed ? ended("", ownShort || `Error: ${deps.escapeHtml(codeErrorShort(errorLine))}`)
-      : interrupted ? ended(" is-stopped", "Stopped")
+      : interrupted ? ended(" is-stopped", "stopped")
       // A run moved to the background goes on after its turn; its result comes
       // as a delivery of its own, so this row keeps saying where it went.
       : deps.toolBackground(trace) && !trace.backgroundResult ? moved
-      : running ? (total ? `Running, <b>${total}</b> ${noun(total)} so far` : "Running…")
+      : running ? (total ? `${state("running…")}, <b>${total}</b> ${noun(total)} so far` : state("running…"))
       // A run that went on past calls that failed says how many did.
-      : total ? (caught ? ended("", `${caught} failed`) : callsHtml) : `Returned ${said}`;
+      : total ? (caught ? ended("", `${caught} failed`) : callsHtml) : said;
     // Folded, the source's line says what it holds; opened, the error is in it.
     const sourceTag = own ? `<span class="chat-console-codemeta chat-console-codeerr">error${ownWhere}: ${deps.escapeHtml(own.message)}</span>` : "";
     const sourceBody = own
@@ -406,9 +388,10 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
       (value ? `<div class="chat-console-codetree is-value"><pre class="chat-console-out is-stdout${own || notRun ? " is-error" : ""}">${deps.escapeHtml(value)}</pre>${consoleTruncationNote(trace)}</div>` : "") +
       (n ? `<div class="chat-console-codetree is-source">${row(`${key}:code`, "\u00a0", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>${sourceTag}`, sourceBody, "done")}</div>` : "");
     // Opened, a failed or interrupted script drops its top-line outcome tag
-    // when the calls underneath carry it.
+    // when the calls underneath carry it. A count of failed calls stays: it is
+    // part of what the line adds up to.
     const interruptedCall = interrupted && items.some((item) => item.state === "interrupted");
-    const openStatusHtml = (failed || caught || interruptedCall) && callsHtml ? callsHtml : "";
+    const openStatusHtml = (failed || interruptedCall) && callsHtml ? callsHtml : "";
     return {
       status: statusHtml.replace(/<[^>]*>/g, ""),
       statusHtml, errorDetail: failed && Boolean(full),
@@ -493,7 +476,7 @@ function consoleTreeCall(trace, live) {
     const state = consoleCallState(trace, p);
     const fold = p.running ? null : consoleFold(trace, p, false);
     const stat = !p.running && !p.failed && !p.interrupted && ["search_replace", "write_file"].includes(trace.name) ? consoleFileStatHtml(fold.status) : "";
-    const metaHtml = p.running ? "running…" : stat || (fold.statusHtml ?? consoleStatusHtml(fold.status));
+    const metaHtml = p.running ? consoleStatusHtml("running…") : stat || (fold.statusHtml ?? consoleStatusHtml(fold.status));
     const meta = p.running ? metaHtml : fold.status;
     // A failed call opens to its error once, whole and red, in place of the
     // one on its line, which a narrow screen cuts however short it is. A
@@ -505,7 +488,8 @@ function consoleTreeCall(trace, live) {
     const head = `${deps.consoleCallHtml(trace, p, false)}${meta ? `<span class="chat-console-dim chat-console-codemeta">${metaHtml}</span>` : ""}`;
     const command = trace.name === "run_terminal_command" ? deps.displayCommand(trace) : "";
     // A failed command opens to its output: its line already says how it failed.
-    const detail = errorBody || consoleDetailHtml(command ? { ...trace, command: "" } : trace, command ? false : p.failed, p.running);
+    // A launch opens to its command; the output is under the row that reports its end.
+    const detail = errorBody || (trace.startedOnly ? "" : consoleDetailHtml(command ? { ...trace, command: "" } : trace, command ? false : p.failed, p.running));
     // A command opens to itself and all its output, as its own row does: its
     // line may cut either at any width.
     const output = !errorBody && !command && consoleLooseSame(detail, meta) ? "" : detail;
@@ -547,16 +531,11 @@ function consoleFileStatHtml(status) {
   }
 
 function consoleStatusHtml(text) {
-    return deps.escapeHtml(text)
-      .replace(/^(Read|Wrote|Added|Removed|Found|Listed) (\d[\d,]*)/, "$1 <b>$2</b>")
-      .replace(/^(Received) ([\d.,]+)/, "$1 <b>$2</b>")
-      .replace(/( across )(\d[\d,]*)/, "$1<b>$2</b>")
-      .replace(/(, removed )(\d[\d,]*)/, "$1<b>$2</b>")
-      .replace(/^(Wrote <b>[^<]*<\/b> lines? to )(.+)$/, "$1<b>$2</b>");
+    return resultHtml(text, deps.escapeHtml);
   }
 
 function consoleDetailHtml(trace, failed, running) {
-    if (trace?.name === "read_file" && trace.image && !failed && !running) return deps.toolImageHtml(trace);
+    if (trace?.name === "read_file" && trace.image && !failed && !running) return deps.toolImage(trace) ? deps.toolImageHtml(trace) : "";
     if (trace && ["read_file", "write_file"].includes(trace.name) && !failed) {
       const body = trace.name === "write_file" ? (typeof trace.content === "string" ? trace.content : "") : consoleFileBody(trace);
       if (!body) return "";
@@ -642,57 +621,21 @@ function todoChange(trace) {
 function consoleResultLine(trace, presentation) {
     const { running, failed, interrupted } = presentation;
     const name = trace && trace.name;
-    if (running && name === "run_terminal_command" && deps.toolBackground(trace)) return "Running in the background";
+    if (running && name === "run_terminal_command" && deps.toolBackground(trace)) return "running in background";
     if (running && name === "run_terminal_command") return `$ ${deps.displayCommand(trace) || "command"}`;
-    if (running && name === "spawn_subagent") return deps.toolBackground(trace) ? "Backgrounded agent" : deps.ccAgentLastCall(trace.agent_recent) || "Initializing…";
-    if ((name === "monitor") && !failed && !interrupted) {
-      // The call returns at once; events print as their own rows. The watch's
-      // deadline sits on the line under it, like every other pending call.
-      const n = Number(trace.event_count);
-      const events = Number.isFinite(n) && n > 0 ? `${n} ${n === 1 ? "event" : "events"}` : "";
-      if (deps.executionState(trace) === "completed") return events ? `Watch ended, ${events}` : "Watch ended";
-      return events ? `Watching, ${events} so far` : "Watching…";
-    }
-    if ((running) && name === "fetch_url") return "Fetching…";
-    if (running && deps.isSearchTool(name)) return "Searching…";
-    if (running && name === "get_subagent_output") return "Waiting for the agent…";
+    if (running && name === "spawn_subagent") return deps.toolBackground(trace) ? "running in background" : deps.ccAgentLastCall(trace.agent_recent) || "starting";
     // copy_file's progress arrives as its output: "Copying 120.0 MB of 800.0 MB".
-    if (running && name === "copy_file") return String(trace.output || "").trim().split("\n").pop() || "Copying…";
-    if (running) return presentation.statusLabel === "Stopping" ? "Stopping…" : "Running…";
-    if (failed) return String(trace.error || trace.summary || "failed").replace(/\s+/g, " ").trim().replace(/^timed_out$/, "Timed out");
-    if (interrupted) return "Stopped";
+    if (running && name === "copy_file") return String(trace.output || "").trim().split("\n").pop() || "running…";
+    if (running && name !== "monitor") return presentation.statusLabel === "Stopping" ? "stopping…" : "running…";
+    if (failed) return String(trace.error || trace.summary || "failed").replace(/\s+/g, " ").trim().replace(/^timed_out$/, "timed out");
+    if (interrupted) return "stopped";
     if (trace.wake_state === "dropped") return "Report not delivered";
+    const said = resultText(trace, deps);
+    if (said !== null) return said;
     const preview = String(trace.preview || trace.summary || "").replace(/\s+/g, " ").trim();
-    if ((name === "fetch_url") && Number(trace.bytes) > 0) {
-      // The parenthetical is the HTTP status line: "OK" only where the
-      // status actually says so.
-      const code = Number(trace.http_status) || 200;
-      return `Received ${deps.ccBytes(trace.bytes)} (${code}${code >= 200 && code < 300 ? " OK" : ""})`;
-    }
     if (name === "fetch_url") {
-      const host = deps.pageHost(trace.url);
       if (preview && preview !== "still running" && preview.length < 72) return preview;
-      return host || "Done";
-    }
-    if (name === "read_file") {
-      const n = deps.consoleLineCount(trace);
-      if (n) return `Read ${n} line${n === 1 ? "" : "s"}`;
-      if (/^\d+\s+lines?/i.test(preview)) return preview.replace(/^(\d+\s+lines?).*/i, "Read $1");
-      return "Read";
-    }
-    if (name === "list_dir") {
-      const n = deps.consoleLineCount(trace);
-      if (n) return `${n} ${n === 1 ? "entry" : "entries"}`;
-      return preview || "listed";
-    }
-    if (name === "copy_file") {
-      // One host by name, more by count.
-      const hosts = Array.isArray(trace.dests) ? trace.dests.filter((dest) => dest && dest.status === "done").map((dest) => dest.host) : [].concat(trace.to_host || []);
-      return hosts.length > 1 ? `Copied to ${hosts.length} hosts` : hosts.length ? `Copied to ${hosts[0]}` : "Copied";
-    }
-    if (name === "write_file") {
-      const bytes = writeSize(trace);
-      return bytes == null ? "" : deps.ccBytes(bytes);
+      return deps.pageHost(trace.url) || "finished";
     }
     if (name === "search_replace") {
       const added = Number(trace.added ?? trace.lines_added);
@@ -710,98 +653,34 @@ function consoleResultLine(trace, presentation) {
       return "no todos";
     }
     if (name === "run_terminal_command") {
-      if (deps.toolBackground(trace)) {
-        const exit = deps.shellExitCode(trace);
-        if (exit === 0) return `Background command completed (exit code 0)`;
-        if (exit !== null) return `Background command exited ${exit}`;
-      }
       const exit = deps.shellExitCode(trace);
+      if (deps.toolBackground(trace) && exit !== null) return exit === 0 ? "finished" : `failed (exit ${exit})`;
       if (exit !== null && exit !== 0) return `exit ${exit}`;
-      return preview && preview !== "still running" ? deps.shortToolText(preview, 100) : (deps.displayCommand(trace) || "Done");
-    }
-    if (name === "kill_command") {
-      // The header names the target; this says what the stop found.
-      const already = preview.match(/^already (\w+)$/);
-      if (!already) return "Stopped";
-      if (already[1] === "completed") return Number.isInteger(trace.exit_code) ? `Already finished (exit ${trace.exit_code})` : "Already finished";
-      return already[1] === "failed" || already[1] === "timed_out" ? `Already ${already[1].replace("_", " ")}` : "Already stopped";
-    }
-    if (name === "kill_subagent") {
-      const already = preview.match(/^already (\w+)/);
-      return already ? `Already ${already[1]}, nothing to stop` : "Subagent stopped";
+      return preview && preview !== "still running" ? deps.shortToolText(preview, 100) : (deps.displayCommand(trace) || "finished");
     }
     if (name === "spawn_subagent") return deps.ccSpawnLine(trace);
     // A loaded skill reads as what it is for: its description, else the
     // body's first line of prose. The whole body opens below.
     if (name === "load_skill") {
-      if (trace.path) return `Loaded ${deps.shortToolText(trace.path, 100)}`;
       const about = deps.ccFlat(trace.summary) || skillBodyLead(trace.output);
-      return about ? deps.shortToolText(about, 160) : "Loaded";
+      return about ? deps.shortToolText(about, 160) : "1 skill";
     }
-    if (name === "read_transcript") {
-      const range = deps.transcriptRange(trace);
-      return range ? `Read ${range}` : (preview || "Read transcript");
-    }
-    if (name === "propose_skill" || name === "propose_task") return "Drafted for your review";
-    if (name === "search_tools") return catalogSummary(trace);
     if (name === "get_command_output") {
       const text = preview && preview !== "still running" ? preview : "";
-      return text && text !== deps.displayCommand(trace) ? deps.shortToolText(text, 100) : "No output";
+      return text && text !== deps.displayCommand(trace) ? deps.shortToolText(text, 100) : "(No output)";
     }
-    if (name === "create_artifact" || name === "update_artifact" || name === "edit_artifact") {
-      const v = trace.version != null ? ` v${trace.version}` : "";
-      return `${name === "create_artifact" ? "Created" : name === "edit_artifact" ? "Edited" : "Updated"}${v}`;
-    }
-    if (name === "read_artifact") return trace.preview ? `Read ${deps.shortToolText(String(trace.preview).replace(" · ", ", "), 80)}` : "Read source";
     if (name === "get_subagent_output") {
       // The header names the agent; this says how the wait ended. A join that
       // returned while its child was still going is stored done with
       // execution_status running (chat_runtime rewrites the call, not the
       // child). Same signal the bash Wait reads; "finished" here is a lie.
-      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") return trace.waitEnded ? "Was still running" : "Still running";
+      if (deps.executionState(trace) === "running" || String(trace.preview || "") === "still running") return trace.waitEnded ? "was still running" : "still running";
       const took = consoleDurationLabel(trace);
-      const verb = presentation.failed ? "Failed" : presentation.interrupted ? "Stopped" : "Finished";
-      return took ? `${verb} in ${took}` : verb;
+      return took ? `finished in ${took}` : "finished";
     }
-    if (name === "search_models") {
-      let data = null;
-      try { data = JSON.parse(String(trace.output || "")); } catch (_) { data = null; }
-      const n = data && Array.isArray(data.models) ? data.models.length : NaN;
-      if (Number.isFinite(n)) return n ? `Found ${n} ${n === 1 ? "model" : "models"}` : "No models found";
-    }
-    if (name === "list_subagents") {
-      const rows = deps.agentListRows(trace.output);
-      if (!rows) return preview && preview !== "still running" ? deps.shortToolText(preview.replace(" · ", ", "), 80) : "Listed subagents";
-      if (!rows.length) return "No subagents";
-      const counts = new Map();
-      rows.forEach((row) => {
-        const status = row.status === "queued" ? "running" : String(row.status || "listed");
-        counts.set(status, (counts.get(status) || 0) + 1);
-      });
-      return [...counts].map(([status, n]) => `${n} ${status.replace(/_/g, " ")}`).join(", ");
-    }
-    if (name === "monitor") {
-      const n = Number(trace.event_count);
-      if (Number.isFinite(n)) return `${n} ${n === 1 ? "event" : "events"}`;
-      return preview.replace(" · ", ", ") || "watching";
-    }
-    if (name === "grep" || name === "glob") {
-      const n = deps.consoleMatchCount(trace);
-      const lines = String(trace.output ? deps.cleanToolOutput(trace, trace.output) : trace.preview || "").split("\n").map((line) => line.trim()).filter(Boolean);
-      if (n <= 1 && lines[0] && lines[0].length <= 140) return lines[0];
-      if (n) return `${n} ${n === 1 ? "match" : "matches"}`;
-      return "";
-    }
-    if (deps.isSearchTool(name)) {
-      const hits = Array.isArray(trace.results) ? trace.results.length : 0;
-      if (hits) return `${hits} ${hits === 1 ? "result" : "results"}`;
-      const queries = deps.searchQueries(trace);
-      if (queries.length) return queries.length === 1 ? "1 query" : `${queries.length} queries`;
-      return "Done";
-    }
-    // A one-word server receipt ("done", "saved", "forgotten") reads capitalised.
-    return preview && preview !== "still running" ? deps.shortToolText(preview.replace(/^[a-z]+$/, (word) => word[0].toUpperCase() + word.slice(1)), 80) : "Done";
+    // A one-word server receipt ("done", "saved") reads capitalised.
+    return preview && preview !== "still running" ? deps.shortToolText(preview.replace(/^[a-z]+$/, (word) => word[0].toUpperCase() + word.slice(1)), 80) : "finished";
   }
 
-  return { consoleCallState, consoleWithTruncNote, consoleTreeCall, consoleTreeCallHtml, consoleTreeRowHtml, consoleLooseSame, consoleCommandHtml, consoleCodeFold, consoleLastLine, consoleDiffHtml, consoleFileBody, consoleChangeText, consoleDiffCounts, consoleStdoutHtml, consoleTailHtml, consoleTruncationNote, ccTimeoutNote, consoleSameText, consoleFold, consoleStatusHtml, consoleFileStatHtml, consoleDetailHtml, agentTraceWorkMs, consoleDurationLabel, consoleResultLine };
+  return { isState, consoleCallState, consoleWithTruncNote, consoleTreeCall, consoleTreeCallHtml, consoleTreeRowHtml, consoleLooseSame, consoleCommandHtml, consoleCodeFold, consoleLastLine, consoleDiffHtml, consoleFileBody, consoleChangeText, consoleDiffCounts, consoleStdoutHtml, consoleTailHtml, consoleTruncationNote, ccTimeoutNote, consoleSameText, consoleFold, consoleStatusHtml, consoleFileStatHtml, consoleDetailHtml, agentTraceWorkMs, consoleDurationLabel, consoleResultLine };
 }

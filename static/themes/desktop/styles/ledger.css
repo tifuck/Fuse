@@ -140,9 +140,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-console-bundle .chat-step.is-console-call.is-error .chat-step-label .chat-tool-action { color: var(--dk-mute, var(--mute)); }
   & .chat-console-bundle .chat-step.is-console-call:is(.is-error, .is-interrupted) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text { color: var(--call-fail); }
   & .chat-console-bundle .chat-step.is-console-call.is-error:not(.is-dk-script) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text { font-style: italic; padding-inline-end: 0.2em; }
-  @media (max-width: 480px) {
-    & .chat-console-bundle .chat-step.is-console-call:not(.is-error, .is-interrupted, [data-tool="write_file"]) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text:not(:has(.dk-plus, .dk-minus, .dk-script-end)) { display: none; }
-  }
 
   /* An opened row: its box (below) and nothing else. A thought opens to its
      text, as prose. */
@@ -256,10 +253,10 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* A script that failed or stopped keeps its step count quiet; only how it ended takes the colour. */
   & .chat-console-bundle .chat-step.is-dk-script:is(.is-error, .is-interrupted) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text { color: var(--dk-mute, var(--mute)); }
   & .chat-console-bundle .chat-step.is-dk-script .dk-script-end { color: var(--call-fail); font-style: italic; padding-inline-end: 0.2em; }
-  & .chat-console-bundle .chat-step.is-dk-script.is-interrupted .dk-script-end { color: var(--dk-warn); font-style: normal; }
+  & .chat-console-bundle .chat-step.is-dk-script.is-interrupted .dk-script-end { color: var(--dk-warn); }
   & .chat-console-bundle .dk-script-end:not(:first-child) { margin-left: 0.6em; }
   & .chat-console-bundle .is-dk-coderow:not(.is-console-expanded) .chat-console-result-text:has(.dk-script-end) > :first-child { display: none; }
-  & .chat-console-bundle .chat-step > .chat-step-main > .chat-step-head > [aria-expanded="true"] .dk-script-end { opacity: 0; display: none; }
+  & .chat-console-bundle .chat-step:not(.has-failed-step) > .chat-step-main > .chat-step-head > [aria-expanded="true"] .dk-script-end { opacity: 0; display: none; }
   @media (prefers-reduced-motion: no-preference) {
     & .chat-console-bundle .dk-script-end,
     & .chat-console-bundle .chat-step.is-console-call.is-error:not(.is-dk-script) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text {
@@ -271,7 +268,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .is-dk-script.is-error:not(.is-console-expanded) > .chat-step-main > .chat-step-head .chat-console-result-text:has(.dk-script-end) > :first-child:not(.dk-script-end) { display: none; }
   }
   /* The sentence takes the free space, so the result and chevron keep the
-     right edge whatever is hidden (a phone hides most results). */
+     right edge. */
   & .chat-console-bundle .chat-step.is-console-call .chat-step-label > .chat-console-call { margin-right: auto; }
   & .chat-console-bundle .chat-step.is-console-call .chat-step-label > :is(.chat-console-result-text, .chat-console-took) { margin-left: 0; padding-left: 12px; text-align: right; }
   & .chat-console-bundle .chat-step.is-console-call .chat-step-label > .chat-console-took ~ .chat-console-result-text { margin-left: 10px; padding-left: 0; }
@@ -356,4 +353,12 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .dk-call-cwd { display: none; }
     & .dk-call-host { max-width: 100%; }
   }
+}
+
+/* How a call ended reads the same from every tool and in every place: one
+   lower-case word in italics, stopped in amber, failed in red. */
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
+  & :is(.chat-state, .dk-tally) { font-style: italic; }
+  & .chat-state.is-stopped { color: var(--dk-warn); }
+  & .chat-state.is-failed { color: var(--call-fail); }
 }

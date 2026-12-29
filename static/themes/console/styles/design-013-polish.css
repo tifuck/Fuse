@@ -206,3 +206,21 @@ html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="tru
     background: var(--ink);
   }
 }
+
+/* How a call ended reads the same from every tool and in every place: one
+   lower-case word in italics, stopped in amber, failed in red. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-state { font-style: italic; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-state.is-stopped { color: var(--status-live); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-state.is-failed { color: var(--fault); }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error :is(.chat-console-result-text, .chat-console-lines.is-error) { font-style: italic; }
+/* What a call gave back is one grey, beside the call or on the line under it. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-error) > .chat-console-hang-body > .chat-console-result-text { color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+/* A short result is never cut: the call's argument gives way first. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-step-label > .chat-console-stat { flex: 0 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"], [data-tool="get_command_output"]) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex: 0 0 auto; min-width: 0; max-width: 60%; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-console-stat b { font-weight: 700; }
+/* An opened script's count line wraps, so its count of failed calls stays in view. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text > .chat-console-codesum { white-space: normal; overflow: visible; }
+/* Only the ending is italic, not the count of calls before it. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-error .chat-console-codesum { font-style: normal; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-outcome { font-style: italic; }

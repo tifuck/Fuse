@@ -33,6 +33,6 @@ export function nestedResultHtml(row, branch, openMap, deps) {
     : `<span class="chat-step-toggle">${label}</span>`;
   const reveal = body ? `<div class="chat-step-reveal${expanded ? ' is-open' : ''}"><div class="chat-step-reveal-inner">${body}</div></div>` : '';
   return `<div class="chat-console-codecall is-result is-${state}" data-tool="${escapeHtml(result.name)}" data-step="${escapeHtml(key)}" ${attr}="${escapeHtml(deps.executionIdentity(result))}">` +
-    `<div class="chat-step-main"><div class="chat-step-head">${toggle}<span class="chat-report-state">${resultLabel(result)}</span>${report?.open || ''}</div>` +
+    `<div class="chat-step-main"><div class="chat-step-head">${toggle}<span class="chat-report-state chat-state">${resultLabel(result)}</span>${report?.open || ''}</div>` +
     `${report?.counts || ''}${reveal}</div></div>`;
 }

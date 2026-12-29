@@ -91,6 +91,7 @@ export function createTailTheme(runtime) {
     get setToolReveal() { return runtime.setToolReveal; },
     get shellExitCode() { return runtime.shellExitCode; },
     get tailConsoleOutput() { return theme.tailConsoleOutput; },
+    get consoleStatusHtml() { return theme.consoleStatusHtml; },
   }));
   Object.assign(theme, createAttachmentsAndSources({
     get escapeHtml() { return runtime.escapeHtml; },
@@ -394,6 +395,7 @@ export function createTailTheme(runtime) {
     get toolBackground() { return runtime.toolBackground; },
     get toolPresentation() { return rowPresentation; },
     get toolStepHtml() { return theme.toolStepHtml; },
+    get consoleStatusHtml() { return theme.consoleStatusHtml; },
   }));
   Object.assign(theme, createActivityGroups({
     get consoleEditCounts() { return theme.consoleEditCounts; },

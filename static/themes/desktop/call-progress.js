@@ -125,14 +125,14 @@ function ccAgentDoneText(trace) {
 function consoleOnlyFold(trace, presentation, verbose) {
     const { running, failed, interrupted } = presentation;
     const name = trace && trace.name;
-    if (trace.startedOnly) return { status: name === "monitor" ? "" : "in the background", preview: "", full: "" };
+    if (trace.startedOnly) return { status: name === "monitor" ? "" : "in background", preview: "", full: "" };
     if (interrupted && !running) return ccInterruptedFold(trace, name === "run_terminal_command");
     if (name === "get_subagent_output" && (running || (!failed && (deps.executionPending(trace) || trace.preview === "still running")))) {
-      return { status: running ? "Waiting for the agent…" : trace.waitEnded ? "Was still running" : "Still running", preview: "", full: "" };
+      return { status: running ? "waiting…" : trace.waitEnded ? "was still running" : "still running", preview: "", full: "" };
     }
     // Wait (Fuse's get_command_output) blocks on a background command; a terminal
     // agent has no such call, so it reads as what it does.
-    if (name === "get_command_output" && running) return { status: "Waiting for output…", preview: "", full: "" };
+    if (name === "get_command_output" && running) return { status: "waiting…", preview: "", full: "" };
     if (running && !deps.toolBackground(trace) && deps.ccLiveText(trace)) {
       // The header says what it is doing. The command goes under it only
       // when a description took its place, with no clock of its own.
@@ -155,13 +155,13 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     if (name === "run_terminal_command") {
       if (deps.toolBackground(trace) && !(trace.backgroundResult && (failed || presentation.warning))) {
-        if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "Running in the background", preview: "", full: "", keep: true };
+        if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "running in background", preview: "", full: "", keep: true };
         if (["interrupted", "cancelled"].includes(trace.status)) return { ...ccInterruptedFold(trace, true), keep: true };
         // Ended: say how, not what the launch said. (Interrupted is above.)
         const out = deps.consoleDetailHtml(trace, false, false);
         const exit = deps.shellExitCode(trace);
-        const status = failed ? (deps.executionState(trace) === "timed_out" ? "Timed out in the background" : "Failed in the background")
-          : `Ran in the background${exit !== null && exit !== 0 ? ` · exit code ${exit}` : ""}`;
+        const status = failed ? (deps.executionState(trace) === "timed_out" ? "timed out" : "failed")
+          : exit !== null && exit !== 0 ? `failed (exit ${exit})` : "finished";
         const body = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
         const shown = body ? deps.consoleTailHtml(body.split("\n"), 4).html : "";
         return { status, preview: shown, full: deps.consoleSameText(out, "") ? "" : out, keep: true };
@@ -342,7 +342,7 @@ function dkFinishLineHtml(trace, key, open) {
     const output = agent ? trace.state === "running" ? "" : trace.summary || trace.error
       : deps.cleanToolOutput(trace, trace.output ?? trace.summary ?? "").trimEnd();
     const text = `<span class="dk-finish-dot" aria-hidden="true"></span><span class="dk-finish-name">${deps.escapeHtml(name)}</span>`;
-    const state = `<span class="dk-finish-verb">${resultLabel(trace)}</span>${side ? `<span class="dk-finish-side">${side}</span>` : ""}`;
+    const state = `${side ? `<span class="dk-finish-side">${side}</span>` : ""}<span class="dk-finish-verb chat-state">${resultLabel(trace)}</span>`;
     const error = !agent && trace.error && !String(output).includes(trace.error) ? trace.error : "";
     const body = agent ? `<div class="chat-console-report">${deps.escapeHtml(output).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div>`
       : `<pre class="chat-console-out is-stdout">${deps.renderAnsi([output, error].filter(Boolean).join("\n"))}</pre>`;

@@ -1,3 +1,4 @@
+import { listingName, stateWord } from '../../chat/traces/results.js';
 import { historyHtml, lookupSubject, lookupVerbs } from '../../chat/traces/history.js';
 import { catalogHtml, memoryHtml, skillMarkdown } from '../../chat/traces/catalog.js';
 // tool-formatting presentation. Dependencies are live getters supplied by index.js.
@@ -234,7 +235,7 @@ function structuredToolHtml(trace, output) {
       const rows = list.map((row) => ({
         state: row.status === "running" || row.status === "queued" ? "live" : row.status === "completed" ? "done" : row.status === "failed" ? "fail" : "idle",
         title: row.description || row.id,
-        detail: row.status || "",
+        detail: stateWord(row.status),
       }));
       return kvListHtml(rows) || `<p class="chat-tool-note">No subagents.</p>`;
     }
@@ -242,6 +243,7 @@ function structuredToolHtml(trace, output) {
       const data = json();
       const models = data && Array.isArray(data.models) ? data.models : objects().filter((row) => row.id);
       if (!models.length && !data) return null;
+      if (data?.providers?.length) return kvListHtml(data.providers.map((row) => ({ title: row.id, detail: `${row.count} ${row.count === 1 ? "model" : "models"}` })));
       return kvListHtml(models.map((row) => ({ title: row.name || row.id, detail: [row.id, row.provider].filter(Boolean).join(", ") }))) || `<p class="chat-tool-note">No matching models.</p>`;
     }
     if (name === "search_tools") return catalogHtml(json(), kvListHtml);
@@ -292,10 +294,11 @@ function consoleCallHtml(trace, presentation, full = false) {
     const live = (running) && !full && !deps.toolBackground(trace) && !pending && name !== "run_terminal_command" ? deps.ccLiveText(trace, 1000) : "";
     if (live) return `<span class="chat-console-call is-live">${deps.escapeHtml(live)}</span>${clock}`;
     if ((running) && name === "run_terminal_command" && pending) {
-      return `<span class="chat-console-call is-live">${deps.escapeHtml(presentation.statusLabel)}</span>${clock}`;
+      return `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(deps.consoleVerb(name, trace))}</span><span class="chat-console-paren">(</span>` +
+        `<span class="chat-console-val">${deps.escapeHtml(consoleArgText(deps.ccFlat(trace.description) || displayCommand(trace) || "command", 140))}</span><span class="chat-console-paren">)</span></span>${clock}`;
     }
     const verb = deps.consoleVerb(name, trace);
-    if (["todo_write", "list_subagents"].includes(name)) {
+    if (name === "todo_write") {
       return `<span class="chat-console-call"><span class="chat-tool-action">${deps.escapeHtml(verb)}</span></span>${clock}`;
     }
     let inner = "";
@@ -304,7 +307,9 @@ function consoleCallHtml(trace, presentation, full = false) {
     let described = "";
     // A wrapped path or command breaks after a slash, never inside a name.
     const path = ["read_file", "write_file", "search_replace", "list_dir", "run_terminal_command", "get_command_output"].includes(name);
-    if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
+    if (listingName(trace)) {
+      inner = "list";
+    } else if (["read_file", "write_file", "search_replace", "list_dir"].includes(name)) {
       inner = consoleArgText(compactPath(trace.path || ".", trace, 88), 88);
     } else if ((name === "run_terminal_command") && deps.ccSedEdit(displayCommand(trace))) {
       inner = consoleArgText(compactPath(deps.ccSedEdit(displayCommand(trace)).file, trace, 88), 88);
