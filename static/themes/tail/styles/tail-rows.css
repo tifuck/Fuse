@@ -238,7 +238,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-console-codecall .chat-console-lines.is-error .chat-console-stdout { white-space: pre-wrap; overflow-wrap: anywhere; width: auto; min-width: 0; }
   & .chat-console-codecall .chat-step-toggle .chat-console-took { margin-left: 1ch; color: var(--tl-dim); }
   & .chat-console-codecall .chat-step-toggle > .chat-console-codemeta {
-    flex: 0 1 auto !important; display: block; width: auto !important; min-width: min(14ch, 35%); max-width: 62% !important; margin: 0 0 0 auto !important; padding: 0 0 0 0.75rem !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: 0 0 auto !important; display: block; width: auto !important; max-width: 55% !important; margin: 0 0 0 auto !important; padding: 0 0 0 0.75rem !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: var(--mute) !important; font-variant-numeric: tabular-nums; text-align: right;
   }
   & .chat-console-codecall .chat-step-toggle > .chat-console-codemeta::before { content: ""; display: inline-block; width: 1.3rem; margin-right: 0.75rem; border-bottom: 1px dotted var(--tl-leader); vertical-align: 0.1em; }
@@ -546,7 +546,10 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
 /* How a call ended reads the same from every tool and in every place: one
    lower-case word in italics, stopped in amber, failed in red. */
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
-  & .chat-state { font-style: italic; }
+  & .chat-state { font-style: italic; padding-inline-end: 0.25em; }
+  & .chat-console-codecall .chat-step-toggle > .chat-console-codemeta,
+  & .tail-note-result,
+  & li.chat-step.is-console-call .chat-console-hang-body > .chat-console-result-text { padding-inline-end: 0.25em !important; }
   & .chat-state.is-stopped { color: var(--status-live); }
   & .chat-state.is-failed { color: var(--fault); }
   & .chat-console-codeerr.is-stopped { font-style: italic; }

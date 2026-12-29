@@ -7,7 +7,7 @@ import { agentLastCall as ccAgentLastCall } from '../../chat/agents/activity.js'
 export function create(deps) {
 function ccCallClockHtml(trace, presentation) {
     const name = trace && trace.name;
-    if (!name || deps.isSearchTool(name) || name === "spawn_subagent") return "";
+    if (!name || name === "spawn_subagent") return "";
     // A background launch returns at once; its clock runs only while its
     // process does. (A Wait on it is flagged background too and keeps its own.)
     if (name === "run_terminal_command" && deps.toolBackground(trace) && !presentation.running) return "";
@@ -25,7 +25,7 @@ function ccCallClockHtml(trace, presentation) {
       ? trace.execution_duration_ms ?? trace.call_duration_ms ?? trace.duration_ms
       : name === "get_command_output" ? trace.call_duration_ms : trace.call_duration_ms ?? trace.duration_ms);
     // humanMs, like the opened box's footer, so the two never disagree ("2s" over "2.4s").
-    return Number.isFinite(ms) && ms >= 2000 ? `<span class="chat-console-took"><span class="dk-sep"> · </span>${deps.escapeHtml(deps.humanMs(ms))}</span>` : "";
+    return Number.isFinite(ms) && ms >= 1000 ? `<span class="chat-console-took"><span class="dk-sep"> · </span>${deps.escapeHtml(deps.humanMs(ms))}</span>` : "";
   }
 
 function ccCallName(item) {
@@ -155,7 +155,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     }
     if (name === "run_terminal_command") {
       if (deps.toolBackground(trace) && !(trace.backgroundResult && (failed || presentation.warning))) {
-        if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "running in background", preview: "", full: "", keep: true };
+        if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "in background", preview: "", full: "", keep: true };
         if (["interrupted", "cancelled"].includes(trace.status)) return { ...ccInterruptedFold(trace, true), keep: true };
         // Ended: say how, not what the launch said. (Interrupted is above.)
         const out = deps.consoleDetailHtml(trace, false, false);
@@ -173,14 +173,14 @@ function consoleOnlyFold(trace, presentation, verbose) {
       const exit = deps.shellExitCode(trace);
       const meaning = deps.ccExitMeaning(deps.displayCommand(trace), exit);
       if (failed || meaning.isError) {
-        if (exit !== null && exit !== 0) return deps.ccErrorFold([`Exit code ${exit}`, ...(empty ? [] : lines)], true);
+        if (exit !== null && exit !== 0) return deps.ccErrorFold([`exit ${exit}`, ...(empty ? [] : lines)], true);
         const failure = ccFailure(trace);
-        return deps.ccErrorFold([deps.ccFlat(failure.error).replace(/^timed_out$/, "Timed out"), ...(failure.output ? failure.output.split("\n") : [])], true);
+        return deps.ccErrorFold([deps.ccFlat(failure.error).replace(/^timed_out$/, "timed out"), ...(failure.output ? failure.output.split("\n") : [])], true);
       }
       // No file diff here: a working-tree snapshot around the call cannot tell
       // its edits from another agent's in the same repository.
       const note = deps.consoleTruncationNote(trace);
-      if (empty) return { status: meaning.message || (note ? "" : "(No output)"), preview: note, full: "", keep: Boolean(note) };
+      if (empty) return { status: meaning.message || "", preview: note, full: "", keep: Boolean(note) };
       const tail = deps.consoleTailHtml(lines);
       const body = tail.clipped ? deps.consoleDetailHtml(trace, false, false) + deps.consoleTruncationNote(trace, " is-full-note") : "";
       return {
@@ -207,7 +207,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
     if ((failed || (name === "get_command_output" && presentation.warning)) && name !== "run_terminal_command") {
       const failure = ccFailure(trace);
       if (name === "get_command_output") {
-        const reason = failed ? failure.error : "Exit code " + deps.shellExitCode(trace);
+        const reason = failed ? failure.error : "exit " + deps.shellExitCode(trace);
         const output = failed ? failure.output : deps.cleanToolOutput(trace, trace.output || trace.preview || "").trimEnd();
         return deps.ccErrorFold([reason, ...(output ? output.split("\n") : [])], true);
       }

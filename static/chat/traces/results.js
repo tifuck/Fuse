@@ -98,13 +98,11 @@ export function resultText(trace, deps) {
   }
   if (name === "grep" || name === "glob") return searchCount(trace, deps);
   if (name === "web_search" || name === "search") {
-    const ms = Number(trace.latency_ms ?? trace.duration_ms ?? trace.call_duration_ms);
-    const took = Number.isFinite(ms) && ms > 0 ? ` in ${ms >= 1000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms)}ms`}` : "";
-    return `${count(Array.isArray(trace.results) ? trace.results.length : 0, "result")}${took}`;
+    return count(Array.isArray(trace.results) ? trace.results.length : 0, "result");
   }
   if (name === "fetch_url" && Number.isFinite(trace.bytes)) {
     const code = Number(trace.http_status) || 200;
-    return `${deps.ccBytes(trace.bytes)} (${code}${code === 200 ? " OK" : ""})`;
+    return `${deps.ccBytes(trace.bytes)}${code >= 200 && code < 300 ? "" : ` (${code})`}`;
   }
   if (name === "copy_file") {
     const hosts = Array.isArray(trace.dests) ? trace.dests.filter((dest) => dest?.status === "done") : [].concat(trace.to_host || []);
@@ -154,13 +152,15 @@ export function resultText(trace, deps) {
   if (name === "read_result") return preview.replace(/^\S+ (\d+)-(\d+ of \d+)$/, "$1–$2");
   if (name === "propose_skill" || name === "propose_task") return "1 draft";
   if (["create_artifact", "update_artifact", "edit_artifact"].includes(name)) return trace.version != null ? `v${trace.version}` : "";
-  if (name === "read_artifact") return preview.replace(" · ", ", ").replace(/lines (\d+)-(\d+)/, "lines $1–$2");
+  if (name === "read_artifact") {
+    const m = preview.match(/^(v\d+)\s*·\s*lines (\d+)-(\d+)/);
+    return m ? `${m[1]} · ${count(Number(m[3]) - Number(m[2]) + 1, "line")}` : preview.replace(" · ", ", ");
+  }
   if (name === "kill_command" || name === "kill_subagent") {
     // The header names the target; this says what the stop found.
     const already = preview.match(/^already (\w+)/);
     if (!already) return "stopped";
-    const word = stateWord(already[1]);
-    return `already ${word}${word === "finished" && Number.isInteger(trace.exit_code) ? ` (exit ${trace.exit_code})` : ""}`;
+    return `already ${stateWord(already[1])}`;
   }
   if (name === "monitor") {
     const n = Number(trace.event_count);
@@ -172,8 +172,8 @@ export function resultText(trace, deps) {
 
 // How a call ended or stands: always this vocabulary, italic, with stopped and
 // failed in their own colour. What follows a comma is a count, not a state.
-const STATE = /^(?:(?:already |was )?(?:still )?(?:starting|started|resumed|steered|queued|running|waiting|stopping|stopped|finished|failed|timed out)(?=$|[…, :(])|moved to background|in background|exit -?\d+$)[^,]*/;
-const FAILED = /^(?:failed|timed out|exit )/;
+const STATE = /^(?:(?:already |was )?(?:still )?(?:starting|started|resumed|steered|queued|running|waiting|stopping|stopped|finished|failed|timed out)(?=$|[…, :(])|moved to background|in background|not run$|exit -?\d+$)[^,]*/;
+const FAILED = /^(?:failed|timed out|not run$|exit )/;
 const UNIT = "(?:KB|MB|GB|bytes?|lines?|entry|entries|files?|matche?s?|results?|hosts?|skills?|tools?|models?|providers?|memory|memories|chats?|projects?|messages?|agents?|events?|queued|running|finished|stopped|failed|not)";
 const MEASURE = new RegExp(`^\\d[\\d.,]* (?:of \\d+ )?${UNIT}\\b`);
 const NUMBER = new RegExp(`(^|[ ,])(\\d[\\d.,]*)(?= (?:of \\d|${UNIT}\\b))`, "g");
@@ -188,4 +188,36 @@ export function resultHtml(text, escapeHtml) {
   if (!state) return MEASURE.test(said) ? bold(said) : escapeHtml(said);
   const tone = FAILED.test(state) ? " is-failed" : state.startsWith("stopped") ? " is-stopped" : "";
   return `<span class="chat-state${tone}">${escapeHtml(state)}</span>${bold(said.slice(state.length))}`;
+}
+
+// Short, scannable error for a folded row — no "Error: " prefix, just a few words;
+// the full error opens when the row is expanded.
+export function shortError(text, trace = null) {
+  let line = String(text || "").split("\n").map((l) => l.trim()).find(Boolean) || "failed";
+  line = line.replace(/^Error:\s*/i, "").trim();
+  const target = String(trace?.path || trace?.url || "").trim();
+  if (target && line.startsWith(`${target}:`)) line = line.slice(target.length + 1).trim() || line;
+  const exit = line.match(/^(?:exit(?:ed)?(?:\s+code)?)\s+(-?\d+)\b/i);
+  if (exit) return `exit ${exit[1]}`;
+  if (/^timed[_ ]out\b/i.test(line)) return "timed out";
+  if (/^not run\b/i.test(line)) return "not run";
+  if (/^unknown tool\b/i.test(line)) return "unknown tool";
+  if (/^unknown skill\b/i.test(line)) return "unknown skill";
+  if (/^old_string was not found\b/i.test(line)) return "old_string not found";
+  const multi = line.match(/^old_string matches (\d+) places\b/i);
+  if (multi) return `matched ${multi[1]} places`;
+  if (/^old_string and new_string are identical\b/i.test(line)) return "nothing changed";
+  if (/^this session cannot load\b/i.test(line)) return "not allowed";
+  if (/^permission denied\b/i.test(line)) return "permission denied";
+  if (/^line \d+ is longer than\b/i.test(line)) return "line too long";
+  if (/^subagent could not start\b/i.test(line)) return "could not start";
+  if (/^regex parse error\b/i.test(line)) return "invalid regex";
+  if (/^no such file or directory\b/i.test(line)) return "not found";
+  if (/^not found:/i.test(line)) return "not found";
+  line = line.replace(/\.$/, "").trim();
+  if (line.length > 34) {
+    const cut = line.search(/[.;:]\s/);
+    if (cut >= 6 && cut <= 34) line = line.slice(0, cut);
+  }
+  return line.length > 34 ? line.slice(0, 33).trimEnd() + "…" : line;
 }

@@ -153,7 +153,7 @@ function consoleFold(trace, presentation, verbose, oneLine = false) {
       // One line says what the image is (or why the run stopped), the image
       // sits under it.
       const info = deps.toolImageInfo(trace);
-      return { status: presentation.interrupted ? deps.ccInterruptedText(trace) : info || "Image preview unavailable",
+      return { status: presentation.interrupted ? "stopped" : info || "no preview",
         preview: info ? deps.toolImageHtml(trace) : "", full: "" };
     }
     {
@@ -226,12 +226,12 @@ function consoleFold(trace, presentation, verbose, oneLine = false) {
       // A failure prints red with its "Error: " mark, like every other family
       // (ccErrorFold); an error that already carries a mark is kept verbatim.
       const reason = failure ? deps.providerErrorLine(deps.ccFlat(failure.error)) : status;
-      const failedHead = failed && !/^(Error|Cancelled|Not run): /.test(reason) ? `Error: ${reason}` : reason;
-      const head = nonzero ? `Exit code ${exit}` : failed ? failedHead
+      const failedHead = reason.replace(/^Error:\s*/i, "").trim();
+      const head = nonzero ? `exit ${exit}` : failed ? failedHead
         : wait ? (!pending ? "" : stillRunning ? "still running" : "was still running")
         : deps.toolBackground(trace) ? status : "";
       const note = typeof consoleTruncationNote === "function" ? consoleTruncationNote(trace) : "";
-      if (empty) return { status: head || (note ? "" : "(No output)"), preview: note, full: "", keep: nonzero || Boolean(note) };
+      if (empty) return { status: head, preview: note, full: "", keep: nonzero || Boolean(note) };
       const tail = consoleTailHtml(lines);
       const clipped = tail.clipped;
       const foot = (extra = "") => nonzero || failed ? `<span class="chat-console-result-text${extra}">${consoleStatusHtml(head)}</span>` : "";
