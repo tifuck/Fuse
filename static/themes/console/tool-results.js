@@ -1,4 +1,4 @@
-import { scriptCallCounts, toolTitle, writeSize } from '../../chat/traces/semantics.js';
+import { scriptCallCounts, stripPromotedEnvelopes, toolTitle, writeSize } from '../../chat/traces/semantics.js';
 import { isState, resultHtml, resultText } from '../../chat/traces/results.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
@@ -267,6 +267,7 @@ const CODE_CALL_WORDS = {
     propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
     todo_write: ["made", "todo update", "todo updates"], monitor: ["started", "monitor", "monitors"],
     get_command_output: ["waited for", "job", "jobs"], kill_command: ["stopped", "job", "jobs"],
+    stop_requested: ["requested stop on", "job", "jobs"], stop_tried: ["tried to stop", "job", "jobs"],
     list_subagents: ["ran", "agent lookup", "agent lookups"], kill_subagent: ["stopped", "subagent", "subagents"],
     create_artifact: ["created", "artifact", "artifacts"], read_artifact: ["read", "artifact", "artifacts"],
     update_artifact: ["updated", "artifact", "artifacts"], edit_artifact: ["edited", "artifact", "artifacts"],
@@ -294,12 +295,23 @@ function consoleCommandHtml(trace) {
 function consoleCodeFold(trace, presentation, calls, live, openMap, key, promotedCalls = []) {
     const { running, failed, interrupted } = presentation;
     const parts = deps.codeRunParts(trace);
+    // Results drawn after the script are left out, with the console label they emptied.
+    parts.result = stripPromotedEnvelopes(parts.result, promotedCalls).replace(/(^|\n)\[console\]$/, "");
     const failedCall = (call) => consoleCallState(call, deps.toolPresentation(call, live)) === "error";
     const made = [...calls, ...promotedCalls.map((call) => ({ trace: call }))];
     const total = scriptCallCounts(parts.calls, made).reduce((n, [, k]) => n + k, 0);
-    const counts = scriptCallCounts(parts.calls, made, failedCall);
+    const counts = new Map(scriptCallCounts(parts.calls, made, failedCall));
+    // A stop only asked for, or one that found the job over, stopped nothing.
+    for (const { trace: call } of made) {
+      const kind = call.name !== "kill_command" || failedCall(call) ? ""
+        : call.preview === "stop requested" ? "stop_requested" : /^already /i.test(call.preview || "") ? "stop_tried" : "";
+      if (!kind || !counts.get("kill_command")) continue;
+      counts.set("kill_command", counts.get("kill_command") - 1);
+      counts.set(kind, (counts.get(kind) || 0) + 1);
+    }
     const merged = new Map();
     for (const [name, n] of counts) {
+      if (!n) continue;
       const words = CODE_CALL_WORDS[name] || ["used", name.replaceAll("_", " "), name.replaceAll("_", " ")];
       merged.set(words.join("|"), [words, (merged.get(words.join("|"))?.[1] || 0) + n]);
     }

@@ -376,8 +376,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
     color: var(--completion-link);
     font: inherit;
     letter-spacing: 0;
+    max-width: none;
+    overflow: visible;
     white-space: nowrap;
     cursor: pointer;
+  }
+  @media (max-width: 600px), (pointer: coarse) {
+    & > .chat-step-main > .chat-step-head > .chat-step-open { display: inline-flex; align-items: center; min-height: 2.25rem; padding-inline: 0.25rem; }
   }
   & > .chat-step-main > .chat-step-head > .chat-step-open:is(:hover, :focus-visible) {
     color: color-mix(in srgb, var(--completion-link) 65%, var(--completion-ink));
@@ -400,7 +405,12 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
     scrollbar-width: thin;
   }
 }
-html[data-chat-console="true"][data-chat-scheme="light"] body.is-chat .chat[data-view="console"] .chat-step.is-completion-row { --completion-ink: var(--mist); --completion-link: #1864ab; }
+html[data-chat-console="true"][data-chat-scheme="light"] body.is-chat .chat[data-view="console"] .chat-step.is-completion-row {
+  --completion-ink: var(--mist);
+  --completion-link: #1864ab;
+  & .chat-completion-state.is-failed { color: color-mix(in srgb, var(--fault) 85%, var(--mist)); }
+  & .chat-report-counts { color: var(--mute); }
+}
 
 /* Results delivered mid-reply use the wake turn's rows, in the reply's flow. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-auto-steps.is-delivery { margin: 0; }

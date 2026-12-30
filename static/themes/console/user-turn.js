@@ -25,6 +25,8 @@ function renderAutoSteps(msg, steps) {
       deps.saveDisclosures(msg);
       if (open) deps.tailConsoleOutput(li);
     });
+    // A row restored open starts at its newest line too, once it is on the page.
+    if (article.querySelector(".is-completion-row.is-open")) requestAnimationFrame(() => deps.tailConsoleOutput(article));
     return article;
   }
 
