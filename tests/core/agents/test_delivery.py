@@ -346,7 +346,7 @@ def test_joining_a_stopped_child_returns_its_envelope_and_a_cut_off_wait_leaves_
     text, trace = run_async(agents.get_output(user_id=uid, arguments=json.dumps({"id": stopped["id"]}),
                                               thread_id=thread["id"], parent_run_id=parent["id"]))
     assert text.startswith(f"Subagent {state}; waited ")
-    assert f'<task id="{stopped["id"]}" state="{state}"' in text
+    assert f'<task id="{stopped["id"]}" state="interrupted"' in text
     assert (trace["status"], trace["child_id"]) == ("interrupted", stopped["id"])
 
     # The parent dies before the join's result is saved: the result is still owed.
