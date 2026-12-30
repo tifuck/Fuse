@@ -328,7 +328,8 @@ async def _agent_read_sample(user_id, host_id, path: str) -> str:
         return ""
     if not data.get("ok"):
         return ""
-    return str(data.get("out") or "")
+    sample = str(data.get("out") or "")
+    return "" if _agent_read_clipped(data, sample) else sample
 
 
 # Pages a failed connector edit reads back for its closest-match hint (10k
@@ -939,13 +940,8 @@ async def _execute(name: str, arguments: str, *, user_id: int, bound_host_id, bo
             text, rec = await _shell(user_id, host_id, alias, args, root, windows=windows, run_id=run_id, thread_id=thread_id, on_started=on_started, on_output=on_output, env=env)
         elif name == "monitor":
             text, rec = await _monitor(user_id, host_id, alias, args, root, windows=windows, run_id=run_id, thread_id=thread_id, on_started=on_started, env=env)
-        elif name == "read_file" and raw and not _image_args(args):
-            body, page = await _read_raw(user_id, host_id, alias, args, root, windows=windows, max_chars=_RAW_READ_MAX)
-            if len(body) > _RAW_READ_MAX:
-                raise WorkspaceError(f"file is larger than {_RAW_READ_MAX} characters; pass offset and limit to read part of it")
-            text, rec = _label(alias, body), {"name": "read_file", "status": "done", "host": alias,
-                                              "path": page.get("path") or args.get("path"), "preview": body[:800],
-                                              **({"read_fallback": True} if page.get("read_fallback") else {})}
+        elif name == "read_file" and raw:
+            text, rec = await _read_raw_result(user_id, host_id, alias, args, root, windows=windows)
         elif name == "read_file":
             text, rec = await _read(user_id, host_id, alias, args, root, windows=windows)
         elif name == "list_dir":
@@ -1067,6 +1063,20 @@ async def read_env_files(user_id, host_id, root: str, *, pick, depth: int, max_c
 _TEXT_FALLBACK = ("not utf-8", "read frame", "read byte limit")
 
 
+async def _read_raw_result(user_id, host_id, alias, args, root, *, windows: bool):
+    if _image_args(args):
+        path = _confine(str(args.get("path") or ""), root, windows=windows)
+        image = await _image_read(user_id, host_id, alias, path, args, probe=True)
+        if image is not None:
+            return image
+    body, page = await _read_raw(user_id, host_id, alias, args, root, windows=windows, max_chars=_RAW_READ_MAX)
+    if len(body) > _RAW_READ_MAX:
+        raise WorkspaceError(f"file is larger than {_RAW_READ_MAX} characters; pass offset and limit to read part of it")
+    return _label(alias, body), {"name": "read_file", "status": "done", "host": alias,
+                                 "path": page.get("path") or args.get("path"), "preview": body[:800],
+                                 **({"read_fallback": True} if page.get("read_fallback") else {})}
+
+
 async def _read_raw(user_id, host_id, alias, args, root, *, windows: bool, max_chars: int) -> tuple[str, dict]:
     """A file's text without line numbers or host label: the offset/limit
     window when limit is given, else everything from offset in raw pages.
@@ -1091,12 +1101,18 @@ async def _read_raw(user_id, host_id, alias, args, root, *, windows: bool, max_c
             # Text a line read refuses (bytes that are not UTF-8, a line over the read frame): the whole file's
             # bytes, decoded here. shortcut: one more whole read (up to 20 MiB) per fallback; page it if logs grow past that.
             path = _confine(str(args.get("path") or ""), root, windows=windows)
-            lines = (await _image_read(user_id, host_id, alias, path, {}, text_only=True)).splitlines(keepends=True)
+            text = await _image_read(user_id, host_id, alias, path, {}, text_only=True)
+            lines = text.split("\n")
+            if not lines[-1]:
+                lines.pop()
             if offset > 1 and offset > len(lines):
                 if body:
                     break
                 raise WorkspaceError(f"offset {offset} is beyond the end of the file") from None
-            rest = "".join(lines[offset - 1:offset - 1 + left] if left else lines[offset - 1:])
+            end = min(len(lines), offset - 1 + left) if left else len(lines)
+            rest = "\n".join(lines[offset - 1:end])
+            if end < len(lines) or text.endswith("\n"):
+                rest += "\n"
             body += ("\n" if body and rest and not body.endswith("\n") else "") + rest
             rec = {"name": "read_file", "status": "done", "host": alias, "path": path, "read_fallback": True}
             break
@@ -1534,8 +1550,8 @@ def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int
                 room = _SSH_OUT_MAX - streamed["err_len"]
                 if room > 0:
                     err_parts.append(data[:room])
-                    if len(data) > room:
-                        err_parts.append("\n[stderr truncated]\n")
+                if room >= 0 and len(data) > room:
+                    err_parts.append("\n[stderr truncated]\n")
                 streamed["err_len"] += len(data)
                 if err_live is not None:
                     err_live(data)
@@ -1569,7 +1585,7 @@ def _make_agent_runner(user_id, host_id, command: str, cwd: str, timeout_ms: int
             sink(_agent_job_output(res.stdout or "", err))
         elif err:
             sink(("" if streamed["nl"] else "\n") + "[stderr]\n" + err)
-        incomplete(not _agent_output_complete(data))
+        incomplete(streamed["err_len"] > _SSH_OUT_MAX or not _agent_output_complete(data))
         if _agent_timed_out(data):
             # Connectors flag deadline kills so a killed command is not
             # misreported as a completed exit-1 run (parity with SSH).
@@ -2489,6 +2505,9 @@ async def _sftp_handle(sftp, path, mode, **kwargs):
             await handle.close()
 
 
+_ABSENT = object()
+
+
 async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None, prior=None):
     """Publish a complete sibling temp file, never unlink the destination first.
 
@@ -2506,6 +2525,8 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None, 
         if not _sftp_missing(exc):
             raise _sftp_error(exc, path, "write") from exc
         attrs = None
+    if expected is _ABSENT and attrs is not None:
+        raise _changed_during_edit(path)
     if attrs is not None and not stat.S_ISREG(attrs.permissions or 0):
         raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
     mode = (attrs.permissions & 0o777) if attrs is not None else 0o666
@@ -2535,14 +2556,14 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None, 
                     await chown(tmp, uid, gid)
         if expected is not None:
             try:
-                current = await sftp.lstat(path)
+                current = _sftp_version(await sftp.lstat(path))
             except (asyncssh.SFTPError, FileNotFoundError) as exc:
                 if _sftp_transport_error(exc):
                     raise
-                if _sftp_missing(exc):
-                    raise _changed_during_edit(path) from exc
-                raise _sftp_error(exc, path, "write") from exc
-            if _sftp_version(current) != expected:
+                if not _sftp_missing(exc):
+                    raise _sftp_error(exc, path, "write") from exc
+                current = _ABSENT
+            if current != expected:
                 raise _changed_during_edit(path)
             # SFTP v3 mtime has only whole seconds. Same-length changes can
             # have identical attributes, so compare the actual edit base too.
@@ -2556,13 +2577,19 @@ async def _sftp_atomic_write(sftp, path: str, content: bytes, *, expected=None, 
                 if offset != len(prior) or _sftp_version(await sftp.lstat(path)) != expected:
                     raise _changed_during_edit(path)
         try:
-            try:
-                await sftp.posix_rename(tmp, path)
-            except asyncssh.SFTPOpUnsupported:
-                if attrs is not None:
-                    raise WorkspaceError("server does not support atomic replacement; original file preserved")
+            if expected is _ABSENT:
+                # Standard SFTP rename refuses a file created after the last stat.
                 await sftp.rename(tmp, path)
+            else:
+                try:
+                    await sftp.posix_rename(tmp, path)
+                except asyncssh.SFTPOpUnsupported:
+                    if attrs is not None:
+                        raise WorkspaceError("server does not support atomic replacement; original file preserved")
+                    await sftp.rename(tmp, path)
             created = False
+        except (asyncssh.SFTPFileAlreadyExists, FileExistsError) as exc:
+            raise _changed_during_edit(path) from exc
         except asyncssh.SFTPError as exc:
             if _sftp_transport_error(exc):
                 raise
@@ -3171,8 +3198,8 @@ async def _list_tree(user_id, host_id, path: str, depth: int, *, windows: bool) 
             out = out.replace("\n[fuse-agent: output truncated]\n", "")
             out = out.rsplit("\n", 1)[0] if "\n" in out else ""
             more = True
-        for line in out.splitlines():
-            line = line.strip().removeprefix("./")
+        for line in out.split("\n"):
+            line = line.removesuffix("\r").removeprefix("./")
             if line and line not in ("./", "."):
                 names.append(line)
         if len(names) > _LIST_SCAN_MAX:
@@ -3242,7 +3269,7 @@ async def _list(user_id, host_id, alias, args, root, *, windows: bool = False, r
         if not windows:
             # -p marks dirs; -U prints as readdir so head can stop early instead
             # of waiting for ls to sort a huge directory. Sorting happens here,
-            # after collection, so the shown page is the alphabetical start.
+            # after collection, within the sample if the scan was capped.
             try:
                 data = await _agent_call(
                     user_id,
@@ -3314,8 +3341,9 @@ async def _list(user_id, host_id, alias, args, root, *, windows: bool = False, r
     listing = "\n".join(shown) if shown else "(no entries)"
     if more or total > _LIST_MAX_ENTRIES:
         count = f"at least {total}" if more else str(total)
+        order = "sorted sample from an incomplete scan" if more else "alphabetically"
         listing += (
-            f"\n(showing {len(shown)} of {count} entries, alphabetically; "
+            f"\n(showing {len(shown)} of {count} entries, {order}; "
             "use glob with a pattern to find specific files)"
         )
     return _label(alias, listing), {"name": "list_dir", "status": "done", "host": alias, "path": path,
@@ -3333,6 +3361,7 @@ async def _tool_exec(user_id, host_id, cmd: str, cwd: str, seconds: int) -> dict
             "exec",
             {"cwd": _agent_cwd(cwd or "~"), "cmd": cmd, "timeout_ms": int((seconds + 3) * 1000)},
             seconds + 6,
+            enrich=False,  # enriched errors can include stdout, which is search content
         )
         code = data.get("exit")
         try:
@@ -3725,7 +3754,7 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
             attrs = None
         if attrs is not None and stat.S_ISLNK(attrs.permissions or 0):
             raise WorkspaceError("write target must be a regular file (not a symlink or directory)")
-        expected = _sftp_version(attrs) if attrs is not None else None
+        expected = _sftp_version(attrs) if attrs is not None else _ABSENT
         prior = None
         if expected_sha256 is not None:
             if attrs is None or not stat.S_ISREG(attrs.permissions or 0):
@@ -3753,7 +3782,7 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
                     await sftp.makedirs(parent, exist_ok=True)
                 except Exception as mk_exc:
                     raise _sftp_error(mk_exc, parent, "create directory") from mk_exc
-            await _sftp_atomic_write(sftp, path, data)
+            await _sftp_atomic_write(sftp, path, data, expected=expected)
     receipt = _write_receipt(path, size, existed=attrs is not None, old_size=getattr(attrs, "size", None))
     return _label(alias, receipt), {"name": "write_file", "status": "done", "host": alias, "path": path}
 

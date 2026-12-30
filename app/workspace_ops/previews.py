@@ -92,7 +92,7 @@ def _replace_preview(path: str, old: str, new: str, count: int, start: int | Non
     if not diff:
         return f"{count} replacement(s)"
     if start is None:
-        body = "\n".join(ln for ln in diff if not ln.startswith(("---", "+++", "@@")))
+        body = "\n".join(ln for ln in diff[2:] if not ln.startswith("@@"))
     else:
         rows = []
         for ln in diff:
@@ -178,7 +178,8 @@ def _apply_replace(text: str, old: str, new: str, replace_all: bool, *,
     if not replace_all:
         rx = eol or re.compile(re.escape(old))
         starts = [m.start() for m in itertools.islice(rx.finditer(text), 10)]
-        if count == 1 and rx.search(text, starts[0] + 1):
+        step = 2 if old.startswith("\n") and text.startswith("\r\n", starts[0]) else 1
+        if count == 1 and rx.search(text, starts[0] + step):
             count = 2  # overlapping occurrences (`aa` in `aaa`) are ambiguous too
     if count > 1 and not replace_all:
         at = [text.count("\n", 0, s) + 1 for s in starts]
@@ -294,10 +295,11 @@ def _closest_match(text: str, old: str) -> str:
             break
     if best_start < 0 or best < 0.5:
         return ""
+    candidate = lines[best_start:best_start + k]
     return (
-        f"\nClosest text in the file (lines {best_start + 1}-{best_start + k}, {int(best * 100)}% similar); "
+        f"\nClosest text in the file (lines {best_start + 1}-{best_start + len(candidate)}, {int(best * 100)}% similar); "
         "compare indentation, whitespace and punctuation:\n"
-        + _numbered(lines[best_start:best_start + k], best_start + 1, max_lines=30)
+        + _numbered(candidate, best_start + 1, max_lines=30)
     )
 
 
@@ -321,10 +323,6 @@ def _edit_first_line(text: str, old: str, new: str) -> int | None:
     return None if at < 0 else text.count("\n", 0, at) + 1
 
 
-# Edited text this long is hardly ever in the file twice.
-_UNIQUE_EDIT_CHARS = 40
-
-
 def _post_edit_snippet(text: str, new: str) -> tuple[str, int | None]:
     """Numbered edited region from post-edit file text (the connector path
     never sees the pre-edit bytes). Returns (snippet, first line of the edit)."""
@@ -332,7 +330,7 @@ def _post_edit_snippet(text: str, new: str) -> tuple[str, int | None]:
 
     if not new:
         return "", None  # a deletion leaves no anchor in the edited file
-    if len(new.strip()) < _UNIQUE_EDIT_CHARS and text.count("\n") >= _READ_MAX_LINES:
+    if text.count("\n") >= _READ_MAX_LINES:
         return "", None  # a full first page: the edit may be past it, and this an older identical text
     used = new
     at = text.find(used)
@@ -403,7 +401,7 @@ def _parse_edits(args: dict) -> tuple[list[tuple[str, str, bool]], list[int]]:
         if len(old.encode("utf-8")) > 200_000 or len(new.encode("utf-8")) > 200_000:
             raise WorkspaceError(f"{where}old_string or new_string exceeds 200000 UTF-8 bytes; edit a smaller span")
         total += size
-        edits.append((old, new, _as_bool(item.get("replace_all"))))
+        edits.append((old, new, _as_bool(item.get("replace_all"), strict=where + "replace_all")))
     if total > 800_000:
         raise WorkspaceError("edits exceed 800000 UTF-8 bytes in total; split them across calls")
     if not edits:

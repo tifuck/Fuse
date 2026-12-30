@@ -32,14 +32,16 @@ _agents_last_good: dict[tuple, tuple[str, str]] = {}
 
 def listing_names(listing: str, rec: dict | None = None) -> set[str]:
     names: set[str] = set()
-    preview = (rec or {}).get("preview") or ""
-    for blob in (listing or "", preview):
-        for line in str(blob).splitlines():
-            item = line.strip()
-            # A trailing slash marks a directory: never an instruction file.
-            if not item or item.endswith("/") or item.lower().startswith("from host "):
-                continue
-            names.add(posixpath.basename(item))
+    if not listing:
+        preview = str((rec or {}).get("preview") or "")
+        clipped = len(preview) >= 800 or (rec or {}).get("truncated")
+        listing = preview.rpartition("\n")[0] if clipped else preview
+    for line in listing.splitlines():
+        item = line.strip()
+        # A trailing slash marks a directory: never an instruction file.
+        if not item or item.endswith("/") or item.lower().startswith("from host "):
+            continue
+        names.add(posixpath.basename(item))
     return names
 
 

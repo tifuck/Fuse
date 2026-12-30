@@ -155,8 +155,8 @@ def _agent_output_complete(data: dict) -> bool:
 def _agent_timed_out(data: dict) -> bool:
     if not isinstance(data, dict):
         return False
-    if data.get("timeout") is True or data.get("timeout") == 1:
-        return True
+    if data.get("timeout") is not None:
+        return isinstance(data["timeout"], int) and bool(data["timeout"])
     error = str(data.get("error") or "").strip().lower()
     return error == "timed out" or error.startswith("timed out")
 
