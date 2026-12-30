@@ -1,4 +1,5 @@
 import { skillTally } from '../../chat/traces/results.js';
+import { envelopeItems } from '../../chat/traces/semantics.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
@@ -264,12 +265,16 @@ function ccGroupHtml(group, live, openMap, rowsHtml) {
     // The line counts calls only; thoughts sit among the rows, unnamed. A
     // script counts as the calls it made; one that made none, as a script.
     // Reads past the server's row cap (tool_runner._CHILD_READ_ROWS) draw no
-    // row; the script's own call counts still name them.
+    // row; the script's own call counts still name them. A wait that got its
+    // result is a call of the script too, though the result has its own row
+    // outside it, which says how the command ended.
+    const waitsOf = (item) => (item.promoted || []).filter((trace) => !AGENT_TOOLS.has(trace.name));
     const counted = group.items.flatMap((item) => item.skills ? item.skills.map((entry) => ({ type: "tool", entry, cls: null }))
-      : item.calls?.length ? item.calls.map((entry) => ({ type: "tool", entry, cls: deps.ccToolClass(entry.trace) })) : [item]);
+      : item.calls?.length || waitsOf(item).length ? [...item.calls.map((entry) => ({ type: "tool", entry, cls: deps.ccToolClass(entry.trace) })),
+        ...waitsOf(item).map((trace) => ({ type: "tool", entry: { trace }, cls: null, waited: true }))] : [item]);
     let unshown = 0;
     group.items.forEach((item) => {
-      if (!item.calls?.length) return;
+      if (!item.calls?.length && !waitsOf(item).length) return;
       const ran = deps.codeRunParts(item.entry.trace).calls;
       const past = (name) => Math.max(0, (ran.find(([n]) => n === name)?.[1] || 0) - item.calls.filter((entry) => entry.trace.name === name).length);
       const [reads, searches, lists] = [past("read_file"), past("grep") + past("glob"), past("list_dir")];
@@ -287,6 +292,10 @@ function ccGroupHtml(group, live, openMap, rowsHtml) {
     });
     counted.forEach((item) => {
       if (item.type !== "tool") return;
+      if (item.waited) {
+        others.set("wait", (others.get("wait") || 0) + 1);
+        return;
+      }
       const trace = item.entry.trace;
       const presentation = deps.toolPresentation(trace, live);
       // A background command still running is not "ran" yet: it is counted
@@ -474,13 +483,15 @@ function consoleActivityRows(entries, msg, live) {
       // line until it ends, like any call.
       if (entry.trace.name === "run_code") {
         const calls = [];
+        const promoted = entry.promotedCalls || [];
+        const agentCalls = [];
         while (i < entries.length && entries[i].type === "tool" && entries[i].trace.parent === entry.trace.id) {
           const child = entries[i++];
-          if (child.trace.agentReport || !AGENT_TOOLS.has(child.trace.name)) calls.push(child);
+          (AGENT_TOOLS.has(child.trace.name) ? agentCalls : calls).push(child);
         }
         const key = deps.toolKey(entry.trace, entry.index);
         lead ??= key;
-        if (!deps.toolPresentation(entry.trace, live).running) items.push({ type: "tool", entry, cls: null, key, calls });
+        if (!deps.toolPresentation(entry.trace, live).running) items.push({ type: "tool", entry, cls: null, key, calls, promoted, agentCalls });
         continue;
       }
       const cls = deps.ccToolClass(entry.trace);
@@ -510,7 +521,7 @@ function consoleActivityRows(entries, msg, live) {
     const callSig = (trace) => `${deps.tracesSig([trace])}:${deps.toolPresentation(trace, live).state}`;
     const rows = items.map((item) => ({
       key: item.key,
-      sig: item.type === "think" ? `${item.ms}:${item.text}` : (item.skills || [item.entry, ...(item.calls || [])]).map((call) => callSig(call.trace)).join(","),
+      sig: item.type === "think" ? `${item.ms}:${item.text}` : (item.skills || [item.entry, ...(item.calls || []), ...(item.agentCalls || [])]).map((call) => callSig(call.trace)).join(",") + (item.promoted?.length ? deps.tracesSig(item.promoted) : ""),
       html: () => ccGroupRowHtml(item, live, stepOpen),
     }));
     // No call yet: a thought is its own line, since the summary counts calls.
@@ -526,17 +537,29 @@ function consoleActivityRows(entries, msg, live) {
     }];
   }
 
+// A script that returned just what its wait gave it: the result's own row,
+// outside the script, already shows it. A wait still running has no such row.
+function onlyWaitEnvelope(text) {
+    const items = envelopeItems(text);
+    if (!items.length || items.some((item) => /^<[^>]*\bstate="(?:running|queued|cancelling)"/.test(item.text))) return false;
+    return !items.reduce((rest, item) => rest.replace(item.text, ""), text).replace(/^Subagent \w+; waited [^\n]*\.$/gm, "").trim();
+  }
+
 // A script's row reads like any call: its description, then how many calls
 // it made (or why it ended). It opens to its code, then those calls (three or
-// more reads in a row as one row), then what it returned.
+// more reads in a row as one row), then what it returned. A wait that got its
+// result draws no row here (promoted): the result follows the script.
 function scriptRowHtml(item, live, openMap) {
-    const { entry: { trace }, calls, key } = item;
+    const { entry: { trace }, calls, promoted, agentCalls, key } = item;
     const presentation = deps.toolPresentation(trace, live);
     const open = deps.stepOpenAt(openMap, key);
     const parts = deps.codeRunParts(trace);
-    // Subagent calls and todo updates draw no row here, so they are no step.
-    const ran = parts.calls.filter(([name]) => name !== "todo_write" && !AGENT_TOOLS.has(name));
-    const total = parts.calls.length ? ran.reduce((n, [, k]) => n + k, 0) : calls.length;
+    // Subagent calls and todo updates draw no row here, so they are no step;
+    // a script that only called subagents counts those calls.
+    const made = parts.calls.length ? parts.calls.filter(([name]) => name !== "todo_write")
+      : [...[...calls, ...agentCalls].map((c) => c.trace), ...promoted].map((call) => [call.name, 1]);
+    const ran = made.filter(([name]) => !AGENT_TOOLS.has(name));
+    const total = (ran.length ? ran : made).reduce((n, [, k]) => n + k, 0);
     // Steps, as the summary line counts them; a syntax error names its line.
     const steps = `${total} ${total === 1 ? "step" : "steps"}`;
     const notRun = deps.ccNotRun(trace);
@@ -574,7 +597,7 @@ function scriptRowHtml(item, live, openMap) {
     // returned (or its error).
     // When a call itself failed, the error is that call's. Otherwise it is the
     // script's own, and its source row carries it: neither gets a row of its own.
-    const failure = presentation.failed && !notRun ? scriptFailure(trace, parts, failures.map((c) => c.trace)) : null;
+    const failure = presentation.failed && !notRun ? scriptFailure(trace, parts, [...failures.map((c) => c.trace), ...promoted.filter((call) => failedCall(call, deps.toolPresentation(call, live)))]) : null;
     const own = failure?.child ? null : failure;
     const rows = parts.code ? [codeRowHtml(trace, parts, `${key}:code`, deps.stepOpenAt(openMap, `${key}:code`), own)] : [];
     for (let at = 0; at < calls.length;) {
@@ -588,12 +611,11 @@ function scriptRowHtml(item, live, openMap) {
       }
       const c = calls[at++];
       const k = deps.toolKey(c.trace, c.index);
-      rows.push(c.trace.backgroundResult ? deps.dkFinishLineHtml(c.trace, k, deps.stepOpenAt(openMap, k))
-        : deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
+      rows.push(deps.toolStepHtml(c.trace, k, live, deps.stepOpenAt(openMap, k), openMap, { oneLine: true, lazy: true }));
     }
     const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");
     if (detail) rows.push(`<li>${deps.callBoxHtml({ note: detail, bad: true })}</li>`);
-    const output = failure?.child ? failure.rest : !presentation.failed && (parts.code || trace.backgroundResult) ? parts.result : "";
+    const output = failure?.child ? failure.rest : !presentation.failed && parts.code && !onlyWaitEnvelope(parts.result) ? parts.result : "";
     if (output.trim()) rows.push(resultRowHtml(trace, { ...parts, result: output }, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
     // A description reads as a sentence, like a described command's.
     // One the step gate held back says it did not run.

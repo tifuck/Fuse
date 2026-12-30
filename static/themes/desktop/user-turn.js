@@ -1,11 +1,13 @@
+import { projectAutoSteps } from '../../chat/traces/rows.js';
+
 // user-turn presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
-function renderAutoSteps(msg) {
+function renderAutoSteps(msg, traces) {
     const article = document.createElement("article");
     article.className = "chat-turn is-user is-auto-steps";
     article.setAttribute("aria-label", "Background command results");
     deps.restoreDisclosures(msg);
-    const steps = (deps.consoleAutoStepsHtml(msg));
+    const steps = deps.consoleAutoStepsHtml(traces, msg.stepOpen);
     article.innerHTML = '<div class="chat-auto-steps"><ol class="chat-timeline">' + steps + "</ol></div>";
     article.hidden = !steps;
     article.addEventListener("click", (event) => {
@@ -18,6 +20,7 @@ function renderAutoSteps(msg) {
       event.preventDefault();
       // A one-line call opens its body under the line, as in a reply.
       const hang = li.classList.contains("is-console-call") && li.querySelector(":scope > .chat-step-main .chat-console-hang");
+      const completion = li.classList.contains("is-completion-row");
       const open = li._dkFold ? !li._dkFold.open
         : hang ? !li.classList.contains("is-console-expanded") : !reveal.classList.contains("is-open");
       if (hang) {
@@ -26,6 +29,7 @@ function renderAutoSteps(msg) {
           li.classList.toggle("is-console-expanded", open);
         }, () => { if (!open) hang.classList.remove("is-expanded"); });
       } else {
+        if (completion) li.classList.toggle("is-open", open);
         deps.foldInPlace(li, reveal, open, () => { if (open) reveal.classList.add("is-open"); },
           () => { if (!open) reveal.classList.remove("is-open"); });
       }
@@ -80,9 +84,9 @@ function renderUser(msg, index) {
       return article;
     }
     if (msg.auto) {
-      if (Array.isArray(msg.autoSteps) && msg.autoSteps.length) {
-        return renderAutoSteps(msg);
-      }
+      // Every result already shown by an earlier reply: the turn is hidden.
+      const steps = projectAutoSteps(msg, deps);
+      if (steps.length || msg.autoSteps?.length) return renderAutoSteps(msg, steps);
       const label = deps.autoEventLabel(msg.content);
       article.classList.add("is-auto");
       article.setAttribute("aria-label", label);

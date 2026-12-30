@@ -148,6 +148,7 @@ function renderAssistant(msg, live) {
       const isThink = li.hasAttribute("data-think-mode");
       const isConsoleCall = li.classList.contains("is-console-call");
       const isConsoleGroup = !isThink && li.classList.contains("is-console-group");
+      const isCompletion = li.classList.contains("is-completion-row");
       if (!reveal && !isThink && !isConsoleCall && !isConsoleGroup) return;
       // A lone call's group has no line of its own to fold it back open.
       if (isConsoleGroup && li.classList.contains("is-dk-single")) return;
@@ -160,7 +161,7 @@ function renderAssistant(msg, live) {
           ? !li.classList.contains("is-console-expanded")
           : isConsoleGroup
             ? !li.classList.contains("is-console-expanded")
-            : !reveal.classList.contains("is-open");
+            : !(isCompletion ? li : reveal).classList.contains("is-open");
       const liveThink = isThink && li.classList.contains("is-live-think");
       if (!liveThink) deps.disclosureFollow(li, open);
       // A call or a summary line opens and folds upward: what is under it
@@ -174,6 +175,7 @@ function renderAssistant(msg, live) {
         deps.foldInPlace(li, li.querySelector(":scope > .chat-step-main > :is(.chat-console-bundle, .chat-console-agent-tree)"), open,
           () => li.classList.toggle("is-console-expanded", open));
       } else if (reveal) {
+        if (isCompletion) li.classList.toggle("is-open", open);
         reveal.classList.toggle("is-revealing", open);
         deps.setToolReveal(reveal, open);
       }
@@ -214,7 +216,7 @@ function renderAssistant(msg, live) {
 // repaint patches the same node (or restores its offset), so scrolling up to
 // read stays put. Listings and file bodies keep reading from the top.
 function tailConsoleOutput(root) {
-    root.querySelectorAll(':is([data-tool="run_terminal_command"], [data-tool="get_command_output"], .is-event) .chat-console-hang.is-expanded pre.chat-console-out.is-stdout').forEach((box) => {
+    root.querySelectorAll(':is([data-tool="run_terminal_command"], [data-tool="get_command_output"], .is-event) .chat-console-hang.is-expanded pre.chat-console-out.is-stdout, .is-command-completion .chat-step-reveal.is-open pre.chat-console-out.is-stdout').forEach((box) => {
       // A folded summary line draws none of its rows: asking such a box for its
       // height on every repaint forced a layout to learn that.
       if (box._tailed || box.closest(".chat-step.is-console-group:not(.is-console-expanded) > .chat-step-main > .chat-console-bundle") || !box.clientHeight) return;

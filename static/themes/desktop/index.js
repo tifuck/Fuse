@@ -76,6 +76,7 @@ export function createDesktopTheme(runtime) {
     get updateAssistant() { return theme.updateAssistant; },
   }));
   Object.assign(theme, createUserTurn({
+    get agentRun() { return runtime.agentRun; },
     get messages() { return runtime.messages; },
     get userActionsHtml() { return theme.userActionsHtml; },
     get autoEventLabel() { return runtime.autoEventLabel; },
@@ -366,6 +367,8 @@ export function createDesktopTheme(runtime) {
     get runPhase() { return runtime.runPhase; },
   }));
   Object.assign(theme, createCallProgress({
+    get callBoxHtml() { return theme.callBoxHtml; },
+    get completionBodyHtml() { return theme.completionBodyHtml; },
     get humanMs() { return runtime.humanMs; },
     get providerErrorLine() { return theme.providerErrorLine; },
     get agentLive() { return runtime.agentLive; },
@@ -412,7 +415,6 @@ export function createDesktopTheme(runtime) {
     get toolStepHtml() { return theme.toolStepHtml; },
   }));
   Object.assign(theme, createActivityGroups({
-    get dkFinishLineHtml() { return theme.dkFinishLineHtml; },
     get ccNotRun() { return theme.ccNotRun; },
     get activeRun() { return runtime.activeRun; },
     get agentLive() { return runtime.agentLive; },
@@ -477,7 +479,6 @@ export function createDesktopTheme(runtime) {
     get consoleActivityRows() { return theme.consoleActivityRows; },
     get consoleAutoStepsHtml() { return theme.consoleAutoStepsHtml; },
     get continueAssistant() { return runtime.continueAssistant; },
-    get deliveryTraces() { return runtime.deliveryTraces; },
     get escapeHtml() { return runtime.escapeHtml; },
     get fillLazyBody() { return theme.fillLazyBody; },
     get followThinking() { return theme.followThinking; },

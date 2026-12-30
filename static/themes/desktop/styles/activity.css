@@ -789,12 +789,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & { --dk-wire: color-mix(in srgb, var(--dk-mute, var(--mute)) 38%, transparent); }
   & .chat-console-bundle .chat-step.is-console-call .chat-console-hang.is-expanded:has(> .chat-console-hang-body > .dk-script-calls) { margin-left: 0; }
   & .chat-console-bundle .dk-script-calls { margin: 0 !important; padding: 0; }
-  & .chat-console-bundle .dk-script-calls > .chat-step:is(.is-console-call, .is-dk-finish) { position: relative; padding-left: 25px; }
-  & .dk-script-calls > .chat-step.is-dk-finish {
-    & .chat-step-reveal:not(.is-open, .is-closing) { display: none; }
-    & .chat-step-reveal.is-open, & .chat-step-reveal-inner { display: block; }
-    & .dk-finish-line { min-height: var(--dk-call-row); margin: 0; }
-  }
+  & .chat-console-bundle .dk-script-calls > .chat-step.is-console-call { position: relative; padding-left: 25px; }
   & .chat-console-bundle .dk-script-calls > .chat-step:not(:last-child) { background: linear-gradient(var(--dk-wire), var(--dk-wire)) 7px 0 / 1px 100% no-repeat; }
   & .dk-script-calls > .chat-step::after { content: ""; position: absolute; top: 0; left: 7px; width: 13px; height: calc(var(--dk-call-row) / 2); border-bottom: 1px solid var(--dk-wire); border-left: 1px solid var(--dk-wire); border-bottom-left-radius: 7px; pointer-events: none; }
   & .dk-script-calls > .chat-step:not(:last-child)::after { border-left-color: transparent; }
