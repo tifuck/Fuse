@@ -612,12 +612,16 @@ async def run_tools(
                         if row and not (job.name == "get_command_output" and trace.get("status") == "running"
                                         and row["status"] not in ("running", "cancelling")):
                             stored_trace = store.command_trace(row, job.name)
-                            if (row["status"] in ("running", "cancelling") and trace.get("status") != "running"
-                                    and job.name != "kill_command"):
+                            if job.name == "kill_command":
+                                # The receipt says what this call found; the job may have ended since.
+                                stored_trace = {key: stored_trace[key] for key in ("command_id", "command", "description", "host", "cwd")
+                                                if key in stored_trace}
+                            elif row["status"] in ("running", "cancelling") and trace.get("status") != "running":
                                 # The command ended before its row's final write: the row's live state is stale.
                                 for key in ("state", "execution_status", "elapsed_ms"):
                                     stored_trace.pop(key, None)
-                            trace = {**stored_trace, **trace} if row["status"] in ("running", "cancelling") else {**trace, **stored_trace}
+                            trace = ({**stored_trace, **trace} if job.name == "kill_command" or row["status"] in ("running", "cancelling")
+                                     else {**trace, **stored_trace})
                 if job.name == "kill_command":
                     from .. import chat_store as store
                     store.settle_kill_receipt(trace)

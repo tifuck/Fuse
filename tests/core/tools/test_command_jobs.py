@@ -14,6 +14,8 @@ import pytest
 from app import chat_runs, chat_store, command_jobs, db, monitor, run_inbox
 from tests.core.helpers import quick_user, run_async, wait_until_async
 from tests.core.tools._support import ScriptedRunner, launch, new_run, new_thread
+from tests.core.tools.test_step_gate import call
+from tests.core.tools.test_strict_effects import run
 
 
 @pytest.fixture
@@ -297,6 +299,36 @@ def test_kill_by_the_agent_is_its_own_receipt_and_a_user_stop_is_reported(fresh_
     assert [item["id"] for item in envelopes] == [by_user["id"]]
     assert "Stopped by the user" in envelopes[0]["envelope"]
     assert wakes == [(uid, tid)]
+
+
+@pytest.mark.parametrize("found, ended, receipt", [
+    ("running", "cancelled", ("done", "stop requested", "")),
+    ("running", "completed", ("done", "stop requested", "")),
+    ("ended", "cancelled", ("done", "already cancelled", "")),
+    ("refused", "completed", ("error", None, "permission mode is read_only")),
+])
+def test_a_kill_receipt_says_what_the_call_found_not_how_the_job_ended(ssh_host, wakes, found, ended, receipt):
+    _, tid = new_thread(ssh_host.uid)
+
+    async def execute(name, arguments, **_kwargs):
+        rec = await launch(ssh_host.uid, ScriptedRunner(), thread_id=tid)
+        text, trace = await command_jobs.kill_async(rec["id"], ssh_host.uid, thread_id=tid)
+        await settled(rec)
+        if found == "ended":
+            text, trace = await command_jobs.kill_async(rec["id"], ssh_host.uid, thread_id=tid)
+        elif found == "refused":
+            text, trace = receipt[2], {"name": name, "status": "error", "error": receipt[2], "child_id": rec["id"]}
+        else:
+            trace.pop("command")
+        # The job is over before the runner looks its row up.
+        db.execute("UPDATE command_jobs SET status=? WHERE id=?", (ended, rec["id"]))
+        return text, trace
+
+    [job], _ = run(ssh_host, execute, calls=[call(0, "kill_command", id="job")], thread_id=tid, code_only=False)
+
+    assert (job.trace["status"], job.trace.get("preview"), job.trace["error"]) == receipt
+    assert job.trace["command"] == "make test"
+    assert "state" not in job.trace and "execution_status" not in job.trace
 
 
 def test_the_jobs_panel_stops_background_jobs_only(fresh_db, wakes):

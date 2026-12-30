@@ -9,6 +9,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from app import chat_children, chat_runs, chat_store, chats
 from tests.core.agents._support import (
     agent_of, child, coding_user, parent_and_thread, root_runs, routed_provider, start_root, tool_result,
@@ -330,6 +332,30 @@ def test_join_delivers_inline_and_acknowledges_with_the_parent_transcript(fresh_
     chat_store.save_turn_progress(parent["id"], [{"role": "tool", "tool_call_id": "join", "content": text}])
     assert agent_of(uid, done["id"])["wake_sent"] is True
     assert chat_store.take_child_results(parent["id"]) == []
+
+
+@pytest.mark.parametrize("state", ["cancelled", "interrupted"])
+def test_joining_a_stopped_child_returns_its_envelope_and_a_cut_off_wait_leaves_it_owed(fresh_db, state):
+    from app import agents
+
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    stopped = child(uid, thread, parent)
+    chat_store.finish_run(stopped["id"], {"content": "", "stopped": True}, state)
+
+    text, trace = run_async(agents.get_output(user_id=uid, arguments=json.dumps({"id": stopped["id"]}),
+                                              thread_id=thread["id"], parent_run_id=parent["id"]))
+    assert text.startswith(f"Subagent {state}; waited ")
+    assert f'<task id="{stopped["id"]}" state="{state}"' in text
+    assert (trace["status"], trace["child_id"]) == ("interrupted", stopped["id"])
+
+    # The parent dies before the join's result is saved: the result is still owed.
+    assert chat_store.take_child_results(parent["id"]) == [text.split("\n", 1)[1]]
+    chat_store.abort_active(parent["id"], "interrupted", message={"content": "", "tools": [
+        {"id": "w1", "name": "get_subagent_output", "status": "running", "child_id": stopped["id"], "preview": "still running"}]})
+    [wait] = chat_store.get_run(uid, parent["id"])["message"]["tools"]
+    assert (wait["status"], wait["preview"]) == ("interrupted", "")
+    assert [c["id"] for c in chat_store.wake_candidates(uid, parent["thread_id"])] == [stopped["id"]]
 
 
 def test_foreground_report_survives_the_parent_dying_before_it_persisted(fresh_db):

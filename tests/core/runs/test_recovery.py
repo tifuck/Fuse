@@ -644,6 +644,28 @@ def test_a_forced_terminal_settles_the_tools_still_shown_as_running(fresh_db):
     assert [t["status"] for t in reply["tools"]] == ["interrupted", "interrupted", "done"]
 
 
+@pytest.mark.parametrize("ending", ["abandoned", "restarted"])
+def test_a_wait_cut_off_by_a_dead_worker_no_longer_says_still_running(fresh_db, ending):
+    uid = quick_user()
+    _, run = _crashed_run(uid, _transcript())
+    waits = [("get_subagent_output", "running"), ("get_command_output", "running"),
+             ("get_subagent_output", "interrupted"), ("get_command_output", "done")]
+    db.execute("UPDATE chat_runs SET message=? WHERE id=?", (json.dumps({"content": "", "tools": [
+        {"id": f"w{i}", "name": name, "status": status, "child_id": "gone", "preview": "still running"}
+        for i, (name, status) in enumerate(waits)]}), run["id"]))
+
+    if ending == "abandoned":
+        chat_store.abort_active(run["id"], "interrupted")
+    else:
+        chat_recovery.recover_runs()
+
+    saved = chat_store.get_run(uid, run["id"])
+    assert saved["status"] == ("interrupted" if ending == "abandoned" else "queued")
+    # A wait that returned while its target ran keeps what it saw.
+    assert [(t["status"], t["preview"]) for t in saved["message"]["tools"]] == [
+        ("interrupted", ""), ("interrupted", ""), ("interrupted", ""), ("done", "still running")]
+
+
 def test_a_forced_terminal_keeps_text_written_before_an_undelivered_steer_above_it(fresh_db):
     uid = quick_user()
     thread, run = _crashed_run(uid)
