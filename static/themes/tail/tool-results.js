@@ -1,4 +1,4 @@
-import { scriptCallCounts, toolTitle, writeSize } from '../../chat/traces/semantics.js';
+import { scriptCallCounts, stripPromotedEnvelopes, toolTitle, writeSize } from '../../chat/traces/semantics.js';
 import { resultHtml, resultText } from '../../chat/traces/results.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
@@ -269,6 +269,7 @@ const CODE_CALL_WORDS = {
     propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
     todo_write: ["made", "todo update", "todo updates"], monitor: ["started", "monitor", "monitors"],
     get_command_output: ["waited for", "job", "jobs"], kill_command: ["stopped", "job", "jobs"],
+    kill_requested: ["asked to stop", "job", "jobs"], kill_late: ["tried to stop", "ended job", "ended jobs"],
     list_subagents: ["ran", "agent lookup", "agent lookups"], kill_subagent: ["stopped", "subagent", "subagents"],
     create_artifact: ["created", "artifact", "artifacts"], read_artifact: ["read", "artifact", "artifacts"],
     update_artifact: ["updated", "artifact", "artifacts"], edit_artifact: ["edited", "artifact", "artifacts"],
@@ -328,9 +329,18 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key, promote
       return call.kind !== "not_run" && (p.failed || (p.warning && ["run_terminal_command", "get_command_output"].includes(call.name) && deps.ccExitMeaning(deps.displayCommand(call), deps.shellExitCode(call)).isError));
     });
     const total = scriptCallCounts(parts.calls, made).reduce((n, [, k]) => n + k, 0);
-    const counts = scriptCallCounts(parts.calls, made, (call) => failures.some((c) => c.trace === call));
+    const counts = new Map(scriptCallCounts(parts.calls, made, (call) => failures.some((c) => c.trace === call)));
+    // A stop nobody confirmed, or one that came after the job ended, stopped nothing.
+    for (const c of made) {
+      const { name, preview } = c.trace;
+      const kind = preview === "stop requested" ? "kill_requested" : /^already /i.test(preview || "") ? "kill_late" : "";
+      if (name !== "kill_command" || !kind || failures.includes(c) || !counts.get(name)) continue;
+      counts.set(name, counts.get(name) - 1);
+      counts.set(kind, (counts.get(kind) || 0) + 1);
+    }
     const merged = new Map();
     for (const [name, n] of counts) {
+      if (!n) continue;
       const words = CODE_CALL_WORDS[name] || ["used", name.replaceAll("_", " "), name.replaceAll("_", " ")];
       merged.set(words.join("|"), [words, (merged.get(words.join("|"))?.[1] || 0) + n]);
     }
@@ -417,11 +427,13 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key, promote
     // What it returned, named like a call's result: a one-line value itself,
     // else how long it is. A failed run's error is on its source row, or on
     // the call that failed.
-    if (parts.code && out && !failed) {
-      const lines = out.split("\n");
+    const returned = stripPromotedEnvelopes(parts.result, promotedCalls);
+    const value = returned.trim();
+    if (parts.code && value && !failed) {
+      const lines = value.split("\n");
       const said = lines.length === 1 ? deps.toolText(lines[0], 80) : `${lines.length} lines`;
       items.push({ key: `${key}:out`, state: "done", head: `<span class="chat-console-call"><span class="chat-tool-action">returned</span><span class="chat-console-val">${deps.escapeHtml(said)}</span></span>`,
-        body: said === out ? "" : `<pre class="chat-console-out is-stdout">${deps.escapeHtml(parts.result)}</pre>${consoleTruncationNote(trace)}` });
+        body: said === value ? "" : `<pre class="chat-console-out is-stdout">${deps.escapeHtml(returned)}</pre>${consoleTruncationNote(trace)}` });
     }
     const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");
     const extra = failure?.child ? failure.rest : "";

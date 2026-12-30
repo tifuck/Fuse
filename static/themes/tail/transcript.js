@@ -658,6 +658,13 @@ function updateAssistant(article, msg, live) {
           fresh.innerHTML = html;
           const replacement = fresh.content.firstElementChild;
           if (!replacement) return;
+          // A delivery that gained a result keeps the rows it had, with their scroll offsets and focus.
+          if (block.kind === "delivery") {
+            FuseChatDOM.patch(node, replacement, deps.transcriptDomOptions);
+            node._blockSig = next;
+            node._blockKey = blockKey(block, blockIndex, next);
+            return;
+          }
           replacement._blockSig = next;
           replacement._blockKey = blockKey(block, blockIndex, next);
           node.replaceWith(replacement);
@@ -675,7 +682,7 @@ function updateAssistant(article, msg, live) {
       const focusedControl = focused?.matches(".chat-step-caret") ? ".chat-step-caret" : focused?.matches(".chat-step-toggle") ? ".chat-step-toggle" : focused?.matches(".chat-think-size") ? ".chat-think-size" : focused?.matches(".chat-step-open") ? ".chat-step-open" : "";
       const focusedThinking = focused?.matches("[data-reason-preview]") ? focused.dataset.reasonPreview : null;
       const focusedSection = focused?.matches("[data-copy-tool]") ? focused.closest("[data-tool-section]")?.dataset.toolSection : "";
-      const preKey = (el, i) => el.closest("[data-tool-section]") ? `${el.closest("[data-step]")?.dataset.step}:${el.closest("[data-tool-section]").dataset.toolSection}` : `pre-${i}`;
+      const preKey = (el, i) => el.closest(".is-completion-row")?.dataset.step || (el.closest("[data-tool-section]") ? `${el.closest("[data-step]")?.dataset.step}:${el.closest("[data-tool-section]").dataset.toolSection}` : `pre-${i}`);
       const positions = new Map([...flow.querySelectorAll("pre")].map((el, i) => [preKey(el, i), [el.scrollLeft, el.scrollTop, el._tailed]]));
 
 
