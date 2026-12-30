@@ -133,7 +133,8 @@ SUBAGENT_IDLE_S = 180
 # A shell command that only reads: a reader first (after any cd), no write.
 _SHELL_READER = re.compile(r"^(?:cd\s+\S+\s*(?:&&|;)\s*)*(?:grep|egrep|fgrep|rg|sed|cat|head|tail|ls|wc|find|awk|nl|"
                            r"tree|file|stat|cut|sort|uniq|for)\b")
-_SHELL_WRITES = re.compile(r"(?<![0-9&])>(?!&)(?!\s*/dev/null)|\bsed\b[^|;&]*\s-[a-zA-Z]*i|\btee\b|\b(?:rm|mv|cp|mkdir|"
+_SHELL_WRITES = re.compile(r">(?!&\d+(?=$|[\s|;&<>]))(?!\s*/dev/null(?=$|[\s|;&<>]))|"
+                           r"\bsed\b[^|;&]*\s-[a-zA-Z]*i|\btee\b|\b(?:rm|mv|cp|mkdir|"
                            r"touch|chmod|chown|ln)\b|-delete\b|-exec\b|\bgit\s+(?:commit|push|checkout|reset|add)\b")
 
 
@@ -811,8 +812,12 @@ def no_match(command, exit_code, output: str = "") -> bool:
     diff, test, [, git diff or git grep), or after a simple `cd <dir> &&` that
     did not fail, or robocopy exit 1-7 (success). The same rule as $ and sh in
     the code (code_worker okExitNote)."""
-    top = _strip_safe_cd(_unquoted(str(command)), output)
-    if exit_code == 1 and not re.search(r"&&|\|\||[;&\n]", re.sub(r"[0-9]*>&[0-9]+", "", top)):
+    raw = _unquoted(str(command))
+    clean = re.sub(r">(?:&[012]|[ \t]*/dev/null)(?=$|[\s|;&<>])", "", raw)
+    if re.search(r"[<>]", clean):
+        return False
+    top = _strip_safe_cd(clean, output)
+    if exit_code == 1 and not re.search(r"&&|\|\||[;&\n]", top):
         if re.match(r"^!(?:\s|$)", top.lstrip()):
             return False
         parts = [part.strip() for part in top.split("|") if part.strip()]
@@ -820,7 +825,7 @@ def no_match(command, exit_code, output: str = "") -> bool:
         if _SEARCHES.match(last):
             return True
     if type(exit_code) is int and 1 <= exit_code <= 7:
-        if not re.search(r"&&|\|\||[;&\n|]", re.sub(r"[0-9]*>&[0-9]+", "", top)) and _ROBOCOPY.match(top.lstrip()):
+        if not re.search(r"[;&\n|]", top) and _ROBOCOPY.match(top.lstrip()):
             return True
     return False
 
@@ -1106,7 +1111,7 @@ def _edit_miss(args: dict, message: str) -> str:
     return f"{first} ({'; '.join(hints)})" + (f"\n{rest}" if rest else "")
 
 
-_FRAME = re.compile(rf"(?:{re.escape(SOURCE)}|<anonymous>):(\d+)")
+_FRAME = re.compile(rf"(?:{re.escape(SOURCE)}|<anonymous>):(\d{{1,9}})(?!\d)")
 
 
 def _positions(stack: str, last: int) -> str:
@@ -1115,12 +1120,16 @@ def _positions(stack: str, last: int) -> str:
     are dropped."""
     out = []
     for line in str(stack).splitlines():
-        if "fuse-prelude.js" in line:
-            continue
         m = _FRAME.search(line)
+        frame = re.match(r"\s*at\s", line)
+        if not frame and not (not out and m and m.start() == 0 and line[m.end():].startswith(": SyntaxError")):
+            out.append(line)
+            continue
+        if frame and "fuse-prelude.js" in line:
+            continue
         if m and not OFFSET < int(m.group(1)) <= OFFSET + last:
             continue
-        out.append(_FRAME.sub(lambda m: f"line {int(m.group(1)) - OFFSET}", line))
+        out.append(_FRAME.sub(lambda m: f"line {int(m.group(1)) - OFFSET}", line, count=0 if frame else 1))
     return "\n".join(out)
 
 
@@ -1129,7 +1138,7 @@ def _user_lines(stack: str, last: int, code: str = "", held=()) -> str:
     chat's REPL holds) tell a shell variable in a template from a name an earlier run never left."""
     text = _positions(stack, last)
     fix = " Fix the code and call run_code again."
-    at = re.search(r"\bline (\d+)", text) if "SyntaxError" in text else None
+    at = re.search(r"\bline (\d{1,9})(?!\d)", text) if "SyntaxError" in text else None
     lines = code.split("\n")
     bad = lines[int(at.group(1)) - 1] if at and 0 < int(at.group(1)) <= len(lines) else ""
     # A helper the code shadowed (`const { grep } = globalThis`) is undefined, not un-awaited.
@@ -1235,6 +1244,8 @@ class _Kernel:
         # and what of them is stored (_keep_held).
         self.held: dict[str, str] = {}
         self.stored: dict[str, str] = {}
+        self.lost: tuple | None = None
+        self.restore: asyncio.Task | None = None
 
 
     def active(self) -> bool:
@@ -1394,8 +1405,8 @@ class _Kernel:
                 from . import permissions as permissions_mod
 
                 permissions_mod.clear_taint(scope)
-            if self.keeps and self.count:
-                _lost[self.key] = (self.ended, dict(self.held))
+            if self.keeps and (self.count or self.lost):
+                _lost[self.key] = self.lost or (self.ended, dict(self.held))
                 while len(_lost) > 1000:
                     del _lost[next(iter(_lost))]
 
@@ -1546,7 +1557,7 @@ def _store_held(key, held: dict) -> None:
 
 async def _keep_held(kernel: _Kernel) -> None:
     """Store the chat's names once they changed."""
-    if not (kernel.keeps and _persisted(kernel.key)) or kernel.ended or kernel.held == kernel.stored:
+    if not (kernel.keeps and _persisted(kernel.key)) or kernel.ended or list(kernel.held.items()) == list(kernel.stored.items()):
         return
     held = dict(kernel.held)
     try:
@@ -1565,6 +1576,31 @@ def release_agent(run_id: str) -> None:
         if kernel.keeps and len(kernel.key) > 2 and kernel.key[2] == scope:
             kernel.closing = True
             _after_run(kernel)
+
+
+async def _restore_names(kernel: _Kernel) -> None:
+    try:
+        stored = await asyncio.to_thread(_take_held, kernel.key)
+    except Exception:
+        logger.debug("run_code names not read", exc_info=True)
+        return
+    if kernel.lost is None and stored:
+        kernel.lost = ("the server restarted", stored)
+
+
+async def _prepared(kernel: _Kernel) -> tuple[_Kernel, tuple | None, None]:
+    # The destructive read belongs to the kernel, not to whichever run started it.
+    restore = kernel.restore
+    if restore is not None:
+        try:
+            await asyncio.shield(restore)
+        except asyncio.CancelledError:
+            _after_run(kernel)
+            raise
+        finally:
+            if restore.done():
+                kernel.restore = None
+    return kernel, kernel.lost, None
 
 
 async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None, dict | None]:
@@ -1598,7 +1634,7 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
             if not ready:
                 return None, None, {"kind": "worker", "error": (
                     f"the code runner did not start. Call run_code again; if it fails again, {_instead(only)}.")}
-            return kernel, None, None
+            return await _prepared(kernel)
         mine = [k for k in _pool.values() if k.keeps and k.key[0] == user] if user is not None else []
         full = len(mine) >= KERNELS_PER_USER
         if not full and len(_pool) < KERNELS:
@@ -1638,17 +1674,10 @@ async def _kernel(key, only: bool = False) -> tuple[_Kernel | None, tuple | None
                 f"run_code cannot run on this server (its sandbox could not be set up); {_instead(only)}.")}
         return None, None, {"kind": "worker", "error": (
             f"the code runner did not start. Call run_code again; if it fails again, {_instead(only)}.")}
-    lost = _lost.pop(key, None) if key is not None else None
+    kernel.lost = _lost.pop(key, None) if key is not None else None
     if _persisted(kept):
-        try:
-            stored = await asyncio.to_thread(_take_held, kept)
-        except Exception:
-            logger.debug("run_code names not read", exc_info=True)
-            stored = {}
-        if lost is None and stored:
-            # Its REPL ended with the server: nothing in this process remembers it.
-            lost = ("the server restarted", stored)
-    return kernel, lost, None
+        kernel.restore = asyncio.create_task(_restore_names(kernel))
+    return await _prepared(kernel)
 
 
 # Within each resource, preserve issue order even across Promise.all. These are not host changes:
@@ -1739,9 +1768,16 @@ class _Run:
             tool_stats.count(name, "refused", kind=why, sig=sig, phase=self.phase, **self.ctx)
         self.reply(n, {"ok": False, "error": error})
 
+    def over_calls(self, n: int, name: str) -> None:
+        self.cap_refused += 1
+        self.cap_tools[name] += 1
+        # Counted once per run in _counted (with its total) so a .catch() loop does not flood telemetry.
+        self.refuse(n, f"run_code allows at most {MAX_CALLS} tool calls per run.")
+
     def over_budget(self, n: int, name: str, host: str | None = "") -> None:
-        self.refuse(n, f"this run has received {RESULT_BUDGET} characters of results, its limit; return what "
-                       "you have and continue in another run_code call.", "over_result_budget", name, host=host)
+        self.refuse(n, f"this run has received {self.received} characters of results; this reply would exceed "
+                       f"its limit of {RESULT_BUDGET}. Return what you have and continue in another run_code call.",
+                       "over_result_budget", name, host=host)
 
     def on_call(self, msg: dict) -> None:
         n, name, raw, pending = msg.get("call"), msg.get("name"), msg.get("args"), msg.get("pending", [])
@@ -1763,15 +1799,22 @@ class _Run:
             self.k.kill("its code made too many tool calls")
         elif probe and not raw:
             self.refuse(n, "exists() takes a path: file(path).exists().", "bad_args", "exists", "takes a path")
+        elif name == "read_result" and self.started >= MAX_CALLS:
+            self.over_calls(n, name)
         elif name == "read_result" and self.received >= RESULT_BUDGET:
             self.over_budget(n, name)
         elif name == "read_result":
             # The model's own earlier output, already swapped: no host, no tool job.
+            self.started += 1
             page = _read_kept(self.owner, raw)
+            size = len(page["value"] if page["ok"] else page["error"])
+            if self.received + size > RESULT_BUDGET:
+                self.over_budget(n, name)
+                return
             tool_stats.count("read_result", "ok" if page["ok"] else "error", phase=self.phase, **self.ctx,
                              kind="" if page["ok"] else "invalid_arguments" if "takes an id" in page["error"] else "not_found")
             self.done.append({"name": "read_result", "subject": "", "status": "done" if page["ok"] else "error"})
-            self.received += len(page.get("value") or "")
+            self.received += size
             self.reply(n, page)
         elif name == "sleep":
             self._spawn(self._sleep(n, raw), "sleep")
@@ -1818,10 +1861,7 @@ class _Run:
                 self.refuse(n, bad, "bad_args", name, tool_stats.signature(bad.split(";")[0].removeprefix(f"{name} ")),
                             host=host)
             elif self.started >= MAX_CALLS:
-                self.cap_refused += 1
-                self.cap_tools[name] += 1
-                # Counted once per run in _counted (with its total) so a .catch() loop does not flood telemetry.
-                self.refuse(n, f"run_code allows at most {MAX_CALLS} tool calls per run.")
+                self.over_calls(n, name)
             elif self.received >= RESULT_BUDGET:
                 self.over_budget(n, name, host)
             else:
@@ -1916,7 +1956,11 @@ class _Run:
             reason = " ".join(_unlabel(text, trace).split())
             entry["refused"] = reason[:REFUSED_CHARS] + ("…" if len(reason) > REFUSED_CHARS else "")
         self.done.append(entry)
-        self.received += len(text or "")
+        size = len(text or "")
+        if self.received + size > RESULT_BUDGET:
+            self.over_budget(n, name, host=None)
+            return
+        self.received += size
         if probe and trace.get("status") not in ("error", "interrupted"):
             body = {"ok": True, "value": True}
         elif probe and (there := _exists(call_args["path"], _unlabel(text, trace), trace)) is not None:
@@ -2051,6 +2095,8 @@ async def run(arguments: str, *, call, paused=None, owner: tuple = (), kernel=No
                stats=stats)
     one.fenced = fenced_code
     one.restart = _ended_kind(lost[0]) if lost else ""
+    if lost:
+        k.lost = None
     wait = _timeout_ms(args.get("timeout")) / 1000
     if detach_s and background is not None and args.get("timeout") is None:
         wait = min(wait, detach_s)
@@ -2166,38 +2212,45 @@ async def _detach(one: _Run, code: str, rec: dict, background: Background, note:
         aborted = asyncio.ensure_future(one.abort.wait())
         try:
             await asyncio.wait({one.outcome, aborted}, return_when=asyncio.FIRST_COMPLETED)
+            if one.crashed:
+                # A call failed inside Fuse (its result could not be masked, say): the code may have
+                # caught the throw and gone on, so it stops here, as it does in the foreground.
+                logger.error("run_code stopped in the background: a call failed inside Fuse", exc_info=one.crashed[0])
+                stopped = await one.stop("a call failed inside Fuse")
+                outcome, kind = {"ok": False, "error": "a call failed inside Fuse, so the code was stopped."}, "worker"
+            else:
+                stopped = await one.wind_down()
+                outcome, kind = one.outcome.result()
+            await _keep_held(one.k)
+            text, trace = _result(code, rec, outcome, kind, one, stopped, note)
+            if len(text) > BACKGROUND_CHARS:
+                calls = _calls_line(one.done, stopped)
+                ident = keep(one.owner, text)
+                head = text[:BACKGROUND_CHARS - 400 - len(calls)]
+                # read_result counts UTF-16 units, as the code's .length does.
+                at = len(head.encode("utf-16-le", "surrogatepass")) // 2
+                total = len(text.encode("utf-16-le", "surrogatepass")) // 2
+                direct = "" if one.only else f', or read_result with {{id: "{ident}", offset: {at}}} as a call of its own'
+                text = (f"{head}\n[Fuse: result cut at {at} of {total} characters: read the rest with "
+                        f"`await read_result(\"{ident}\", {{offset: {at}}})` in run_code{direct} "
+                        f"(kept {KEEP_S // 60} minutes).]\n{calls}")
+            return text, trace.get("status") == "done"
         except asyncio.CancelledError:
             await asyncio.shield(one.stop("its background job was stopped"))
-            one.k.runs.pop(one.n, None)
-            _after_run(one.k)
             raise
         finally:
             aborted.cancel()
-        if one.crashed:
-            # A call failed inside Fuse (its result could not be masked, say): the code may have
-            # caught the throw and gone on, so it stops here, as it does in the foreground.
-            logger.error("run_code stopped in the background: a call failed inside Fuse", exc_info=one.crashed[0])
-            stopped = await one.stop("a call failed inside Fuse")
-            outcome, kind = {"ok": False, "error": "a call failed inside Fuse, so the code was stopped."}, "worker"
-        else:
-            stopped = await one.wind_down()
-            outcome, kind = one.outcome.result()
-        await _keep_held(one.k)
-        one.k.runs.pop(one.n, None)
-        _after_run(one.k)
-        text, trace = _result(code, rec, outcome, kind, one, stopped, note)
-        if len(text) > BACKGROUND_CHARS:
-            calls = _calls_line(one.done, stopped)
-            ident = keep(one.owner, text)
-            head = text[:BACKGROUND_CHARS - 400 - len(calls)]
-            # read_result counts UTF-16 units, as the code's .length does.
-            at = len(head.encode("utf-16-le", "surrogatepass")) // 2
-            total = len(text.encode("utf-16-le", "surrogatepass")) // 2
-            direct = "" if one.only else f', or read_result with {{id: "{ident}", offset: {at}}} as a call of its own'
-            text = (f"{head}\n[Fuse: result cut at {at} of {total} characters: read the rest with "
-                    f"`await read_result(\"{ident}\", {{offset: {at}}})` in run_code{direct} "
-                    f"(kept {KEEP_S // 60} minutes).]\n{calls}")
-        return text, trace.get("status") == "done"
+            one.k.runs.pop(one.n, None)
+            _after_run(one.k)
+
+    async def cancel_prestart() -> None:
+        try:
+            await asyncio.shield(one.stop("its background job was stopped"))
+        finally:
+            one.k.runs.pop(one.n, None)
+            _after_run(one.k)
+
+    finish.on_prestart_cancel = cancel_prestart
 
     try:
         job = await background.launch(rec["description"], finish)
@@ -2364,7 +2417,10 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         lines.append(f"Calls that finished before the error ({len(done)}):")
         lines.extend(" ".join(f"- {c['name']} {c['subject']}".split()) + f": {c['status']}"
                      + (f", exit {c['exit_code']}" if "exit_code" in c else "") for c in done[-40:])
-        if isinstance(outcome.get("kept_calls"), int) and outcome["kept_calls"] > 0 and one.k.keeps:
+        if isinstance(outcome.get("dropped_calls"), int) and outcome["dropped_calls"] > 0 and one.k.keeps:
+            lines.append(f"[Fuse: lastCalls: {outcome.get('kept_calls', 0)} kept, {outcome['dropped_calls']} dropped "
+                         "for size. Entries with dropped: true have no value.]")
+        elif isinstance(outcome.get("kept_calls"), int) and outcome["kept_calls"] > 0 and one.k.keeps:
             lines.append("[Fuse: their results are kept in lastCalls for your next run_code ({call, subject, value} each, "
                          "in the order they finished): reuse them instead of calling again.]")
     else:

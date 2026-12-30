@@ -36,12 +36,13 @@ _SPECIAL_TOKEN_PART = regex.compile(_SPECIAL_TOKENS.pattern, regex.I)  # re has 
 # there is none does the first closing tag end it.
 _TOOL_XML_BLOCK = re.compile(
     r"<tool_calls?\b[^>]*>"
-    r"(?:(?:(?!<tool_calls?\b).)*?(?:</function>|</invoke>)\s*|(?:(?!<function\s*=|<invoke\b).)*?)"
+    r"(?:\s*[\[{].*?|(?:(?!<tool_calls?\b).)*?(?:</function>|</invoke>)\s*|(?:(?!<function\s*=|<invoke\b).)*?)"
     r"</tool_calls?>",
     re.I | re.S,
 )
 _TOOL_XML_OPEN = re.compile(r"<tool_calls?\b", re.I)
 _TOOL_XML_CLOSE = re.compile(r"</tool_calls?>", re.I)
+_JSON_START = re.compile(r"\s*[\[{]")
 _TOOL_XML_CALL_END = re.compile(r"(?:</function>|</invoke>)\s*</tool_calls?>", re.I)
 _TOOL_XML_FN = re.compile(r"<function\s*=|<invoke\b", re.I)
 _GT = re.compile(">")
@@ -98,6 +99,11 @@ def _tool_xml_blocks(text: str, start: int = 0):
         if not head:
             return
         body = head.end()
+        # In a JSON envelope function and invoke tags are argument text.
+        if _JSON_START.match(text, body) and (end := close(body)):
+            yield opener.start(), end.end()
+            pos = end.end()
+            continue
         # A body that ends in </function> or </invoke> must not cross another
         # opener; one that does not must hold no <function=/<invoke at all.
         end = call_end(body)
@@ -122,7 +128,7 @@ class HeldToolXml:
     have completed a _TOOL_XML_BLOCK in it, in time linear in what was
     appended.
 
-    A closing tag completes a block when no <function= or <invoke lies in the
+    A closing tag completes a JSON body, or a block when no <function= or <invoke lies in the
     body of the last opener whose body started before it, or when it follows
     </function> or </invoke> after the last opener's body. An answer of False
     is exact. A token split across calls is found on the next one (a short
@@ -155,7 +161,7 @@ class HeldToolXml:
                     end -= 1
                 call_end = next((end - len(tag) for tag in ("</function>", "</invoke>")
                                  if held[end - len(tag):end].lower() == tag), -1)
-                if self.named < self.body or (self.opener_body and call_end >= self.body):
+                if self.named < self.body or (self.opener_body and call_end >= self.body) or _JSON_START.match(held, self.body):
                     closed = True
             if self.opener >= 0 and not self.opener_body:
                 self.body, self.opener_body = token.end(), True
@@ -364,18 +370,6 @@ def _xml_call(name: str, args: dict, index: int, *, coding: bool, raw: bool = Fa
 
 def _calls_from_xml_body(body: str, *, coding: bool, start: int = 0) -> list[dict]:
     calls = []
-    for match in _bounded_finditer(_FUNCTION_XML, _FUNCTION_CLOSE, body or ""):
-        rec = _xml_call(match.group(1), _xml_params(match.group(2)), start + len(calls), coding=coding, raw=True)
-        if rec:
-            calls.append(rec)
-    if calls:
-        return calls
-    for match in _bounded_finditer(_INVOKE_XML, _INVOKE_CLOSE, body or ""):
-        rec = _xml_call(match.group(1), _xml_params(match.group(2)), start + len(calls), coding=coding, raw=True)
-        if rec:
-            calls.append(rec)
-    if calls:
-        return calls
     blob = re.sub(
         r"^<tool_calls?\b[^>]*>|</tool_calls?>$",
         "",
@@ -385,7 +379,7 @@ def _calls_from_xml_body(body: str, *, coding: bool, start: int = 0) -> list[dic
     if not blob:
         return calls
     try:
-        parsed = json.loads(blob)
+        parsed = json.loads(blob) if blob.startswith(("{", "[")) else None
     except (json.JSONDecodeError, ValueError, RecursionError):
         parsed = None
     items = parsed if isinstance(parsed, list) else [parsed] if isinstance(parsed, dict) else []
@@ -404,6 +398,18 @@ def _calls_from_xml_body(body: str, *, coding: bool, start: int = 0) -> list[dic
         if not isinstance(args, dict):
             args = {"value": args}
         rec = _xml_call(str(name or ""), args, start + len(calls), coding=coding)
+        if rec:
+            calls.append(rec)
+    if calls:
+        return calls
+    for match in _bounded_finditer(_FUNCTION_XML, _FUNCTION_CLOSE, body or ""):
+        rec = _xml_call(match.group(1), _xml_params(match.group(2)), start + len(calls), coding=coding, raw=True)
+        if rec:
+            calls.append(rec)
+    if calls:
+        return calls
+    for match in _bounded_finditer(_INVOKE_XML, _INVOKE_CLOSE, body or ""):
+        rec = _xml_call(match.group(1), _xml_params(match.group(2)), start + len(calls), coding=coding, raw=True)
         if rec:
             calls.append(rec)
     return calls
@@ -744,20 +750,26 @@ def _take_calls(bucket: dict, raw) -> bool:
     for item in raw:
         if not isinstance(item, dict):
             continue
+        item_id = str(item.get("id") or "")[:128]
+        raw_index = item.get("index")
         try:
-            idx = int(item.get("index", len(bucket)))
-        except (TypeError, ValueError, OverflowError):
-            idx = len(bucket)
+            idx = int(raw_index) if type(raw_index) in (int, str) else -1
+        except ValueError:
+            idx = -1
         fn = item.get("function") if isinstance(item.get("function"), dict) else {}
         name = fn.get("name")
         # Providers that reuse one index for parallel calls tell them apart
         # only by id: match an existing sibling with the same id first so
         # interleaved or resent deltas land on that call instead of duplicating it.
-        siblings = [key for key in bucket if math.floor(key) == idx]
-        item_id = str(item.get("id") or "")[:128]
-        matched = next((k for k in siblings if item_id and bucket[k]["id"] == item_id), None)
+        siblings = [key for key in bucket if math.floor(key) == idx] if idx >= 0 else []
+        candidates = siblings if idx >= 0 else bucket
+        matched = next((k for k in candidates if item_id and bucket[k]["id"] == item_id), None)
         if matched is not None:
             key = matched
+        elif idx < 0:
+            key = len(bucket)
+            while key in bucket:
+                key += 1
         else:
             key = max(siblings, default=idx)
             held = bucket.get(key)
@@ -780,7 +792,7 @@ def _take_calls(bucket: dict, raw) -> bool:
             if args:
                 overflowing = True
             continue
-        if isinstance(args, dict):
+        if args is not None and not isinstance(args, str):
             rec["function"]["arguments"] = _bounded_arguments(json.dumps(args, ensure_ascii=False))
         elif isinstance(args, str) and args:
             held_args = rec["function"]["arguments"]

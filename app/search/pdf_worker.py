@@ -1,6 +1,7 @@
 """Resource-limited PDF extraction subprocess; stdin PDF, stdout UTF-8 text.
 
-argv[1] is the input byte limit (engine.PDF_MAX_BYTES).
+argv[1] is the input byte limit (engine.PDF_MAX_BYTES). Each page ends in
+blank lines; a final NUL after those lines signals a clipped extraction.
 """
 from __future__ import annotations
 
@@ -22,13 +23,21 @@ def main() -> None:
     if len(raw) > limit:
         raise ValueError("PDF exceeds input limit")
     reader = PdfReader(io.BytesIO(raw), strict=False)
+    write_pages(reader.pages, sys.stdout.buffer)
+
+
+def write_pages(pages, output) -> None:
     remaining = MAX_CHARS
-    for index, page in enumerate(reader.pages):
+    for index, page in enumerate(pages):
         if index >= MAX_PAGES or remaining <= 0:
+            output.write(b"\0")
             break
-        text = (page.extract_text() or "")[:remaining]
-        sys.stdout.buffer.write(text.encode("utf-8", errors="replace"))
-        sys.stdout.buffer.write(b"\n\n")
+        text = page.extract_text() or ""
+        output.write(text[:remaining].encode("utf-8", errors="replace"))
+        output.write(b"\n\n")
+        if len(text) > remaining:
+            output.write(b"\0")
+            break
         remaining -= len(text) + 2
 
 

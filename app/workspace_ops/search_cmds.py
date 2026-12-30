@@ -112,7 +112,11 @@ def _scope_glob(pattern: str, path: str, target: str, *, windows: bool = False) 
             continue
         head = base + "/"
         if (sep_text.lower() if windows else sep_text).startswith(head.lower() if windows else head) and sep_text != head:
-            sep_text = sep_text[len(head):]
+            relative = sep_text[len(head):]
+            # app/*.py under app names a nested directory, not a recursive *.py search.
+            if "/" not in base and "/" not in relative:
+                continue
+            sep_text = relative
             break
     if windows:
         return sep_text.replace("/", "\\") if "\\" in text else sep_text
@@ -138,7 +142,7 @@ def _glob_to_ere(pattern: str) -> str:
     depth = 0
     while i < n:
         c = pattern[i]
-        if pattern.startswith("**/", i) and (i == 0 or pattern[i - 1] == "/"):
+        if pattern.startswith("**/", i) and (i == 0 or pattern[i - 1] == "/" or (depth and pattern[i - 1] in "{,")):
             out.append("(.*/)?")
             i += 3
             continue
@@ -291,7 +295,7 @@ def _list_files_sh(skip_base: str, *, no_ignore: bool, size_cap: bool, include: 
 
 _XARGS_GREP = (
     'l=$((FUSE_DL - $(date +%s))); [ "$l" -gt 0 ] || exit 255; '
-    'if [ -n "$FUSE_TO" ]; then timeout -k 2 "$l" grep "$@"; else grep "$@"; fi; '
+    'if [ -n "$FUSE_TO" ]; then timeout -k 2 "$l" "$@"; else "$@"; fi; '
     'r=$?; case $r in 0|1) exit 0;; 124) exit 255;; esac; [ "$r" -ge 128 ] && exit 0; exit "$r"'
 )
 # GNU and BusyBox xargs exit 124 after a 255 (the deadline) and 123 after any
@@ -310,6 +314,14 @@ _XARGS_MTIME = (
 # rg reports a missing path as an error; without rg a missing target must not
 # fall through to walking the current directory (the project root).
 _MISSING_TARGET_SH = 'else printf \'%s: No such file or directory\\n\' "$TGT" >&2; exit 2; fi'
+
+
+def _rg_paths(pattern: str, skip: str, sort: str) -> str:
+    # Positive rg globs override ignore files. Filter the walk, not its inputs.
+    return (
+        f'$T rg --files --hidden --null{sort} --color=never {skip} -- "$TGT" '
+        f"| tl | grep $Z -aE {shlex.quote(_include_ere(pattern))} | fl"
+    )
 
 
 def _grep_search_cmd(
@@ -342,7 +354,8 @@ def _grep_search_cmd(
     cap = _grep_line_cap(mode, n, context)
     base = _search_skip_name(path) if skip_base is None else skip_base
     skip = _rg_skip_globs(base)
-    if not include:
+    filter_walk = "/" in include and not no_ignore
+    if not include or filter_walk:
         rg_filter = ""
     elif "/" in include:
         rg_filter = " --glob " + shlex.quote(include)
@@ -358,25 +371,34 @@ def _grep_search_cmd(
     if mode == "files_with_matches":
         rg_mode, grep_mode, grep_tail = " -l", " -l", ""
     elif mode == "count":
-        rg_mode, grep_mode, grep_tail = " -c", " -c", " | grep -av ':0$'"
+        rg_mode, grep_mode, grep_tail = " -c", " -c", " | awk '!/:0$/'"
     else:
         ctx = f" -C {context}" if context else ""
         rg_mode, grep_mode, grep_tail = f" -n{ctx} -m {n + 1}", f" -n{ctx}", ""
-    rg = (
-        f"$T rg -H --no-heading --color=never --sort path --hidden{ignore}{case}{rg_mode}{size_cap} "
-        f"--max-columns {_SEARCH_MAX_COLUMNS} "
-        f'{skip}{rg_filter} -- {shlex.quote(pattern)} "$TGT"'
+    rg_flags = (
+        f"-H --no-heading --color=never --sort path --hidden{ignore}{case}{rg_mode}{size_cap} "
+        f"--max-columns {_SEARCH_MAX_COLUMNS}"
     )
+    rg = f'$T rg {rg_flags} {skip}{rg_filter} -- {shlex.quote(pattern)} "$TGT" | head -n {cap}'
     grep_flags = f"-H $GF{case}{grep_mode} -I -e {shlex.quote(pattern)} --"
     one_file = f'$T grep {grep_flags} "$TGT"{grep_tail} | head -n {cap}'
-    walk = (
-        _list_files_sh(base, no_ignore=no_ignore, size_cap=not include, include=include)
-        # /dev/null: with no names (BSD xargs has no -r) grep still gets a file.
-        + f" | {{ xargs -0 sh -c {shlex.quote(_XARGS_GREP)} _ {grep_flags} /dev/null; {_XARGS_EXIT}; }}"
-        + f"{grep_tail} | head -n {cap}; "
-        # xargs 123 = some grep batch failed (unreadable file): grep's own 2.
-        'rc=$?; [ "$rc" -eq 123 ] && rc=2; exit "$rc"'
-    )
+
+    def batches(files, command, tail=""):
+        return (
+            files
+            # /dev/null: with no names (BSD xargs has no -r) grep still gets a file.
+            + f" | {{ xargs -0 sh -c {shlex.quote(_XARGS_GREP)} _ {command} /dev/null; {_XARGS_EXIT}; }}"
+            + f"{tail} | head -n {cap}; "
+            # xargs 123 = some grep batch failed (unreadable file): grep's own 2.
+            'rc=$?; [ "$rc" -eq 123 ] && rc=2; exit "$rc"'
+        )
+
+    if filter_walk:
+        paths = _rg_paths(include, skip, " --sort path")
+        search = batches(paths, f"rg {rg_flags} -- {shlex.quote(pattern)}")
+        rg = f'if [ -d "$TGT" ]; then {_NAMES_SH}{search}; else {rg}; fi'
+    walk = batches(_list_files_sh(base, no_ignore=no_ignore, size_cap=not include, include=include),
+                   f"grep {grep_flags}", grep_tail)
     fallback = (
         _NAMES_SH
         + "GF=-E; if printf 'a1\\n' | grep -qP '\\d' 2>/dev/null; then GF=-P; fi; "
@@ -387,7 +409,7 @@ def _grep_search_cmd(
         "set -o pipefail; "
         + _remote_timeout_prefix(timeout_s)
         + _enter_dir_sh(path, include)
-        + f"if command -v rg >/dev/null 2>&1; then {rg} | head -n {cap}; "
+        + f"if command -v rg >/dev/null 2>&1; then {rg}; "
         f"else {fallback}; fi"
     )
 
@@ -411,11 +433,12 @@ def _glob_search_cmd(
     skip = _rg_skip_globs(base)
     ignore = " --no-ignore" if no_ignore else ""
     sort = " --sortr modified" if order == "modified" else " --sort path"
-    if "/" in pattern:
-        rg_filter = "-g " + shlex.quote(pattern)
+    if "/" in pattern and not no_ignore:
+        rg = _NAMES_SH + _rg_paths(pattern, skip, sort) + " | LC_ALL=C tr '\\0' '\\n'"
     else:
-        rg_filter = "--type-add " + shlex.quote("fuseglob:" + pattern) + " -t fuseglob"
-    rg = f'$T rg --files --hidden{ignore}{sort} --color=never {skip} {rg_filter} -- "$TGT"'
+        rg_filter = ("-g " + shlex.quote(pattern) if "/" in pattern else
+                     "--type-add " + shlex.quote("fuseglob:" + pattern) + " -t fuseglob")
+        rg = f'$T rg --files --hidden{ignore}{sort} --color=never {skip} {rg_filter} -- "$TGT"'
     listing = _list_files_sh(base, no_ignore=no_ignore, size_cap=False, include=pattern)
     if order == "modified":
         fallback = (

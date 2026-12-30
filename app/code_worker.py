@@ -78,7 +78,7 @@ NAME_CHARS = 64
 SH_TAIL = 8_000
 # What a failed run keeps of its calls' results for the next run (lastCalls), in characters.
 LAST_CALLS_CHARS = 8_000_000
-# CPU seconds per run (time spent awaiting helpers costs none), and for the
+# CPU seconds per run (overlapping runs share an allowance), and for the
 # kernel's whole life: past that it ends and the chat's next run starts fresh.
 CPU_SECONDS = 120
 KERNEL_CPU_SECONDS = 1800
@@ -220,21 +220,22 @@ const stripSafeCd = (top, out) => {
   const m = CD_PREFIX.exec(top.trimStart());
   return m && !CD_ERR.test(String(out || "")) ? top.trimStart().slice(m[0].length) : top;
 };
-const noMatch = (command, code, out) => {
-  const top = stripSafeCd(unquoted(String(command)), out);
-  if (code !== 1 || /&&|\|\||[;&\n]/.test(top.replace(/[0-9]*>&[0-9]+/g, ""))) return false;
+const noMatch = (top) => {
+  if (/&&|\|\||[;&\n]/.test(top)) return false;
   if (/^!(?:\s|$)/.test(top.trimStart())) return false;
   const parts = top.split("|").map((s) => s.trim()).filter(Boolean);
   const last = (parts.length ? parts[parts.length - 1] : "").replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/, "");
   return NO_MATCH.test(last);
 };
 const okExitNote = (command, code, out) => {
-  if (noMatch(command, code, out)) return "exit 1 here means no match (or a difference), not an error";
-  if (typeof code === "number" && code >= 1 && code <= 7) {
-    const top = stripSafeCd(unquoted(String(command)), out);
-    if (!/&&|\|\||[;&\n|]/.test(top.replace(/[0-9]*>&[0-9]+/g, "")) && ROBOCOPY.test(top.trimStart())) {
-      return `robocopy exit ${code} means success (files copied/checked), not an error`;
-    }
+  if (typeof code !== "number" || code < 1 || code > 7) return "";
+  // Bash also exits 1 when opening a redirect fails, before the search starts.
+  const clean = unquoted(String(command)).replace(/>(?:&[012]|[ \t]*\/dev\/null)(?=$|[\s|;&<>])/g, "");
+  if (/[<>]/.test(clean)) return "";
+  const top = stripSafeCd(clean, out);
+  if (code === 1 && noMatch(top)) return "exit 1 here means no match (or a difference), not an error";
+  if (!/[;&\n|]/.test(top) && ROBOCOPY.test(top.trimStart())) {
+    return `robocopy exit ${code} means success (files copied/checked), not an error`;
   }
   return "";
 };
@@ -245,17 +246,19 @@ const PS_SINGLE = "'\u2018\u2019\u201A\u201B", PS_DOUBLE = '"\u201C\u201D\u201E'
 // Where a template's text leaves PowerShell: outside quotes (""), in '…' or in "…", whether it ends in
 // a ` that escapes what comes next, and whether in a bare $ within "…".
 const quoteState = (text, state) => {
-  let i = 0, dollar = false;
+  let i = 0, dollar = false, variable = -1;
   for (; i < text.length; i++) {
     const c = text[i];
     dollar = state === '"' && c === "$";
+    if (dollar) variable = i;
     if (state === "'") { if (PS_SINGLE.includes(c)) { if (PS_SINGLE.includes(text[i + 1])) i++; else state = ""; } }
     else if (state === '"') { if (c === "`") i++; else if (PS_DOUBLE.includes(c)) { if (PS_DOUBLE.includes(text[i + 1])) i++; else state = ""; } }
     else if (c === "`") i++;
     else if (PS_SINGLE.includes(c)) state = "'";
     else if (PS_DOUBLE.includes(c)) state = '"';
   }
-  return [state, i > text.length, dollar];
+  const tail = variable < 0 ? "" : text.slice(variable + 1);
+  return [state, i > text.length, dollar, state === '"' && /^(?:[\p{L}\p{N}_]+:)?[\p{L}\p{N}_?]+$/u.test(tail) ? tail : ""];
 };
 // A value as literal text where it lands: a quoted word of its own outside quotes,
 // escaped for the quote (or the unquoted heredoc, "<<") it sits in otherwise.
@@ -269,15 +272,16 @@ const ESCAPE = {
 };
 const refuse = (why) => { throw new TypeError("cannot interpolate into this $`...` shell command: " + why); };
 const powershellText = () => {
-  let state = "", escaped = false, dollar = false;
+  let state = "", escaped = false, dollar = false, variable = "";
   const place = (s, out) => {
     if (escaped) refuse("the ` right before the value would escape the value's quoting. Write `` for a literal `, or make it part of the value.");
     // A bare $ before the value would make it a name or a $(…).
     if (dollar) out = out.slice(0, -1) + "`$";
+    if (variable && (!s || /^[\p{L}\p{N}_?:]/u.test(s))) out = out.slice(0, -variable.length) + "{" + variable + "}";
     dollar = false;
     return out + ESCAPE.powershell[state](s);
   };
-  return {read: (text) => { [state, escaped, dollar] = quoteState(text, state); }, place};
+  return {read: (text) => { [state, escaped, dollar, variable] = quoteState(text, state); }, place};
 };
 // Bash drops each \<newline> before it reads on, but not in '…', $'…', a comment or a quoted heredoc: the first index
 // from i that is not in one.
@@ -293,7 +297,7 @@ const bashText = () => {
   const open = [command()];
   // The text so far ends in a bare $ (any \<newline> after it aside), in a heredoc's delimiter, or in a \ that escapes
   // what comes next.
-  let dollar = false, naming = false, escaped = false;
+  let dollar = false, naming = false, escaped = false, variable = "";
   const heredoc = (docs, text, i) => {
     i = joined(text, i);
     const doc = {word: "", literal: false, tabs: text[i] === "-"};
@@ -346,6 +350,7 @@ const bashText = () => {
     return end - 1;
   };
   const read = (text, value = false) => {
+    let variableAt = -1;
     if (text) dollar = naming = false;
     let i = 0;
     for (; i < text.length; i++) {
@@ -384,7 +389,10 @@ const bashText = () => {
           i = sum ? inner : on;
         } else if (next === "{") { open.push({at: double ? '"${' : "${"}); i = on; }
         else if (next === "'" && !double) { open.push({at: "$'"}); i = on; }
-        else dollar = next === undefined;
+        else {
+          dollar = next === undefined;
+          if (double && /^[A-Za-z_]$/.test(next)) variableAt = on;
+        }
       } else if (c === "`") open.push(command({tick: true}));
       else if (c === '"') { if (at === '"') open.pop(); else open.push({at: '"'}); }
       else if (c === "'" && !double) open.push({at: "'"});
@@ -418,6 +426,7 @@ const bashText = () => {
         }
       }
     }
+    variable = variableAt < 0 ? "" : text.slice(variableAt).replace(/\\\n/g, "");
     escaped = i > text.length;
   };
   const place = (s, out) => {
@@ -441,6 +450,8 @@ const bashText = () => {
       : ESCAPE.bash[at === '"${' ? '"' : at === "${" || at === "#" ? "" : at](s);
     // A bare $ before the value would make it a name, a $(…) or a $'…'.
     if (dollar) out = out.replace(/\$((?:\\\n)*)$/, (_, gap) => "\\$" + gap);
+    // Close and reopen double quotes so a suffix cannot extend $NAME.
+    if (/^\w+$/.test(variable) && (!s || /^\w/.test(s))) out += '""';
     dollar = false;
     if (at === "") top.word += "'";
     if (at === "<<") read(own, true);
@@ -574,20 +585,11 @@ const stackNow = (depth) => {
     StackError.prepareStackTrace = prepare;
   }
 };
-// A promise an earlier run left in a top-level name (or up to NESTED_DEPTH levels into its value) gets one of our own
-// in its place when a run starts, which settles with it through functions: V8 ends an async stack there. Code behind
-// it that still goes then never has the run that awaits it on its stack, and stops as its own ended run does.
-const NESTED_DEPTH = 2, apart = new WeakSet(), wrapped = new WeakMap();
-// Keep the callbacks from capturing a loop variable on every property scan.
-const wrapPromise = (p) => {
-  let w = wrapped.get(p);
-  if (!w) {
-    w = new Promise((res, rej) => { then.call(p, (x) => res(x), (e) => rej(e)); });
-    wrapped.set(p, w);
-    apart.add(w);
-  }
-  return w;
-};
+// V8 follows a pending promise's sole reaction when building an async stack.
+// Give retained promises a separate reaction so a later await cannot lend its
+// run to abandoned work. Leave the original promise (and all aliases) intact.
+const NESTED_DEPTH = 2, apart = new WeakSet();
+const ignore = () => {};
 const setApart = (holder, depth, scanned) => {
   // A shallower alias can reach promises beyond the first visit's depth limit.
   const previous = scanned.get(holder);
@@ -601,7 +603,8 @@ const setApart = (holder, depth, scanned) => {
       const d = Object.getOwnPropertyDescriptor(holder, key), v = d && d.value;
       if (v === null || typeof v !== "object" || apart.has(v)) continue;
       if (Object.getPrototypeOf(v) === Promise.prototype) {
-        holder[key] = wrapPromise(v);
+        then.call(v, ignore, ignore);
+        apart.add(v);
       } else if (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v))) setApart(v, depth + 1, scanned);
     } catch (_) {}
   }
@@ -693,8 +696,8 @@ const helpers = (run, shells) => {
     if (name !== "sleep" && name !== "exists") {
       // Bound kept results across both string and object payloads; store raw JSON lazily so the happy path
       // skips deep-cloning every call result into the 64 MB V8 heap.
-      st.kept += rawReply.length;
-      if (st.kept <= %LAST_CALLS_CHARS%) {
+      if (st.kept + rawReply.length <= %LAST_CALLS_CHARS%) {
+        st.kept += rawReply.length;
         const entry = {call: name, subject: subject(args)};
         if (value !== null && typeof value === "object") entry._raw = rawReply;
         else entry.value = value;
@@ -835,6 +838,7 @@ const helpers = (run, shells) => {
     const updated = [...lines.slice(lo, start - 1), ...fresh, ...lines.slice(end, hi)];
     // split("\n") leaves the CR on each terminated line. At an unterminated EOF,
     // appending terminates the old last line and deleting exposes a new last line.
+    if (end === lines.length && fresh.at(-1) === eol) updated.push("");
     if (eol && end === lines.length && updated.length) {
       if (start > n && fresh.length) updated[n - lo - 1] += eol;
       updated[updated.length - 1] = updated[updated.length - 1].replace(/\r$/, "");
@@ -919,9 +923,10 @@ const helpers = (run, shells) => {
     return {call: c.call, subject: c.subject, value: v};
   });
   h.__keep = () => {
-    if (!ownState.results.length) return undefined;
+    if (!ownState.results.length) return {};
     globalThis.lastCalls = materialize(ownState.results);
-    return ownState.results.length;
+    const dropped = ownState.results.filter((c) => c.dropped).length;
+    return {kept_calls: ownState.results.length - dropped, dropped_calls: dropped};
   };
   h.__results = () => materialize(ownState.results.filter((c) => !c.dropped && (c.value !== undefined || "_raw" in c)));
   // The calls of this run that failed while nothing awaited them: capped so a loop cannot overflow the pipe.
@@ -962,8 +967,10 @@ const __fuse_transform = (source) => {
     const at = e.loc ? ` (line ${e.loc.line}, column ${e.loc.column + 1})` : "";
     return JSON.stringify({ok: false, error: `SyntaxError: ${String(e.message).replace(/ \(\d+:\d+\)$/, "")}${at}`});
   }
+  const identifiers = new Set();
   const badAwait = (node) => {
     if (!node || typeof node !== "object") return null;
+    if (node.type === "Identifier") identifiers.add(node.name);
     if (node.type === "AwaitExpression" && node.argument) {
       const arg = node.argument;
       if (arg.type === "TemplateLiteral") {
@@ -999,19 +1006,24 @@ const __fuse_transform = (source) => {
   };
   const bad = badAwait(ast);
   if (bad) return JSON.stringify({ok: false, reject: `SyntaxError: ${bad}`});
+  let helper = "__h", suffix = 0;
+  while (identifiers.has(helper)) helper = "__h" + ++suffix;
   const edits = [], hoisted = [], kept = [], declared = [];
   const fnCounts = new Map(), fnReads = new Map(), earlyRead = new Set();
   const isFunction = (node) => /^(?:Function|ArrowFunction)/.test(node.type);
   const lexical = (body) => body.flatMap((s) => (s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") ? [s.id.name]
     : s.type === "VariableDeclaration" && s.kind !== "var" ? s.declarations.flatMap((d) => names(d.id, [])) : []);
   // The names a function's own scope gets from anywhere within it: var, and a plain function declared in a block.
-  const hoistedVars = (node, out) => {
+  const hoistedVars = (node, out, visit, parent) => {
     if (!node || typeof node !== "object") return out;
-    if (Array.isArray(node)) { node.forEach((item) => hoistedVars(item, out)); return out; }
+    if (Array.isArray(node)) { node.forEach((item) => hoistedVars(item, out, visit, parent)); return out; }
     if (node.type === "FunctionDeclaration" && !node.async && !node.generator) out.push(node.id.name);
     if (isFunction(node) || node.type === "ClassDeclaration" || node.type === "ClassExpression") return out;
-    if (node.type === "VariableDeclaration" && node.kind === "var") node.declarations.forEach((d) => names(d.id, out));
-    for (const k of Object.keys(node)) if (k !== "loc") hoistedVars(node[k], out);
+    if (node.type === "VariableDeclaration" && node.kind === "var") {
+      if (visit) visit(node, parent);
+      else node.declarations.forEach((d) => names(d.id, out));
+    }
+    for (const k of Object.keys(node)) if (k !== "loc") hoistedVars(node[k], out, visit, node);
     return out;
   };
   // The names the code of a node takes from outside it, added to out. scope: the names bound around it, innermost first.
@@ -1076,27 +1088,32 @@ const __fuse_transform = (source) => {
       (fnReads.get(n) || []).forEach((r) => reads.add(r));
     }
   }
+  const vars = new Set();
+  const declaration = (s, parent) => {
+    const loop = parent.init === s || parent.left === s;
+    const target = parent.left === s;
+    const list = ["Program", "BlockStatement", "SwitchCase"].includes(parent.type);
+    const bound = s.declarations.flatMap((d) => names(d.id, []));
+    // A helper's name assigns the run's own binding of it (HEAD's let): it stays in the run.
+    kept.push(...bound.filter((n) => LOCAL.has(n)));
+    declared.push(...bound.filter((n) => !LOCAL.has(n)));
+    if (s.kind === "var") bound.forEach((n) => { if (!LOCAL.has(n)) vars.add(n); });
+    // A loop header or single-statement body cannot start with an empty statement.
+    edits.push([s.start, s.declarations[0].start, (list ? ";" : " ") + code.slice(s.start + 1, s.declarations[0].start).replace(/[^\n]/g, " ")]);
+    for (const d of s.declarations) {
+      if (target) continue;
+      if (d.id.type === "ObjectPattern") edits.push([d.start, d.start, "("], [d.end, d.end, ")"]);
+      if (!d.init) {
+        if (s.kind === "var") edits.push([d.id.start, d.id.end, "void 0"]);
+        else edits.push([d.id.end, d.id.end, " = undefined"]);
+      }
+    }
+    // An assignment can continue across a newline where a declaration ended (let x followed by [...]).
+    if (!loop && code[s.end - 1] !== ";") edits.push([s.end, s.end, ";"]);
+  };
   for (const s of ast.body) {
     if (s.type === "VariableDeclaration") {
-      const bound = s.declarations.flatMap((d) => names(d.id, []));
-      // A helper's name assigns the run's own binding of it (HEAD's let): it stays in the run.
-      kept.push(...bound.filter((n) => LOCAL.has(n)));
-      declared.push(...bound.filter((n) => !LOCAL.has(n)));
-      // The keyword becomes ";" and spaces, newlines kept: nothing after it moves.
-      edits.push([s.start, s.declarations[0].start, ";" + code.slice(s.start + 1, s.declarations[0].start).replace(/[^\n]/g, " ")]);
-      for (const d of s.declarations) {
-        if (d.id.type === "ObjectPattern") edits.push([d.start, d.start, "("], [d.end, d.end, ")"]);
-        if (!d.init) {
-          if (s.kind === "var" && d.id.type === "Identifier") {
-            const key = JSON.stringify(d.id.name);
-            edits.push([d.id.start, d.id.end, LOCAL.has(d.id.name) ? "void 0" : `(${key} in globalThis ? void 0 : (globalThis[${key}] = undefined))`]);
-          } else {
-            edits.push([d.id.end, d.id.end, " = undefined"]);
-          }
-        }
-      }
-      // An assignment can continue across a newline where a declaration ended (let x followed by [...]).
-      if (code[s.end - 1] !== ";") edits.push([s.end, s.end, ";"]);
+      declaration(s, ast);
     } else if ((s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") && s.id && LOCAL.has(s.id.name)) {
       kept.push(s.id.name);
     } else if (s.type === "FunctionDeclaration" && s.id) {
@@ -1109,7 +1126,7 @@ const __fuse_transform = (source) => {
     } else if (s.type === "ClassDeclaration" && s.id) {
       edits.push([s.start, s.start, `;${s.id.name} = `], [s.end, s.end, ";"]);
       declared.push(s.id.name);
-    }
+    } else hoistedVars(s, [], declaration);
   }
   const last = ast.body[ast.body.length - 1];
   let shift = null;
@@ -1122,38 +1139,34 @@ const __fuse_transform = (source) => {
   } else if (last && last.type === "VariableDeclaration" && last.declarations.length === 1
              && last.declarations[0].id.type === "Identifier" && !LOCAL.has(last.declarations[0].id.name)) {
     // Code that ends in `const r = await …;` and logged nothing meant r as its value.
-    edits.push([code.length, code.length, `\n;if (!__h.__logs.length) ${RETURN}${last.declarations[0].id.name});`]);
+    edits.push([code.length, code.length, `\n;if (!${helper}.__logs.length) ${RETURN}${last.declarations[0].id.name});`]);
   }
   // The names the code reads without binding them itself: the parent counts a run that uses one an earlier
   // run left (reuse).
-  const read = new Set(), bound = new Set(declared);
-  const walk = (node) => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) { node.forEach(walk); return; }
-    if (node.type === "Identifier") { read.add(node.name); return; }
-    if (node.type === "VariableDeclarator") names(node.id, []).forEach((n) => bound.add(n));
-    if (node.type === "CatchClause") names(node.param, []).forEach((n) => bound.add(n));
-    if (Array.isArray(node.params)) {
-      node.params.forEach((p) => names(p, []).forEach((n) => bound.add(n)));
-      if (node.id) bound.add(node.id.name);
-    }
-    for (const k of Object.keys(node)) {
-      if (k === "loc" || (k === "label" && (node.type === "LabeledStatement" || node.type === "BreakStatement" || node.type === "ContinueStatement"))
-          || (k === "property" && node.type === "MemberExpression" && !node.computed)
-          || (k === "key" && node.type === "Property" && !node.computed && !node.shorthand)
-          || (k === "key" && (node.type === "MethodDefinition" || node.type === "PropertyDefinition") && !node.computed)) continue;
-      walk(node[k]);
-    }
-  };
-  walk(ast.body);
-  const used = [...read].filter((n) => !bound.has(n)).slice(0, 200);
+  const read = new Set();
+  freeReads(ast.body, read, {bound: new Set([...declared, ...kept])});
+  const used = [...read].slice(0, 200);
   let out = code;
   edits.map((e, i) => [...e, i]).sort((a, b) => b[0] - a[0] || b[3] - a[3])
     .forEach(([start, end, text]) => { out = out.slice(0, start) + text + out.slice(end); });
   // A statement first: a "use strict" the code starts with is then no directive, and its declarations can become globals.
-  const sync = hoisted.map((n) => `globalThis[${JSON.stringify(n)}] = ${n};`).join(" ");
-  const head = hoisted.length ? `; ${sync} __h.__sync = () => { ${sync} };` : ";";
-  return JSON.stringify({ok: true, code: out, head, shift, kept, names: declared, used});
+  let head = ";";
+  // Keep the raw test bridge available until the REPL binds that name itself.
+  if (read.has("__h") && !("__h" in globalThis)) head += ` let __h = ${helper};`;
+  for (const n of vars) {
+    const key = JSON.stringify(n);
+    head += ` if (!(${key} in globalThis)) globalThis[${key}] = void 0;`;
+  }
+  if (hoisted.length) {
+    const sync = [];
+    hoisted.forEach((n, i) => {
+      const slot = `globalThis[${JSON.stringify(n)}]`, original = `${helper}.__published[${i}]`;
+      head += ` ${slot} = ${n};`;
+      sync.push(`if (${n} !== ${original} || ${slot} === ${original}) ${slot} = ${n};`);
+    });
+    head += ` ${helper}.__published = [${hoisted.join(",")}]; ${helper}.__sync = () => { ${sync.join(" ")} };`;
+  }
+  return JSON.stringify({ok: true, code: out, head, helper, shift, kept, names: declared, used});
 };
 
 // Of a run's top-level names, those the context holds now, each with what it holds (app/code_mode.py lists
@@ -1219,7 +1232,7 @@ const settle = async (v, h, run, budget, part) => {
     return success({undef: false, value, full: full === value ? undefined : full});
   } catch (e) {
     return JSON.stringify(Object.assign({ok: false, error: "the return value is not JSON-serializable: " + e,
-      logs: h.__logs, promise_text, kept_calls: h.__keep()}, notes));
+      logs: h.__logs, promise_text, ...h.__keep()}, notes));
   }
 };
 
@@ -1233,7 +1246,7 @@ const fail = (e, h, run) => {
     : {ok: false, error: String((e && e.stack) || e) ||
        "the code threw " + JSON.stringify(e) + ", which has no message; throw an Error with one", logs: h.__logs},
     {promise_text: coerced.delete(run) || undefined, unhandled: uh && uh.items, unhandled_total: uh && uh.total,
-     unstarted_shells: us && us.items, unstarted_total: us && us.total, kept_calls: h.__keep()}));
+     unstarted_shells: us && us.items, unstarted_total: us && us.total, ...h.__keep()}));
 };
 // One run: code is its script (HEAD), a function of its helpers. The promise has a then of its own, so the worker
 // (mini_racer looks it up) hears of the outcome whatever the code made of Promise.prototype.
@@ -1264,6 +1277,18 @@ OFFSET = HEAD.count("\n")
 # through (PRELUDE owner); positions leave the worker as code.js.
 _RUN_SOURCE = re.compile(rf"\brun-\d+/(?={re.escape(SOURCE)})")
 _LOG_RUN_SOURCE = re.compile(rf"(?:(?<=\bat )|(?<=\())run-\d+/(?={re.escape(SOURCE)}:\d+:\d+)")
+
+
+def _script(made: dict, code: str, run: int) -> str:
+    # Code acorn cannot parse goes to V8 as written: its syntax error reads as
+    # V8's own (the hints know those), and code V8 does take still runs, only
+    # without this run's REPL forms.
+    helper = made.get("helper", "__h")
+    head = HEAD.replace("__h", helper)
+    tail = TAIL.replace("__h", helper).replace("%RUN%", str(run))
+    if made.get("ok"):
+        head = head.removesuffix("\n") + " " + made["head"] + "\n"
+    return head + (made["code"] if made.get("ok") else code) + tail
 
 
 def _write(obj) -> None:
@@ -1320,22 +1345,42 @@ def _confine() -> bool:
     return os.getuid() == 65534 and os.geteuid() == 65534
 
 
+def _prefix(text: str, limit: int) -> tuple[str, int]:
+    """Prefix and original length in JS string units, never ending inside a pair."""
+    if text.isascii():
+        return text[:limit], len(text)
+    units = text.encode("utf-16-le", "surrogatepass")
+    total = len(units) // 2
+    if total <= limit:
+        return text, total
+    if limit and 0xD8 <= units[2 * limit - 1] <= 0xDB and 0xDC <= units[2 * limit + 1] <= 0xDF:
+        limit -= 1
+    return units[:2 * limit].decode("utf-16-le", "surrogatepass"), total
+
+
 def _clip(outcome: dict) -> dict:
     for key in ("value", "full"):
         value = outcome.get(key)
-        if isinstance(value, str) and len(value) > RESULT_CHARS:
-            outcome[key] = value[:RESULT_CHARS] + f"\n[Fuse: return value cut at {RESULT_CHARS} characters]"
+        if not isinstance(value, str):
+            continue
+        head, total = _prefix(value, RESULT_CHARS)
+        if total > RESULT_CHARS:
+            at = len(head.encode("utf-16-le", "surrogatepass")) // 2
+            outcome[key] = head + f"\n[Fuse: return value cut at {at} characters]"
             if key == "full":
                 # The parent's note must not call what read_result keeps the whole value.
                 outcome["full_cut"] = True
     logs = outcome.get("logs")
     logs = _LOG_RUN_SOURCE.sub("", "\n".join(str(item) for item in logs) if isinstance(logs, list) else "")
-    if len(logs) > LOG_CHARS:
-        logs = logs[:LOG_CHARS] + f"\n[console output cut; {len(logs)} characters total]"
+    logs, total = _prefix(logs, LOG_CHARS)
+    if total > LOG_CHARS:
+        logs += f"\n[console output cut; {total} characters total]"
     outcome["logs"] = logs
     for key in ("error", "frames"):
         if isinstance(outcome.get(key), str):
-            outcome[key] = _RUN_SOURCE.sub("", outcome[key])[:LOG_CHARS]
+            stack = "\n".join(_RUN_SOURCE.sub("", line) if re.match(r"\s*at\s", line) else line
+                              for line in outcome[key].split("\n"))
+            outcome[key] = _prefix(stack, LOG_CHARS)[0]
     for key in ("kept", "used", "held"):
         if isinstance(outcome.get(key), list):
             # Names the parent has a use for; an item of held is [name, what it holds].
@@ -1363,7 +1408,9 @@ def _unshift(outcome: dict, shift) -> None:
 
     for key in ("error", "frames"):
         if isinstance(outcome.get(key), str):
-            outcome[key] = re.sub(rf"{re.escape(SOURCE)}:(\d+):(\d+)", back, outcome[key])
+            outcome[key] = "\n".join(
+                re.sub(rf"{re.escape(SOURCE)}:(\d{{1,9}}):(\d{{1,9}})(?!\d)", back, line)
+                if re.match(r"\s*at\s", line) else line for line in outcome[key].split("\n"))
 
 
 def _eval_error(exc, code: str) -> str:
@@ -1380,6 +1427,14 @@ def _eval_error(exc, code: str) -> str:
         error = ("SyntaxError: the code's brackets do not balance: a {, ( or [ (or a string) is never closed, or "
                  f"a }}, ) or ] closes one that was never opened. {_FIX}")
     return error
+
+
+def _cpu_limit(active: set[int]) -> None:
+    # RLIMIT_CPU counts the whole process. Overlapping runs share the current
+    # allowance; only an idle kernel can advance it, never beyond its hard cap.
+    if not active:
+        used = int(time.process_time()) + 1
+        resource.setrlimit(resource.RLIMIT_CPU, (min(KERNEL_CPU_SECONDS, used + CPU_SECONDS), KERNEL_CPU_SECONDS))
 
 
 async def _main() -> None:
@@ -1450,9 +1505,7 @@ async def _main() -> None:
             _write({"ready": True})
 
             async def start(run: int, code: str, budget: int, part: int, shells: dict) -> None:
-                # Each run gets its own CPU allowance on top of what the kernel used.
-                used = int(time.process_time()) + 1
-                resource.setrlimit(resource.RLIMIT_CPU, (min(KERNEL_CPU_SECONDS, used + CPU_SECONDS), KERNEL_CPU_SECONDS))
+                _cpu_limit(active)
                 active.add(run)
                 outcome, made = None, {}
                 try:
@@ -1460,13 +1513,7 @@ async def _main() -> None:
                     if made.get("reject"):
                         outcome = {"ok": False, "error": str(made["reject"]), "logs": ""}
                     else:
-                        # Code acorn cannot parse goes to V8 as written: its syntax error reads as
-                        # V8's own (the hints know those), and code V8 does take still runs, only
-                        # without this run's REPL forms.
-                        head = HEAD
-                        if made.get("ok"):
-                            head = head.removesuffix("\n") + " " + made["head"] + "\n"
-                        script = head + (made["code"] if made.get("ok") else code) + TAIL.replace("%RUN%", str(run))
+                        script = _script(made, code, run)
                         ev = call_started[run] = asyncio.Event()
                         settled = asyncio.ensure_future(launch(ctx.eval(script), run, json.dumps(shells), budget, part))
                         # If the run starts a helper call, bridge() signals "parsed" right before the call.

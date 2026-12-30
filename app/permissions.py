@@ -130,9 +130,6 @@ _QUOTED_DATA_VERBS = re.compile(
 # reads a module the filter names: that filter is still split, and so is a
 # multi-line word (the realpath probe reads back one line per path).
 _PATTERN_VERBS = frozenset({"grep", "egrep", "fgrep", "jq"})
-# Separators make operands non-exhaustive (cd X && anything), so a compound
-# command is never covered by a dir grant - but it still runs silently in scope.
-_COMPOUND_SHELL = re.compile(r"[;&|\n]")
 # Redirection is often glued to its operand (echo hi>/etc/x, cmd 2>err.log),
 # so shlex tokens are split on redirect operators before scanning. << and <<<
 # introduce a heredoc delimiter or a here-string, never a path.
@@ -368,7 +365,7 @@ _TREE_SEARCH_SHELL = re.compile(rf"(?s){_CMD_AT}(?:(?:e|f)?grep\b[^\n;&|]*\s(?:-
 
 def _searches_cwd(command: str, windows: bool) -> bool:
     """A lone recursive search naming at most its pattern walks the cwd."""
-    if _COMPOUND_SHELL.search(command) or not _TREE_SEARCH_SHELL.search(command):
+    if not _TREE_SEARCH_SHELL.search(command) or _compound_shell(command, windows):
         return False
     words = [t for t in _shell_tokens(command, windows)[1:] if not t.startswith("-")]
     return len(words) <= 1
@@ -516,10 +513,18 @@ _RUNS_LATER_SHELL = re.compile(
 )
 
 
-def _shell_reads_only(command: str) -> bool:
+def _compound_shell(command: str, windows: bool) -> bool:
+    """Only unquoted separators make operands non-exhaustive for a grant."""
+    try:
+        return any(all(ch in _SHELL_SEPARATORS for ch in mark) for mark in _marked_tokens(command, windows))
+    except ValueError:
+        return True
+
+
+def _shell_reads_only(command: str, windows: bool = False) -> bool:
     """One reader (_SHELL_READER) and no output redirect but to /dev/null."""
     text = re.sub(r"\d*>>?\s*/dev/null(?=\s|$)", " ", _FD_DUP.sub(" ", str(command or "")))
-    return bool(_SHELL_READER.match(text)) and not _COMPOUND_SHELL.search(text) and ">" not in text
+    return bool(_SHELL_READER.match(text)) and not _compound_shell(command, windows) and ">" not in text
 
 
 def _destructive_command(command: str) -> bool:
@@ -907,9 +912,9 @@ def _looks_like_path(token: str, windows: bool) -> bool:
 
 def _token_paths(token: str, windows: bool, split: bool = True) -> list[str]:
     """Paths one shell word names. file:// URLs name their local path; other
-    URLs name none. A word holding whitespace is a quoted script for another
-    program (su -c '...', awk '...', ssh host '...'), so each of its words is
-    judged on its own, unless split is off (a pattern, see _PATTERN_VERBS)."""
+    URLs name none. Unless the program takes literal data or filenames, a
+    word holding whitespace may be a script (su -c '...', awk '...', ssh host
+    '...'), so each of its words is judged on its own."""
     if windows:
         param = re.match(r"^-\w+:(?!:)(.+)$", token)  # -Path:C:\x binds the value to the parameter
         if param:
@@ -1350,7 +1355,8 @@ def extract_shell_paths(command: str, cwd: str, windows: bool) -> list[tuple[str
                 # target, not a cwd-relative name.
                 stripped = stripped.split("=", 1)[1]
             start = len(out)
-            split = verb not in _PATTERN_VERBS or "\n" in stripped or (
+            literal = verb in _PATTERN_VERBS or (not windows and _SHELL_READER.fullmatch(verb))
+            split = not literal or "\n" in stripped or (
                 verb == "jq" and re.search(r"\b(?:import|include)\b", stripped))
             out.extend((path, False, base, writes) for path in _token_paths(stripped, windows, split=bool(split)))
             if verb in ("cp", "install") and not piece.startswith("-"):
@@ -1384,6 +1390,7 @@ def _bare_shell_words(command: str, base: str, windows: bool = False) -> list[st
     except ValueError:
         return []
     out: list[str] = []
+    reader = not windows and _SHELL_READER.match(text) and not _compound_shell(text, windows)
     for tok, (base, _) in zip(tokens, _cd_steps(tokens, marked, base, windows) or []):
         for piece in _REDIR_TOKENS.split(tok):
             piece = piece.strip("'\"")
@@ -1391,11 +1398,11 @@ def _bare_shell_words(command: str, base: str, windows: bool = False) -> list[st
                 continue
             if _ASSIGNED_VALUE.match(piece):
                 piece = piece.split("=", 1)[1]
-            for word in piece.split():
+            for word in ([piece] if reader and "\n" not in piece else piece.split()):
                 word = word.strip("'\"(){}[];,")
                 lexical = _resolve_for_scope(word, base, windows, normalize=False)
                 if (word and word[0] not in "-+&|;" and "://" not in word and lexical not in out
-                        and not _token_paths(word, windows)):
+                        and not _token_paths(word, windows, split=False)):
                     out.append(lexical)
     return out
 
@@ -1794,7 +1801,7 @@ def panel_for(user_id: int, thread_id: int) -> dict:
         temp = "%TEMP%" if windows else "/tmp"
         work = str(machine["path"] or "")
         roots = [{"path": temp, "kind": "temp"}]
-        if work and work.casefold() != temp.casefold():
+        if work and _norm(work, windows) != _norm(temp, windows):
             roots.append({"path": work, "kind": "work"})
         root_keys = {_norm(item["path"], windows) for item in roots}
         extra = []
@@ -1933,7 +1940,7 @@ def _resolve(user_id: int, thread_id: int, ask_id: str, action: str) -> dict:
             return _public_payload(row)
         kind = row["grant_kind"]
         if kind in ("dir", "file") and (row["tool"] in _READ_TOOLS or (
-                row["tool"] in _SHELL_TOOLS and _shell_reads_only(row["command"] or ""))):
+                row["tool"] in _SHELL_TOOLS and _shell_reads_only(row["command"] or "", _host_windows(conn, row["host_id"])))):
             kind += "_read"
         if kind in ("dir", "file", "dir_read", "file_read") and _fs_root(row["grant_value"]):
             kind = ""
@@ -1979,7 +1986,7 @@ def _settle_siblings(conn, row, action: str, *, everyone: bool, granted: tuple[s
                 if windows is None:
                     windows = _host_windows(conn, row["host_id"])
                 reads = other["tool"] in _READ_TOOLS or (
-                    other["tool"] in _SHELL_TOOLS and _shell_reads_only(other["command"] or ""))
+                    other["tool"] in _SHELL_TOOLS and _shell_reads_only(other["command"] or "", windows))
                 hit = _rows_cover([{"kind": granted[0], "value": granted[1]}], other["grant_kind"], other["grant_value"],
                                   windows, reads)
         if hit:
@@ -2909,7 +2916,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
         if protected:
             restricted_why.append("it contains a protected value")
         restricted_shell = bool(restricted_why)
-        compound = _COMPOUND_SHELL.search(command) is not None
+        compound = _compound_shell(command, windows)
         if restricted_shell:
             reasons.append(_SHELL_APPROVAL)
         if deny_reason:
@@ -3103,7 +3110,7 @@ async def _review(*, tool: str, args: dict, user_id: int, host_id: int, host_ali
     covered = False
     if paths_resolved and grant_value and not (perm_kind == "shell" and (restricted_shell or secret or compound)):
         grants = await asyncio.to_thread(_grant_rows, gate.user_id, gate.thread_id, host_id)
-        reads = as_tool in _READ_TOOLS or (perm_kind == "shell" and _shell_reads_only(command))
+        reads = as_tool in _READ_TOOLS or (perm_kind == "shell" and _shell_reads_only(command, windows))
         covered = all(_rows_cover(grants, kind, value, windows, reads) for kind, value in needed)
     if covered:
         return ReviewResult(allowed=True, root_override=relax, resolved=resolved)

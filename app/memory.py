@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import datetime, timedelta, timezone
 
 from . import db
 from .config import settings
@@ -369,6 +370,14 @@ def prepare_forget(user_id: int, *, name, project_id=None, scope="") -> dict:
     }
 
 
+def _timestamp(previous=None):
+    now = datetime.now(timezone.utc)
+    if previous:
+        last = datetime.fromisoformat(previous.replace("Z", "+00:00"))
+        now = max(now, last + timedelta(microseconds=1))
+    return now.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def save(user_id: int, *, name, type, description, body, project_id=None, scope="", thread_id=None,
          allow_replace: bool = True, expected_updated_at: str | None = None,
          require_scope: bool = False) -> dict:
@@ -381,12 +390,14 @@ def save(user_id: int, *, name, type, description, body, project_id=None, scope=
         raise MemoryRefused("name is required: a short kebab-case slug such as timezone-cet")
     kind, desc, text = _clean(type, description, body)
     scope_name, pid = resolve_scope(scope, project_id, required=require_scope, kind=kind)
-    ts = db.now()
     with db.tx() as conn:
-        row = conn.execute(
-            "SELECT id,updated_at FROM memories WHERE user_id=? AND scope_key=? AND name=?",
-            (int(user_id), pid or 0, key),
-        ).fetchone()
+        lookup = "SELECT id,updated_at FROM memories WHERE user_id=? AND scope_key=? AND name=?"
+        target = (int(user_id), pid or 0, key)
+        # Avoid locking an empty key range on concurrent first saves. The unique
+        # constraint arbitrates inserts; only a locked row can authorize an update.
+        row = None
+        if expected_updated_at or conn.execute(lookup, target).fetchone():
+            row = conn.execute(lookup + db.for_update(conn), target).fetchone()
         count = conn.execute(
             "SELECT COUNT(*) FROM memories WHERE user_id=? AND scope_key=?", (int(user_id), pid or 0)
         ).fetchone()[0]
@@ -405,6 +416,7 @@ def save(user_id: int, *, name, type, description, body, project_id=None, scope=
                     f"{'this project' if pid else 'global'} memory is full ({MAX_PER_SCOPE}). "
                     "Update an existing memory by reusing its name, or forget one that is no longer needed."
                 )
+            ts = _timestamp()
             try:
                 cur = conn.execute(
                     "INSERT INTO memories (user_id,project_id,scope_key,name,type,description,body,thread_id,created_at,updated_at) "
@@ -419,21 +431,20 @@ def save(user_id: int, *, name, type, description, body, project_id=None, scope=
                 if not allow_replace or expected_updated_at == "":
                     raise MemoryConflict("a memory with that name already exists in this scope") from None
                 created = False
-                row = conn.execute(
-                    "SELECT id FROM memories WHERE user_id=? AND scope_key=? AND name=?",
-                    (int(user_id), pid or 0, key),
-                ).fetchone()
-                mid = int(row["id"]) if row else 0
-        else:
-            if not allow_replace:
-                raise MemoryConflict("a memory with that name already exists in this scope")
-            mid = int(row["id"])
+                row = conn.execute(lookup + db.for_update(conn), target).fetchone()
+                if not row:
+                    raise MemoryConflict("this memory changed meanwhile; recall and try again") from None
+        elif not allow_replace:
+            raise MemoryConflict("a memory with that name already exists in this scope")
         if not created:
-            conn.execute(
-                "UPDATE memories SET type=?,description=?,body=?,thread_id=?,updated_at=? "
-                "WHERE user_id=? AND scope_key=? AND name=?",
-                (kind, desc, text, thread_id, ts, int(user_id), pid or 0, key),
+            mid = int(row["id"])
+            ts = _timestamp(row["updated_at"])
+            cur = conn.execute(
+                "UPDATE memories SET type=?,description=?,body=?,thread_id=?,updated_at=? WHERE id=? AND updated_at=?",
+                (kind, desc, text, thread_id, ts, mid, row["updated_at"]),
             )
+            if cur.rowcount != 1:
+                raise MemoryConflict("this memory changed meanwhile; recall and try again")
     return {"id": mid, "name": key, "scope": scope_name, "created": created, "count": count, "updated_at": ts}
 
 
@@ -444,13 +455,15 @@ def read(user_id: int, names, project_id=None, *, scope: str = "") -> tuple[list
         raise MemoryRefused("scope must be 'project' or 'global'")
     if where == "project" and project_id is None:
         raise MemoryRefused("this chat is not in a project; use scope='global' for a global memory")
-    wanted = []
+    wanted, invalid = [], []
     for name in names:
         key = slug(name)
-        if key and key not in wanted:
+        if not key:
+            invalid.append(str(name))
+        elif key not in wanted:
             wanted.append(key)
     if not wanted:
-        return [], []
+        return [], invalid
     placeholders = ",".join("?" for _ in wanted)
     if where == "global":
         rows = db.fetchall(
@@ -476,7 +489,7 @@ def read(user_id: int, names, project_id=None, *, scope: str = "") -> tuple[list
          "body": r["body"], "updated_at": r["updated_at"]}
         for r in (by_name[k] for k in wanted if k in by_name)
     ]
-    return found, [k for k in wanted if k not in by_name]
+    return found, [k for k in wanted if k not in by_name] + invalid
 
 
 def forget(user_id: int, name, project_id=None, *, scope: str = "",
@@ -493,18 +506,18 @@ def forget(user_id: int, name, project_id=None, *, scope: str = "",
     with db.tx() as conn:
         if where == "global":
             rows = conn.execute(
-                "SELECT id,project_id,updated_at FROM memories WHERE user_id=? AND scope_key=0 AND name=?",
+                "SELECT id,project_id,updated_at FROM memories WHERE user_id=? AND scope_key=0 AND name=?" + db.for_update(conn),
                 (int(user_id), key),
             ).fetchall()
         elif where == "project":
             rows = conn.execute(
-                "SELECT id,project_id,updated_at FROM memories WHERE user_id=? AND scope_key=? AND name=?",
+                "SELECT id,project_id,updated_at FROM memories WHERE user_id=? AND scope_key=? AND name=?" + db.for_update(conn),
                 (int(user_id), int(project_id), key),
             ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT id,project_id,updated_at FROM memories WHERE user_id=? AND scope_key IN (0,?) AND name=? "
-                "ORDER BY scope_key DESC",
+                "ORDER BY scope_key DESC" + db.for_update(conn),
                 (int(user_id), int(project_id or 0), key),
             ).fetchall()
         if not rows:
@@ -518,7 +531,9 @@ def forget(user_id: int, name, project_id=None, *, scope: str = "",
         row = rows[0]
         if expected_updated_at is not None and row["updated_at"] != expected_updated_at:
             raise MemoryConflict("this memory changed meanwhile; recall and try again")
-        conn.execute("DELETE FROM memories WHERE id=?", (row["id"],))
+        cur = conn.execute("DELETE FROM memories WHERE id=? AND updated_at=?", (row["id"], row["updated_at"]))
+        if cur.rowcount != 1:
+            raise MemoryConflict("this memory changed meanwhile; recall and try again")
         return _scope_label(row)
 
 
@@ -558,38 +573,41 @@ def edit(user_id: int, memory_id: int, *, type, description, body,
          expected_updated_at: str | None = None) -> bool:
     """The user's own edit from Settings; raises MemoryConflict on stale updated_at."""
     kind, desc, text = _clean(type, description, body)
-    ts = db.now()
     with db.tx() as conn:
-        if expected_updated_at is not None:
-            row = conn.execute(
-                "SELECT updated_at FROM memories WHERE id=? AND user_id=?",
-                (int(memory_id), int(user_id)),
-            ).fetchone()
-            if row is None:
-                return False
-            if row["updated_at"] != expected_updated_at:
-                raise MemoryConflict("This memory changed in another window. Reload before saving.")
-        return conn.execute(
-            "UPDATE memories SET type=?,description=?,body=?,updated_at=? WHERE id=? AND user_id=?",
-            (kind, desc, text, ts, int(memory_id), int(user_id)),
-        ).rowcount > 0
+        row = conn.execute(
+            "SELECT updated_at FROM memories WHERE id=? AND user_id=?" + db.for_update(conn),
+            (int(memory_id), int(user_id)),
+        ).fetchone()
+        if row is None:
+            return False
+        if expected_updated_at is not None and row["updated_at"] != expected_updated_at:
+            raise MemoryConflict("This memory changed in another window. Reload before saving.")
+        cur = conn.execute(
+            "UPDATE memories SET type=?,description=?,body=?,updated_at=? WHERE id=? AND user_id=? AND updated_at=?",
+            (kind, desc, text, _timestamp(row["updated_at"]), int(memory_id), int(user_id), row["updated_at"]),
+        )
+        if cur.rowcount != 1:
+            raise MemoryConflict("This memory changed in another window. Reload before saving.")
+        return True
 
 
 def delete(user_id: int, memory_id: int, *, expected_updated_at: str | None = None) -> bool:
     with db.tx() as conn:
-        if expected_updated_at is not None:
-            row = conn.execute(
-                "SELECT updated_at FROM memories WHERE id=? AND user_id=?",
-                (int(memory_id), int(user_id)),
-            ).fetchone()
-            if row is None:
-                return False
-            if row["updated_at"] != expected_updated_at:
-                raise MemoryConflict("This memory changed in another window. Reload before deleting.")
-        return conn.execute(
-            "DELETE FROM memories WHERE id=? AND user_id=?",
+        row = conn.execute(
+            "SELECT updated_at FROM memories WHERE id=? AND user_id=?" + db.for_update(conn),
             (int(memory_id), int(user_id)),
-        ).rowcount > 0
+        ).fetchone()
+        if row is None:
+            return False
+        if expected_updated_at is not None and row["updated_at"] != expected_updated_at:
+            raise MemoryConflict("This memory changed in another window. Reload before deleting.")
+        cur = conn.execute(
+            "DELETE FROM memories WHERE id=? AND user_id=? AND updated_at=?",
+            (int(memory_id), int(user_id), row["updated_at"]),
+        )
+        if cur.rowcount != 1:
+            raise MemoryConflict("This memory changed in another window. Reload before deleting.")
+        return True
 
 
 def _schema(name: str, description: str, properties: dict, required: list[str]) -> dict:

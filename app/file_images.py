@@ -32,7 +32,11 @@ def _decode_gate() -> asyncio.Semaphore:
 
 
 def image_magic(data: bytes) -> bool:
-    return (data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM", b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+", b"\x00\x00\x01\x00"))
+    if data.startswith(b"BM"):
+        size = int.from_bytes(data[2:6], "little")
+        dib = int.from_bytes(data[14:18], "little")
+        return len(data) >= 18 and dib in (12, 40, 52, 56, 108, 124) and size >= 14 + dib
+    return (data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+", b"\x00\x00\x01\x00"))
             or (data[:4] == b"RIFF" and data[8:12] == b"WEBP"))
 
 

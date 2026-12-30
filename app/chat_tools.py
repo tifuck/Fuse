@@ -709,7 +709,7 @@ def _norm_tool_name(raw: str) -> str:
 
 def _tool_universe(coding: bool) -> list[str]:
     if not coding:
-        return list(_BASE_TOOL_IDS)
+        return [*_BASE_TOOL_IDS, *MEMORY_TOOL_IDS]
     from . import agent_catalog
 
     names = [
@@ -721,6 +721,7 @@ def _tool_universe(coding: bool) -> list[str]:
         "propose_task",
         "read_result",
         *HISTORY_TOOL_IDS,
+        *MEMORY_TOOL_IDS,
         "web_search",
         "fetch_url",
     ]
@@ -730,6 +731,10 @@ def _tool_universe(coding: bool) -> list[str]:
 def _schema_for(name: str) -> dict | None:
     if name in SCHEMAS:
         return SCHEMAS[name]
+    if name in MEMORY_TOOL_IDS:
+        from . import memory
+
+        return memory.SCHEMAS[name]
     from . import agent_catalog
 
     return agent_catalog.schema(name)
@@ -755,6 +760,8 @@ def suggest_tool(bad_name: str, arguments: str = "", *, coding: bool = False) ->
         return None
     stripped = re.sub(r"_\d+$", "", norm)
     universe = _tool_universe(coding)
+    if _schema_for(norm):
+        return norm
     for candidate in (norm, stripped):
         if candidate in universe:
             return candidate
@@ -952,8 +959,8 @@ def merge_queries(args: dict) -> list[str]:
     if raw_one is None:
         raw_one = args.get("q")
     if isinstance(raw_list, list):
-        queries.extend(str(item) for item in raw_list)
-    one = sanitize_query(str(raw_one or ""))
+        queries.extend(item for item in raw_list if isinstance(item, str))
+    one = sanitize_query(raw_one) if isinstance(raw_one, str) else ""
     if one:
         norm = one.lower()
         if not any(sanitize_query(q).lower() == norm for q in queries):
@@ -1296,7 +1303,8 @@ async def execute_tool(
 
                 packed = await asyncio.to_thread(skills_mod.search_pack, user_id)
                 return packed, {"name": "search_tools", "status": "done", "preview": "skills"}
-            names_arg = args.get("names") if isinstance(args.get("names"), list) else None
+            names = args.get("names")
+            names_arg = [n for n in names if isinstance(n, str)] if isinstance(names, list) else None
             state = session or {}
             if state.get("code_only") or raw:
                 helpers = state.get("code_helpers", ())
@@ -1349,8 +1357,11 @@ async def execute_tool(
                     "(not a subagent, scheduled run, or automated wake). Put the draft in your report instead."
                 )) if part)
             if not found and not dropped:
-                packed = agent_catalog.pack_search_result([], added=[], index_only=True,
-                                                          author=bool((session or {}).get("allow_skill_author")))
+                if allowed_names is None and state.get("artifacts") is False:
+                    allowed_names = frozenset((*agent_catalog.WORKSPACE_NAMES, *agent_catalog.SPAWN_NAMES, *author))
+                packed = agent_catalog.pack_search_result(
+                    [], added=[], index_only=True, author=bool(state.get("allow_skill_author")), allowed_names=allowed_names,
+                )
                 return packed, {"name": "search_tools", "status": "done", "preview": "index"}
             if not found:
                 packed = json.dumps(

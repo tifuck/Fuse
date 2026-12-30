@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from . import db
+from .push import _redact_secrets
 from .chat_threads import _messages, _message_text, _clip, _SNIPPET_HEAD
 
 
@@ -20,14 +21,23 @@ def _token(gram: bytes) -> str:
     return "g" + gram.hex().ljust(6, "z")
 
 
-def _project(raw: str) -> str:
-    # Cleaning collapses all whitespace inside a message. A newline keeps
-    # the original message boundaries for snippet selection.
-    return "\n".join(
-        text for msg in _messages(raw)
-        if isinstance(msg, dict) and msg.get("role") in ("user", "assistant")
-        and isinstance(msg.get("content"), str) and (text := _message_text(msg))
-    ).encode(errors="replace").decode()
+def _project(raw: str) -> tuple[str, bool]:
+    lines = []
+    lossless = True
+    for msg in _messages(raw):
+        if not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant") or msg.get("auto"):
+            continue
+        content = msg.get("content")
+        if not isinstance(content, str):
+            continue
+        text = _message_text(msg)
+        if text:
+            lines.append(text)
+        # Recall searches uncleaned Markdown and final reports, with Unicode
+        # case matching. Only plain, identical projections can rule out hits.
+        if lossless and (msg.get("segments") or not content.isascii() or text != _redact_secrets(content).strip()):
+            lossless = False
+    return "\n".join(lines).encode(errors="replace").decode(), lossless
 
 
 def _grams(body: str) -> str | None:
@@ -120,8 +130,12 @@ def _bodies(user_id, batch):
     for stale, row in _read(user_id, batch):
         body = row["body"]
         if stale:
-            body = _project(body)
-            pending.append((row["id"], row["revision"], body, _grams(body)))
+            body, lossless = _project(body)
+            grams = _grams(body)
+            # Older entries lack the marker and must not prune recall searches.
+            if lossless and grams is not None:
+                grams = "recall1 " + grams
+            pending.append((row["id"], row["revision"], body, grams))
         bodies[row["id"], row["revision"]] = body
     if pending:
         # Check the revision under the INSERT's lock, in a consistent order

@@ -49,10 +49,12 @@ class HnProvider:
             data = await read_json(resp)
         except ValueError:
             return ProviderResponse(hits=[], status=resp.status_code, error="parse", last_timeout=timeout)
-        rows = data.get("hits") if isinstance(data, dict) else []
+        rows = data.get("hits") if isinstance(data, dict) else None
+        if not isinstance(rows, list) or "error" in data:
+            return ProviderResponse(hits=[], status=200, error="parse", last_timeout=timeout)
         hits: list[SearchHit] = []
         seen: set[str] = set()
-        for i, row in enumerate(rows or []):
+        for i, row in enumerate(rows):
             if not isinstance(row, dict):
                 continue
             title = str(row.get("title") or "").strip()

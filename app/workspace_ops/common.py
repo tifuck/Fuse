@@ -35,15 +35,18 @@ def _require(args: dict, *names: str) -> None:
             raise WorkspaceError(f"{name} is required")
 
 
-def _as_bool(value, default=False) -> bool:
+def _as_bool(value, default=False, *, strict: str = "") -> bool:
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
         low = value.strip().lower()
         if low in ("true", "1", "yes"):
             return True
-        if low in ("false", "0", "no"):
+        if low in ("false", "0", "no", "off", "f", "n"):
             return False
+        if strict:
+            raise WorkspaceError(f"{strict} must be true or false")
+        return default
     if value is None:
         return default
     return bool(value)

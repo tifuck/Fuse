@@ -488,9 +488,9 @@ def _est_percentile(buckets: tuple, max_ms: int, q: float) -> int | None:
     target, seen = q * total, 0
     for n, low, high in zip(buckets, lows, highs):
         if n and seen + n >= target:
-            return int(low + (target - seen) / n * (high - low))
+            return min(max_ms, int(low + (target - seen) / n * (high - low)))
         seen += n
-    return int(highs[-1])
+    return max_ms
 
 
 def family(model: str) -> str:
@@ -553,8 +553,8 @@ def summary(*, hours: int = 168) -> dict:
 
     by_tool, by_model, by_family (the model without its route), by_mode, by_agent, by_os, by_source, by_phase and
     by_tool_model (tool, then model) hold the calls: failure_rate is error and exit_rate exit, each over the calls
-    that ran (ok + error + exit); repeats are failures their run had already hit. jobs: how background commands and
-    monitors ended. issues: the commonest non-ok outcomes, each with its signature, first and last hour,
+    that ran (ok + error + exit); repeats are failures their run had already hit. jobs: how background commands,
+    monitors and subagents ended. issues: the commonest non-ok outcomes, each with its signature, first and last hour,
     likely_cause (who most likely has to act, by its kind: _CAUSES), repeats, its split by mode and os, per model
     its count, that model's calls of the tool (of) and the rate, and spread: all_models (every model that used the
     tool hit it: look at Fuse, the tool or the shared prompt), some_models (look at those models and how they are
@@ -562,19 +562,26 @@ def summary(*, hours: int = 168) -> dict:
     per model. deploys: when each release started running in the window, to tell before a fix from after it."""
     flush()
     hours = max(1, min(int(hours), 24 * 365))
-    since = _hour(hours)
-    rows = db.fetchall(
-        f"""SELECT tool, phase, mode, agent, os, source, model, status, kind, sig, SUM(calls) AS calls,
-                  SUM(total_ms) AS total_ms, MAX(max_ms) AS max_ms, SUM(repeats) AS repeats,
-                  MIN(hour) AS first_hour, MAX(hour) AS last_hour
-           FROM {TABLE} WHERE hour >= ? GROUP BY tool, phase, mode, agent, os, source, model, status, kind, sig""",
-        (since,),
-    )
+    start = datetime.now(timezone.utc) - timedelta(hours=hours)
+    since = start.strftime("%Y-%m-%dT%H:%M:%SZ")
+    sums = "SUM(calls) AS calls, SUM(total_ms) AS total_ms, MAX(max_ms) AS max_ms, SUM(repeats) AS repeats"
+    sql = (f"SELECT {_DIMS}, sig, {sums}, MIN(hour) AS first_hour, MAX(hour) AS last_hour"
+           f" FROM {TABLE} WHERE hour >= ? GROUP BY {_DIMS}, sig")
+    args = (since,)
+    if hours > 24 and _has_table(DAILY):
+        # Include only buckets starting inside the window, in one snapshot across rollups.
+        # Daily counts have no signature or finer timestamp than the start of the day.
+        sql += (f" UNION ALL SELECT {_DIMS}, '' AS sig, {sums},"
+                " CONCAT(MIN(day), 'T00:00:00Z'), CONCAT(MAX(day), 'T00:00:00Z')"
+                f" FROM {DAILY} WHERE day >= ? GROUP BY {_DIMS}")
+        first_day = start.date() if since.endswith("T00:00:00Z") else start.date() + timedelta(days=1)
+        args += (first_day.isoformat(),)
+    rows = db.fetchall(sql, args)
     groups = ("by_tool", "by_model", "by_family", "by_mode", "by_agent", "by_os", "by_source", "by_phase")
     out: dict = {"hours": hours, "calls": 0, **{g: {} for g in groups}, "by_tool_model": {}, "by_kind": {}, "jobs": {},
                  "issues": [], "notes": {}, "deploys": []}
     issues: dict[tuple, dict] = {}
-    # (tool, 'job' or 'call') -> {model: its calls of that tool}: what an issue's count is out of.
+    # (tool, lifecycle outcome or call) -> {model: its calls of that tool}.
     used: dict[tuple, dict] = {}
     for r in rows:
         n, status, tool, kind, sig = int(r["calls"] or 0), str(r["status"]), str(r["tool"]), str(r["kind"]), str(r["sig"])
@@ -585,9 +592,9 @@ def summary(*, hours: int = 168) -> dict:
             item["n"] += n
             item["by_model"][model] = item["by_model"].get(model, 0) + n
             continue
-        tally = used.setdefault((tool, "job" if phase == "job" else "call"), {})
+        tally = used.setdefault((tool, phase in ("job", "agent")), {})
         tally[model] = tally.get(model, 0) + n
-        if phase == "job":
+        if phase in ("job", "agent"):
             _add(out["jobs"], tool, status, r)
         else:
             out["calls"] += n
@@ -614,7 +621,7 @@ def summary(*, hours: int = 168) -> dict:
         out[group] = _rates(out[group])
     out["by_tool_model"] = {tool: _rates(models) for tool, models in out["by_tool_model"].items()}
     for issue in issues.values():
-        tally = used.get((issue["tool"], "job" if issue["phase"] == "job" else "call"), {})
+        tally = used.get((issue["tool"], issue["phase"] in ("job", "agent")), {})
         hit = issue["models"]
         issue["models"] = {model: {"n": k, "of": tally.get(model, k), "rate": round(k / (tally.get(model) or k), 4)}
                            for model, k in sorted(hit.items(), key=lambda item: -item[1])}
@@ -640,17 +647,20 @@ _HOUR_FMT = "%Y-%m-%dT%H:00:00Z"
 
 
 def _new() -> dict:
-    return {"calls": 0, **dict.fromkeys(_STATUSES, 0), "repeats": 0, "total_ms": 0, "max_ms": 0, "in_chars": 0,
+    return {"calls": 0, "ran": 0, **dict.fromkeys(_STATUSES, 0), "repeats": 0, "total_ms": 0, "max_ms": 0, "in_chars": 0,
             "out_chars": 0, "truncated": 0, "lat": [0, 0, 0, 0]}
 
 
 def _fold(g: dict, r: dict) -> None:
     g["calls"] += r["calls"]
-    if r["status"] in _STATUSES:
-        g[r["status"]] += r["calls"]
-    for key in ("repeats", "in_chars", "out_chars", "truncated"):
+    if not r.get("other_cause"):
+        if r["status"] in _STATUSES:
+            g[r["status"]] += r["calls"]
+        g["repeats"] += r["repeats"]
+    for key in ("in_chars", "out_chars", "truncated"):
         g[key] += r[key]
     if r["status"] in _RAN:
+        g["ran"] += r["calls"]
         g["total_ms"] += r["total_ms"]
         g["max_ms"] = max(g["max_ms"], r["max_ms"])
         for i, key in enumerate(("ms_lt100", "ms_lt1s", "ms_lt10s", "ms_ge10s")):
@@ -662,7 +672,7 @@ def _ratio(a: int, b: int) -> float | None:
 
 
 def _view(g: dict) -> dict:
-    ran = g["ok"] + g["error"] + g["exit"]
+    ran = g["ran"]
     lat = tuple(g["lat"])
     return {**{k: g[k] for k in ("calls", *_STATUSES, "repeats", "max_ms", "in_chars", "out_chars", "truncated")},
             "ran": ran, "failure_rate": _ratio(g["error"], ran), "exit_rate": _ratio(g["exit"], ran),
@@ -754,8 +764,8 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
     range_id: 6h, 24h, 7d (hour buckets), 30d, 90d, 1y (day buckets), else 7d. The window ends with the current
     bucket and the prior window has the same length; both read the hourly table and, for day buckets, the daily one.
     Filters: phase is direct, code, code_bg, job or agent ('' = all calls: direct, code and code_bg, so background
-    jobs and subagents are not counted twice with the call that moved them). cause keeps every outcome that is no
-    failure and only the failures of that cause (_CAUSES), so rates read as that cause's share of the calls.
+    jobs and subagents are not counted twice with the call that moved them). cause filters failure counts, not
+    call totals, so rates read as that cause's share of the calls.
     kpis, series, tools, models, tool_model_matrix and the by_* groups cover the phase scope; phase_split and jobs
     cover every phase; options ignore the filters; notes follow every filter but the cause. issues come from hourly
     rows (daily ones have no signature), so they reach back only storage.hourly_days, and cover all phases. Latency
@@ -785,8 +795,11 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
 
     def keep(r: dict) -> bool:
         return all(not want or r[col] == want for col, want in (
-            ("tool", tool), ("mode", mode), ("agent", agent), ("os", os), ("model", model))) and (
-            not cause or r["status"] in (*_FINE, "note") or _cause(r["status"], r["kind"]) == cause)
+            ("tool", tool), ("mode", mode), ("agent", agent), ("os", os), ("model", model)))
+
+    if cause:
+        for r in rows:
+            r["other_cause"] = r["status"] not in _FINE and _cause(r["status"], r["kind"]) != cause
 
     def scope(r: dict) -> bool:
         return r["phase"] == phase if phase else r["phase"] in PHASES[:3]
@@ -846,8 +859,9 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
 
     used: dict[tuple, dict] = {}
     for r in base:
-        tally = used.setdefault((r["tool"], r["phase"] == "job"), {})
-        tally[r["model"]] = tally.get(r["model"], 0) + r["calls"]
+        tally = used.setdefault((r["tool"], r["phase"] in ("job", "agent")), {})
+        name = r["model"] or "unknown"
+        tally[name] = tally.get(name, 0) + r["calls"]
     issues: dict[tuple, dict] = {}
     for r in db.fetchall(
             f"SELECT tool, phase, mode, agent, os, model, status, kind, sig, SUM(calls) AS calls, SUM(repeats) AS repeats,"
@@ -857,7 +871,7 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
             (start.strftime(_HOUR_FMT), end.strftime(_HOUR_FMT))):
         row = {k: str(r[k]) for k in ("tool", "mode", "agent", "os", "model", "status", "kind")}
         row["phase"] = str(r["phase"]) or "direct"
-        if not keep(row) or (phase and row["phase"] != phase):
+        if not keep(row) or (phase and row["phase"] != phase) or (cause and _cause(row["status"], row["kind"]) != cause):
             continue
         n = int(r["calls"] or 0)
         issue = issues.setdefault((row["tool"], row["phase"], row["status"], row["kind"], str(r["sig"])), {
@@ -870,7 +884,7 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
         for field, value in (("modes", row["mode"] or "unknown"), ("os", row["os"] or "none"), ("models", row["model"] or "unknown")):
             issue[field][value] = issue[field].get(value, 0) + n
     for issue in issues.values():
-        tally = used.get((issue["tool"], issue["phase"] == "job"), {})
+        tally = used.get((issue["tool"], issue["phase"] in ("job", "agent")), {})
         hit = issue["models"]
         issue["models"] = {m: {"n": k, "of": tally.get(m, k), "rate": round(k / (tally.get(m) or k), 4)}
                            for m, k in sorted(hit.items(), key=lambda item: -item[1])}
@@ -882,6 +896,8 @@ def telemetry_analytics(*, range_id: str = "7d", tool: str = "", phase: str = ""
     by_cause: dict[str, int] = {}
     by_kind: dict[str, int] = {}
     for r in main:
+        if r.get("other_cause"):
+            continue
         if r["status"] not in _FINE:
             by_cause[_cause(r["status"], r["kind"])] = by_cause.get(_cause(r["status"], r["kind"]), 0) + r["calls"]
         if r["status"] in ("error", "refused"):

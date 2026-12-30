@@ -1229,7 +1229,8 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
         from . import command_jobs as command_jobs_mod
         from . import monitor as monitor_mod
 
-        confirmed = []
+        inline = command_jobs_mod.inline_receipts(messages)
+        confirmed = list(inline)
         for ident in receipt_ids:
             ident = str(ident or "")
             parsed = monitor_mod.parse_event_receipt(ident)
@@ -1286,6 +1287,8 @@ def save_turn_progress(run_id, messages, loaded_tools=None, extra=None):
             kept = []
             for item in pending_results:
                 if isinstance(item, dict):
+                    if str(item.get("id") or "") in inline:
+                        continue
                     text = str(item.get("text") or "")
                     if text and chat_tx._json_needle(text) in scan:
                         delivered_children.append(str(item.get("id") or ""))

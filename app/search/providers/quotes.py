@@ -30,6 +30,17 @@ _BINANCE = {
     "dogecoin": "DOGEUSDT",
 }
 _FIAT = {"usd", "eur", "gbp"}
+# An omitted currency means USD; an explicit unsupported one is not a USD request.
+_UNSUPPORTED = frozenset("""
+    aed ars aud bdt bgn bhd brl cad chf clp cnh cny cop czk dkk egp hkd huf idr ils inr isk
+    jpy kes krw kwd lkr mad mxn myr ngn nok nzd pen php pkr pln qar ron rub sar sek sgd thb
+    try twd uah vnd zar rmb yen yuan renminbi rupee rupees franc francs won peso pesos ruble
+    rubles rouble roubles baht rand lira reais krona kronor krone kroner zloty dirham
+    dirhams rupiah ringgit naira riyal shekel shekels
+""".split())
+_FOREIGN_CURRENCY = re.compile(
+    r"\b(?:(?:australian|canadian|new zealand|singapore|hong kong|taiwan) dollars?|brazilian real)\b", re.I
+)
 _WORD = re.compile(r"[a-z0-9]+")
 _LIVE = re.compile(r"\b(price|quote|spot|ticker|how much)\b", re.I)
 
@@ -40,6 +51,8 @@ def quote_ids(query: str) -> tuple[str, str] | None:
         return None
     coin = next((_COINS[t] for t in tokens if t in _COINS), None)
     if not coin:
+        return None
+    if _UNSUPPORTED.intersection(tokens) or _FOREIGN_CURRENCY.search(query) or any(c in query for c in "¥￥₹₩₽₺"):
         return None
     fiat = next((t for t in tokens if t in _FIAT), "usd")
     return coin, fiat

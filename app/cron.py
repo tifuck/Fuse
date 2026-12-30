@@ -51,10 +51,10 @@ def _parse_field(part: str, lo: int, hi: int) -> set[int]:
         stepped = "/" in chunk
         if stepped:
             base, step_s = chunk.split("/", 1)
-            if not step_s.isdigit() or int(step_s) < 1:
+            if not base or not step_s.isdigit() or int(step_s) < 1:
                 raise CronError("invalid cron step")
             step = int(step_s)
-            chunk = base or "*"
+            chunk = base
         if chunk == "*":
             start, end = lo, hi
         elif "-" in chunk:
@@ -327,6 +327,12 @@ def parse_iso_utc(value: str, tz: str = "") -> datetime | None:
         dt = datetime.fromisoformat(text)
     except ValueError:
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=parse_tz(tz))
-    return dt.astimezone(timezone.utc)
+    try:
+        if dt.tzinfo is not None:
+            return dt.astimezone(timezone.utc)
+        zone = parse_tz(tz)
+        utc = dt.replace(tzinfo=zone).astimezone(timezone.utc)
+        # Nonexistent local times round-trip to a different wall time.
+        return utc if utc.astimezone(zone).replace(tzinfo=None) == dt else None
+    except OverflowError:
+        return None

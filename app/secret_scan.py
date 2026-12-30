@@ -108,20 +108,20 @@ def parse(text: str) -> list[tuple[int, str, str]]:
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     out, n = [], 0
     while n < len(lines):
-        raw, at = lines[n].strip(), n
+        raw, at = lines[n].lstrip(), n
         n += 1
         if not raw or raw[0] in ";[":
             continue
         if raw[0] == "#":
             # A commented-out line is still in the file a model may read.
-            out.append((at + 1, "", raw.lstrip("# ")))
+            out.append((at + 1, "", raw.lstrip("# ").rstrip()))
             continue
         if raw.startswith("export "):
             raw = raw[7:].lstrip()
         eq = raw.find("=")
         key = raw[:eq].strip() if eq > 0 else ""
         if not key or " " in key or len(key) > 120:
-            out.append((at + 1, "", raw))
+            out.append((at + 1, "", raw.rstrip()))
             continue
         value, last = _unquote(raw, eq + 1, lines, at)
         n = max(n, last + 1)
@@ -201,7 +201,7 @@ def _find_all(files: list[tuple[str, str]]) -> list[Found]:
 def pick_files(names: list[str]) -> list[str]:
     files = [n for n in names if not n.endswith("/") and is_env_name(n)
              and not any(part in _SKIP_DIRS for part in n.replace("\\", "/").split("/")[:-1])]
-    files.sort(key=lambda n: (n.count("/"), n))
+    files.sort(key=lambda n: (n.replace("\\", "/").count("/"), n))
     return files[:MAX_FILES]
 
 
