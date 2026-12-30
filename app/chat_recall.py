@@ -198,8 +198,8 @@ def _index_large_thread(conn, uid: int, tid: int) -> list[list]:
                ORDER BY m.pos""",
             (uid, tid, chat_schema.MSG_MAX),
         ).fetchall()
-    except Exception:
-        return []
+    except Exception as exc:
+        raise ValueError("could not index chat messages; retry") from exc
     tools_by_pos: dict[int, list[tuple[str, str | None]]] = {}
     if any(r["has_tools"] for r in rows):
         try:
@@ -217,8 +217,8 @@ def _index_large_thread(conn, uid: int, tid: int) -> list[list]:
             ).fetchall()
             for tr in trows:
                 tools_by_pos.setdefault(int(tr["pos"]), []).append((tr["tname"], tr["tstatus"]))
-        except Exception:
-            pass
+        except Exception as exc:
+            raise ValueError("could not index chat tools; retry") from exc
     turns = []
     for r in rows:
         pos = int(r["pos"])
@@ -578,12 +578,16 @@ def project_message(message, role, masks, live=None):
     return (kind, text) if text else None
 
 
-def _projected_window(conn, uid, tid, start, end, focus, role, *, backwards=True):
-    """Read [start, end) via MariaDB JSON_TABLE, excluding bulky tools/reasoning/attachments."""
+def _projected_window(conn, uid, tid, start, end, focus, role, *, positions=None):
+    """Read selected positions for read_chat, or a contiguous backwards search window."""
     cap = _WINDOW_CHARS + 1
+    predicate, params = "BETWEEN %s AND %s", (start + 1, end)
+    if positions is not None:
+        predicate = f"IN ({','.join('%s' for _ in positions)})"
+        params = tuple(i + 1 for i in positions)
     try:
         db_rows = conn.native(
-            """SELECT m.pos, m.id, m.role, m.auto, m.stopped, m.err, m.model, m.endedAt,
+            f"""SELECT m.pos, m.id, m.role, m.auto, m.stopped, m.err, m.model, m.endedAt,
                       CASE WHEN m.role='user' AND NOT IFNULL(m.auto,0) THEN LEFT(m.content, %s)
                            WHEN m.role='assistant' AND NOT IFNULL(m.auto,0) AND NOT IFNULL(m.stopped,0)
                                 AND IFNULL(m.err,'') IN ('','false','0') THEN LEFT(m.content, %s) END AS content,
@@ -601,14 +605,14 @@ def _projected_window(conn, uid, tid, start, end, focus, role, *, backwards=True
                    content LONGTEXT PATH '$.content',
                    segments LONGTEXT PATH '$.segments'
                )) AS m
-               WHERE t.user_id=%s AND t.id=%s AND m.pos BETWEEN %s AND %s
+               WHERE t.user_id=%s AND t.id=%s AND m.pos {predicate}
                ORDER BY m.pos""",
-            (cap, cap, cap, uid, tid, start + 1, end),
+            (cap, cap, cap, uid, tid, *params),
         ).fetchall()
     except Exception:
-        return _window(conn, uid, tid, start, end, focus, role)
+        db_rows = []
 
-    if len(db_rows) != end - start:
+    if len(db_rows) != (len(positions) if positions is not None else end - start):
         return _window(conn, uid, tid, start, end, focus, role)
 
     parsed: list[tuple[int, dict | None]] = []
@@ -638,7 +642,7 @@ def _projected_window(conn, uid, tid, start, end, focus, role, *, backwards=True
                 pass
         parsed.append((row_size, msg))
 
-    if backwards:
+    if positions is None:
         # Walk backwards from newest row so we fit as many rows as _WINDOW_CHARS allows.
         total_size = 0
         kept: list[dict] = []
@@ -657,11 +661,12 @@ def _projected_window(conn, uid, tid, start, end, focus, role, *, backwards=True
         kept.reverse()
         return actual_start, kept
 
-    # For read(): keep focus row even if neighbours are oversized.
-    focus_idx = focus - start
-    if 0 <= focus_idx < len(parsed) and parsed[focus_idx][1] is None:
-        return focus, []
-    return start, [m if m is not None else {} for _, m in parsed]
+    # Preserve transcript offsets without fetching intervening message bodies.
+    rows = [{}] * (end - start)
+    for pos, (_, msg) in zip(positions, parsed):
+        if msg is not None:
+            rows[pos - start] = msg
+    return start, rows
 
 
 def _window(conn, uid, tid, start, end, focus, role):
@@ -801,10 +806,19 @@ def read(uid, chat, role, around, count):
                 if not match or int(match[1]) >= total:
                     raise ValueError("message not found")
                 focus = int(match[1])
-        end = min(total, max(_WINDOW, focus + _WINDOW // 2)) if around else total
-        start = max(0, end - _WINDOW)
+        positions = [i for i in range(total) if turns is None or _turn_visible(turns[i], role, target["live"])]
+        if around is not None:
+            if focus not in positions:
+                raise ValueError("message unavailable for this role or too large to read")
+            first = max(0, min(positions.index(focus) - _WINDOW // 2, len(positions) - _WINDOW))
+            positions = positions[first:first + _WINDOW]
+        else:
+            positions = positions[-_WINDOW:]
         rows = []
-        if total:
+        if positions:
+            start, end = positions[0], positions[-1] + 1
+            if around is None:
+                focus = end - 1
             if role == "tool" and turns is not None:
                 visible = [
                     {"number": i + 1, "message_id": mask_cached(t[0])[:200], "role": "tool", "text": mask_cached(t[6])}
@@ -816,10 +830,8 @@ def read(uid, chat, role, around, count):
                 if int(target["msg_bytes"] or 0) <= _SMALL:
                     raw_body = conn.native("SELECT messages FROM chat_threads WHERE user_id=%s AND id=%s", (uid, tid)).fetchone()[0]
                     rows = chat_threads._messages(raw_body)[start:end]
-                elif role == "user":
-                    rows = _user_window(conn, uid, tid, start, end)
                 else:
-                    start, rows = _projected_window(conn, uid, tid, start, end, focus, role, backwards=False)
+                    start, rows = _projected_window(conn, uid, tid, start, end, focus, role, positions=positions)
                 visible = [{"number": i + 1, "message_id": mask_cached(msg.get("id"))[:200],
                             "role": projected[0], "text": projected[1]}
                            for i, msg in enumerate(rows, start) if (projected := project_message(msg, role, masks, target["live"]))]
@@ -838,7 +850,7 @@ def read(uid, chat, role, around, count):
             item.update(_turn(conn, uid, tid, rows, start, item["number"] - 1 - start, total, masks,
                               mask_cached=mask_cached, turns=turns))
     target["title"] = mask_cached(target["title"])[:100] or "New chat"
-    return target, visible, total, len(visible) < count and len(rows) < total
+    return target, visible, total, len(visible) < min(count, len(positions))
 
 
 def _gram_words(queries: list[str], match: str) -> list[str]:
@@ -846,11 +858,9 @@ def _gram_words(queries: list[str], match: str) -> list[str]:
         return []
     words: list[str] = []
     for q in queries:
-        if match == "phrase":
-            parts = [w for w in q.strip().lower().split() if w.isascii() and len(w) >= 2]
-        else:
-            parts = [w for w in q.lower().split() if w.isascii() and len(w) >= 2]
-        if not parts:
+        terms = q.lower().split()
+        parts = [w for w in terms if w.isascii() and len(w) >= 2]
+        if not parts or (match == "any" and len(parts) != len(terms)):
             return []
         words.extend(parts)
     return list(dict.fromkeys(words))
@@ -890,7 +900,7 @@ def _page(conn, uid, args, *, page_limit=None, gram_filter=None):
         gram_join = " LEFT JOIN chat_thread_search s ON s.thread_id=t.id AND s.revision=t.revision"
         tests = ", ".join(f"MATCH(s.grams) AGAINST(%s IN BOOLEAN MODE) AS ghit{i}" for i in range(len(gram_words)))
         gram_select = (
-            ", (s.thread_id IS NULL OR s.grams IS NULL"
+            ", (s.thread_id IS NULL OR s.grams IS NULL OR LEFT(s.grams, 7) <> 'recall1'"
             " OR 7 NOT BETWEEN @@innodb_ft_min_token_size AND @@innodb_ft_max_token_size"
             " OR @@innodb_ft_server_stopword_table IS NOT NULL"
             f" OR @@innodb_ft_user_stopword_table IS NOT NULL) AS gunfiltered, {tests}"
@@ -1011,9 +1021,10 @@ def _filters(args):
     match_mode = args.get("match", "all")
     if "queries" in args:
         qlist = args["queries"]
-        if not isinstance(qlist, list) or not 1 <= len(qlist) <= 8:
+        if (not isinstance(qlist, list) or not 1 <= len(qlist) <= 8
+                or not all(isinstance(q, str) and q.strip() for q in qlist)):
             raise ValueError("queries must be a list of 1 to 8 nonblank query strings")
-        return [(q, _matcher(q, match_mode)) for q in qlist]
+        return [(q, _matcher(q, match_mode)) for q in dict.fromkeys(qlist)]
     if "query" in args:
         return [(args["query"], _matcher(args["query"], match_mode))]
     return [(None, _matcher(None, match_mode))]
@@ -1080,7 +1091,7 @@ def _windows(conn, uid, args, result, *, page_limit, gram_filter, model_set, sin
     # Determine which chats actually need raw/projected message bodies loaded.
     need_body_ids: list[int] = []
     gram_skip: set[int] = set()
-    skip_thread: set[int] = set()
+    skip_thread: dict[int, dict] = {}
     has_fields = "group_by" in args
     for row in head:
         tid, chat = row["id"], row["public_id"]
@@ -1088,13 +1099,14 @@ def _windows(conn, uid, args, result, *, page_limit, gram_filter, model_set, sin
         turns = idx_map[tid]["turns"] if tid in idx_map else []
         if index_only:
             continue
-        if not _thread_has_eligible(turns, end, role, row["live"], model_set, since, before, previous, mask_cached, result):
-            skip_thread.add(tid)
+        counters = {"limited": 0}
+        if not _thread_has_eligible(turns, end, role, row["live"], model_set, since, before, previous, mask_cached, counters):
+            skip_thread[tid] = counters
             continue
         if gram_filter and not _gram_may_match(row, len(gram_filter[0]), gram_filter[1]):
             gram_skip.add(tid)
             if not has_fields:
-                skip_thread.add(tid)
+                skip_thread[tid] = {}
             continue
         if need_text and int(row["msg_bytes"] or 0) <= _SMALL:
             need_body_ids.append(tid)
@@ -1117,6 +1129,8 @@ def _windows(conn, uid, args, result, *, page_limit, gram_filter, model_set, sin
             result["next_cursor"] = key + str(end)
             break
         if tid in skip_thread:
+            for name, count in skip_thread[tid].items():
+                result[name] = result.get(name, 0) + count
             continue
         turns = idx_map[tid]["turns"]
         total = len(turns)
@@ -1138,7 +1152,7 @@ def _windows(conn, uid, args, result, *, page_limit, gram_filter, model_set, sin
                     raise ValueError("could not read user message window")
             else:
                 start = max(0, end - _WINDOW)
-                start, rows = _projected_window(conn, uid, tid, start, end, end - 1, role, backwards=True)
+                start, rows = _projected_window(conn, uid, tid, start, end, end - 1, role)
                 if not rows:
                     result["limited"] += 1
             yield row, key, start, rows, total, turns, False, False
@@ -1155,7 +1169,7 @@ def _windows(conn, uid, args, result, *, page_limit, gram_filter, model_set, sin
             yield row, key, start, rows, total, turns, False, False
 
 
-def search(uid, args):
+def search(uid, args, *, summary=None):
     """Newest chats and messages first. An empty page with a cursor isn't the end."""
     matchers = _filters(args)
     multi_query = "queries" in args
@@ -1191,6 +1205,17 @@ def search(uid, args):
     page_limit = max(_CHATS, _GROUP_CHATS) if (fields and _CHATS >= 16) else _CHATS
     deadline = time.monotonic() + _GROUP_BUDGET_S if fields else 0.0
     cur_args = dict(args)
+    resume_query = 0
+    if fields:
+        if summary is None:
+            summary = {}
+        summary.update(messages=0, matched_messages=0)
+        cursor = args.get("cursor")
+        if multi_query and isinstance(cursor, str) and cursor.count("/") == 3:
+            cur_args["cursor"], _, index = cursor.rpartition("/")
+            if not re.fullmatch(r"[1-7]", index) or int(index) >= len(matchers):
+                raise ValueError("invalid cursor")
+            resume_query = int(index)
 
     with db.tx() as conn:
         conn.execute("BEGIN")
@@ -1274,40 +1299,33 @@ def search(uid, args):
 
                     if fields:
                         values = {**source, **meta, "day": day, "month": day and day[:7], "role": kind}
-                        if multi_query:
-                            for q_str, fn in matchers:
-                                hit = None if no_hits else fn(text)
-                                group = (*tuple(values[k] for k in fields), q_str)
-                                if group not in groups:
-                                    item = {**dict(zip(fields, group[:-1])), "query": q_str,
-                                            "messages": 0, "matches": 0, "occurrences": 0}
-                                    remaining -= len(_json(item)) + 32
-                                    if len(items) >= limit or remaining < 0:
-                                        result["next_cursor"] = key + str(number)
-                                        return result
-                                    groups[group] = item
-                                    items.append(item)
-                                g = groups[group]
-                                g["messages"] += 1
-                                if hit:
-                                    g["matches"] += 1
-                                    g["occurrences"] += hit[2]
-                        else:
-                            hit = None if no_hits else matchers[0][1](text)
-                            group = tuple(values[k] for k in fields)
+                        position = key + str(number)
+                        first = resume_query if position == cur_args.get("cursor") else 0
+                        matched_message = False
+                        for qi in range(first, len(matchers)):
+                            q_str, fn = matchers[qi]
+                            group = (*tuple(values[k] for k in fields), q_str)
                             if group not in groups:
                                 item = {**dict(zip(fields, group)), "messages": 0, "matches": 0, "occurrences": 0}
+                                if multi_query:
+                                    item["query"] = q_str
                                 remaining -= len(_json(item)) + 32
                                 if len(items) >= limit or remaining < 0:
-                                    result["next_cursor"] = key + str(number)
+                                    result["next_cursor"] = position + (f"/{qi}" if qi else "")
                                     return result
                                 groups[group] = item
                                 items.append(item)
                             g = groups[group]
                             g["messages"] += 1
+                            if qi == first:
+                                summary["messages"] += 1
+                            hit = None if no_hits else fn(text)
                             if hit:
                                 g["matches"] += 1
                                 g["occurrences"] += hit[2]
+                                if not matched_message:
+                                    summary["matched_messages"] += 1
+                                    matched_message = True
                     else:
                         if multi_query:
                             matched = [(q_str, h) for q_str, fn in matchers if (h := fn(text))]
@@ -1335,6 +1353,7 @@ def search(uid, args):
             # For group_by, keep scanning across pages within the wall-clock slice so counts finish in one call.
             if fields and result["next_cursor"] and _CHATS >= 16 and time.monotonic() < deadline:
                 cur_args["cursor"] = result["next_cursor"]
+                resume_query = 0
                 continue
             break
     return result
@@ -1355,10 +1374,21 @@ def row_details(uid: int, data: dict) -> list[str]:
     if type(width) is not int or not 1 <= width <= 16000 // count:
         raise ValueError("invalid history width")
     keys = []
+    by_key = {}
+    matchers = {query: match}
     for ref in refs:
         if not isinstance(ref, dict) or not all(isinstance(ref.get(k), str) and ref[k] for k in ("chat", "message_id", "role")):
             raise ValueError("invalid message reference")
-        keys.append((ref["chat"], ref["message_id"], ref["role"]))
+        key = (ref["chat"], ref["message_id"], ref["role"])
+        keys.append(key)
+        term = ref.get("matched_query", query)
+        if not isinstance(term, str):
+            raise ValueError("invalid history query")
+        if term not in matchers:
+            if len(matchers) > 8:
+                raise ValueError("too many history queries")
+            matchers[term] = _matcher(term, data.get("match", "all"))
+        by_key[key] = matchers[term]
     # A read or several nearby matches usually fit in one window. Never return
     # neighbouring messages that were not referenced by the original call.
     lines = {}
@@ -1372,10 +1402,10 @@ def row_details(uid: int, data: dict) -> list[str]:
         for item in page:
             kind, text = item["role"], item["text"]
             key = (chat, item["message_id"], kind)
-            if key not in keys:
+            if key not in by_key:
                 continue
-            if match:
-                hit = match(text)
+            if matcher := by_key[key]:
+                hit = matcher(text)
                 if not hit:
                     continue
                 text = _snippet(text, hit)
@@ -1395,17 +1425,24 @@ def run_tool(name: str, args: dict, user_id: int, *, raw: bool = False) -> tuple
             preview = f"{chats} chat{'s' if chats != 1 else ''}, {projects} project{'s' if projects != 1 else ''}"
             detail = result
         elif name == "search_chats":
-            result = search(user_id, args)
+            summary = {}
+            result = search(user_id, args, summary=summary)
             if "groups" in result:
-                groups = result["groups"]
-                preview = f"{sum(g['matches'] for g in groups)} of {sum(g['messages'] for g in groups)} messages matched"
+                preview = f"{summary['matched_messages']} of {summary['messages']} messages matched"
                 detail = preview + (" · more pages" if result["next_cursor"] else "")
                 if result["limited"]:
                     detail += " · some messages unavailable"
             else:
                 hits = result["matches"]
                 preview = f"{len(hits)} match" + ("es" if len(hits) != 1 else "")
-                detail = {"refs": [{k: hit[k] for k in ("chat", "message_id", "role")} for hit in hits],
+                refs = [{k: hit[k] for k in ("chat", "message_id", "role")} for hit in hits]
+                if hits and "queries" in args:
+                    masks = secret_guard.map_for(user_id)
+                    if masks.broken:
+                        raise ValueError("secret protection unavailable")
+                    for ref, hit in zip(refs, hits):
+                        ref["matched_query"] = _redact_secrets(secret_guard.mask_text(masks, hit["matched_query"]))
+                detail = {"refs": refs,
                           "match": args.get("match", "all"), "next_cursor": result["next_cursor"], "limited": result["limited"]}
         elif name == "read_chat":
             count = args.get("last_n", 10)
