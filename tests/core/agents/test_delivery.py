@@ -173,7 +173,8 @@ def test_a_full_queue_drops_only_results_delivered_another_way(fresh_db, monkeyp
     # A subagent's own commands reach nobody else; its child's report wakes the thread.
     assert queue(middle, "job1", grand["id"], "job2") == ["job1", "job2"]
     assert queue(middle, "job3") == ["job1", "job2", "job3"]
-    assert queue(middle, "job4") == ["job2", "job3", "job4"]  # still bounded
+    assert not chat_store.queue_child_result(middle["id"], "result of job4", child_id="job4")
+    assert queue(middle) == ["job1", "job2", "job3"]
     # The main agent's undelivered commands wake the thread too.
     assert queue(root, "job1", "job2", "job3") == ["job2", "job3"]
 

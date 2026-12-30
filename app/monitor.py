@@ -213,7 +213,7 @@ def public_ws_url(raw: str) -> str:
     path = parsed.path or "/"
     if parsed.params:
         path += ";" + parsed.params
-    query = (parsed.query or "")[:800]
+    query = parsed.query
     http_scheme = "https" if parsed.scheme == "wss" else "http"
     netloc = _netloc(host, port, http_scheme)
     return urlunparse((parsed.scheme, netloc, path, "", query, ""))

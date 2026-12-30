@@ -26,6 +26,8 @@ import json
 import logging
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -180,8 +182,10 @@ def recover() -> None:
     ):
         # A watch that ended before its last events were delivered. A join may
         # have taken its result already: that is no receipt for them.
-        if row["id"] not in _live and (events := _load_state(row)["events"]):
+        state = _load_state(row)
+        if row["id"] not in _live and (events := state["events"]):
             _live[row["id"]] = rec = dict(row)
+            rec["child_owner"] = state["child_owner"]
             _restore_events(rec, events)
     _requeue_results()
 
@@ -199,7 +203,8 @@ def _load_state(row) -> dict:
                        row["id"] if "id" in row.keys() else "unknown")
         raw = {}
     lines, events = raw.get("lines"), raw.get("events")
-    blank = {"head": "", "err": "", "err_live": "", "stderr": "", "stderr_len": 0, "seq": 0, "moved": False}
+    blank = {"head": "", "err": "", "err_live": "", "stderr": "", "stderr_len": 0, "seq": 0, "moved": False,
+             "child_owner": False}
     return {
         **{key: raw[key] if type(raw.get(key)) is type(value) else value for key, value in blank.items()},
         "events": [{"seq": item["seq"], "envelope": item["envelope"]}
@@ -242,6 +247,7 @@ def _adopt(row: dict) -> None:
     elapsed = row_elapsed_ms(row) or 0
     held = {
         "adopted": True, "notify": True, "started": time.monotonic() - elapsed / 1000,
+        "child_owner": state["child_owner"],
         "out": str(row["out"] or ""), "out_head": state["head"], "out_bytes": int(row["out_bytes"] or 0),
         "out_chars": int(row["out_chars"] or 0), "err": state["err"], "err_live": state["err_live"],
         # Output on its way when the last process ended is gone.
@@ -332,9 +338,8 @@ def _prune() -> None:
         return
     # Keep the only copy of an unsaved result and the delivery barrier a join needs.
     done = [k for k, v in _live.items() if v.get("status") in TERMINAL and not v.get("unpersisted")
+            and not v.get("pending_events") and not v.get("queued_events")
             and (v.get("future") is None or v["future"].done())]
-    # Pending event envelopes, unlike results, live only in memory. Evict them last.
-    done.sort(key=lambda k: bool(_live[k].get("pending_events") or _live[k].get("queued_events")))
     for key in done[: max(1, len(_live) - JOB_CAP + 1)]:
         _live.pop(key, None)
 
@@ -451,7 +456,7 @@ def _abandon_launch(job_id: str) -> None:
     with db.tx() as conn:
         conn.execute(
             "UPDATE command_jobs SET status='cancelled', error='cancelled before start', finished_at=?,"
-            " termination_confirmed=1, notify=0 WHERE id=? AND status='running'",
+            " termination_confirmed=CASE WHEN kind='code' THEN 0 ELSE 1 END, notify=0 WHERE id=? AND status='running'",
             (db.now(), job_id),
         )
 
@@ -460,13 +465,16 @@ def _insert_job_row(
     *, job_id: str, user_id: int, host_id: int, host: str, thread_id, run_id,
     command: str, cwd: str, background: bool, timeout_ms: int, now: str,
     kind: str, source: str, url: str, pattern: str, max_events: int, description: str = "",
-) -> None:
+) -> bool:
     with db.tx() as conn:
+        child_owner = bool(run_id and conn.execute(
+            "SELECT id FROM chat_runs WHERE id=? AND parent_run_id IS NOT NULL", (run_id,),
+        ).fetchone())
         conn.execute(
             "INSERT INTO command_jobs (id,user_id,host_id,host,thread_id,run_id,command,cwd,"
             "background,timeout_ms,status,created_at,started_at,kind,source,url,pattern,event_count,"
-            "max_events,delivered_event_seq,description,notify)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "max_events,delivered_event_seq,description,notify,resume_state)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 job_id,
                 int(user_id),
@@ -490,20 +498,25 @@ def _insert_job_row(
                 0,
                 clean_description(description),
                 int(kind in _NOTIFIED),
+                json.dumps({"child_owner": True}) if child_owner else None,
             ),
         )
         if thread_id:
             from . import chat_recaps
             chat_recaps.activity(conn, int(user_id), int(thread_id))
+    return child_owner
 
 
 def _start_rec(
     *, runner, job_id: str, user_id: int, host_id: int, host: str, thread_id, run_id,
     command: str, cwd: str, background: bool, timeout_ms: int, kind: str,
     source: str, url: str, pattern: str, max_events: int, description: str = "",
+    child_owner: bool = False, on_prestart_cancel=None,
 ) -> dict:
     rec = {
         "id": job_id,
+        "child_owner": child_owner,
+        "on_prestart_cancel": on_prestart_cancel,
         "user_id": int(user_id),
         "host_id": int(host_id),
         "host": str(host or ""),
@@ -586,6 +599,7 @@ def launch(
     pattern: str = "",
     max_events: int = 1,
     description: str = "",
+    on_prestart_cancel=None,
 ) -> dict:
     """Create the job row and start the executor task. Returns the live rec."""
     ensure_schema()
@@ -595,7 +609,7 @@ def launch(
     _admit(kind, host_id, source, user_id)
     job_id = uuid4().hex[:12]
     now = db.now()
-    _insert_job_row(
+    child_owner = _insert_job_row(
         job_id=job_id, user_id=user_id, host_id=host_id, host=host, thread_id=thread_id,
         run_id=run_id, command=command, cwd=cwd, background=background, timeout_ms=timeout_ms,
         now=now, kind=kind, source=source, url=url, pattern=pattern, max_events=max_events,
@@ -605,7 +619,7 @@ def launch(
         runner=runner, job_id=job_id, user_id=user_id, host_id=host_id, host=host,
         thread_id=thread_id, run_id=run_id, command=command, cwd=cwd, background=background,
         timeout_ms=timeout_ms, kind=kind, source=source, url=url, pattern=pattern,
-        max_events=max_events, description=description,
+        max_events=max_events, description=description, child_owner=child_owner, on_prestart_cancel=on_prestart_cancel,
     )
 
 
@@ -634,11 +648,12 @@ async def launch_async(**kwargs) -> dict:
         # INSERT committed must still close the row.
         nonlocal inserted
         ensure_schema()
-        _insert_job_row(**row)
+        child_owner = _insert_job_row(**row)
         inserted = True
+        return child_owner
 
     try:
-        await durable_call(
+        child_owner = await durable_call(
             insert,
             job_id=job_id, user_id=kwargs["user_id"], host_id=host_id, host=kwargs["host"],
             thread_id=kwargs.get("thread_id"), run_id=kwargs.get("run_id"),
@@ -657,6 +672,7 @@ async def launch_async(**kwargs) -> dict:
     finally:
         _reserved.pop(job_id, None)
     return _start_rec(
+        child_owner=child_owner, on_prestart_cancel=kwargs.get("on_prestart_cancel"),
         runner=kwargs["runner"], job_id=job_id, user_id=kwargs["user_id"], host_id=host_id,
         host=kwargs["host"], thread_id=kwargs.get("thread_id"), run_id=kwargs.get("run_id"),
         command=kwargs["command"], cwd=kwargs.get("cwd", ""), background=background,
@@ -667,8 +683,9 @@ async def launch_async(**kwargs) -> dict:
 
 def _cancelled_before_start(rec: dict, task) -> None:
     # Cancellation before the first step never enters _supervise's finally.
+    cancel = rec.pop("on_prestart_cancel", None)
     if task.cancelled() and rec.get("status") not in TERMINAL:
-        rec["termination_confirmed"] = not rec.get("adopted")  # the executor never started
+        rec["termination_confirmed"] = cancel is None and not rec.get("adopted") and rec.get("kind") != "code"
         if rec.get("adopted"):
             from . import agent_hub
 
@@ -678,21 +695,26 @@ def _cancelled_before_start(rec: dict, task) -> None:
         _apply_finish(rec, status="cancelled", exit_code=None, error="cancelled by request")
 
         async def _finish_cancelled():
+            if cancel is not None:
+                try:
+                    rec["termination_confirmed"] = await cancel() is not False
+                except (Exception, asyncio.CancelledError):
+                    logger.exception("Failed to stop detached job %s", rec["id"])
             await _persist_terminal(rec, status="cancelled", exit_code=None, error=rec["error"])
             if rec.get("notify"):
                 try:
                     await _deliver(rec)
                 except Exception:
                     logger.exception("Failed to deliver command job %s", rec["id"])
-            fut = rec["future"]
-            if not fut.done():
-                fut.set_result(rec["status"])
+            await _complete(rec)
 
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        loop.create_task(_finish_cancelled())
+        cleanup = loop.create_task(_finish_cancelled())
+        _persisting.add(cleanup)
+        cleanup.add_done_callback(_persisting.discard)
 
 
 def _is_monitor(rec: dict) -> bool:
@@ -700,8 +722,7 @@ def _is_monitor(rec: dict) -> bool:
 
 
 def _persist_monitor_event(rec: dict, count: int) -> None:
-    """Save the count and, for a watch that can outlive this process, the event
-    itself until its receipt (_apply_delivery) takes it out."""
+    """Keep each batch until its receipt, even when the watch cannot restart."""
     ensure_schema()
     with db.tx() as conn:
         # Only forward: this runs in a worker thread and can land after the
@@ -710,7 +731,7 @@ def _persist_monitor_event(rec: dict, count: int) -> None:
             "UPDATE command_jobs SET event_count=? WHERE id=? AND event_count<?",
             (count, rec["id"], count),
         )
-        if not rec.get("connector"):
+        if rec.get("purged"):
             return
         row = conn.execute("SELECT status,resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
         if row is None or row["status"] in TERMINAL:
@@ -736,8 +757,12 @@ def _on_monitor_batch(rec: dict, lines: list[str], overflow: int = 0) -> None:
         rec["_warned_unchecked"] = True
     if added > room:
         # max_events counts matching lines: nothing past the cap is delivered.
-        if len(matched) > room:
-            lines = matched[:room] + [ln for ln in lines if monitor_mod.is_batch_note(ln) and "not checked:" in ln]
+        omitted = min(overflow, max(0, room - len(matched)))
+        unchecked = [ln for ln in lines if monitor_mod.is_batch_note(ln) and "not checked:" in ln]
+        lines = matched[:room]
+        if omitted:
+            lines.append(f"… {omitted} more lines in this batch omitted")
+        lines.extend(unchecked)
         added = room
     rec["event_count"] = int(rec.get("event_count") or 0) + added
     rec["event_seq"] = int(rec.get("event_seq") or 0) + 1
@@ -801,10 +826,9 @@ async def _monitor_writer(rec: dict) -> None:
         if item is None:
             return
         envelope, seq, count = item
-        if rec.get("connector"):
-            # Immutable snapshot for receipt workers. A failed write stays here
-            # for the next batch, detach or finish, without holding up delivery.
-            rec["_unsaved_events"] = (*rec.get("_unsaved_events", ()), item)
+        # Immutable snapshot for receipt workers. A failed write stays here
+        # for the next batch, detach or finish, without holding up delivery.
+        rec["_unsaved_events"] = (*rec.get("_unsaved_events", ()), item)
         for attempt in range(2):
             try:
                 await asyncio.to_thread(_persist_monitor_event, rec, count)
@@ -988,12 +1012,27 @@ async def _supervise(rec: dict, runner) -> None:
             except Exception:
                 pass
         await drain_writer()
-        fut: asyncio.Future = rec["future"]
-        if not fut.done():
-            fut.set_result(rec["status"])
+        await _complete(rec)
         task = rec.get("watch")
         if task is not None and not task.done():
             task.cancel()
+
+
+async def _acknowledge_later(rec: dict) -> None:
+    try:
+        await asyncio.to_thread(_acknowledge, rec)
+    except Exception:
+        logger.exception("Could not acknowledge inline job %s", rec["id"])
+
+
+async def _complete(rec: dict) -> None:
+    # A short direct join may have returned while delivery was still in flight.
+    try:
+        if rec.pop("_inline_taken", False):
+            await _acknowledge_later(rec)
+    finally:
+        if not rec["future"].done():
+            rec["future"].set_result(rec["status"])
 
 
 def _apply_finish(rec: dict, *, status: str, exit_code: int | None, error: str) -> None:
@@ -1020,12 +1059,16 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
     ensure_schema()
     try:
         with db.tx() as conn:
-            left = None
-            if _is_monitor(rec) and rec.get("connector"):
+            remaining = {"child_owner": True} if rec.get("child_owner") else {}
+            if _is_monitor(rec):
                 # Its undelivered events outlast it, until their receipts.
                 row = conn.execute("SELECT status,resume_state FROM command_jobs WHERE id=? FOR UPDATE", (rec["id"],)).fetchone()
-                events = _merge_events(row, rec.get("_unsaved_events", ()))["events"] if row is not None else []
-                left = json.dumps({"events": events}) if events else None
+                if row is not None:
+                    state = _merge_events(row, rec.get("_unsaved_events", ()))
+                    if state["child_owner"]:
+                        remaining["child_owner"] = True
+                    if state["events"] and not rec.get("purged"):
+                        remaining["events"] = state["events"]
             # Cancellation is persisted as nonterminal until executor cleanup.
             # Accept legacy 'cancelled' rows too; retain produced output.
             conn.execute(
@@ -1049,7 +1092,7 @@ def _persist_finish(rec: dict, *, status: str, exit_code: int | None, error: str
                     int(bool(rec.get("background"))),
                     monitor_mod.stored_description(rec),
                     int(bool(rec.get("notify"))),
-                    left,
+                    json.dumps(remaining) if remaining else None,
                     rec["id"],
                 ),
             )
@@ -1134,16 +1177,15 @@ async def _finish(rec: dict, *, status: str, exit_code: int | None, error: str) 
         await asyncio.to_thread(_mark_delivered, [str(rec["id"])])
 
 
-def _child_run_state(run_id) -> str | None:
+def _child_run_state(rec) -> str | None:
     """'active' / 'finished' for a job a subagent started; None for the main
     agent's (or an unowned) job. Thread-scoped delivery (wake turns, the next
     user turn) belongs to the main agent only: a subagent's command result
     must never surface there as if the main agent had started it."""
-    if not run_id:
-        return None
-    row = db.fetchone("SELECT parent_run_id, status FROM chat_runs WHERE id=?", (str(run_id),))
+    run_id = rec.get("run_id")
+    row = db.fetchone("SELECT parent_run_id, status FROM chat_runs WHERE id=?", (str(run_id),)) if run_id else None
     if row is None or not row["parent_run_id"]:
-        return None
+        return "finished" if rec.get("child_owner") else None
     return "active" if row["status"] in ("queued", "running") else "finished"
 
 
@@ -1159,7 +1201,11 @@ async def _queue_result(rec: dict, envelope: str, child_id: str) -> bool | None:
 
     for delay in (*QUEUE_RETRY_DELAYS, None):
         try:
-            return await asyncio.to_thread(chat_store.queue_child_result, str(rec["run_id"]), envelope, child_id=child_id)
+            queued = await asyncio.to_thread(chat_store.queue_child_result, str(rec["run_id"]), envelope, child_id=child_id)
+            if queued or await asyncio.to_thread(_child_run_state, rec) != "active":
+                return queued
+            if delay is None:
+                logger.warning("Subagent queue still unavailable for job %s; leaving unacknowledged", rec["id"])
         except Exception:
             logger.exception("Queue result failed for job %s", rec["id"])
         if delay is None:
@@ -1186,7 +1232,7 @@ async def _deliver(rec: dict) -> None:
     queued = False
     if run_id:
         queued = await _queue_result(rec, await asyncio.to_thread(notification, rec), str(rec["id"]))
-    if await asyncio.to_thread(_child_run_state, run_id) is not None:
+    if await asyncio.to_thread(_child_run_state, rec) is not None:
         if queued is None:
             # Outcome unknown: stay undelivered (readable by id) instead of
             # acknowledging a result its live subagent never saw.
@@ -1224,7 +1270,7 @@ async def _deliver_monitor_event(rec: dict, envelope: str, seq: int) -> None:
     A reply can finish without another inbox drain. Only then may a wake take
     those batches, ahead of the watch's terminal result.
     """
-    if rec.get("status") in TERMINAL:
+    if rec.get("status") in TERMINAL or rec.get("purged"):
         return
     run_id = rec.get("run_id")
     event = {"seq": int(seq), "envelope": envelope}
@@ -1235,7 +1281,9 @@ async def _deliver_monitor_event(rec: dict, envelope: str, seq: int) -> None:
             _keep_event(rec, "queued_events", event)
         if await _queue_result(rec, envelope, monitor_mod.event_receipt_id(rec["id"], seq)):
             return
-        child = await asyncio.to_thread(_child_run_state, run_id)
+        child = await asyncio.to_thread(_child_run_state, rec)
+        if child == "active":
+            return  # Keep the unacknowledged batch for recovery.
     with _events_lock:
         if run_id:
             if event not in rec["queued_events"]:
@@ -1294,7 +1342,7 @@ def _apply_delivery(conn, ids: list[str], scope: tuple[int, int] | None = None):
             state = _merge_events(row, unsaved)
             # By exact number: a later, shorter batch can be taken first.
             state["events"] = [item for item in state["events"] if item["seq"] not in sequences]
-            left = json.dumps(state) if state["events"] or row["status"] not in TERMINAL else None
+            left = json.dumps(state) if state["events"] or state["child_owner"] or row["status"] not in TERMINAL else None
             count = unsaved[-1][2] if unsaved else 0
             conn.execute("UPDATE command_jobs SET resume_state=?, event_count=GREATEST(event_count,?) WHERE id=?",
                          (left, count, job_id))
@@ -1357,11 +1405,11 @@ def notification(rec: dict) -> str:
     out = fields["output"]
     lines.append(f"output_chars: {fields['output_chars']}")
     lines.append(f"output_chars_exact: {str(fields['output_chars_exact']).lower()}")
-    if fields["output_mode"] == "tail" or len(out) > 1500:
+    body = out if rec.get("kind") == "code" else out[-1500:]
+    if fields["truncated"] or len(body) < len(out):
         lines.append("output: partial (total unknown)" if fields["output_mode"] == "partial" else "output: retained tail")
     lines.append("")
-    # A run_code's result is its value first: whole (code_mode keeps it short), not its tail.
-    lines.append((out if rec.get("kind") == "code" else out[-1500:]) or "(no output)")
+    lines.append(body or "(no output)")
     lines.append("</command_result>")
     return "\n".join(lines)
 
@@ -1412,11 +1460,11 @@ def _pending_monitor_events(user_id=None, thread_id=None):
     )} if ids else {}
     for rec in live:
         owner = owners.get(rec.get("run_id"))
-        if owner and owner["parent_run_id"]:
+        if rec.get("child_owner") or (owner and owner["parent_run_id"]):
             continue
         with _events_lock:
             pending = list(rec.get("pending_events") or [])
-            if owner and owner["status"] not in ("queued", "running"):
+            if not owner or owner["status"] not in ("queued", "running"):
                 pending.extend(rec.get("queued_events") or [])
         if pending:
             yield rec, sorted(pending, key=lambda item: item["seq"])
@@ -1429,6 +1477,7 @@ def pending_wake_threads() -> list[dict]:
         "SELECT DISTINCT user_id,thread_id FROM command_jobs WHERE thread_id IS NOT NULL AND notify=1"
         " AND delivered=0 AND status IN ('completed','timed_out','cancelled','interrupted','lost')"
         " AND NOT EXISTS (SELECT 1 FROM chat_runs r WHERE r.id=command_jobs.run_id AND r.parent_run_id IS NOT NULL)"
+        " AND COALESCE(CASE WHEN json_valid(resume_state) THEN json_extract(resume_state, '$.child_owner') END,'false') NOT IN ('true','1')"
     )}
     for rec, _ in _pending_monitor_events():
         threads.add((rec["user_id"], rec["thread_id"]))
@@ -1442,6 +1491,7 @@ def pending_envelopes(user_id: int, thread_id: int) -> list[dict]:
         "SELECT * FROM command_jobs WHERE user_id=? AND thread_id=? AND notify=1"
         " AND delivered=0 AND status IN ('completed','timed_out','cancelled','interrupted','lost')"
         " AND NOT EXISTS (SELECT 1 FROM chat_runs r WHERE r.id=command_jobs.run_id AND r.parent_run_id IS NOT NULL)"
+        " AND COALESCE(CASE WHEN json_valid(resume_state) THEN json_extract(resume_state, '$.child_owner') END,'false') NOT IN ('true','1')"
         " ORDER BY finished_at",
         (int(user_id), int(thread_id)),
     )
@@ -1516,6 +1566,45 @@ async def _get_scoped_async(job_id: str, user_id: int, thread_id=None) -> dict |
     return await asyncio.to_thread(_get_scoped, job_id, user_id, thread_id)
 
 
+_inline_job = ContextVar("inline_job", default=None)
+_checkpoint_receipts = ContextVar("checkpoint_receipts", default=())
+
+
+@contextmanager
+def defer_inline_receipts(job):
+    """Bind a checkpointed tool call. Direct callers still acknowledge inline."""
+    token = _inline_job.set(job)
+    try:
+        yield
+    finally:
+        _inline_job.reset(token)
+
+
+@contextmanager
+def checkpoint_receipts(jobs):
+    """Freeze receipts with the snapshot, not when its worker gets the DB lock.
+    A run_code helper only counts once the enclosing call has a result."""
+    complete = {j.call_id for j in jobs if not j.parent and j.done and j.text
+                and j.text != "Tool interrupted." and j.trace.get("kind") != "internal_exception"}
+    receipts = tuple((j.call_id, j._inline_receipt) for j in jobs
+                     if j.done and j.call_id in complete and getattr(j, "_inline_receipt", None)
+                     and j.trace.get("child_id") == j._inline_receipt)
+    token = _checkpoint_receipts.set(receipts)
+    try:
+        yield
+    finally:
+        _checkpoint_receipts.reset(token)
+
+
+def inline_receipts(messages) -> set[str]:
+    receipts = _checkpoint_receipts.get()
+    if not receipts:
+        return set()
+    saved = {str(m.get("tool_call_id") or "") for m in messages
+             if isinstance(m, dict) and m.get("role") == "tool" and m.get("content")}
+    return {ident for call_id, ident in receipts if call_id in saved}
+
+
 def mark_notified(rec: dict) -> None:
     """The running envelope reached the model: terminal results must be delivered.
 
@@ -1523,7 +1612,8 @@ def mark_notified(rec: dict) -> None:
     result is returned inline instead; suppress the automatic notification.
     """
     if rec.get("status") in TERMINAL:
-        _mark_delivered([str(rec["id"])])
+        if _inline_job.get() is None:
+            _mark_delivered([str(rec["id"])])
         return
     rec["notify"] = True
     ensure_schema()
@@ -1533,19 +1623,40 @@ def mark_notified(rec: dict) -> None:
                      (int(bool(rec.get("background"))), int(rec["timeout_ms"]), str(rec["id"])))
         if rec.get("background_deadline") is not None:
             # Its limit is Fuse's own: the connector knows only a later kill.
-            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps({"moved": True}), str(rec["id"])))
+            state = {"moved": True, "child_owner": bool(rec.get("child_owner"))}
+            conn.execute("UPDATE command_jobs SET resume_state=? WHERE id=?", (json.dumps(state), str(rec["id"])))
 
 
-async def _withdraw_delivery(rec: dict) -> None:
+async def _withdraw_delivery(rec: dict, deadline: float | None = None) -> None:
     """A terminal result is returned inline: stop its automatic delivery. Its
     write or notification may still be in flight, so wait for that instead of
     dropping an empty queue just before delivery."""
     if not rec.get("notify"):
         return
+    job = _inline_job.get()
+    if job is not None:
+        job._inline_receipt = str(rec["id"])
+        return
     fut = rec.get("future")
     if fut is not None and not fut.done():
-        await asyncio.shield(fut)
-    await asyncio.to_thread(_acknowledge, rec)
+        if deadline is None:
+            await asyncio.shield(fut)
+        else:
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                await asyncio.wait({fut}, timeout=remaining)
+            if not fut.done():
+                rec["_inline_taken"] = True
+                return
+    if deadline is None:
+        await asyncio.to_thread(_acknowledge, rec)
+        return
+    write = asyncio.create_task(_acknowledge_later(rec))
+    _persisting.add(write)
+    write.add_done_callback(_persisting.discard)
+    remaining = deadline - time.monotonic()
+    if remaining > 0:
+        await asyncio.wait({write}, timeout=remaining)
 
 
 async def hand_off(rec: dict) -> bool:
@@ -1608,6 +1719,7 @@ async def join(job_id: str, user_id: int, wait_s: float, *, thread_id=None, run_
     inbox (run_inbox): the trace then carries early_return so the caller can
     say why it is still running.
     """
+    deadline = time.monotonic() + wait_s
     rec = await _get_scoped_async(job_id, user_id, thread_id)
     if rec is None:
         return _not_found("get_command_output", job_id)
@@ -1624,10 +1736,10 @@ async def join(job_id: str, user_id: int, wait_s: float, *, thread_id=None, run_
             # Never cancels the job; CancelledError propagates: Stop must
             # interrupt the join.
             _finished, arrival = await run_inbox.wait_or_arrival(
-                asyncio.shield(fut), wait_for, run_id, ignore={str(rec["id"])}
+                asyncio.shield(fut), max(0.0, deadline - time.monotonic()), run_id, ignore={str(rec["id"])}
             )
     if rec.get("status") in TERMINAL:
-        await _withdraw_delivery(rec)
+        await _withdraw_delivery(rec, deadline)
         return render(rec, tool="get_command_output")
     text, trace = render(rec, tool="get_command_output")
     if inspect_only and wait_s > 0:
@@ -1889,6 +2001,30 @@ def _kill_from_anywhere(rec: dict) -> None:
         loop.call_soon_threadsafe(_kill_logged, rec)
     except RuntimeError:
         pass  # loop closed: shutdown has already cancelled its jobs
+
+
+def purge_child_jobs(conn, user_id: int, thread_id: int, run_ids: set[str]) -> None:
+    """Retire this branch's jobs before their ownership rows disappear."""
+    from . import chat_tx
+
+    marks = ",".join("?" for _ in run_ids)
+    conn.execute(
+        "UPDATE command_jobs SET delivered=1, resume_state=?,"
+        " status=CASE WHEN status='running' THEN 'cancelling' ELSE status END"
+        f" WHERE user_id=? AND thread_id=? AND run_id IN ({marks})",
+        (json.dumps({"child_owner": True}), user_id, thread_id, *run_ids),
+    )
+
+    def settle():
+        for rec in list(_live.values()):
+            if rec.get("run_id") not in run_ids:
+                continue
+            with _events_lock:
+                rec.update(child_owner=True, purged=True, pending_events=[], queued_events=[])
+            if rec.get("status") not in TERMINAL and rec.get("status") != "cancelling":
+                _kill_from_anywhere(rec)
+
+    chat_tx.after_commit(settle)
 
 
 def cancel_run(run_id: str) -> None:
