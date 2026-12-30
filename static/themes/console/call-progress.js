@@ -1,5 +1,5 @@
-import { resultError, resultLabel, spawnAction, spawnCounts, toolKey, transcriptTools } from '../../chat/traces/semantics.js';
-import { reportParts } from '../agent-report.js';
+import { spawnAction, spawnCounts, transcriptTools } from '../../chat/traces/semantics.js';
+import { completionRowHtml } from '../agent-report.js';
 import { agentLastCall as ccAgentLastCall } from '../../chat/agents/activity.js';
 
 // call-progress presentation. Dependencies are live getters supplied by index.js.
@@ -10,8 +10,7 @@ function ccCallClockHtml(trace, presentation) {
     if (!name || name === "spawn_subagent") return "";
     // A background launch returns at once; its clock runs only while its
     // process does. (A Wait on it is flagged background too and keeps its own.)
-    // Its finish (backgroundResult) shows how long the command ran.
-    if (name === "run_terminal_command" && deps.toolBackground(trace) && !presentation.running && !trace.backgroundResult) return "";
+    if (name === "run_terminal_command" && deps.toolBackground(trace) && !presentation.running) return "";
     // A monitor's call returns at once and then keeps watching, so it ticks
     // while it does. Every running clock anchors on the server's started_ms.
     if (presentation.running || (name === "monitor" && deps.executionPending(trace))) {
@@ -22,9 +21,7 @@ function ccCallClockHtml(trace, presentation) {
     if (name === "get_subagent_output" || (presentation.state === "done" && ["search_replace", "write_file"].includes(name))) return "";
     // A Wait's elapsed_ms and duration_ms belong to the command it waited on;
     // its own time is the call's.
-    const ms = Number(trace.backgroundResult
-      ? trace.execution_duration_ms ?? trace.latency_ms ?? trace.duration_ms
-      : name === "run_terminal_command"
+    const ms = Number(name === "run_terminal_command"
       ? trace.execution_duration_ms ?? trace.call_duration_ms ?? trace.duration_ms
       : name === "get_command_output" ? trace.call_duration_ms : trace.call_duration_ms ?? trace.duration_ms);
     return Number.isFinite(ms) && ms >= 1000 ? `<span class="chat-console-took"> ${deps.escapeHtml(deps.ccDuration(ms))}</span>` : "";
@@ -130,13 +127,6 @@ function consoleOnlyFold(trace, presentation, verbose) {
     if (trace.startedOnly) {
       const status = name === "monitor" ? "started" : "in background";
       return { status, ...(name === "monitor" ? {} : { openStatus: status }), preview: "", full: "", keep: true };
-    }
-    if (trace.backgroundResult && name === "run_terminal_command") {
-      const output = trace.output ?? trace.summary ?? trace.preview;
-      const error = resultError(trace, output);
-      const full = output ? deps.consoleDetailHtml(trace, false, false) : "";
-      const note = error ? `<div class="chat-console-lines is-error">${deps.escapeHtml(error)}</div>` : "";
-      return { status: resultLabel(trace), preview: "", full: full + note };
     }
     if (running && /^(queued|stopping|cancelling)$/i.test(presentation.statusLabel)) {
       return { status: /^queued$/i.test(presentation.statusLabel) ? "queued" : "stopping…", preview: "", full: "" };
@@ -342,42 +332,15 @@ function consoleMonitorEventHtml(trace, key) {
     );
   }
 
-// The row opens the report; the separate Open button opens the child's chat.
-function consoleAgentNoticeHtml(trace, key, expanded) {
-    const label = deps.ccFlat(trace.description) || deps.agentSubject(trace) || "subagent";
-    const tone = trace.state === "running" ? "plain" : trace.status === "interrupted" ? "gold" : trace.status === "error" ? "red" : "green";
-    const body = trace.state === "running" ? "" : String(trace.summary || trace.error || "").trim();
-    const text = `<span class="chat-report-name" title="${deps.escapeHtml(label)}">${noticeCallHtml("Agent", label)}</span>`;
-    const state = `<span class="chat-report-state chat-state">${resultLabel(trace)}</span>`;
-    const toggle = body
-      ? `<button type="button" class="chat-step-toggle chat-console-notice-text" data-step-toggle aria-expanded="${expanded}">${text}</button>`
-      : `<span class="chat-console-notice-text">${text}</span>`;
-    const { open, counts } = reportParts(trace, label, deps);
-    const reveal = body ? `<div class="chat-step-reveal${expanded ? " is-open" : ""}"><div class="chat-step-reveal-inner">` +
-      `<div class="chat-console-hang is-expanded"><span class="chat-console-branch" aria-hidden="true">└</span><div class="chat-console-hang-body">` +
-      `<div class="chat-console-report">${deps.escapeHtml(body).replace(/`([^`\n]+)`/g, "<code>$1</code>")}</div>${deps.consoleTruncationNote(trace)}</div></div></div></div>` : "";
-    return `<li class="chat-step is-console-notice is-agent-report is-${tone}${body ? " is-event" : ""}" data-agent-report="${deps.escapeHtml(trace.child_id || "")}" data-step="${deps.escapeHtml(key)}">` +
-      `<span class="chat-step-node" aria-hidden="true"></span><div class="chat-step-main"><div class="chat-step-head">${toggle}${state}${open}</div>${counts}${reveal}</div></li>`;
-  }
-
 // Result rows for background work handed to the main agent: a wake turn's
-// message (msg.autoSteps) or a delivery segment inside a reply. Every
-// delivery renders through here, so the same result always looks the same.
-function consoleAutoStepsHtml(msg) {
-    const traces = msg.autoSteps || [];
-    const out = [];
-    const stepOpen = msg.stepOpen || {};
-    for (let i = 0; i < traces.length; i += 1) {
-      const trace = traces[i];
-      if (trace.repeat) continue;
-      const key = trace.id ? toolKey(trace, i) : "wake-" + (msg.id || "") + "-" + i;
-      const expanded = Boolean(stepOpen[key]);
-      if (trace.agentReport) out.push(consoleAgentNoticeHtml(trace, key, expanded));
-      else if (trace.name === "monitor" && trace.backgroundResult) {
-        out.push(trace.status === "running" ? consoleMonitorEventHtml(trace, key) : deps.consoleWakeNoticeHtml(trace));
-      } else out.push(deps.toolStepHtml(trace, key, false, expanded, stepOpen));
-    }
-    return out.join("");
+// results, a delivery segment's or a wait's inside a reply (chat/traces/rows.js).
+// Every one renders through here, so the same result always looks the same.
+function consoleAutoStepsHtml(results, msg) {
+    return results.map((trace, i) => {
+      const key = trace.stepKey || `wake-${msg.id || ""}-${i}`;
+      return trace.name === "monitor" && trace.status === "running" ? consoleMonitorEventHtml(trace, key)
+        : completionRowHtml(trace, key, deps.stepOpenAt(msg.stepOpen, key), deps);
+    }).join("");
   }
 
 // Each call names its action. Refusals share a final row that opens to the reasons.
@@ -488,5 +451,5 @@ const CC_CALL_NAMES = {
 
 const CC_TURN_VERBS = ["Baked", "Brewed", "Churned", "Cogitated", "Cooked", "Crunched", "Sautéed", "Worked"];
 
-  return { noticeCallHtml, ccCallClockHtml, ccSpawnLine, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, consoleAgentNoticeHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccTurnVerb, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES, CC_TURN_VERBS };
+  return { noticeCallHtml, ccCallClockHtml, ccSpawnLine, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccTurnVerb, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES, CC_TURN_VERBS };
 }

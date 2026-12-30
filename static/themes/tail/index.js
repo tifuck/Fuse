@@ -38,7 +38,7 @@ export function createTailTheme(runtime) {
   // keeps its failure. Only the row drawers get this; live state reads the real one.
   const rowPresentation = (trace, live) => {
     const p = runtime.toolPresentation(trace, live);
-    return trace?.name === "spawn_subagent" && !trace.agentReport && !(p.failed && (!trace.child_id || trace.kind === "steer_failed"))
+    return trace?.name === "spawn_subagent" && !(p.failed && (!trace.child_id || trace.kind === "steer_failed"))
       ? { ...p, running: false, failed: false, interrupted: false, warning: false, statusLabel: "Done", state: "done" } : p;
   };
   Object.assign(theme, createFoldMotion({
@@ -77,21 +77,21 @@ export function createTailTheme(runtime) {
   }));
   Object.assign(theme, createUserTurn({
     get autoEventLabel() { return runtime.autoEventLabel; },
-    get ccDuration() { return theme.ccDuration; },
-    get ccFlat() { return theme.ccFlat; },
     get cleanToolOutput() { return theme.cleanToolOutput; },
     get consoleAutoStepsHtml() { return theme.consoleAutoStepsHtml; },
     get consoleStdoutHtml() { return theme.consoleStdoutHtml; },
-    get displayCommand() { return theme.displayCommand; },
     get escapeHtml() { return runtime.escapeHtml; },
-    get executionIdentity() { return runtime.executionIdentity; },
-    get executionState() { return runtime.executionState; },
     get fillUserFiles() { return theme.fillUserFiles; },
     get renderMarkdown() { return theme.renderMarkdown; },
     get setToolReveal() { return runtime.setToolReveal; },
-    get shellExitCode() { return runtime.shellExitCode; },
     get tailConsoleOutput() { return theme.tailConsoleOutput; },
-    get consoleStatusHtml() { return theme.consoleStatusHtml; },
+    get agentRun() { return runtime.agentRun; },
+    get contextCut() { return runtime.contextCut; },
+    get messages() { return runtime.messages; },
+    get disclosureFollow() { return runtime.disclosureFollow; },
+    get restoreDisclosures() { return runtime.restoreDisclosures; },
+    get saveDisclosures() { return runtime.saveDisclosures; },
+    get foldInPlace() { return theme.foldInPlace; },
   }));
   Object.assign(theme, createAttachmentsAndSources({
     get escapeHtml() { return runtime.escapeHtml; },
@@ -191,11 +191,9 @@ export function createTailTheme(runtime) {
     get toolPresentation() { return rowPresentation; },
   }));
   Object.assign(theme, createToolResults({
-    get agentsRows() { return runtime.agentsRows; },
     get ccNotRun() { return theme.ccNotRun; },
     get ccExitMeaning() { return theme.ccExitMeaning; },
     get providerErrorLine() { return theme.providerErrorLine; },
-    get agentSubject() { return theme.agentSubject; },
     get ccAgentLastCall() { return theme.ccAgentLastCall; },
     get ccBytes() { return theme.ccBytes; },
     get ccInterruptedText() { return theme.ccInterruptedText; },
@@ -217,7 +215,6 @@ export function createTailTheme(runtime) {
     get consoleOutputText() { return theme.consoleOutputText; },
     get displayCommand() { return theme.displayCommand; },
     get escapeHtml() { return runtime.escapeHtml; },
-    get executionIdentity() { return runtime.executionIdentity; },
     get executionPending() { return runtime.executionPending; },
     get executionState() { return runtime.executionState; },
     get fileBodyHtml() { return theme.fileBodyHtml; },
@@ -380,7 +377,6 @@ export function createTailTheme(runtime) {
     get consoleStdoutHtml() { return theme.consoleStdoutHtml; },
     get consoleLastLine() { return theme.consoleLastLine; },
     get consoleTruncationNote() { return theme.consoleTruncationNote; },
-    get consoleWakeNoticeHtml() { return theme.consoleWakeNoticeHtml; },
     get displayCommand() { return theme.displayCommand; },
     get escapeHtml() { return runtime.escapeHtml; },
     get executionIdentity() { return runtime.executionIdentity; },
@@ -394,7 +390,6 @@ export function createTailTheme(runtime) {
     get shellExitCode() { return runtime.shellExitCode; },
     get toolBackground() { return runtime.toolBackground; },
     get toolPresentation() { return rowPresentation; },
-    get toolStepHtml() { return theme.toolStepHtml; },
     get consoleStatusHtml() { return theme.consoleStatusHtml; },
   }));
   Object.assign(theme, createActivityGroups({
@@ -442,6 +437,7 @@ export function createTailTheme(runtime) {
     get ccFlat() { return theme.ccFlat; },
     get compactPath() { return theme.compactPath; },
     get consoleVerb() { return theme.consoleVerb; },
+    get contextCut() { return runtime.contextCut; },
     get liveElapsedSeconds() { return runtime.liveElapsedSeconds; },
     get modelName() { return runtime.modelName; },
     get toolSubject() { return theme.toolSubject; },
@@ -467,7 +463,6 @@ export function createTailTheme(runtime) {
     get consoleActivityRows() { return theme.consoleActivityRows; },
     get consoleAutoStepsHtml() { return theme.consoleAutoStepsHtml; },
     get continueAssistant() { return runtime.continueAssistant; },
-    get deliveryTraces() { return runtime.deliveryTraces; },
     get escapeHtml() { return runtime.escapeHtml; },
     get fillLazyBody() { return theme.fillLazyBody; },
     get followThinking() { return theme.followThinking; },
@@ -503,6 +498,7 @@ export function createTailTheme(runtime) {
     get toolPresentation() { return runtime.toolPresentation; },
     get tracesSig() { return runtime.tracesSig; },
     get transcriptDomOptions() { return runtime.transcriptDomOptions; },
+    get toolBackground() { return runtime.toolBackground; },
   }));
   Object.assign(theme, createWorkPanels({
     get agentResumeAvailable() { return runtime.agentResumeAvailable; },

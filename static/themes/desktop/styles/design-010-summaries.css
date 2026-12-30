@@ -266,33 +266,60 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-aut
 
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-auto-steps.is-delivery .chat-timeline { padding: 0; }
 
-/* A finished task or command opens its result, not the whole agent. */
-html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-dk-finish {
-  & { display: block; width: 100%; }
+/* How background work ended: one white line. An agent's ends in Open, with its
+   tally under it; a command's opens to the box an opened call has. */
+html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-completion-row {
+  --dk-done-ink: #fff;
+  & { display: block; width: 100%; min-width: 0; }
   & > .chat-step-main { display: block; min-width: 0; }
-  & > .chat-step-main > .chat-step-head { display: flex; min-width: 0; align-items: center; gap: 10px; }
-  & .chat-step-head > .chat-step-open { all: unset; cursor: pointer; flex: none; color: var(--dk-link); font-size: 0.78125rem; }
-  & .chat-step-head > .chat-step-open:is(:hover, :focus-visible) { color: var(--dk-text, var(--mist)); text-decoration: underline; }
-  & .chat-step-head > .chat-step-open:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 3px; }
-  & .chat-console-report { margin: 4px 0 6px 14px; color: var(--dk-mute, var(--mute)); font-size: 0.875rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
-  & .chat-console-report b { color: color-mix(in srgb, var(--dk-text, var(--mist)) 82%, transparent); font-weight: 500; }
-  & .chat-console-report code { font-family: var(--code, "Red Hat Mono", ui-monospace, monospace); font-size: 0.92em; padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--mist) 7%, transparent); }
-  & .dk-finish-line { display: flex; align-items: center; gap: 10px; flex: 0 1 auto; width: auto; min-width: 0; margin: 2px 0; font-size: 0.875rem; line-height: 1.375rem; color: var(--dk-mute, var(--mute)); text-align: left; }
-  & :is(.dk-finish-verb, .dk-finish-side, .chat-report-counts) { font-size: var(--console-type); color: var(--dk-mute, var(--mute)); }
-  & .chat-report-counts { display: flex; gap: 6px; margin: 0 0 4px 2px; overflow-wrap: anywhere; }
+  & > .chat-step-main > .chat-step-head { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: var(--dk-hit); }
+  & > .chat-step-main > .chat-step-head > .chat-completion-line {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 0.5ch;
+    width: auto;
+    min-width: 0;
+    min-height: var(--dk-hit);
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dk-done-ink);
+    font: 400 var(--console-type)/1.375rem var(--sans);
+    text-align: left;
+    white-space: nowrap;
+  }
+  & button.chat-completion-line { cursor: pointer; }
+  & button.chat-completion-line:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 3px; }
+  & :is(.chat-completion-kind, .chat-completion-state, .chat-completion-chev) { flex: none; }
+  & .chat-completion-quote { display: inline-flex; flex: 0 1 auto; min-width: 0; }
+  & .chat-completion-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  & .chat-completion-state { font-style: normal; }
+  & .chat-completion-state.is-failed { color: var(--call-fail); }
+  & .chat-completion-state.is-stopped { color: var(--dk-warn); }
+  & .chat-completion-chev { margin-left: 2px; line-height: 1; transition: transform var(--dur-1) ease; }
+  &.is-open .chat-completion-chev, & [aria-expanded="true"] > .chat-completion-chev { transform: rotate(90deg); }
+  @media (hover: hover) { & button.chat-completion-line:hover .chat-completion-title { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } }
+  & > .chat-step-main > .chat-step-head > .chat-step-open {
+    all: unset;
+    flex: none;
+    min-height: var(--dk-hit);
+    color: var(--dk-link);
+    font: 400 var(--console-type)/var(--dk-hit) var(--sans);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  & > .chat-step-main > .chat-step-head > .chat-step-open:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+  & > .chat-step-main > .chat-step-head > .chat-step-open:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 3px; }
+  & .chat-report-counts { display: flex; gap: 6px; margin: 0 0 2px 2px; color: var(--dk-mute, var(--mute)); font-size: var(--console-type); overflow-wrap: anywhere; }
   & .chat-report-counts:has(> :empty) { display: none; }
   & .chat-report-counts > :first-child { font-family: var(--mono); user-select: none; }
-  & button.dk-finish-line { cursor: pointer; }
-  & .dk-finish-dot { flex: none; width: 6px; height: 6px; margin-inline: 4.5px; border-radius: 50%; background: var(--ok); }
-  &.is-failed .dk-finish-dot { background: var(--call-fail); }
-  &.is-stopped .dk-finish-dot { background: var(--dk-warn); }
-  & .dk-finish-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dk-soft, var(--mist)); }
-  & .dk-finish-verb { flex: none; }
-  & button.dk-finish-line:focus-visible { outline: 2px solid var(--dk-link); outline-offset: 2px; border-radius: 3px; }
-  &.is-failed .dk-finish-verb { color: var(--call-fail); }
-  &.is-stopped .dk-finish-verb { color: var(--dk-warn); }
-  & .dk-finish-side { flex: none; margin-left: auto; font-size: 0.8125rem; }
-  &.is-failed .dk-finish-side { color: var(--fault); }
-  & button.dk-finish-line:is(:hover, :focus-visible) .dk-finish-name { color: var(--dk-text, var(--mist)); }
-  & .chat-step-reveal .chat-console-out { margin: 4px 0 6px; }
+  & .chat-step-reveal .dk-call-box { margin: 4px 0 8px; }
+  @media (prefers-reduced-motion: reduce) { & .chat-completion-chev { transition: none; } }
 }
+/* White is the canvas there: the line takes the scheme's full text colour. */
+html[data-chat-view="desktop"][data-chat-scheme="light"] body.is-chat .chat[data-view="desktop"] .chat-step.is-completion-row { --dk-done-ink: var(--dk-text, var(--mist)); }
+/* The light failure red misses AA as text on the warmer canvases (Sand). */
+html[data-chat-view="desktop"][data-chat-scheme="light"] body.is-chat .chat[data-view="desktop"] .chat-step.is-completion-row .chat-completion-state.is-failed { color: color-mix(in srgb, var(--call-fail) 85%, var(--mist)); }

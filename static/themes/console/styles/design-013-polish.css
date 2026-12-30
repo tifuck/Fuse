@@ -107,9 +107,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner:has(> .chat-console-out.is-structured > .chat-kv-list) { padding-left: 0; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner:has(> .chat-console-out.is-structured > .chat-kv-list)::before { content: none; }
 
-/* A delivered subagent report's code spans. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-console-report code { color: var(--mist); font: inherit; }
-
 /* With motion reduced the running dot cannot blink: it is a ring instead, so
    it never looks like a finished call's dot. */
 @media (prefers-reduced-motion: reduce) {

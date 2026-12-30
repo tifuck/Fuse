@@ -3,6 +3,7 @@ import { S } from '../state.js';
 import { fromHtml } from '../core.js';
 import { muteScroll } from '../transcript/follow.js';
 import { createSnapshotCache } from '../snapshots.js';
+import { messageProjectionKey } from '../traces/rows.js';
 
 let _agentViewQueued = false;
 const previews = createSnapshotCache({ entries: 4, chars: 4_000_000 });
@@ -56,6 +57,7 @@ export function createView(ctx) {
       // The negative index keeps its attachment buttons from addressing a
       // main-chat message.
       const article = ui.renderUser({
+        id: item.id || ("agent-seed-user-" + index),
         role: "user",
         content: String(item.content || ""),
         auto: Boolean(item.auto),
@@ -259,16 +261,20 @@ export function createView(ctx) {
       article.dataset.agentCurrent = "true";
       body.replaceChildren(article);
       body._seedSig = [];
+      body._seedProj = [];
       body._waitingSig = "";
     } else ui.updateAssistant(article, msg, live);
 
     // Keep mounted rows (and disclosures) when a snapshot appends history or
-    // corrects just one call's output under the same message id.
+    // corrects just one call's output under the same message id. A later turn,
+    // the live reply included, can also end work an earlier one shows.
     const prior = body._seedSig;
-    if (prior !== signatures) {
+    const projections = seed.map(item => messageProjectionKey(item, S));
+    const moved = i => projections[i] !== body._seedProj[i];
+    if (prior !== signatures || projections.some((_, i) => moved(i))) {
       const rows = [...body.children];
       for (let i = 0; i < Math.max(prior.length, signatures.length); i++) {
-        if (signatures[i] === prior[i]) continue;
+        if (signatures[i] === prior[i] && !moved(i)) continue;
         if (i < seed.length) body.insertBefore(historyArticle(seed[i], i, seed.length), i < prior.length ? rows[i] : article);
         if (i < prior.length) {
           historyObserver?.unobserve(rows[i]);
@@ -277,6 +283,7 @@ export function createView(ctx) {
         }
       }
       body._seedSig = signatures;
+      body._seedProj = projections;
     }
     // What the main agent sent and the subagent has not read yet comes after
     // all it has done so far.

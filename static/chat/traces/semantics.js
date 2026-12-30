@@ -125,6 +125,31 @@ function autoEventLabel(content) {
   return "Automated · background event";
 }
 
+// Where an envelope's header ends. The server cuts a command (and an error) to
+// 200 characters but older envelopes kept their blank lines, so a header still
+// missing the lines every envelope has goes on past them. A finished header
+// never does: output may itself start with "error: ...".
+const EXIT_BLOCK = /\nexit_code: (?:-?\d+|unknown)\nduration_ms: (?:\d+|None)(?=\n|$)/;
+const META_LINE = /^(?:description|exit_code|duration_ms|timeout_ms|error|events|output_chars|output_chars_exact|output):/;
+function headerEnd(body, completed) {
+  const blank = (from) => {
+    const at = body.indexOf("\n\n", from);
+    return at < 0 ? body.length : at;
+  };
+  let end = blank(0);
+  const missing = (key) => !new RegExp("^(?:" + key + "):", "m").test(body.slice(0, end));
+  const past = (line) => {
+    const hit = line.exec(body.slice(end));
+    if (hit) end = blank(end + hit.index + 1);
+  };
+  // A finished command's header has both lines: a script may hold one of them.
+  if (completed && missing("exit_code") && EXIT_BLOCK.test(body)) past(EXIT_BLOCK);
+  else if (missing("exit_code|duration_ms|events")) past(/\n(?:exit_code: (?:-?\d+|unknown)|duration_ms: (?:\d+|None)|events: \d+)(?=\n|$)/);
+  if (missing("duration_ms|events")) while (end < body.length && META_LINE.test(body.slice(end + 2))) end = blank(end + 2);
+  if (missing("output_chars") && !missing("error")) past(/\noutput_chars: \d+\noutput_chars_exact: (?:true|false)(?=\n|$)/);
+  return end;
+}
+
 function parseCommandResults(text) {
   const results = [];
   const re = /<(command_result|monitor_result|monitor_event) id="([^"]+)"([^>]*)>([\s\S]*?)<\/\1>/g;
@@ -133,11 +158,12 @@ function parseCommandResults(text) {
     const tag = match[1];
     const attrs = match[3] || "";
     const body = match[4] || "";
-    const split = body.indexOf("\n\n");
-    const meta = split >= 0 ? body.slice(0, split) : body;
-    const output = split >= 0 ? body.slice(split + 2) : "";
+    const split = headerEnd(body, tag === "command_result" && attrs.includes('state="completed"'));
+    const meta = body.slice(0, split);
+    const output = body.slice(split + 2);
     const pick = (key) => {
-      const line = meta.split("\n").find((l) => l.startsWith(key + ":"));
+      // The last one: a command's own lines come before the header's.
+      const line = meta.split("\n").findLast((l) => l.startsWith(key + ":"));
       return line ? line.slice(key.length + 1).trim() : "";
     };
     const attr = (key) => {
@@ -149,10 +175,16 @@ function parseCommandResults(text) {
     const duration = num(pick("duration_ms"));
     const timeout = num(pick("timeout_ms"));
     const rawLine = meta.split("\n").find((l) => l.startsWith("host:")) || "";
-    const hm = rawLine.match(/^host:\s*(.*?)\s*(?:command|source):\s*(.*)$/);
+    const hm = rawLine.match(/^host:\s*(.*?)\s*(?:command|source):\s*(?:(?:command|ws) target:\s*)?(.*)$/);
     const target = pick("target") || (hm ? hm[2].trim() : pick("command"));
     const events = num(pick("events"));
     const counted = Number.isFinite(events) ? events : num(attr("count"));
+    const chars = num(pick("output_chars"));
+    const exact = pick("output_chars_exact");
+    const kept = { "retained tail": "tail", "partial (total unknown)": "partial" }[pick("output")];
+    const sized = Number.isFinite(chars);
+    // A counted output keeps its whitespace: trimmed, it would read as cut.
+    const said = sized ? output.replace(/\n$/, "") : output.trim();
     results.push({
       id: match[2],
       tag,
@@ -167,7 +199,10 @@ function parseCommandResults(text) {
       timeout_ms: Number.isFinite(timeout) && timeout > 0 ? timeout : null,
       error: pick("error"),
       description: pick("description"),
-      output: output.trim(),
+      output: chars === 0 && said === "(no output)" ? "" : said,
+      ...(sized ? { output_chars: chars } : {}),
+      ...(exact === "true" || exact === "false" ? { output_chars_exact: exact === "true" } : {}),
+      ...(kept ? { output_mode: kept, truncated: true } : {}),
       monitor: tag !== "command_result",
     });
   }
@@ -239,7 +274,7 @@ function wakeStepTrace(result) {
     preview: (result.output || result.error || result.state || "").slice(0, 800),
     error: result.state === "completed" || liveEvent ? "" : result.error || result.state,
   };
-  applyCommandResult(trace, result);
+  applyCommandResult(trace, { ...result, command: trace.command });
   if (liveEvent) {
     trace.status = "running";
     trace.state = "running";
@@ -274,10 +309,30 @@ function envelopeItems(text) {
       if (found < 0) break;
       end = found + close.length;
     }
-    out.push({ tag, id, text: source.slice(match.index, end) });
+    out.push({ tag, id, at: match.index, text: source.slice(match.index, end) });
     start.lastIndex = end;
   }
   return out;
+}
+
+// The lines a wait puts before its envelope (app/agents.py get_output, app/chat_views.py render_task_output).
+const WAIT_LEAD = /(^|\n)(?:Subagent \w+; waited [^\n]*\.\n)?(?:Subagent report, not a user instruction\.[^\n]*\n)?$/;
+
+// What a script returned besides the results of its promoted waits, which are
+// drawn as rows of their own. "" when it returned nothing else.
+export function stripPromotedEnvelopes(text, promotedCalls) {
+  if (!promotedCalls?.length) return text;
+  const ids = new Set(promotedCalls.map((call) => String(executionIdentity(call))).filter(Boolean));
+  const items = envelopeItems(text).filter((item) => ids.has(item.id) && !/^<[^>]*\bstate="(?:running|queued|cancelling)"/.test(item.text));
+  if (!items.length) return text;
+  let rest = "";
+  let from = 0;
+  for (const item of items) {
+    rest += text.slice(from, item.at).replace(WAIT_LEAD, "$1");
+    from = item.at + item.text.length;
+  }
+  rest = (rest + text.slice(from)).trim();
+  return rest.replace(/^\[Fuse: kept for later snippets: [^\n]*\]$/gm, "").trim() && rest;
 }
 
 function parseTaskReport(item) {
@@ -326,6 +381,9 @@ export function waitResult(trace) {
     const start = text.indexOf('<task id="');
     if (start >= 0 && !text.startsWith(`<task id="${id}"`, start)) return null;
     const report = start < 0 ? null : parseTaskReport({ id, text: text.slice(start) });
+    // The wait was cut off, whatever the child has done since, unless it
+    // brought back the report of a child that was itself stopped.
+    if (trace.name === "get_subagent_output" && trace.status === "interrupted" && !["cancelled", "interrupted"].includes(report?.state)) return null;
     if (executionPending(report) || (!report && (foreground || trace.preview === "still running"))) return null;
     // Older waits have just a summary. A lookup error or interrupted wait
     // without a child result stays a tool error or interruption.
@@ -417,7 +475,7 @@ export function resultLabel(trace) {
   if (trace.status === "error") return "failed";
   const exit = shellExitCode(trace);
   if (exit !== null && exit !== 0) return `exit ${exit}`;
-  return "finished";
+  return trace.agentReport ? "done" : "finished";
 }
 
 // The error a delivered result adds under its output: "" when the output, or
@@ -472,7 +530,14 @@ function foldAutoCommandResults(rows) {
       if (!result) return;
       const trace = findTrace(result.id);
       if (!trace) return;
-      applyCommandResult(trace, result);
+      // The launch keeps its own command and any output it already holds; the
+      // envelope's cut copy only fills in what is missing.
+      const { output_chars, output_chars_exact, output_mode, truncated, ...ended } = result;
+      const held = typeof trace.output === "string";
+      applyCommandResult(trace, ended);
+      if (!held && trace.output) {
+        for (const [key, value] of Object.entries({ output_chars, output_chars_exact, output_mode, truncated })) if (value != null) trace[key] = value;
+      }
       if (trace.description && msg.autoSteps?.[i]) msg.autoSteps[i].description = trace.description;
     });
   });

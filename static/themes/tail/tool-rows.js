@@ -1,4 +1,4 @@
-import { resultLabel, toolTitle } from '../../chat/traces/semantics.js';
+import { toolTitle } from '../../chat/traces/semantics.js';
 // tool-rows presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function toolImage(trace) {
@@ -168,7 +168,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
     const icon = (failed ? deps.STEP_ICONS.error : interrupted ? deps.STEP_ICONS.stop : artifact ? deps.STEP_ICONS.artifact : deps.toolIcon(trace.name, false, false));
     {
       const verbose = Boolean(opts.verbose);
-      const fold = trace.name === "run_code" ? deps.consoleCodeFold(trace, presentation, opts.calls || [], live, openMap, index) : deps.consoleFold(trace, presentation, verbose);
+      const fold = trace.name === "run_code" ? deps.consoleCodeFold(trace, presentation, opts.calls || [], live, openMap, index, opts.promotedCalls) : deps.consoleFold(trace, presentation, verbose);
       // A truncation notice rides the call's own line, never a row of its
       // own; run_code's calls keep theirs in its tree.
       const ownNote = trace.name === "run_code" ? "" : deps.consoleTruncationNote(trace).replace(/<[^>]*>/g, "");
@@ -202,7 +202,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // A collapsed row's output (file bodies, long command output) is most of
       // a long reply's DOM: it is drawn when the row opens (fillLazyBody).
       const body = opts.lazy && !hangOpen && !verbose && trace.name !== "run_code" ? lazyBodyHtml(live) : inner;
-      const status = trace.backgroundResult ? resultLabel(trace) : fold.status;
+      const { status } = fold;
       // A pending call names its deadline at the end of the line under it
       // ("Waiting for output… (timeout: 2m)"), and that line exists even when
       // the call has nothing else to say yet. A fold that already printed the
@@ -226,7 +226,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
             `<div class="chat-console-hang${running ? " is-running" : ""}${failed ? " is-error" : ""}${fold.keep ? " is-kept" : ""}${bodyOnly ? " is-body-only" : ""}${hangOpen ? " is-expanded" : ""}">` +
             `<span class="chat-console-branch" aria-hidden="true">└</span>` +
             `<div class="chat-console-hang-body">` +
-            (status || timeout ? `<span class="chat-console-result-text${fold.errorDetail ? " is-folded-only" : ""}">${diffStat || (trace.backgroundResult ? deps.consoleStatusHtml(status) : fold.statusHtml ?? deps.consoleStatusHtml(status))}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
+            (status || timeout ? `<span class="chat-console-result-text${fold.errorDetail ? " is-folded-only" : ""}">${diffStat || (fold.statusHtml ?? deps.consoleStatusHtml(status))}${status && timeout ? " " : ""}${timeout ? `<span class="chat-console-timeout">${deps.escapeHtml(timeout)}</span>` : ""}</span>` : "") +
             (preview ? `<div class="chat-console-preview">${preview}</div>` : "") +
             (inner ? `<div class="chat-console-full">${body}</div>` : "") +
             `</div></div></div></div>`

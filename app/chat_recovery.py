@@ -127,6 +127,15 @@ def _settle_tools(message, user_id, conn=None):
                 tool["execution_status"] = child
         elif not _command_runs_on(tool, user_id):
             tool["status"] = "interrupted"
+    _clear_cut_off_waits(message)
+
+
+def _clear_cut_off_waits(message):
+    """A wait cut off before it returned saw nothing: drop its placeholder."""
+    for tool in message.get("tools") or []:
+        if (isinstance(tool, dict) and tool.get("name") in ("get_subagent_output", "get_command_output")
+                and tool.get("status") == "interrupted" and tool.get("preview") == "still running"):
+            tool["preview"] = ""
 
 
 def _command_runs_on(tool, user_id) -> bool:
@@ -523,6 +532,7 @@ def _requeue_for_resume(row, messages, allowed=None, *, by_user=False, latest_ro
     for tool in message.get("tools") or []:
         if isinstance(tool, dict) and tool.get("status") in ("running", "progress") and not _command_runs_on(tool, row["user_id"]):
             tool["status"] = "interrupted"
+    _clear_cut_off_waits(message)
     try:
         message = chats.parse_messages(
             [{**message, "id": row["message_id"], "role": "assistant"}],

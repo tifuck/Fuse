@@ -1,6 +1,6 @@
-import { resultError, resultLabel, spawnAction, toolKey, toolTitle } from '../../chat/traces/semantics.js';
+import { resultError, spawnAction } from '../../chat/traces/semantics.js';
 import { transcriptTools } from '../../chat/traces/semantics.js';
-import { reportParts } from '../agent-report.js';
+import { completionRowHtml } from '../agent-report.js';
 import { agentLastCall as ccAgentLastCall } from '../../chat/agents/activity.js';
 
 // call-progress presentation. Dependencies are live getters supplied by index.js.
@@ -154,7 +154,7 @@ function consoleOnlyFold(trace, presentation, verbose) {
       return { status: ccSpawnLine(trace), preview: "", full: "" };
     }
     if (name === "run_terminal_command") {
-      if (deps.toolBackground(trace) && !(trace.backgroundResult && (failed || presentation.warning))) {
+      if (deps.toolBackground(trace)) {
         if (running && !["interrupted", "cancelled"].includes(trace.status)) return { status: "in background", preview: "", full: "", keep: true };
         if (["interrupted", "cancelled"].includes(trace.status)) return { ...ccInterruptedFold(trace, true), keep: true };
         // Ended: say how, not what the launch said. (Interrupted is above.)
@@ -193,10 +193,6 @@ function consoleOnlyFold(trace, presentation, verbose) {
     if (name === "read_file" && !running && !failed && !interrupted) {
       const body = deps.consoleFileBody(trace);
       if (body) { const note = deps.consoleTruncationNote(trace); return { status: deps.consoleResultLine(trace, presentation), preview: "", full: `<div class="chat-console-out is-file">${deps.fileBodyHtml(trace, body, 10)}</div>${note}`, keep: Boolean(note) }; }
-    }
-    if (name === "run_terminal_command" && trace.backgroundResult && !running) {
-      const body = typeof trace.output === "string" ? deps.cleanToolOutput(trace, trace.output).replace(/\s+$/, "") : "";
-      if (body) return { status: deps.consoleResultLine(trace, presentation), preview: deps.consoleTailHtml(body.split("\n"), 4, false).html, full: "", keep: true };
     }
     // copy_file: its error, then the receipt of which hosts took the file.
     if (failed && name === "copy_file" && !deps.ccNotRun(trace)) {
@@ -320,65 +316,30 @@ function consoleMonitorEventHtml(trace, key) {
     );
   }
 
-// Deliveries and completed waits share one expandable line.
-function dkLedgerTone(trace) {
-    const state = deps.executionState(trace);
-    if (trace.status === "interrupted" || ["cancelled", "interrupted", "lost"].includes(state) || (trace.name === "monitor" && state === "timed_out")) return "stopped";
-    if (trace.status !== "done") return "failed";
-    const exit = trace.agentReport ? null : deps.shellExitCode(trace);
-    return exit === null || exit === 0 ? "done" : "failed";
-  }
-
-function dkFinishLineHtml(trace, key, open) {
-    const tone = dkLedgerTone(trace);
-    const monitor = trace.name === "monitor";
-    const agent = trace.agentReport;
-    const name = deps.ccFlat(trace.description) || (agent ? deps.agentSubject(trace) || "Subagent"
-      : (monitor && deps.ccFlat(trace.url)) || deps.ccFlat(deps.displayCommand(trace)) || (monitor ? "Monitor" : "Command"));
-    const took = Number(trace.execution_duration_ms ?? trace.latency_ms ?? trace.duration_ms);
-    const side = !agent && tone === "done" && took > 0 ? deps.ccDuration(Math.max(1000, took)) : "";
-    const report = agent ? reportParts(trace, name, deps) : null;
-    const output = agent ? trace.state === "running" ? "" : trace.summary || trace.error
-      : deps.cleanToolOutput(trace, trace.output ?? trace.summary ?? "").trimEnd();
-    const text = `<span class="dk-finish-dot" aria-hidden="true"></span><span class="dk-finish-name">${deps.escapeHtml(name)}</span>`;
-    const state = `${side ? `<span class="dk-finish-side">${side}</span>` : ""}<span class="dk-finish-verb chat-state">${resultLabel(trace)}</span>`;
-    const error = agent ? "" : resultError(trace, output);
-    const body = agent ? `<div class="chat-console-report">${deps.escapeHtml(output).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")}</div>`
-      : `<pre class="chat-console-out is-stdout">${deps.renderAnsi([output, error].filter(Boolean).join("\n"))}</pre>`;
-    const content = output || error;
-    const title = deps.escapeHtml(agent ? name : toolTitle(trace, name));
-    const line = content
-      ? `<button type="button" class="chat-step-toggle dk-finish-line" data-step-toggle aria-expanded="${open}" title="${title}">${text}</button>`
-      : `<span class="dk-finish-line" title="${title}">${text}</span>`;
-    const attr = agent ? "data-agent-report" : "data-execution";
-    const reveal = content ? `<div class="chat-step-reveal${open ? " is-open" : ""}"><div class="chat-step-reveal-inner">${body}${deps.consoleTruncationNote(trace)}</div></div>` : "";
-    return `<li class="chat-step is-dk-finish is-${tone}" ${attr}="${deps.escapeHtml(deps.executionIdentity(trace))}" data-step="${deps.escapeHtml(key)}"><div class="chat-step-main">` +
-      `<div class="chat-step-head">${line}${state}${report?.open || ""}</div>${report?.counts || ""}${reveal}</div></li>`;
+// What a background command's row opens to: the box an opened call has
+// (callBoxHtml), holding the command, its output and why it failed.
+function completionBodyHtml(trace) {
+    const own = typeof trace.output === "string";
+    const text = deps.cleanToolOutput(trace, own ? trace.output : String(trace.summary || trace.preview || "")).trimEnd();
+    // Without an output, an older wake holds its state or error in its place.
+    const output = text.trim() === "(no output)" || (!own && [trace.state, trace.error].includes(text.trim())) ? "" : text;
+    // An older wake without a command names its job in its place.
+    const input = trace.name === "run_code" || trace.command === deps.executionIdentity(trace) ? "" : deps.displayCommand(trace);
+    const error = resultError(trace, output);
+    if (!input && !output && !error) return "";
+    const body = (output ? `<pre class="chat-console-out is-stdout">${deps.renderAnsi(output)}</pre>` : "") + deps.consoleTruncationNote(trace);
+    return deps.callBoxHtml({ input, prompt: true, label: "command", body, note: error, bad: trace.status !== "interrupted", stop: trace.status === "interrupted", host: trace.host || "", cwd: trace.cwd || "" });
   }
 
 // Result rows for background work handed to the main agent: a wake turn's
-// message (msg.autoSteps) or a delivery segment inside a reply. Every
-// delivery renders through here, so the same result always looks the same.
-function consoleAutoStepsHtml(msg) {
-    const traces = msg.autoSteps || [];
-    const openMap = msg.stepOpen || {};
-    const out = [];
-    for (let i = 0; i < traces.length; i += 1) {
-      const trace = traces[i];
-      const key = trace.id ? toolKey(trace, i) : "wake-" + (msg.id || "") + "-" + i;
-      if (trace.repeat) continue;
-
-      if (trace.name === "monitor" && trace.backgroundResult && trace.status === "running") {
-        out.push(consoleMonitorEventHtml(trace, key));
-        continue;
-      }
-      if (trace.backgroundResult) {
-        out.push(dkFinishLineHtml(trace, key, deps.stepOpenAt(openMap, key)));
-        continue;
-      }
-      out.push(deps.toolStepHtml(trace, key, false, deps.stepOpenAt(openMap, key), openMap, { oneLine: true }));
-    }
-    return out.join("");
+// message or a delivery inside a reply (chat/traces/rows.js). Every delivery
+// renders through here, so the same result always looks the same.
+function consoleAutoStepsHtml(traces, openMap) {
+    return traces.map((trace, i) => {
+      const key = trace.stepKey || `wake-${i}`;
+      return trace.name === "monitor" && trace.status === "running" ? consoleMonitorEventHtml(trace, key)
+        : completionRowHtml(trace, key, deps.stepOpenAt(openMap, key), deps);
+    }).join("");
   }
 
 function ccAgentsGroupHtml(agents, live, openMap) {
@@ -484,5 +445,5 @@ const CC_CALL_NAMES = {
     read_transcript: "Transcript",
   };
 
-  return { ccCallClockHtml, ccSpawnLine, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, dkFinishLineHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES };
+  return { ccCallClockHtml, ccSpawnLine, ccCallName, ccCallSummary, ccCallKind, ccCountsText, ccAgentLastCall, ccCallLine, ccAgentProgressHtml, ccAgentType, ccAgentDoneText, consoleOnlyFold, ccInterruptedFold, ccFailure, ccInterruptedText, consoleMonitorEventHtml, completionBodyHtml, consoleAutoStepsHtml, ccAgentsGroupHtml, ccDoneAt, ccStillRunningText, ccStillRunningCount, CC_CALL_NAMES };
 }

@@ -1392,7 +1392,7 @@ def notification(rec: dict) -> str:
         return monitor_mod.result_envelope(rec)
     status = str(rec.get("status") or "")
     lines = [f'<command_result id="{rec["id"]}" state="{status}">']
-    lines.append(f'host: {rec.get("host") or ""} command: {str(rec.get("command") or "")[:200]}')
+    lines.append(f'host: {monitor_mod.one_line(rec.get("host"))} command: {monitor_mod.one_line(rec.get("command"))[:200]}')
     if _label_fields(rec):
         lines.append(f"description: {_label_fields(rec)['description']}")
     if status == "completed":
@@ -1400,7 +1400,7 @@ def notification(rec: dict) -> str:
         lines.append(f"exit_code: {code if code is not None else 'unknown'}")
     lines.append(f"duration_ms: {rec.get('duration_ms')}")
     if rec.get("error"):
-        lines.append(f"error: {str(rec['error'])[:200]}")
+        lines.append(f"error: {monitor_mod.one_line(rec['error'])[:200]}")
     fields = output_fields(rec)
     out = fields["output"]
     lines.append(f"output_chars: {fields['output_chars']}")

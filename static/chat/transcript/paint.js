@@ -2,6 +2,7 @@
 import { S } from '../state.js';
 import { fromHtml, messageRunLive } from '../core.js';
 import { waitingText } from '../agents/live.js';
+import { messageProjectionKey, visibleStart } from '../traces/rows.js';
 
 let dockTimer = 0;
 
@@ -44,6 +45,20 @@ function markArriving(article) {
     article.removeEventListener("animationend", settle);
   };
   article.addEventListener("animationend", settle);
+}
+
+// What a user turn's article is drawn from. An automated one shows only the
+// results no earlier message does.
+const autoProjection = (msg) => msg.auto ? messageProjectionKey(msg, S) : "";
+const userSignature = (msg, index) =>
+  JSON.stringify([index, msg.content, msg.attachments, msg.auto, msg.autoSteps, msg.noActions, autoProjection(msg)]);
+
+export function drawUser(ui, msg, index) {
+  const article = ui.renderUser(msg, index);
+  article.dataset.messageId = msg.id || "";
+  article._userSignature = userSignature(msg, index);
+  article._autoProj = autoProjection(msg);
+  return article;
 }
 
 // Frame-coalesced repaint entry points. Sync events can arrive dozens of
@@ -90,7 +105,9 @@ export function createPaint(ctx) {
   }
 
     function disclosureKey(msg) {
-    return S.currentId && msg.id ? `${S.currentId}:${msg.id}` : "";
+    // A subagent's history ids (app/chat_views.py) only count its own rows.
+    const child = String(msg.id || "").startsWith("agent-") ? `${S.agentViewId}:` : "";
+    return S.currentId && msg.id ? `${S.currentId}:${child}${msg.id}` : "";
   }
 
     function saveDisclosures(msg) {
@@ -290,10 +307,11 @@ export function createPaint(ctx) {
   }
 
     // What a settled reply's article is drawn from: its message, which one the
-  // article holds, and the page state the theme reads for it. Strings compare
+  // article holds, the page state the theme reads for it, and what the rest of
+  // the chat says of its background work. Strings compare
   // by value, objects by their JSON, calls by tracesSig.
   function assistantKey(article, msg) {
-    const key = [article._message === msg, S.showThinking, ui.visibleAssistantError(msg), traces.tracesSig(msg.tools)];
+    const key = [article._message === msg, S.showThinking, ui.visibleAssistantError(msg), messageProjectionKey(msg, S), traces.tracesSig(msg.tools)];
     const push = (name, value) => key.push(name, value && typeof value === "object" ? JSON.stringify(value) : value);
     for (const [name, value] of Object.entries(msg)) {
       if (name === "tools") continue;
@@ -311,12 +329,13 @@ export function createPaint(ctx) {
   // the newest keeps its article when nothing it is drawn from changed; the
   // theme clears the key whenever it draws the article itself. `unchanged`:
   // the snapshot left the message as it was (sync/apply.js), so only the page
-  // state the key starts with can have moved.
+  // state and the rest of the chat, which the key starts with, can have moved.
   function syncAssistant(article, msg, live, unchanged = false) {
     const settled = !live && S.messages[S.messages.length - 1] !== msg && !article.hasAttribute("data-deferred-message");
     const kept = settled && article._paintKey;
     if (kept) {
-      if (unchanged && kept[0] === (article._message === msg) && kept[1] === S.showThinking && kept[2] === ui.visibleAssistantError(msg)) return;
+      if (unchanged && kept[0] === (article._message === msg) && kept[1] === S.showThinking && kept[2] === ui.visibleAssistantError(msg) &&
+          kept[3] === messageProjectionKey(msg, S)) return;
       const key = assistantKey(article, msg);
       if (kept.length === key.length && kept.every((value, i) => value === key[i])) return;
     }
@@ -352,7 +371,7 @@ export function createPaint(ctx) {
         (msg.content || msg.reasoning || msg.tools?.length || msg.permissions?.length || ui.visibleAssistantError(msg))) {
       return deferredShell(msg);
     }
-    return msg.role === "user" ? ui.renderUser(msg, index) : ui.renderAssistant(msg, live);
+    return msg.role === "user" ? drawUser(ui, msg, index) : ui.renderAssistant(msg, live);
   }
 
     // An opened chat draws only its newest messages, and a long one's older
@@ -385,10 +404,9 @@ export function createPaint(ctx) {
   // the latest handoff on, under its summary unless a reply there carries it.
   function viewMessages() {
     const cut = S.contextCut;
-    if (!cut) return S.messages;
-    const at = S.messages.findIndex((msg) => msg.id === cut.id);
-    if (at < 0) return S.messages;
-    const rows = S.messages.slice(cut.include ? at : at + 1);
+    const start = visibleStart(S);
+    if (start < 0) return S.messages;
+    const rows = S.messages.slice(start);
     return cut.summary ? [{ id: "compaction:" + cut.id, role: "marker", compaction: true, summary: cut.summary }, ...rows] : rows;
   }
 
@@ -560,7 +578,7 @@ export function createPaint(ctx) {
       // Actions and edits address S.messages, which a compacted view starts partway into.
       const index = positions ? positions.get(msg) ?? -1 : shownIndex;
       const live = msg.role === "assistant" && messageRunLive(msg);
-      const signature = msg.role === "user" ? JSON.stringify([index, "console", live, msg.content, msg.attachments, msg.auto, msg.autoSteps, msg.noActions])
+      const signature = msg.role === "user" ? userSignature(msg, index)
         : msg.role === "marker" ? msg.summary : "";
       let article = existing.get(msg.id);
       const reusable = article && article.classList.contains(msg.role === "assistant" ? "is-assistant" : msg.role === "marker" ? "is-marker" : "is-user") &&
@@ -574,7 +592,7 @@ export function createPaint(ctx) {
         for (const key of ["stepOpen", "activityOpenMap"]) if (!msg[key] && article._message?.[key]) msg[key] = article._message[key];
       }
       article.dataset.messageId = msg.id || "";
-      article._userSignature = signature;
+      if (msg.role !== "user") article._userSignature = signature;
       if (article !== cursor) S.log.insertBefore(article, cursor);
       cursor = article.nextElementSibling;
       keep.add(article);
@@ -605,6 +623,21 @@ export function createPaint(ctx) {
     });
   }
 
+    // What the live reply now says can end or repeat work an earlier turn shows.
+  function syncProjections(painted) {
+    const rows = new Map(S.messages.map((msg, index) => [msg.id, { msg, index }]));
+    for (const article of [...S.log.children]) {
+      const { msg, index } = rows.get(article.dataset.messageId) || {};
+      if (!msg || article === painted || article.hasAttribute("data-deferred-message")) continue;
+      if (msg.role === "assistant") {
+        if (article._paintKey?.[3] !== messageProjectionKey(msg, S)) syncAssistant(article, msg, false);
+      } else if (msg.role === "user" && msg.auto && article._autoProj !== messageProjectionKey(msg, S)) {
+        if (article === S.toolGestureOwner) S.pendingFullPaint = true;
+        else article.replaceWith(drawUser(ui, msg, index));
+      }
+    }
+  }
+
     function paintLast() {
     const msg = traces.runIsActive(S.activeRun) ? activeAssistant() : S.messages[S.messages.length - 1];
     const last = msg === S.messages.at(-1) ? S.log.lastElementChild : traces.articleFor(msg);
@@ -617,6 +650,7 @@ export function createPaint(ctx) {
     // update would force that layout here, every streamed frame.
     const viewport = S.stickToBottom ? null : follow.captureThreadViewport();
     ui.updateAssistant(last, msg, messageRunLive(msg));
+    syncProjections(last);
     paintRecaps(last);
     // A streamed frame leaves the pane and the header alone unless what they
     // show moved: a write there, even of the same text, restyles the transcript.

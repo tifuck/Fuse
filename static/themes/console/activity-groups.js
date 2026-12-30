@@ -413,7 +413,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
           calls.push({ trace: call.trace, key: deps.toolKey(call.trace, call.index) });
         }
         flush();
-        rows.push({ entry, key, calls });
+        rows.push({ entry, key, calls, promotedCalls: entry.promotedCalls || [] });
         continue;
       }
       const cls = deps.ccToolClass(entry.trace);
@@ -471,8 +471,8 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       // A script starts folded like any row, running or not: its line counts
       // its calls as they come, so it never opens and then folds by itself.
       if (row.calls) {
-        return { key: row.key, sig: [row.entry, ...row.calls].map((call) => callSig(call.trace)).join(","),
-          html: () => deps.toolStepHtml(row.entry.trace, row.key, live, deps.stepOpenAt(stepOpen, row.key), stepOpen, { calls: row.calls }) };
+        return { key: row.key, sig: [row.entry.trace, ...row.calls.map((call) => call.trace), ...row.promotedCalls].map(callSig).join(","),
+          html: () => deps.toolStepHtml(row.entry.trace, row.key, live, deps.stepOpenAt(stepOpen, row.key), stepOpen, { calls: row.calls, promotedCalls: row.promotedCalls }) };
       }
       if (!row.items) return callRow(row);
       const current = row === lastRow && !row.endedByThought;

@@ -7,10 +7,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-c
   background: color-mix(in srgb, var(--mist) 45%, var(--ink));
 }
 
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-notice.is-red > .chat-step-node::after { background: var(--call-fail); }
-
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-notice.is-gold > .chat-step-node::after { background: var(--call-idle); }
-
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-notice > .chat-step-main {
   display: block;
   min-width: 0;
@@ -51,8 +47,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-l
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-notice.is-green > .chat-step-node::after { background: var(--call-done); }
 
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-agents.is-done > .chat-step-node::after,
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-agents.is-error > .chat-step-node::after {
@@ -195,8 +189,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-c
   background: var(--mist);
 }
 
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-call.is-interrupted > .chat-step-node::after,
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-notice.is-gold > .chat-step-node::after {
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-console-call.is-interrupted > .chat-step-node::after {
   background: var(--call-fail);
 }
 
@@ -230,36 +223,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-cli-run {
   display: none !important;
 }
 
-
-/* A subagent report handed to the main agent (a wake turn or a delivery
-   inside a reply): Claude Code's `Agent "…" finished` line, the report's
-   first lines under it, and a quiet link that opens the agent's pane. */
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head {
-  display: block;
-  min-height: 0;
-}
-
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head > .chat-step-open {
-  display: inline;
-  margin-left: 0.6rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: color-mix(in srgb, var(--mist) 58%, var(--ink));
-  font: inherit;
-  max-width: none;
-  cursor: pointer;
-}
-
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head > .chat-step-open:is(:hover, :focus-visible) {
-  color: var(--brass);
-}
-
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-step.is-agent-report .chat-console-report {
-  color: color-mix(in srgb, var(--mist) 58%, var(--ink));
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 
 /* Results delivered mid-reply use the wake turn's rows, in the reply's flow. */
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-auto-steps.is-delivery { margin: 0; }

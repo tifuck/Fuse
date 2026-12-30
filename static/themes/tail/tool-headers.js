@@ -32,7 +32,7 @@ function baseVerb(name, trace) {
     if (name === "kill_command") return "Stop Task";
     if (name === "kill_subagent") return "Stop";
     if (name === "spawn_subagent") return "Agent";
-    if (name === "get_subagent_output") return trace?.agentReport ? "Agent" : "Await";
+    if (name === "get_subagent_output") return "Await";
     if (name === "list_subagents") return "Agents";
     if (name === "run_code") return "Code";
     if (name === "search_models") return "Models";
