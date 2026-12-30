@@ -1,6 +1,6 @@
 /* Tail: the transcript's other rows (agents, notices, thoughts, todos, asks), in the view's grammar. Loaded after tail.css. */
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
-  /* ---- a notice: verb, subject, leader, result (an agent's report, a monitor's event or end) ---- */
+  /* ---- a notice: verb, subject, leader, result (a monitor's event) ---- */
   & li.chat-step:is(.is-console-notice, .is-console-agents, .is-console-thought),
   & li.chat-step.is-console-group:not(.is-console-agents) { display: block !important; margin: 0 !important; padding: 0 !important; background: none !important; }
   & li.chat-step:is(.is-console-notice, .is-console-agents, .is-console-thought, .is-console-group)::before { content: none !important; }
@@ -27,28 +27,17 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-agent-row > .tail-note-call { flex: 1 1 auto !important; min-width: 0; }
   & .tail-note-result { flex: none; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mute); font-variant-numeric: tabular-nums; text-align: right; }
   & .tail-note-result .chat-console-dim { color: var(--tl-dim) !important; }
-  & li.is-console-notice.is-red .tail-note-verb, & .chat-console-agent.is-error .tail-note-verb { color: var(--fault); }
+  & .chat-console-agent.is-error .tail-note-verb { color: var(--fault); }
   & li.is-console-notice.is-event > .chat-step-main > .chat-step-head:has(> button.tail-note-call:hover) { background: var(--tl-soft); }
-  & .chat-report-counts { display: flex; padding: 0 0.5rem 0.3rem var(--tl-g); color: var(--mute); overflow-wrap: anywhere; }
-  & .chat-report-counts:has(> :empty) { display: none; }
-  & .chat-report-counts > :first-child { flex: none; width: calc(var(--tl-verb) + 1ch); color: var(--tl-dim); user-select: none; }
-  /* Open agent: a quiet control after the result. */
-  & li.is-console-notice .chat-step-head > .chat-step-open {
-    flex: none; display: inline-flex !important; align-items: center; min-height: 1.5rem; margin: 0 0 0 0.75rem !important; padding: 0 0.5rem !important;
-    border: 1px solid var(--line) !important; border-radius: var(--tl-r) !important; background: none !important; color: var(--mute) !important; font: inherit !important; opacity: 1 !important; cursor: pointer;
-  }
-  & li.is-console-notice .chat-step-head > .chat-step-open:is(:hover, :focus-visible) { background: var(--tl-soft) !important; color: var(--mist) !important; text-decoration: none !important; }
-  & li.is-console-notice .chat-step-head > .chat-step-open:focus-visible { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
   /* What hangs under a notice starts on the subject's column. */
   & li.is-console-notice > .chat-step-main :is(.chat-console-hang, .is-event-preview, .chat-step-reveal-inner) { display: block !important; margin: 0 !important; padding: 0 !important; }
   & li.is-console-notice > .chat-step-main .chat-console-hang-body {
     display: block !important; min-width: 0; margin: 0 !important; padding: 0 0.5rem 0.3rem calc(var(--tl-g) + var(--tl-verb) + 1ch) !important; color: var(--mute);
   }
-  & li.is-console-notice .chat-console-hang-body :is(.chat-console-report, pre.chat-console-out) {
+  & li.is-console-notice .chat-console-hang-body pre.chat-console-out {
     margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; color: var(--mute) !important; font: inherit !important; white-space: pre-wrap; overflow-wrap: anywhere;
   }
   & li.is-console-notice .chat-step-reveal .chat-console-hang-body pre.chat-console-out { max-height: 18rem; overflow: auto; scrollbar-width: thin; }
-  & li.is-console-notice.is-red .chat-console-report { color: color-mix(in srgb, var(--fault) 80%, var(--mute)) !important; }
   & li.is-console-notice .is-event-more { color: var(--tl-dim) !important; cursor: pointer; }
   & li.is-console-notice .is-event-more:hover { color: var(--mist) !important; }
   & li.is-console-notice.is-event:has(> .chat-step-main > .chat-step-reveal.is-open) :is(.is-event-more, .is-event-preview) { display: none !important; }
@@ -184,6 +173,43 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-turn.is-auto-steps > .chat-auto-steps { margin: 0 !important; }
   & .chat-auto-steps > .chat-timeline { display: block !important; margin: 0 !important; padding: 0 !important; gap: 0 !important; }
 
+  /* ---- how background work ended: one white line, then an agent's tally or a command's output ---- */
+  & li.chat-step.is-completion-row { --tl-done: #fff; display: block !important; margin: 0 !important; padding: 0 !important; background: none !important; }
+  & li.chat-step.is-completion-row::before { content: none !important; }
+  & li.chat-step.is-completion-row > .chat-step-main { display: block !important; min-width: 0; margin: 0 !important; padding: 0 !important; }
+  & li.chat-step.is-completion-row > .chat-step-main > .chat-step-head { display: flex !important; align-items: center; gap: 1.5ch !important; min-width: 0; min-height: var(--tl-row) !important; margin: 0 !important; padding: 0 0.5rem 0 var(--tl-g) !important; }
+  & li.is-completion-row .chat-completion-line {
+    flex: 0 1 auto; display: flex !important; align-items: center; gap: 1ch !important; box-sizing: border-box; width: auto !important; max-width: 100%; min-width: 0; height: auto !important; min-height: var(--tl-row); margin: 0 !important; padding: 0 !important;
+    border: 0 !important; border-radius: var(--tl-r); background: none !important; color: var(--tl-done) !important; font: inherit !important; text-align: left; white-space: nowrap; overflow: hidden;
+  }
+  & li.is-completion-row button.chat-completion-line { cursor: pointer; }
+  & li.is-completion-row > .chat-step-main > .chat-step-head:has(> button.chat-completion-line:hover) { border-radius: var(--tl-r); background: var(--tl-soft); }
+  & li.is-completion-row :is(.chat-completion-kind, .chat-completion-state, .chat-completion-chev) { flex: none; }
+  & li.is-completion-row .chat-completion-quote { flex: 0 1 auto; display: inline-flex; min-width: 0; }
+  & li.is-completion-row .chat-completion-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  & li.is-completion-row .chat-completion-state { color: var(--tl-done); font-style: normal; }
+  & li.is-completion-row .chat-completion-state.is-failed { color: var(--fault); }
+  & li.is-completion-row .chat-completion-state.is-stopped { color: var(--status-live); }
+  & li.is-completion-row .chat-completion-chev { display: inline-block; transition: transform var(--dur-1) var(--ease-snap); }
+  & li.is-completion-row.is-open .chat-completion-chev, & li.is-completion-row [aria-expanded="true"] > .chat-completion-chev { transform: rotate(90deg); }
+  & li.is-completion-row .chat-step-head > .chat-step-open {
+    all: unset; flex: none; display: inline-flex; align-items: center; min-height: 1.5rem; border-radius: var(--tl-r); color: var(--tl-ac); font: inherit; white-space: nowrap; cursor: pointer;
+  }
+  & li.is-completion-row .chat-step-head > .chat-step-open:is(:hover, :focus-visible) { color: color-mix(in srgb, var(--tl-ac) 70%, var(--mist)); text-decoration: underline; text-underline-offset: 2px; }
+  & li.is-completion-row .chat-step-head > .chat-step-open:focus-visible { outline: 2px solid var(--tl-ac); outline-offset: 2px; }
+  & .chat-report-counts { display: flex; gap: 1ch; padding: 0 0.5rem 0.3rem var(--tl-g); color: var(--mute); overflow-wrap: anywhere; }
+  & .chat-report-counts:has(> :empty) { display: none; }
+  & .chat-report-counts > :first-child { flex: none; color: var(--tl-dim); user-select: none; }
+  & li.is-completion-row > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner {
+    display: block !important; box-sizing: border-box; min-width: 0; max-width: 100ch; margin: 0.15rem 0.5rem 0.5rem var(--tl-g) !important; padding: 0.4rem 0.7rem !important; overflow: hidden;
+    border: 1px solid var(--line) !important; border-radius: var(--tl-r); background: var(--panel) !important; color: var(--mute);
+  }
+  & li.is-completion-row .chat-step-reveal-inner > * + * { margin-top: 0.3rem !important; }
+  & li.is-completion-row .chat-step-reveal-inner > pre.chat-console-out {
+    max-height: 18rem; margin: 0; padding: 0 !important; overflow: auto; border: 0 !important; background: none !important; color: var(--mist) !important; font: inherit !important; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin;
+  }
+  & li.is-completion-row .chat-step-reveal-inner > .chat-tool-truncated { display: block; }
+
   /* ---- run_code's own calls, inside its output: the same row at a smaller indent ---- */
   & .chat-console-codetree { display: block !important; margin: 0 !important; padding: 0 !important; }
   & .chat-console-codecall { display: block !important; position: static !important; margin: 0 !important; padding: 0 !important; }
@@ -195,20 +221,6 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     border: 0 !important; border-radius: var(--tl-r); background: none; color: var(--mute); font: inherit !important; text-align: left; white-space: nowrap; overflow: hidden;
   }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle { cursor: pointer; }
-  & .chat-console-codecall.is-result {
-    & > .chat-step-main > .chat-step-head { display: flex !important; align-items: center; gap: 0; padding: 0 0.4rem !important; }
-    & > .chat-step-main > .chat-step-head > .chat-step-toggle { padding: 0 !important; }
-    & > .chat-step-main > .chat-step-head > .chat-step-toggle { width: auto !important; flex: 1; }
-    & .chat-console-codeline, & .chat-console-call { display: flex; min-width: 0; overflow: hidden; }
-    & .chat-console-val { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    & .chat-report-state { flex: none; margin-left: auto; padding-left: 0.75rem; color: var(--mute); }
-    & .chat-report-state::before { content: ""; display: inline-block; width: 1.3rem; margin-right: 0.75rem; border-bottom: 1px dotted var(--tl-leader); vertical-align: 0.1em; }
-    &.is-error .chat-report-state { color: var(--fault); }
-    &.is-interrupted .chat-report-state { color: var(--status-live); }
-    & .chat-step-head > .chat-step-open { all: unset; display: block; flex: none; margin-left: 1ch; font: inherit; color: var(--mute); cursor: pointer; }
-    & .chat-step-open:is(:hover, :focus-visible) { color: var(--mist); text-decoration: underline; }
-    & .chat-report-counts { padding-left: 0.4rem; }
-  }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle:hover,
   & .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle[aria-expanded="true"] { background: var(--tl-soft); }
   & .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:focus-visible { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
@@ -494,20 +506,16 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-recap::before { content: none !important; }
   & .chat-turn.chat-deferred-message { display: block !important; min-height: 0 !important; margin: 0.4rem 0 !important; padding: 0 0 0 var(--tl-g) !important; text-align: left !important; }
 }
+/* White does not read on a light palette: its own text colour does. */
+html[data-chat-view="tail"][data-chat-scheme="light"] body.is-chat .chat[data-view="tail"] li.chat-step.is-completion-row { --tl-done: var(--mist); }
 @media (max-width: 800px) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & .tail-note-meta { display: none; }
-    /* A notice's head wraps: the subject keeps its line, the result and Open go under it. */
+    /* A notice's head wraps: the subject keeps its line, the result goes under it. */
     & li.chat-step.is-console-notice > .chat-step-main > .chat-step-head { flex-wrap: wrap; row-gap: 0; padding-block: 0.2rem !important; }
     & li.chat-step.is-console-notice .tail-note-leader { display: none; }
     & li.chat-step.is-console-notice .tail-note-call { flex: 1 0 100% !important; margin-right: 0 !important; }
     & li.chat-step.is-console-notice .tail-note-result { max-width: none; margin-left: calc(var(--tl-verb) + 1ch); text-align: left; }
-    & li.is-console-notice .chat-step-head > .chat-step-open .chat-open-target { display: none; }
-    & li.chat-step.is-agent-report > .chat-step-main > .chat-step-head { flex-wrap: nowrap; padding-block: 0 !important; }
-    & li.chat-step.is-agent-report .tail-note-call { flex: 1 1 auto !important; margin-right: 1ch !important; }
-    & li.chat-step.is-agent-report .tail-note-result { margin-left: 0; }
-    & li.chat-step.is-agent-report :is(.tail-note-verb, .chat-report-counts > :first-child) { width: 5ch; min-width: 0; }
-    & li.chat-step.is-agent-report .chat-report-counts > :first-child { margin-right: 1ch; }
     & :is(.chat-console-thought, li.is-console-notice > .chat-step-main .chat-console-hang-body, .tail-agent-doing) { padding-left: var(--tl-g) !important; }
     & .chat-perm-queue, & .chat-queue:not([hidden]), & .chat-context-alert:not([hidden]) { margin: 0 0.5rem 0.5rem !important; }
     & .chat-todo-page { margin: 0 0.5rem 0.5rem !important; }
@@ -529,7 +537,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
 }
 @media (max-width: 800px), (pointer: coarse) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
-    & li.is-console-notice .chat-step-head > .chat-step-open { min-height: 2rem; }
+    & li.is-completion-row .chat-completion-line, & li.is-completion-row .chat-step-head > .chat-step-open { min-height: 2.25rem; }
     & :is(.chat-error-continue, [data-load-earlier]) { min-height: 2.25rem; }
     & :is(.chat-ask-step > button, .chat-ask-clock, .chat-ask-btn, .chat-qrow-btn, .chat-todo-dismiss, .chat-queue-hold > button, .chat-context-alert > button, .chat-skill-card .chat-perm-actions > .btn) { min-width: 2.25rem; height: 2.25rem !important; min-height: 2.25rem !important; }
     & :is(.chat-ask-step > button, .chat-qrow-btn, .chat-todo-dismiss, .chat-ask-btn.is-caret) { width: 2.25rem !important; }

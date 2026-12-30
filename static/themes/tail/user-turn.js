@@ -1,59 +1,32 @@
+import { projectAutoSteps } from '../../chat/traces/rows.js';
+
 // user-turn presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
-// A monitor's end, as one aligned row: monitor, what it watched, how it
-// ended. A finished background command prints as its call (consoleAutoStepsHtml).
-function consoleWakeNoticeHtml(trace) {
-    const label = deps.ccFlat(trace.description) || deps.ccFlat(trace.url) || deps.ccFlat(deps.displayCommand(trace)) || "monitor";
-    const state = deps.executionState(trace);
-    const exit = deps.shellExitCode(trace);
-    const stopped = trace.status === "interrupted" || ["cancelled", "interrupted", "lost"].includes(state);
-    let text;
-    let tone = "dim";
-    const events = Number(trace.event_count) || 0;
-    if (stopped || state === "timed_out") { text = "stopped"; tone = "gold"; }
-    else if (trace.status === "done") {
-      text = "finished";
-      tone = "green";
-    }
-    else { text = `failed${exit !== null ? ` (exit ${exit})` : ""}`; tone = "red"; }
-    const took = Number(trace.latency_ms ?? trace.duration_ms);
-    const detail = Number.isFinite(took) && took > 0 ? ` ${deps.ccDuration(Math.max(1000, took))}` : "";
-    return (
-      `<li class="chat-step is-console-notice is-${tone}" data-execution="${deps.escapeHtml(deps.executionIdentity(trace))}">` +
-      `<span class="chat-step-node" aria-hidden="true"></span>` +
-      `<div class="chat-step-main"><div class="chat-step-head"><span class="chat-console-notice-text tail-note-call"><span class="tail-note-verb">watch</span>` +
-      `<span class="tail-note-subject">${deps.escapeHtml(label)}</span></span><span class="tail-note-leader" aria-hidden="true"></span>` +
-      `<span class="tail-note-result">${detail ? `<span class="chat-console-dim">${deps.escapeHtml(detail.trim())}</span> ` : ""}${deps.consoleStatusHtml(text + (events ? `, ${events} ${events === 1 ? "event" : "events"}` : ""))}</span></div></div></li>`
-    );
-  }
-
-function renderAutoSteps(msg) {
+function renderAutoSteps(msg, autoSteps) {
+    deps.restoreDisclosures(msg);
     const article = document.createElement("article");
     article.className = "chat-turn is-user is-auto-steps";
     article.setAttribute("aria-label", "Background command results");
-    const steps = (deps.consoleAutoStepsHtml(msg));
+    const steps = deps.consoleAutoStepsHtml({ autoSteps, stepOpen: msg.stepOpen });
     article.innerHTML = '<div class="chat-auto-steps"><ol class="chat-timeline">' + steps + "</ol></div>";
     article.addEventListener("click", (event) => {
-      // A folded call opens from its line too, as in a reply.
-      const folded = !String(window.getSelection() || "").trim() && !event.target.closest("a, button")
-        && event.target.closest(".chat-step.is-console-call > .chat-step-main .chat-console-hang:not(.is-expanded)");
-      const btn = event.target.closest("[data-step-toggle]")
-        || (folded && folded.closest(".chat-step.is-console-call").querySelector(":scope > .chat-step-main > .chat-step-head [data-step-toggle]"));
-      if (!btn || event.target.closest(".chat-step-open")) return;
-      const li = btn.closest("[data-step]");
-      if (!li) return;
-      const reveal = li.querySelector(":scope > .chat-step-main > .chat-step-reveal");
+      const btn = event.target.closest("[data-step-toggle]");
+      const li = btn?.closest("[data-step]");
+      const reveal = li?.querySelector(":scope > .chat-step-main > .chat-step-reveal");
       if (!reveal) return;
       event.preventDefault();
-      const hang = li.classList.contains("is-console-call") && reveal.querySelector(".chat-console-hang");
-      const open = hang ? !hang.classList.contains("is-expanded") : !reveal.classList.contains("is-open");
-      if (hang) {
-        hang.classList.toggle("is-expanded", open);
-        li.classList.toggle("is-console-expanded", open);
-      } else reveal.classList.toggle("is-open", open);
+      const open = li._tlFold ? !li._tlFold.open : !reveal.classList.contains("is-open");
+      deps.disclosureFollow(li, open);
+      if (li.classList.contains("is-completion-row")) li.classList.toggle("is-open", open);
+      deps.foldInPlace(li, reveal, open, () => { if (open) reveal.classList.add("is-open"); },
+        () => { if (!open) reveal.classList.remove("is-open"); });
       li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", String(open)));
+      (msg.stepOpen ||= {})[li.dataset.step] = open;
+      deps.saveDisclosures(msg);
       if (open) deps.tailConsoleOutput(li);
     });
+    // A row restored open starts at its newest line too, once it is on the page.
+    if (article.querySelector(".is-completion-row.is-open")) requestAnimationFrame(() => deps.tailConsoleOutput(article));
     return article;
   }
 
@@ -86,8 +59,12 @@ function renderUser(msg, index) {
       return article;
     }
     if (msg.auto) {
+      const steps = projectAutoSteps(msg, deps);
+      if (steps.length) return renderAutoSteps(msg, steps);
+      // Every result it brought is already on the page.
       if (Array.isArray(msg.autoSteps) && msg.autoSteps.length) {
-        return renderAutoSteps(msg);
+        article.hidden = true;
+        return article;
       }
       const label = deps.autoEventLabel(msg.content);
       article.classList.add("is-auto");
@@ -130,5 +107,5 @@ function imagePreviewButton(att) {
 const STEP_CHEVRON =
     '<svg class="chat-step-chevron" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M5 6.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-  return { consoleWakeNoticeHtml, renderAutoSteps, renderUser, fillUserText, fileExtLabel, imagePreviewButton, STEP_CHEVRON };
+  return { renderAutoSteps, renderUser, fillUserText, fileExtLabel, imagePreviewButton, STEP_CHEVRON };
 }
