@@ -528,15 +528,17 @@ test('a Console folded error is its first sentence, cut short; the open keeps it
 
 test('a row prints its error once, whatever its output repeats, in every theme', async () => {
   const { wakeStepTrace } = await import('../../static/chat/traces/semantics.js');
+  const { completionRowHtml } = await import('../../static/themes/agent-report.js');
   const long = 'the connector refused the request because the remote side closed its stream before the reply was complete';
   const failed = { running: false, failed: true, interrupted: false };
   for (const theme of ['console', 'tail', 'desktop']) {
     const deps = { providerErrorLine: String, renderAnsi: String, escapeHtml: String, ccFlat: (text) => String(text || '').replace(/\s+/g, ' ').trim(),
       cleanToolOutput: (_trace, text) => text, executionState: (trace) => trace.execution_status || '', executionIdentity: () => 'j1', toolBackground: () => false,
       shellExitCode: () => null, ccExitMeaning: () => ({}), displayCommand: (trace) => trace.command, consoleTruncationNote: () => '', ccDuration: String,
-      consoleDetailHtml: (trace) => trace.output };
+      consoleDetailHtml: (trace) => trace.output, callBoxHtml: ({ body = '', note = '' }) => body + note, agentsRows: [] };
     Object.assign(deps, (await import(`../../static/themes/${theme}/call-semantics.js`)).create(deps));
-    const { consoleOnlyFold, dkFinishLineHtml } = (await import(`../../static/themes/${theme}/call-progress.js`)).create(deps);
+    const { consoleOnlyFold, completionBodyHtml } = (await import(`../../static/themes/${theme}/call-progress.js`)).create(deps);
+    if (completionBodyHtml) deps.completionBodyHtml = completionBodyHtml;
     const opened = (trace) => { const fold = consoleOnlyFold(trace, failed); return (fold.openStatus || (fold.errorDetail ? '' : fold.status)) + fold.preview + fold.full; };
     const times = (html, text) => html.split(text).length - 1;
     for (const name of ['search_replace', 'copy_file', 'fetch_url']) {
@@ -551,7 +553,7 @@ test('a row prints its error once, whatever its output repeats, in every theme',
     assert.match(copied, /copy failed on web2/, theme);
     assert.match(copied, /No space left on device/, `${theme}: the receipt stays`);
     const ended = wakeStepTrace({ id: 'j1', tag: 'command_result', state: 'timed_out', command: 'make', output: 'step one', error: '', exit_code: null, duration_ms: null });
-    const body = theme === 'desktop' ? dkFinishLineHtml(ended, 'k', true) : consoleOnlyFold(ended, failed).full;
+    const body = completionRowHtml(ended, 'k', true, deps);
     assert.doesNotMatch(body, /timed_out/, `${theme}: the row already says "timed out"`);
   }
 });
