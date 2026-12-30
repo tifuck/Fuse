@@ -11,7 +11,7 @@ import contextlib
 
 import pytest
 
-from app import chat_runs, chat_store, command_jobs, db, run_inbox
+from app import chat_runs, chat_store, command_jobs, db, monitor, run_inbox
 from tests.core.helpers import quick_user, run_async, wait_until_async
 from tests.core.tools._support import ScriptedRunner, launch, new_run, new_thread
 
@@ -85,6 +85,26 @@ def test_terminal_states_say_what_happened_not_just_that_it_ended(fresh_db):
     assert "outcome is unknown" in out["no_exit"]["error"]
     assert out["busy"]["status"] == "interrupted" and "agent is busy" in out["busy"]["error"]
     assert all(r["output_incomplete"] == 1 for r in (out["no_exit"], out["busy"]))
+
+
+def test_multiline_fields_stay_on_one_header_line():
+    rec = {"id": "abc", "status": "completed", "host": "my\nbox", "command": "echo a\n\n\techo b", "error": "bad\n\nend",
+           "description": "Say it", "exit_code": 0, "duration_ms": 5, "out": "one\n\ntwo", "out_chars": 8}
+    header, body = command_jobs.notification(rec).split("\n\n", 1)
+    assert header.split("\n")[1:] == [
+        "host: my box command: echo a echo b", "description: Say it", "exit_code: 0", "duration_ms: 5",
+        "error: bad end", "output_chars: 8", "output_chars_exact: true"]
+    assert body == "one\n\ntwo\n</command_result>"
+
+    watch = {**rec, "kind": "monitor", "event_count": 1}
+    target = "host: my box source: command target: echo a echo b"
+    header, body = command_jobs.notification(watch).split("\n\n", 1)
+    assert header.split("\n")[1:] == [
+        target, "description: Say it", "events: 1", "exit_code: 0", "duration_ms: 5", "error: bad end"]
+    assert body == "one\n\ntwo\n</monitor_result>"
+    header, body = monitor.event_envelope(watch, ["hit"], 1).split("\n\n", 1)
+    assert header.split("\n")[1:] == [target, "description: Say it", "events: 1", "elapsed_ms: 0"]
+    assert body == "hit\n</monitor_event>"
 
 
 def test_a_foreground_join_answers_before_the_terminal_row_is_saved(fresh_db, monkeypatch):

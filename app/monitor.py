@@ -451,6 +451,11 @@ def stderr_tail(rec: dict) -> str:
     return str(rec.get("err") or "")[-ERR_TAIL_CHARS:] or split_description(rec.get("description"))[1]
 
 
+def one_line(value) -> str:
+    """A header field's text: a blank line in it would end the header early."""
+    return " ".join(str(value or "").split())
+
+
 def _description_line(rec: dict) -> list[str]:
     from .command_jobs import clean_description
 
@@ -459,9 +464,9 @@ def _description_line(rec: dict) -> list[str]:
 
 
 def event_envelope(rec: dict, lines: list[str], seq: int) -> str:
-    host = rec.get("host") or ""
-    source = rec.get("source") or ("ws" if rec.get("url") else "command")
-    target = (rec.get("url") or rec.get("command") or "")[:200]
+    host = one_line(rec.get("host"))
+    source = one_line(rec.get("source") or ("ws" if rec.get("url") else "command"))
+    target = one_line(rec.get("url") or rec.get("command"))[:200]
     elapsed = 0
     if rec.get("started"):
         elapsed = int((time.monotonic() - float(rec["started"])) * 1000)
@@ -481,11 +486,11 @@ def event_envelope(rec: dict, lines: list[str], seq: int) -> str:
 
 def result_envelope(rec: dict) -> str:
     status = str(rec.get("status") or "")
-    source = rec.get("source") or ("ws" if rec.get("url") else "command")
-    target = (rec.get("url") or rec.get("command") or "")[:200]
+    source = one_line(rec.get("source") or ("ws" if rec.get("url") else "command"))
+    target = one_line(rec.get("url") or rec.get("command"))[:200]
     lines = [
         f'<monitor_result id="{rec["id"]}" state="{status}">',
-        f"host: {rec.get('host') or ''} source: {source} target: {target}",
+        f"host: {one_line(rec.get('host'))} source: {source} target: {target}",
         *_description_line(rec),
         f"events: {int(rec.get('event_count') or 0)}",
     ]
@@ -500,7 +505,7 @@ def result_envelope(rec: dict) -> str:
     if rec.get("duration_ms") is not None:
         lines.append(f"duration_ms: {rec.get('duration_ms')}")
     if rec.get("error"):
-        lines.append(f"error: {str(rec['error'])[:200]}")
+        lines.append(f"error: {one_line(rec['error'])[:200]}")
     err = stderr_tail(rec).strip()
     if err:
         lines.append("stderr: retained (not used as events)")

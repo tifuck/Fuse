@@ -7,12 +7,13 @@ acknowledged only once the envelope is durable in the parent's transcript.
 """
 import asyncio
 import json
+from types import SimpleNamespace
 
 from app import chat_children, chat_runs, chat_store, chats
 from tests.core.agents._support import (
     agent_of, child, coding_user, parent_and_thread, root_runs, routed_provider, start_root, tool_result,
 )
-from tests.core.helpers import run_async, run_turn, text_frames, tool_call_frames, wait_run, wait_until_async
+from tests.core.helpers import frame, run_async, run_turn, text_frames, tool_call_frames, wait_run, wait_until_async
 
 
 def _spawn(prompt, description="Inspect", call_id="c1", **extra):
@@ -269,6 +270,45 @@ def test_a_join_that_ends_with_the_child_running_says_so_and_how_long_it_waited(
     text, trace = run_async(agents.get_output(user_id=uid, arguments=args, thread_id=thread["id"], parent_run_id=parent["id"]))
     assert trace["status"] == "running"
     assert text.startswith("Subagent still running; waited 0s of 0s.\n")
+
+
+def test_a_wait_cut_off_by_the_end_of_its_run_never_takes_the_finished_result(fresh_db, monkeypatch):
+    from app import chat_runtime, command_jobs
+    from tests.core.tools._support import ScriptedRunner, launch
+
+    uid = coding_user()
+    thread, parent = parent_and_thread(uid)
+    done = child(uid, thread, parent, background=True)
+    chat_store.finish_run(done["id"], {"content": "CHILD REPORT"}, "completed")
+    monkeypatch.setattr(chat_runs, "schedule_wake", lambda *_args: None)
+
+    async def body():
+        runner = ScriptedRunner(out="JOB OUTPUT")
+        job = await launch(uid, runner, thread_id=parent["thread_id"])
+        runner.release()
+        await job["future"]
+        assert command_jobs.job_status(uid, job["id"]) == "completed"
+
+        async def cut_short(*_args, **_kwargs):
+            async def frames():
+                for ident, name, status, target in (
+                    ("w1", "get_subagent_output", "running", done["id"]),
+                    ("w2", "get_subagent_output", "interrupted", done["id"]),
+                    ("w3", "get_command_output", "running", job["id"]),
+                ):
+                    yield frame({"fuse": {"event": "tool", "id": ident, "name": name, "status": status,
+                                          "child_id": target, "preview": "still running"}})
+
+            return SimpleNamespace(body_iterator=frames())
+
+        monkeypatch.setattr(chat_runtime, "stream_dashboard_chat", cut_short)
+        await wait_run(await chat_runs.start(chat_runs.internal_request(uid), {"id": uid}, parent))
+
+    run_async(body())
+    tools = chat_store.get_run(uid, parent["id"])["message"]["tools"]
+    assert [(t["id"], t["status"], t.get("preview"), t.get("summary")) for t in tools] == [
+        ("w1", "interrupted", "", None), ("w2", "interrupted", "", None), ("w3", "interrupted", "", None)]
+    assert "CHILD REPORT" not in json.dumps(tools) and "JOB OUTPUT" not in json.dumps(tools)
 
 
 def test_join_delivers_inline_and_acknowledges_with_the_parent_transcript(fresh_db):

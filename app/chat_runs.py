@@ -1431,35 +1431,15 @@ async def _run(request, user, run):
                 output.message["notice"] = "Generation interrupted by server shutdown."
             kept = []
             for tool in output.message["tools"]:
-                if (
-                    tool.get("name") == "get_subagent_output"
-                    and tool.get("status") in ("running", "progress", "interrupted")
-                    and tool.get("preview") == "still running"
-                ):
-                    child = await asyncio.to_thread(chat_store.get_run, user["id"], str(tool.get("child_id") or ""), transcript=False)
-                    if child and child["status"] == "completed":
-                        summary = (child.get("message") or {}).get("content") or ""
-                        tool["status"] = "done"
-                        if summary:
-                            tool["summary"] = str(summary)[:2000]
-                            tool["preview"] = str(summary)[:800]
-                        kept.append(tool)
-                        continue
-                    if child and child["status"] in chat_store.ACTIVE:
-                        tool["status"] = "running"
-                        kept.append(tool)
-                        continue
-                    tool["status"] = "interrupted" if not child or child["status"] in ("cancelled", "interrupted") else "error"
-                    if child:
-                        summary = await asyncio.to_thread(chat_store.child_writeup, child)
-                        tool["summary"] = summary[:2000]
-                        tool["preview"] = summary[:800]
-                        if tool["status"] == "error":
-                            tool["error"] = str((child.get("message") or {}).get("error") or "Subagent failed")[:400]
-                    kept.append(tool)
-                    continue
-                if tool.get("status") in ("running", "progress"):
-                    if tool.get("name") in ("run_terminal_command", "get_command_output", "monitor") and tool.get("child_id"):
+                if tool.get("name") in ("get_subagent_output", "get_command_output"):
+                    # A wait cut off before it returned has no result, even if
+                    # its target has finished since.
+                    if tool.get("status") in ("running", "progress"):
+                        tool["status"] = "interrupted"
+                    if tool.get("status") == "interrupted" and tool.get("preview") == "still running":
+                        tool["preview"] = ""
+                elif tool.get("status") in ("running", "progress"):
+                    if tool.get("name") in ("run_terminal_command", "monitor") and tool.get("child_id"):
                         # Handed-off commands keep running past the turn; report
                         # their real state instead of labelling them interrupted.
                         from . import command_jobs
