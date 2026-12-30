@@ -38,7 +38,8 @@ test('a result is a count, never the action again', () => {
     [{ name: 'load_skill', summary: 'Loaded 1 of 2 skills. Failed: x.' }, '1 of 2 skills, 1 failed'],
     [{ name: 'load_skill', summary: 'What it does.' }, '1 skill'],
     [{ name: 'propose_skill', preview: 'x' }, '1 draft'],
-    [{ name: 'kill_command', preview: 'stop requested' }, 'stopped'], [{ name: 'kill_command', preview: 'already completed', exit_code: 0 }, 'already finished'],
+    [{ name: 'kill_command', preview: 'stop requested' }, 'stop requested'], [{ name: 'kill_command', preview: '' }, 'stopped'], [{ name: 'kill_subagent', preview: 'cancelled' }, 'stopped'],
+    [{ name: 'kill_command', preview: 'already completed', exit_code: 0 }, 'already finished'],
     [{ name: 'kill_subagent', preview: 'already cancelled' }, 'already stopped'],
   ];
   for (const [trace, text] of cases) assert.equal(resultText(trace, deps), text, json(trace));
@@ -51,6 +52,7 @@ test('only how a call ended is drawn as a state, stopped and failed in their own
   assert.equal(html('timed out'), '<span class="chat-state is-failed">timed out</span>');
   assert.equal(html('running…, 2 events'), '<span class="chat-state">running…</span>, <b>2</b> events');
   assert.equal(html('already stopped'), '<span class="chat-state">already stopped</span>');
+  assert.equal(html('stop requested'), '<span class="chat-state">stop requested</span>', 'asked for, not stopped yet');
   assert.equal(html('in background'), '<span class="chat-state">in background</span>');
   assert.equal(html('1 of 2 skills, 1 failed'), '<b>1</b> of <b>2</b> skills, <span class="chat-state is-failed">1 failed</span>');
   assert.equal(html('88 app/net.py'), '88 app/net.py', 'command output is left as it is');

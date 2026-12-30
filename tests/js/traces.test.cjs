@@ -248,6 +248,8 @@ test('pending, missing and abandoned waits never turn into completions', () => {
     assert.equal(sem.waitResult({ ...trace, status: 'interrupted' }), null);
     assert.equal(sem.waitResult({ ...trace, status: 'running', summary: 'partial' }), null);
   }
+  assert.equal(sem.waitResult({ name: 'get_subagent_output', child_id: 'c', status: 'interrupted', state: 'completed', summary: 'Ready',
+    output: '<task id="c" state="completed"><task_result>Ready</task_result></task>' }), null, 'a wait that was cut off reports nothing');
 });
 
 test('a terminal command wait keeps its own output, identity and job outcome', () => {
@@ -256,6 +258,7 @@ test('a terminal command wait keeps its own output, identity and job outcome', (
   const joined = sem.waitResult(trace);
   assert.deepEqual(joined, { ...trace, name: 'run_terminal_command', state: 'completed', background: true, backgroundResult: true });
   assert.equal(sem.resultLabel(joined), 'finished');
+  assert.equal(sem.resultLabel({ name: 'spawn_subagent', agentReport: true, status: 'done', state: 'completed' }), 'done');
   assert.equal(sem.resultLabel(sem.waitResult({ ...trace, exit_code: 7 })), 'exit 7');
   assert.equal(sem.resultLabel(sem.waitResult({ ...trace, state: 'timed_out' })), 'timed out');
   assert.equal(sem.resultLabel(sem.waitResult({ ...trace, state: 'lost' })), 'stopped');
@@ -287,6 +290,128 @@ test('only a terminal result separates a background launch from its outcome, wit
   assert.equal(nested.type, 'tool');
   assert.equal(nested.trace.parent, 'script');
   assert.equal(nested.trace.agentReport, true);
+});
+
+test('a command envelope keeps its header past a multi-line command, and says how much output it kept', () => {
+  const parse = (lines) => sem.parseCommandResults(['<command_result id="j" state="completed">', ...lines, '</command_result>'].join('\n'))[0];
+  const pick = ({ exit_code, description, duration_ms, output, output_chars, output_chars_exact, output_mode, truncated }) =>
+    [exit_code, description, duration_ms, output, output_chars, output_chars_exact, output_mode, truncated];
+  const tail = ['duration_ms: 9', 'output_chars: 9000', 'output_chars_exact: true', 'output: retained tail', '', 'error: last line', '', 'exit_code: 0'];
+  assert.deepEqual(pick(parse(['host: a command: cat <<EOF', '', 'one', '', 'two', 'description: Write it', 'exit_code: 3', ...tail])),
+    [3, 'Write it', 9, 'error: last line\n\nexit_code: 0', 9000, true, 'tail', true]);
+  assert.deepEqual(pick(parse(['host: a command: x', '', 'description: Next chunk', 'exit_code: 3', ...tail])).slice(0, 3), [3, 'Next chunk', 9]);
+  assert.deepEqual(pick(parse(['host: a command: x', 'exit_code: 0', 'duration_ms: 9', '', 'error: output, not a header'])),
+    [0, '', 9, 'error: output, not a header', undefined, undefined, undefined, undefined]);
+  const partial = parse(['host: a command: x', 'duration_ms: 9', 'output_chars: 40', 'output_chars_exact: false', 'output: partial (total unknown)', '', 'seen ', '']);
+  assert.deepEqual([partial.output, partial.output_chars_exact, partial.output_mode, partial.truncated], ['seen \n', false, 'partial', true]);
+  assert.equal(parse(['host: a command: x', 'duration_ms: 9', 'output_chars: 0', 'output_chars_exact: true', '', '(no output)']).output, '');
+  const step = sem.wakeStepTrace(parse(['host: a command: x', 'exit_code: 0', ...tail]));
+  assert.deepEqual([step.status, step.command, step.output_chars, step.output_chars_exact, step.output_mode, step.truncated, step.output.length],
+    ['done', 'x', 9000, true, 'tail', true, 30]);
+  const [monitor] = sem.parseCommandResults('<monitor_result id="m" state="completed">\nhost: a source: command target: tail -f log\nevents: 2\n</monitor_result>');
+  assert.equal(monitor.command, 'tail -f log');
+});
+
+test('a wake never replaces the command or output its launch already holds', () => {
+  const launch = { name: 'run_terminal_command', child_id: 'j', background: true, status: 'running', command: 'make\nmake check', output: 'the whole output' };
+  const wake = { role: 'user', auto: true, content: '<command_result id="j" state="completed">\nhost: a command: make\nexit_code: 0\nduration_ms: 9\noutput_chars: 900\noutput_chars_exact: true\noutput: retained tail\n\noutput\n</command_result>' };
+  sem.foldAutoCommandResults([{ role: 'assistant', tools: [launch] }, wake]);
+  assert.deepEqual([launch.status, launch.command, launch.output, launch.output_chars], ['done', 'make\nmake check', 'the whole output', undefined]);
+});
+
+const taskText = (id, text, { state = 'completed', generation = '' } = {}) => `<task id="${id}" state="${state}">${generation && `<task_generation>${generation}</task_generation>`}\n<task_result>\n${text}\n</task_result>\n</task>`;
+const commandText = (id, output, chars) => `<command_result id="${id}" state="completed">\nhost: a command: make\nexit_code: 0\nduration_ms: 9\noutput_chars: ${chars}\noutput_chars_exact: true\noutput: retained tail\n\n${output}\n</command_result>`;
+function chat(...messages) {
+  const { projectAssistantSegments, projectAutoSteps, messageProjectionKey } = require('../../static/chat/traces/rows.js');
+  const list = messages.map((msg, i) => ({ id: `m${i}`, ...(typeof msg === 'string' ? { role: 'user', auto: true, content: msg }
+    : Array.isArray(msg) ? { role: 'assistant', tools: msg.filter((item) => !item.type), segments: msg.map((item) => item.type ? item : { type: 'tool', id: item.id }) } : msg) }));
+  sem.foldAutoCommandResults(list);
+  const deps = { messages: list };
+  return { list, rows: (i) => projectAssistantSegments(list[i], list[i].segments, list[i].tools, deps),
+    steps: (i) => projectAutoSteps(list[i], deps), key: (i) => messageProjectionKey(list[i], deps) };
+}
+
+test('a result a script waited for is drawn after the script, whose other calls stay together', () => {
+  const join = { id: 'j', name: 'get_command_output', parent: 's', command_id: 'job', status: 'done', state: 'completed', output: 'ok' };
+  const { rows } = chat([{ id: 's', name: 'run_code', status: 'done' }, { id: 'r', name: 'read_file', parent: 's', status: 'done' }, join,
+    { ...join, id: 'again' }, { id: 'e', name: 'search_replace', parent: 's', status: 'done' }, { type: 'content', text: 'Done.' }]);
+  const drawn = rows(0);
+  assert.deepEqual(drawn.map((row) => row.trace?.id || row.result?.id || row.part.text), ['s', 'r', 'e', 'j', 'Done.']);
+  assert.deepEqual([drawn[3].type, drawn[3].segmentIndex, drawn[3].stepKey], ['delivery', 2, 'tool-j']);
+  assert.deepEqual(drawn[0].promotedCalls.map((trace) => trace.name), ['get_command_output', 'get_command_output'], 'the script still counts them');
+  assert.equal(drawn[1].promotedCalls, undefined);
+});
+
+test('a command is reported once, where it was first, with the fullest output any copy has', () => {
+  const launch = { id: 'l', name: 'run_terminal_command', background: true, command_id: 'job', status: 'done', state: 'completed', command: 'make\nmake check', description: 'Build' };
+  const join = { id: 'j', name: 'get_command_output', command_id: 'job', status: 'done', state: 'completed', output: 'x'.repeat(500), output_chars: 500, output_mode: 'full', execution_duration_ms: 7 };
+  const { rows, steps } = chat([launch, { type: 'delivery', text: commandText('job', 'xxx', 500) }], [join], commandText('job', 'xxx', 500));
+  const [started, first] = rows(0);
+  assert.equal(started.trace.startedOnly, true);
+  assert.equal(launch.startedOnly, undefined);
+  const [result] = first.results;
+  assert.deepEqual([result.output.length, result.output_mode, result.truncated, result.description, result.command, result.execution_duration_ms, result.stepKey],
+    [500, 'full', undefined, 'Build', 'make\nmake check', 7, 'wake-m0-d1-0']);
+  assert.deepEqual(rows(1), []);
+  assert.deepEqual(steps(2), []);
+});
+
+test('a live monitor event is never taken for a repeat', () => {
+  const event = '<monitor_event id="m" count="1">\nhost: a source: command target: tail\nevents: 1\n\nsame line\n</monitor_event>';
+  const { steps } = chat(event, event);
+  assert.deepEqual([steps(0).length, steps(1).length], [1, 1]);
+});
+
+test('an agent reports once a leg: by its generation, else by the leg and what it says', () => {
+  const spawn = (id) => ({ id, name: 'spawn_subagent', child_id: 'a', background: true, status: 'done', summary: 'Background task started' });
+  const join = { id: 'j', name: 'get_subagent_output', child_id: 'a', status: 'done', summary: 'Rea' };
+  const legacy = chat([spawn('s1')], taskText('a', 'Ready', { generation: 'g1' }), [join], [spawn('s2')], taskText('a', 'Ready'), taskText('a', 'Ready'));
+  assert.deepEqual([1, 4, 5].map((i) => legacy.steps(i).length), [1, 1, 0], 'the same words from a resumed agent are a new report');
+  assert.deepEqual(legacy.rows(2), [], 'a clipped wait repeats the report it is cut from');
+  const joinedFirst = chat([spawn('s1'), join], taskText('a', 'Ready', { generation: 'g1' }), [spawn('s2')], taskText('a', 'Ready', { generation: 'g1' }), taskText('a', 'Ready', { generation: 'g2' }));
+  assert.equal(joinedFirst.rows(0)[1].result.summary, 'Ready', 'the first row gets the whole report');
+  assert.deepEqual([1, 3, 4].map((i) => joinedFirst.steps(i).length), [0, 0, 1]);
+});
+
+test('an early wait and a launch look only at what came after them', () => {
+  const early = (id) => ({ id, name: 'get_subagent_output', child_id: 'a', status: 'done', preview: 'still running' });
+  const messages = [[early('w1')], taskText('a', 'One', { generation: 'g1' }), [early('w2')]];
+  const before = chat(...messages);
+  assert.deepEqual([before.rows(0)[0].trace.waitEnded, before.rows(2)[0].trace.waitEnded], [true, undefined]);
+  const after = chat(...messages, taskText('a', 'Two', { generation: 'g2' }));
+  assert.equal(after.rows(2)[0].trace.waitEnded, true);
+  assert.notEqual(before.key(2), after.key(2), 'the settled reply is drawn again');
+  assert.equal(before.key(0), after.key(0));
+});
+
+test('asking a command to stop does not hide what its launch knows', () => {
+  const launch = { id: 'l', name: 'run_terminal_command', background: true, command_id: 'job', status: 'interrupted', state: 'cancelled', error: 'cancelled' };
+  const kill = (preview) => ({ id: 'k', name: 'kill_command', command_id: 'job', status: 'done', preview });
+  const started = (from, preview) => chat([from, kill(preview)]).rows(0)[0].trace.startedOnly;
+  assert.equal(started(launch, 'stop requested'), undefined);
+  assert.equal(started(launch, 'already cancelled'), undefined);
+  assert.equal(started(launch, 'stopped'), true);
+  assert.equal(started({ ...launch, termination_confirmed: false }, 'stopped'), undefined);
+});
+
+test('a completion row: an agent only opens its chat, a command opens to its output', () => {
+  const { completionRowHtml } = require('../../static/themes/agent-report.js');
+  const deps = { escapeHtml: String, agentsRows: [{ id: 'a', status: 'completed', tool_counts: { grep: 2 } }], consoleTruncationNote: (trace) => trace.truncated ? '<i>kept the end</i>' : '' };
+  const [report] = sem.deliveryTraces(taskText('a', 'The whole report'));
+  const agent = completionRowHtml({ ...report, description: 'Audit' }, 'k', true, deps);
+  assert.match(agent, /is-agent-completion is-done" data-agent-report="a" data-step="k"/);
+  assert.match(agent, /Agent<.*“<[^>]*>Audit<\/span>”<.*is-done">done<.*data-open-agent="a".*Open&nbsp;›<.*data-agent-counts="a" data-generation="">Ran 2 greps</);
+  assert.doesNotMatch(agent, /data-step-toggle|chat-step-reveal|The whole report/);
+  const [wake] = sem.deliveryTraces(commandText('job', 'line', 900));
+  const command = completionRowHtml(wake, 'k', true, deps);
+  assert.match(command, /is-command-completion is-done is-open" data-execution="job" data-tool="run_terminal_command"/);
+  assert.match(command, /<button[^>]*data-step-toggle aria-expanded="true" title="make\nHost: a">.*Background command<.*make<.*finished<.*chat-completion-chev/s);
+  assert.match(command, /chat-step-reveal is-open">.*>line<\/pre><i>kept the end<\/i>/);
+  const bare = completionRowHtml({ name: 'run_code', backgroundResult: true, status: 'done', command: 'run_code: Compile', output: '' }, 'k', true, deps);
+  assert.match(bare, /<span class="chat-completion-line" title="Compile">.*>Compile</);
+  assert.doesNotMatch(bare, /data-step-toggle|chat-step-reveal|is-open/);
+  assert.match(completionRowHtml({ ...wake, exit_code: 2 }, 'k', false, deps), /is-failed" .*aria-expanded="false".*exit 2</s);
+  assert.equal(completionRowHtml({ name: 'monitor', backgroundResult: true, status: 'running' }, 'k', false, deps), '');
 });
 
 // Calls are changed in place as events arrive, so a kept signature may never be trusted by identity.
