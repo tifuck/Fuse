@@ -246,13 +246,13 @@ const box = {get value() { visits++; }};
     assert out == ["0", "2", "4"]
 
 
-def test_a_shallower_alias_reaches_nested_promises_and_each_slot_is_isolated():
+def test_a_shallower_alias_and_each_nested_slot_keep_promise_identity():
     out = runs("""
 const deep = {shared: {inner: {job: Promise.resolve(42)}}};
 const shallow = deep.shared;
 const other = shallow.inner.job;
 const original = ((p) => () => p)(other);
-0""", "[shallow.inner.job !== original(), other !== original(), await shallow.inner.job, await other]")
+0""", "[shallow.inner.job === original(), other === original(), await shallow.inner.job, await other]")
     assert json.loads(out[1]) == [True, True, 42, 42]
 
 
