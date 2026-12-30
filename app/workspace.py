@@ -1258,6 +1258,7 @@ CONNECTOR_FEATURES_VERSION = (1, 4, 0)
 # command without it.
 CONNECTOR_ENV_VERSION = (1, 10, 0)
 CONNECTOR_FILE_VERSION = (1, 19, 0)
+CONNECTOR_EDIT_GUARD_VERSION = (1, 20, 0)
 
 
 def _parse_version(text: str) -> tuple[int, ...]:
@@ -1265,10 +1266,15 @@ def _parse_version(text: str) -> tuple[int, ...]:
     return tuple(int(p) for p in parts) + (0,) * (3 - len(parts)) if parts else (0, 0, 0)
 
 
-def _file_protocol(user_id, host_id) -> bool:
+def _file_protocol(user_id, host_id, *, guarded: bool = False) -> bool:
     from . import agent_hub
 
-    return _parse_version(agent_hub.connector_version(user_id, host_id)) >= CONNECTOR_FILE_VERSION
+    version = _parse_version(agent_hub.connector_version(user_id, host_id))
+    if guarded and version < CONNECTOR_EDIT_GUARD_VERSION:
+        need = '.'.join(map(str, CONNECTOR_EDIT_GUARD_VERSION))
+        raise WorkspaceError(f"replaceLines needs connector {need} or newer to check for concurrent edits. "
+                             "Nothing was written; retry after the connector updates.")
+    return version >= CONNECTOR_FILE_VERSION
 
 
 async def _agent_version(user_id, host_id) -> tuple[int, ...]:
@@ -3684,12 +3690,14 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
         existed = old_size = None
         from .permissions import in_fuse_temp
 
-        receipt_requested = _file_protocol(user_id, host_id)
+        receipt_requested = _file_protocol(user_id, host_id, guarded=expected_sha256 is not None)
         payload = {"path": path, "content": content}
         if receipt_requested:
             payload["receipt"] = True
-        # Fuse temp directories still need the private-parent ownership checks.
-        probe = not receipt_requested or in_fuse_temp(path, windows) or expected_sha256 is not None
+        if expected_sha256 is not None:
+            payload["expected_sha256"] = expected_sha256
+        # A guarded edit never creates a parent or a missing file.
+        probe = expected_sha256 is None and (not receipt_requested or in_fuse_temp(path, windows))
         info = await _agent_probe_file(user_id, host_id, path, windows=windows) if probe else None
         if info is not None:
             if info.get("kind") == "dir":
@@ -3698,14 +3706,6 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
             old_size = info.get("size")
             if info.get("parent") == "dmiss":
                 await _agent_mkdir_parent(user_id, host_id, path, windows=windows)
-        if expected_sha256 is not None:
-            if expected_sha256 == hashlib.sha256(b"").hexdigest():
-                if info is None or info.get("kind") != "file" or info.get("size") != 0:
-                    raise _changed_during_edit(path)
-            else:
-                current, _ = await _read_raw(user_id, host_id, alias, {"path": path}, root, windows=windows, max_chars=_RAW_READ_MAX)
-                if hashlib.sha256(current.encode("utf-8", "surrogatepass")).hexdigest() != expected_sha256:
-                    raise _changed_during_edit(path)
 
         async def attempt() -> dict:
             try:
@@ -3720,7 +3720,11 @@ async def _write(user_id, host_id, alias, args, root, *, windows: bool = False):
 
         data = await attempt()
         if not data.get("ok"):
+            if "changed during edit" in str(data.get("error") or "").lower():
+                raise _changed_during_edit(path)
             base = _agent_error(data, "write failed")
+            if expected_sha256 is not None:
+                raise base
             refined = await _refine_mutation_error(data, base, user_id, host_id, path, windows=windows, write=True)
             # Nothing was written when the parent is missing; creating it and
             # writing once more is not a blind retry of an uncertain mutation.
@@ -3839,15 +3843,13 @@ async def _replace(user_id, host_id, alias, args, root, *, windows: bool = False
     if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
         expected_sha256 = None
     if await _is_agent(user_id, host_id):
-        if expected_sha256 is not None:
-            current, _ = await _read_raw(user_id, host_id, alias, {"path": path}, root, windows=windows, max_chars=_RAW_READ_MAX)
-            if hashlib.sha256(current.encode("utf-8", "surrogatepass")).hexdigest() != expected_sha256:
-                raise _changed_during_edit(path)
         if multi and len(edits) > 1 and not await _connector_supports(user_id, host_id, "multi_edit"):
             raise await _outdated_connector(user_id, host_id, "Several edits in one call")
         payload: dict = {"path": path}
-        if _file_protocol(user_id, host_id):
+        if _file_protocol(user_id, host_id, guarded=expected_sha256 is not None):
             payload["receipt"] = True
+        if expected_sha256 is not None:
+            payload["expected_sha256"] = expected_sha256
         if multi and len(edits) > 1:
             payload["edits"] = [{"old_string": o, "new_string": n, "replace_all": a} for o, n, a in edits]
         else:

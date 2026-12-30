@@ -1,5 +1,6 @@
 """Wire round trips and integrity checks, using the in-memory connector."""
 import asyncio
+import hashlib
 import json
 
 import pytest
@@ -65,6 +66,35 @@ def test_mutations_use_the_writers_receipt_without_a_shell_or_reread(agent_host,
     assert "was 100 bytes" in call(agent_host, "write_file", path="file", content="abc")[0]
     assert "2: new" in call(agent_host, "search_replace", path="file", old_string="old", new_string="new")[0]
     assert [(op, args["receipt"]) for op, args in agent_host.connector.calls] == [("write", True), ("replace", True)]
+
+
+@pytest.mark.parametrize('version', ['1.19.0', '1.20.0'])
+@pytest.mark.parametrize('op, body, end', [('write', '', 0), ('replace', 'é\r\nold\r\n', 1)])
+def test_replace_lines_checks_the_version_at_the_connector(agent_host, monkeypatch, version, op, body, end):
+    from tests.core.tools.test_code_mode import one_round
+
+    monkeypatch.setattr(agent_hub, 'connector_version', lambda uid, hid: version)
+    path = put(agent_host, 'file', body)
+    page = dict(text=body, identity='v1', cursor=len(body.encode()), eof=True)
+    agent_host.connector.overrides['read'] = {'ok': True, 'out': json.dumps(page)}
+
+    def concurrent_edit(args):
+        put(agent_host, 'file', 'other\n' + body)
+        if args.get('expected_sha256') != hashlib.sha256(agent_host.fs.read(path)).hexdigest():
+            return {'ok': False, 'error': 'file changed during edit; read it again'}
+        raise AssertionError('accepted stale edit')
+
+    agent_host.connector.overrides[op] = concurrent_edit
+    text, _, _ = one_round(agent_host, f"await replaceLines('file', 1, {end}, 'new')")
+    if version == '1.19.0':
+        assert 'needs connector 1.20.0' in text and 'changed between' not in text
+        assert [name for name, _ in agent_host.connector.calls] == ['exec', 'read', 'exec']
+        assert agent_host.fs.read(path) == body.encode()
+    else:
+        assert 'changed on disk' in text
+        assert [name for name, _ in agent_host.connector.calls] == ['exec', 'read', 'exec', op]
+        assert agent_host.connector.calls[-1][1]['expected_sha256'] == hashlib.sha256(body.encode()).hexdigest()
+        assert agent_host.fs.read(path) == ('other\n' + body).encode()
 
 
 def test_binary_reads_overlap_after_probing_and_keep_order(agent_host, monkeypatch):

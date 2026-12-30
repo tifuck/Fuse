@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log"
@@ -69,8 +70,10 @@ func writeFileAtomicInfo(path, content string, max int, expected os.FileInfo, re
 	if expected != nil && !sameVersion(expected, original) {
 		return fmt.Errorf("file changed during edit; read it again")
 	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
+	if expected == nil {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
 	}
 	pin, err := pinDir(dir)
 	if err != nil {
@@ -383,32 +386,24 @@ func applyEdit(text string, e fileEdit) (string, int, error) {
 	return strings.Replace(text, oldUse, newUse, 1), 1, nil
 }
 
-func replaceEdits(path string, edits []fileEdit) (string, error) {
-	return replaceEditsResult(path, edits, false)
-}
-
-func replaceEditsResult(path string, edits []fileEdit, receipt bool) (string, error) {
-	if len(edits) < 1 || len(edits) > 100 {
-		return "", fmt.Errorf("edits must contain 1 to 100 items")
-	}
-	path = expandHome(path)
+func readEditBase(path, guard string) (string, os.FileInfo, error) {
 	before, err := os.Lstat(path)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !before.Mode().IsRegular() {
-		return "", fmt.Errorf("edit target must be a regular file")
+		return "", nil, fmt.Errorf("edit target must be a regular file")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	// File.Stat captures the file ID from this handle, not a later lookup
 	// of a Windows path that may already name a replacement.
 	opened, err := f.Stat()
 	if err != nil || !sameVersion(before, opened) {
 		f.Close()
-		return "", fmt.Errorf("file changed during edit; read it again")
+		return "", nil, fmt.Errorf("file changed during edit; read it again")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, editFileMax+1))
 	// Close before publishing: Go opens files on Windows without
@@ -416,14 +411,33 @@ func replaceEditsResult(path string, edits []fileEdit, receipt bool) (string, er
 	// process still holds open fails with "Access denied".
 	f.Close()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if len(data) > editFileMax {
-		return "", fmt.Errorf("file too large to edit (maximum %d bytes); apply the change with run_terminal_command", editFileMax)
+		return "", nil, fmt.Errorf("file too large to edit (maximum %d bytes); apply the change with run_terminal_command", editFileMax)
+	}
+	if guard != "" && fmt.Sprintf("%x", sha256.Sum256(data)) != guard {
+		return "", nil, fmt.Errorf("file changed during edit; read it again")
 	}
 	text := string(data)
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return "", fmt.Errorf("file is not UTF-8 text")
+		return "", nil, fmt.Errorf("file is not UTF-8 text")
+	}
+	return text, opened, nil
+}
+
+func replaceEdits(path string, edits []fileEdit) (string, error) {
+	return replaceEditsResult(path, edits, false, "")
+}
+
+func replaceEditsResult(path string, edits []fileEdit, receipt bool, guard string) (string, error) {
+	if len(edits) < 1 || len(edits) > 100 {
+		return "", fmt.Errorf("edits must contain 1 to 100 items")
+	}
+	path = expandHome(path)
+	text, opened, err := readEditBase(path, guard)
+	if err != nil {
+		return "", err
 	}
 	total := 0
 	for i, e := range edits {

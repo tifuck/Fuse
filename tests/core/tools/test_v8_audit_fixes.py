@@ -114,6 +114,8 @@ def test_custom_serializers_use_original_receiver_and_key_once(repl):
     assert repl("({text:'x\\ny', toJSON() {return 7}})")['value'] == '7'
     result = repl('let n = 0; ({toJSON(){n++; return this}, x:Promise.resolve(8)})')
     assert json.loads(result['value']) == {'x': 8} and repl('n')['value'] == '1'
+    result = repl('let seen = 0; ({get toJSON(){seen++; return function(){return this}}, x:7})')
+    assert json.loads(result['value']) == {'x': 7} and repl('seen')['value'] == '1'
 
 
 def test_preview_does_not_split_surrogates(repl):

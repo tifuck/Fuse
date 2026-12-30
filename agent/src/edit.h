@@ -18,7 +18,7 @@ int write_file_atomic_info(const char *path, const char *content, long max, cons
 int write_file_atomic_limit(const char *path, const char *content, long max, const struct stat *expected);
 int file_version_matches_at(int dfd, const char *name, const struct stat *expected);
 mode_t current_umask(void);
-int load_whole(const char *path, char **buf, size_t *len);
+int load_whole(const char *path, char **buf, size_t *len, struct stat *version, const char *expected_sha256);
 char *crlf_expand(const char *s, size_t n);
 int apply_edit(char **bufp, size_t *lenp, const char *old, const char *newv, int all,
                long *reps_out, char *why, size_t whylen);

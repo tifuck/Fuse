@@ -1,5 +1,6 @@
 /* Fuse connector: write-side filesystem ops (atomic writes, exact edits). */
 #include <fcntl.h>
+#include <openssl/evp.h>
 #include <pthread.h>
 #include <sys/random.h>
 #include <sys/stat.h>
@@ -256,12 +257,12 @@ int write_file_atomic(const char *path, const char *content) {
     return write_file_atomic_limit(path, content, WRITE_FILE_MAX, NULL);
 }
 
-int load_whole(const char *path, char **buf, size_t *len) {
+int load_whole(const char *path, char **buf, size_t *len, struct stat *version, const char *expected_sha256) {
     char expanded[PATH_MAX];
     if (expand_home(path, expanded, sizeof(expanded)) != 0) return -1;
     path = expanded;
     /* Non-blocking open + regular-file check: a FIFO must not hang a worker. */
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -1;
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
@@ -306,6 +307,23 @@ int load_whole(const char *path, char **buf, size_t *len) {
         return -1;
     }
     fclose(f);
+    if (expected_sha256) {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int n;
+        char hex[65];
+        if (EVP_Digest(p, (size_t)sz, digest, &n, EVP_sha256(), NULL) != 1 || n != 32) {
+            free(p);
+            errno = EIO;
+            return -1;
+        }
+        for (unsigned int i = 0; i < n; i++) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+        if (strcmp(hex, expected_sha256) != 0) {
+            free(p);
+            errno = ESTALE;
+            return -1;
+        }
+    }
+    if (version) *version = st;
     *buf = p;
     *len = (size_t)sz;
     return 0;

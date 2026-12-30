@@ -520,8 +520,9 @@ neighbouring lines until it is unique (a file that changed fails, never takes
 the text in the wrong place), so the old text is never written out. An edit whose old and new text are identical is skipped, not refused,
 and errors keep the edit numbers of the model's own list. When the code throws
 after calls finished, their results stay in the REPL global `lastCalls` (up to
-`LAST_CALLS_CHARS` of values) until a later run succeeds, and the error says
-so, so the retry reuses them instead of calling again. `$` and `sh` treat exit 1 from grep, rg,
+`LAST_CALLS_CHARS` of serialized replies) until a later run succeeds. Both
+`lastCalls` and the fallback shown when a snippet returns nothing and logs
+nothing keep completion order and mark entries omitted for size. `$` and `sh` treat exit 1 from grep, rg,
 diff or test as no match, not a failure. `sh(…)` takes `$`'s chained options (`.nothrow()`, `.cwd()`, `.timeout()`,
 `.host()`, `.env()`, `.lines()`, `.json()`) and still resolves to the output text: it starts one tick later, so
 they land first (models wrote `sh(…).nothrow()`). `$` also has `.background()`. `nothrow` travels with the call
@@ -926,6 +927,12 @@ original request and response shapes.
   server still resolves and vets the destination and parses the response.
   Only a complete, unambiguous HTTP/1.1 response with a known length can
   return a socket to the same session, hostname, pinned address and proxy.
+
+From **1.20.0**, `replaceLines` sends `expected_sha256` on `replace` (and
+`write` for an empty file). The connector checks the original bytes under its
+mutation lock and checks the opened file's version again before publishing.
+Older connectors cannot enforce that guard, so `replaceLines` refuses the
+mutation until they update. Ordinary writes and edits do not need the flag.
 
 Bump `agent/VERSION`, then `make -C agent dist` builds every SKU into
 `agent/dist`, which Fuse serves: Linux amd64, Linux arm64 (needs

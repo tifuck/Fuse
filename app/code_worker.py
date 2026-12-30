@@ -693,10 +693,9 @@ const helpers = (run, shells) => {
     });
     const label = bad === undefined ? subject(typeof root === "string" ? root : sent) : "";
     if (bad !== undefined) {
-      const host = plain(args) && !isThenable(args.host) ? args.host : undefined;
-      raw = JSON.stringify(host === undefined ? {unawaited: true} : {host, unawaited: true});
+      raw = JSON.stringify({host: sent.host, unawaited: true});
     }
-    const hint = raw?.length > %ARG_CHARS% ? JSON.stringify({host: plain(args) ? args.host : undefined}) : "";
+    const hint = raw?.length > %ARG_CHARS% ? JSON.stringify({host: sent.host}) : "";
     const rawReply = await issue(st, name, raw, hint, slot);
     const reply = JSON.parse(rawReply);
     if (bad !== undefined) throw new TypeError(`${name}: ${bad} is an unawaited Promise; await it first`);
@@ -869,18 +868,11 @@ const helpers = (run, shells) => {
     const done = {ok: true, from: start, to: start + fresh.length - 1};
     if (before === after) return done;
     const guard = readMeta.sha256 ? {_expected_sha256: readMeta.sha256} : {};
-    if (before === "") {
-      try {
-        await send("write_file", Object.assign({path, content: after}, writeOptions(opts), guard));
-      } catch (e) {
-        throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " changed between its read and its edit (another "
-          + "edit in flight? await each edit before the next): " + String(e.message).split("\n")[0]);
-      }
-      return done;
-    }
     try {
-      await send("search_replace", Object.assign({path, old_string: before, new_string: after}, writeOptions(opts), guard));
+      if (before === "") await send("write_file", Object.assign({path, content: after}, writeOptions(opts), guard));
+      else await send("search_replace", Object.assign({path, old_string: before, new_string: after}, writeOptions(opts), guard));
     } catch (e) {
+      if (String(e.message).includes("replaceLines needs connector")) throw e;
       throw new Error("replaceLines " + path + ": lines " + start + "-" + end + " changed between its read and its edit (another "
         + "edit in flight? await each edit before the next): " + String(e.message).split("\n")[0]);
     }
@@ -1177,19 +1169,19 @@ const __fuse_held = (list) => JSON.stringify(JSON.parse(list).flatMap((n) => {
 }));
 
 const hasWork = (v, depth) => isThenable(v) || v instanceof ShellOutput || (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v)));
-const resolveNested = async (v, depth = 0, key = "", projected = false) => {
+const resolveNested = async (v, depth = 0, key = "", receiver = null) => {
   if (isThenable(v)) v = await v;
   v = flat(v);
   if (depth >= NESTED_DEPTH || !(Array.isArray(v) || plain(v))) return v;
   // A serializer needs its original receiver, including non-enumerable state.
   // Snapshot its output at the same depth, without calling it again if it returned this.
-  const custom = !projected && "toJSON" in v;
-  const serialize = custom ? v.toJSON : undefined;
-  if (typeof serialize === "function") {
+  const custom = "toJSON" in v;
+  const serialize = custom && receiver !== v ? v.toJSON : undefined;
+  if (!receiver && typeof serialize === "function") {
     let result;
     try { result = serialize.call(v, key); }
     catch (e) { throw new TypeError("the return value is not JSON-serializable: " + e); }
-    const snapshot = await resolveNested(result, depth, key, true);
+    const snapshot = await resolveNested(result, depth, key, v);
     return {toJSON: () => snapshot};
   }
   // Inspect and render the same snapshot: a getter may have side effects even when it returns no promise.
@@ -1197,12 +1189,9 @@ const resolveNested = async (v, depth = 0, key = "", projected = false) => {
     const items = v.slice();
     return items.some((x) => hasWork(x, depth + 1)) ? Promise.all(items.map((x, i) => resolveNested(x, depth + 1, String(i)))) : items;
   }
-  if (plain(v)) {
-    const entries = custom ? Object.keys(v).map((k) => [k, k === "toJSON" ? serialize : v[k]]) : Object.entries(v);
-    if (!entries.some(([, x]) => hasWork(x, depth + 1))) return Object.fromEntries(entries);
-    return Object.fromEntries(await Promise.all(entries.map(async ([k, x]) => [k, await resolveNested(x, depth + 1, k)])));
-  }
-  return v;
+  const entries = custom ? Object.keys(v).map((k) => [k, k === "toJSON" ? serialize : v[k]]) : Object.entries(v);
+  if (!entries.some(([, x]) => hasWork(x, depth + 1))) return Object.fromEntries(entries);
+  return Object.fromEntries(await Promise.all(entries.map(async ([k, x]) => [k, await resolveNested(x, depth + 1, k)])));
 };
 
 const settle = async (v, h, run, budget, part) => {

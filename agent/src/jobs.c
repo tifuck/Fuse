@@ -402,17 +402,31 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
             send_res(t, id, 1, 0, out, "", "");
         return;
     }
+    const char *guard = cJSON_GetObjectItemCaseSensitive(msg, "expected_sha256") ? json_cstr(msg, "expected_sha256", "") : NULL;
     if (strcmp(op, "write") == 0) {
         const char *path = json_cstr(msg, "path", "");
         const char *content = json_cstr(msg, "content", "");
         off_t old_size;
-        int wr = write_file_atomic_info(path, content, WRITE_FILE_MAX, NULL, &old_size);
+        struct stat before;
+        if (guard) {
+            char *prior;
+            size_t len;
+            if (load_whole(path, &prior, &len, &before, guard) != 0) {
+                send_res(t, id, 0, 1, "", "", "file changed during edit; read it again");
+                return;
+            }
+            free(prior);
+        }
+        int wr = write_file_atomic_info(path, content, WRITE_FILE_MAX, guard ? &before : NULL, &old_size);
         if (wr != 0) {
             char why[256];
             if (wr == -2)
                 snprintf(why, sizeof(why), "write failed: %s; the file may now be partially written, read it before retrying",
                          strerror(errno));
-            else if (errno == EFBIG)
+            else if (errno == ESTALE) {
+                send_res(t, id, 0, 1, "", "", "file changed during edit; read it again");
+                return;
+            } else if (errno == EFBIG)
                 snprintf(why, sizeof(why), "content exceeds %ld bytes; split the write", WRITE_FILE_MAX);
             else if (errno == EINVAL)
                 snprintf(why, sizeof(why), "write target must be a regular file");
@@ -479,8 +493,12 @@ static void handle_job_impl(struct tls *t, cJSON *msg, struct job *job) {
             send_res(t, id, 0, 1, "", "", "edits must contain 1 to 100 items");
             return;
         }
-        if (load_whole(path, &buf, &len) != 0) {
+        if (load_whole(path, &buf, &len, &before, guard) != 0) {
             char why[288];
+            if (errno == ESTALE) {
+                send_res(t, id, 0, 1, "", "", "file changed during edit; read it again");
+                return;
+            }
             if (errno == EFBIG)
                 snprintf(why, sizeof(why),
                          "file too large to edit (maximum %ld bytes); apply the change with run_terminal_command",

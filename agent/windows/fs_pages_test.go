@@ -91,6 +91,37 @@ func TestReadPageLimits(t *testing.T) {
 	}
 }
 
+func TestGuardedMutations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	write := map[string]any{"receipt": true, "content": "abc", "expected_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+	replace := map[string]any{"receipt": true, "old": "abc", "new": "d", "expected_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+	stale := func(op string, args map[string]any) {
+		t.Helper()
+		if r := fileJob(t, path, op, args); r.OK || !strings.Contains(r.Error, "changed during edit") {
+			t.Fatalf("stale %s: %+v", op, r)
+		}
+	}
+	stale("write", write)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("guarded write created missing file")
+	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	filePayload(t, fileJob(t, path, "write", write))
+	stale("write", write)
+	if r := filePayload(t, fileJob(t, path, "replace", replace)); r["sample"] != "d" {
+		t.Fatal(r)
+	}
+	if err := os.WriteFile(path, []byte("extra\nabc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stale("replace", replace)
+	if data, err := os.ReadFile(path); err != nil || string(data) != "extra\nabc" {
+		t.Fatal("concurrent change lost")
+	}
+}
+
 func TestMutationReceipts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "new", "file")
 	write := func(content string) map[string]any {

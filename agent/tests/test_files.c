@@ -135,6 +135,29 @@ static void mutation_receipts(const char *dir) {
     assert(!unlink(path) && !rmdir(sub));
 }
 
+static void guarded_edits(const char *path) {
+    const char *write = "{\"op\":\"write\",\"receipt\":true,\"content\":\"abc\",\"expected_sha256\":"
+                        "\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}";
+    const char *replace = "{\"op\":\"replace\",\"receipt\":true,\"old\":\"abc\",\"new\":\"d\",\"expected_sha256\":"
+                          "\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}";
+    char out[64];
+    file_job(path, write, NULL, "changed during edit");
+    assert(access(path, F_OK) == -1 && errno == ENOENT);
+    assert(write_file_atomic(path, "") == 0);
+    cJSON_Delete(file_job(path, write, NULL, NULL));
+    file_job(path, write, NULL, "changed during edit");
+    cJSON_Delete(file_job(path, replace, NULL, NULL));
+    assert(read_file_slice(path, 1, 1, out, sizeof(out)) == 0 && !strcmp(out, "d"));
+    assert(write_file_atomic(path, "extra\nabc") == 0);
+    file_job(path, replace, NULL, "changed during edit");
+    assert(read_file_slice(path, 1, 2, out, sizeof(out)) == 0 && !strcmp(out, "extra\nabc"));
+    assert(write_file_atomic(path, "") == 0);
+    save_on_sync = path;
+    file_job(path, write, NULL, "changed during edit");
+    assert(!save_on_sync && read_file_slice(path, 1, 1, out, sizeof(out)) == 0 && !strcmp(out, "editor save"));
+    assert(unlink(path) == 0);
+}
+
 static void linked_edits(const char *dir) {
     char a[PATH_MAX], b[PATH_MAX], out[128];
     snprintf(a, sizeof(a), "%s/link-a", dir);
@@ -165,6 +188,7 @@ int main(void) {
     snprintf(path, sizeof(path), "%s/file", dir);
     snprintf(link, sizeof(link), "%s/link", dir);
     read_pages(path);
+    guarded_edits(path);
     mutation_receipts(dir);
     assert(write_file_atomic(path, "original") == 0);
     struct stat original;
@@ -234,7 +258,7 @@ int main(void) {
     assert(fclose(f) == 0);
     char *whole = NULL;
     size_t len = 0;
-    assert(load_whole(path, &whole, &len) != 0);
+    assert(load_whole(path, &whole, &len, NULL, NULL) != 0);
     assert(read_file_slice(path, 1, 10, out, sizeof(out)) != 0);
     file_job(path, "{\"op\":\"read\",\"page\":true}", NULL, "not UTF-8");
     /* File jobs release their reservation, including cancelled queued writes. */
@@ -347,14 +371,14 @@ int main(void) {
     assert(fclose(f) == 0);
     whole = NULL;
     len = 0;
-    assert(load_whole(path, &whole, &len) != 0);
+    assert(load_whole(path, &whole, &len, NULL, NULL) != 0);
     assert(errno == EFBIG);
     /* A file inside the edit ceiling loads whole and is editable end to end. */
     f = fopen(path, "wb");
     assert(f);
     for (int i = 0; i < 400001; i++) assert(fputc('y', f) != EOF);
     assert(fclose(f) == 0);
-    assert(load_whole(path, &whole, &len) == 0);
+    assert(load_whole(path, &whole, &len, NULL, NULL) == 0);
     assert(len == 400001);
     free(whole);
     assert(write_file_atomic(path, "final\n") == 0);
@@ -473,7 +497,7 @@ int main(void) {
         file_job(fifo, "{\"op\":\"read\",\"page\":true}", NULL, "regular file");
         char *buf = NULL;
         size_t blen = 0;
-        assert(load_whole(fifo, &buf, &blen) != 0);
+        assert(load_whole(fifo, &buf, &blen, NULL, NULL) != 0);
         assert(unlink(fifo) == 0);
     }
     /* Output bytes become valid UTF-8 JSON: good sequences pass, a stray
@@ -527,7 +551,7 @@ int main(void) {
     char *grown = NULL;
     size_t grown_len = 0;
     grow_after_ftell = path;
-    assert(load_whole(path, &grown, &grown_len) == -1 && errno == EAGAIN);
+    assert(load_whole(path, &grown, &grown_len, NULL, NULL) == -1 && errno == EAGAIN);
     assert(!grow_after_ftell && !grown);
     assert(unlink(link) == 0);
     assert(unlink(path) == 0);

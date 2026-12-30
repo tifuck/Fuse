@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -279,6 +280,11 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 	if op == "cancel" {
 		return
 	}
+	guard, _ := msg["expected_sha256"].(string)
+	if _, guarded := msg["expected_sha256"]; guarded && len(guard) != 64 {
+		s.sendRes(id, false, 1, "", "", "invalid edit digest")
+		return
+	}
 	switch op {
 	case "exec", "exec_stream":
 		stream := op == "exec_stream"
@@ -411,8 +417,22 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 		// As with read_binary, never clip encoded JSON at outCap.
 		s.sendResult(jobRes{V: 1, T: "res", ID: id, OK: true, Out: out, TerminationConfirmed: true})
 	case "write":
+		path := jsonStr(msg, "path", "")
+		var before os.FileInfo
+		if guard != "" {
+			var err error
+			_, before, err = readEditBase(expandHome(path), guard)
+			if err != nil {
+				s.sendRes(id, false, 1, "", "", "file changed during edit; read it again")
+				return
+			}
+		}
 		var receipt writeReceipt
-		if err := writeFileAtomicInfo(jsonStr(msg, "path", ""), jsonStr(msg, "content", ""), writeFileMax, nil, &receipt); err != nil {
+		if err := writeFileAtomicInfo(path, jsonStr(msg, "content", ""), writeFileMax, before, &receipt); err != nil {
+			if guard != "" {
+				s.sendRes(id, false, 1, "", "", err.Error())
+				return
+			}
 			s.sendRes(id, false, 1, "", err.Error(), "write failed")
 			return
 		}
@@ -484,7 +504,7 @@ func (h *jobHub) run(s *session, msg map[string]any) {
 		} else {
 			edits = []fileEdit{{jsonStr(msg, "old", ""), jsonStr(msg, "new", ""), jsonBool(msg)}}
 		}
-		msgOut, err := replaceEditsResult(jsonStr(msg, "path", ""), edits, jsonFlag(msg, "receipt"))
+		msgOut, err := replaceEditsResult(jsonStr(msg, "path", ""), edits, jsonFlag(msg, "receipt"), guard)
 		if err != nil {
 			s.sendRes(id, false, 1, "", "", err.Error())
 			return
