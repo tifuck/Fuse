@@ -101,7 +101,7 @@ def _search_status(data: dict, op: str) -> list[str]:
     code = data.get("exit")
     out = str(data.get("out") or "")
     err = str(data.get("err") or "")
-    detail = f"{err}\n{data.get('error') or ''}\n{out}"
+    detail = f"{err}\n{data.get('error') or ''}"
     if data.get("timed_out"):
         return [
             f"({op} timed out after {_GREP_TIMEOUT}s; results are partial. Narrow path, include, or pattern.)"
@@ -179,7 +179,7 @@ def _relative_line(line: str, root: str, *, windows: bool) -> str:
 # A content line is path:N:text (match) or path-N-text (context). Either
 # separator can also sit inside the file name or the text, so every place
 # one fits is a possible end of the path.
-_GREP_LINE_SPLIT = re.compile(r"(?=([:-])(\d+)\1)")
+_GREP_LINE_SPLIT = re.compile(r"(?=([:-])([0-9]{1,12})\1)")
 
 
 def _grep_line_parses(line: str) -> list[tuple[str, int, bool]]:

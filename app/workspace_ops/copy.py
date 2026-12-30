@@ -399,11 +399,12 @@ class _SshDest:
         self.old_size = getattr(self.attrs, "size", None) if self.attrs is not None else None
         paths = ntpath if self.leg.windows else posixpath
         parent = paths.dirname(path)
-        self.tmp = paths.join(parent, f".fuse-copy-{uuid4().hex[:16]}.part")
+        tmp = paths.join(parent, f".fuse-copy-{uuid4().hex[:16]}.part")
         mode = (self.attrs.permissions & 0o777) if self.attrs is not None else 0o666
         for attempt in (0, 1):
             try:
-                self.handle = await self.sftp.open(self.tmp, "xb", attrs=asyncssh.SFTPAttrs(permissions=mode))
+                self.handle = await self.sftp.open(tmp, "xb", attrs=asyncssh.SFTPAttrs(permissions=mode))
+                self.tmp = tmp
                 break
             except Exception as exc:
                 if ws._sftp_transport_error(exc):
@@ -712,6 +713,7 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     committing = False
     unconfirmed = set()
     digest = hashlib.sha256()
+    sha = None
     copied = 0
     try:
         async with asyncio.timeout(COPY_DEADLINE_S), _copy_slots:
@@ -768,6 +770,8 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
                             await flush(block)
                         if not live():
                             break
+                    else:
+                        sha = digest.hexdigest()
                 if pending and live():
                     await flush(bytes(pending))
                 if live() and copied != size:
@@ -805,7 +809,6 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
             await asyncio.wait({cleanup}, timeout=ABORT_S * 3)
             raise
 
-    sha = digest.hexdigest()
     head = f"Copied {_base_name(src.path, src.windows)} ({_human(size)}, sha256 {sha}) from {src.alias}:{src.path}"
     if not committed:
         status = "No confirmed copy of" if unconfirmed else "Did not copy"
@@ -814,7 +817,8 @@ async def _copy(src: _Leg, args: dict, *, user_id, mode, bound_host_id, bound_cw
     text = "\n".join(lines)
     rec = {
         "name": "copy_file", "status": "done" if not errors else "error", "host": src.alias, "host_id": src.host_id,
-        "cwd": src.root, "path": src.path, "to_host": aliases, "bytes": size, "sha256": sha,
+        "cwd": src.root, "path": src.path, "to_host": aliases, "bytes": size,
+        **({"sha256": sha} if sha is not None else {}),
         "dests": [{"host": w.leg.alias, "path": w.leg.path, "status": "error" if id(w) in errors else "done",
                    **({"error": errors[id(w)][:400]} if id(w) in errors else _destination_state(w))}
                   for w in writers],

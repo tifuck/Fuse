@@ -586,11 +586,11 @@ def test_a_connector_edit_shows_its_lines_only_when_their_place_is_proven(agent_
     assert rec["status"] == "done" and agent_host.fs.read(path).endswith(b"x\nnew\n")
     assert "2: new" not in body and "@@" not in body and "+new" in body
 
-    # Text this long is not in the file twice: a long file still shows its line.
+    # Even a long replacement cannot prove its location from just the first page.
     long = "a line of code that nobody writes twice in one file"
     put(agent_host, "big.txt", "a\nold\n" + "x\n" * 2500)
     body, _ = call(agent_host, "search_replace", path="big.txt", old_string="old", new_string=long)
-    assert f"2: {long}" in body
+    assert f"2: {long}" not in body and f"+{long}" in body
 
 
 def test_a_directory_named_agents_md_does_not_hide_claude_md(ssh_host):
