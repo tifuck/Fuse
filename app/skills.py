@@ -639,6 +639,15 @@ def delete_skill(user_id: int, slug: str) -> None:
     logger.info("removed skill user=%s slug=%s origin=%s", user_id, slug, row["origin"])
 
 
+def existing_origin(user_id: int, slug: str) -> str:
+    row = get_row(user_id, slug)
+    if row:
+        return row["origin"] or "disk"
+    if skill_dir(user_id, slug).exists():
+        return "disk"
+    return "bundled" if read_bundled(slug) else ""
+
+
 def install_files(
     user_id: int,
     files: dict[str, bytes],
@@ -685,7 +694,7 @@ def install_files(
         )
 
     with _skill_lock(user_id, got):
-        if not replace and (get_row(user_id, got) or skill_dir(user_id, got).exists()):
+        if not replace and existing_origin(user_id, got):
             raise SkillError("skill exists", 409)
         persist_tree(user_id, got, sliced, commit=_commit)
     logger.info("installed skill user=%s slug=%s origin=%s", user_id, got, origin)

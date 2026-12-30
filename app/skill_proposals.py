@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from . import db, skills
 from .security import limiter
-from .skill_install import MAX_FILE, MAX_FILES, skill_dir, validate_files
+from .skill_install import MAX_FILE, MAX_FILES, _safe_rel, validate_files
 from .skill_parse import DESC_MAX, HINT_MAX, NAME_RE, SkillError, normalize_slug, parse_skill_md
 
 logger = logging.getLogger("app.skills")
@@ -148,14 +148,18 @@ def validate_draft(*, slug: str, description: str, body: str, files: dict[str, s
     if len(body.encode("utf-8")) > MAX_FILE:
         raise SkillError("skill file too large")
     hint = (argument_hint or "")[:HINT_MAX]
-    extra = files if isinstance(files, dict) else {}
+    if not isinstance(files, dict):
+        raise SkillError("invalid skill files")
     rebuilt: dict[str, str] = {}
-    for rel, text in extra.items():
-        if rel in ("SKILL.md", "./SKILL.md"):
-            continue
+    for rel, text in files.items():
         if not isinstance(rel, str) or not isinstance(text, str):
             raise SkillError("invalid skill file")
-        rebuilt[rel] = text
+        if rel in ("SKILL.md", "./SKILL.md"):
+            continue
+        safe = _safe_rel(rel)
+        if safe == "SKILL.md" or safe in rebuilt:
+            raise SkillError("duplicate skill path")
+        rebuilt[safe] = text
     rebuilt["SKILL.md"] = _synthetic_md(name, description.strip(), body, hint)
     parsed = parse_skill_md(rebuilt["SKILL.md"], slug=name)
     if parsed["name"] != name:
@@ -182,17 +186,12 @@ def create(
     expire_stale(user_id)
     if not limiter.allow(f"skill-propose:{user_id}", 10, 60):
         raise SkillError("too many skill drafts", 429)
-    extra = {}
-    if isinstance(files, dict):
-        extra = {str(k): v for k, v in files.items() if isinstance(v, str)}
     slug, rebuilt = validate_draft(
-        slug=name, description=description, body=body, files=extra, argument_hint=argument_hint
+        slug=name, description=description, body=body, files={} if files is None else files, argument_hint=argument_hint
     )
     hint = rebuilt.pop("_hint", (argument_hint or "")[:HINT_MAX])
-    existing = skills.get_row(user_id, slug)
-    on_disk = skill_dir(user_id, slug).exists()
-    overwrite = bool(existing or on_disk)
-    origin_existing = (existing or {}).get("origin") or ("disk" if on_disk else "")
+    origin_existing = skills.existing_origin(user_id, slug)
+    overwrite = bool(origin_existing)
     proposal_id = str(uuid4())
     now = db.now()
     store_files = {k: v for k, v in rebuilt.items() if k != "SKILL.md"}
@@ -368,20 +367,15 @@ def confirm_proposal(user_id: int, proposal_id: str, raw: dict) -> dict:
         body = raw.get("body") if isinstance(raw.get("body"), str) else item["body"]
         hint = raw.get("argument_hint") if isinstance(raw.get("argument_hint"), str) else item.get("argument_hint") or ""
         enable = raw.get("enable") if isinstance(raw.get("enable"), bool) else bool(item.get("enable"))
-        extra_files = item.get("files") or {}
-        if isinstance(raw.get("files"), dict):
-            extra_files = {str(k): v for k, v in raw["files"].items() if isinstance(v, str)}
-        elif isinstance(raw.get("files"), list):
-            keep = {str(n) for n in raw["files"] if isinstance(n, str)}
-            extra_files = {k: v for k, v in extra_files.items() if k in keep or k == "SKILL.md"}
+        extra_files = raw.get("files", item["files"])
+        if isinstance(extra_files, list):
+            keep = {n for n in extra_files if isinstance(n, str)}
+            extra_files = {k: v for k, v in item["files"].items() if k in keep or k == "SKILL.md"}
         slug, rebuilt = validate_draft(slug=slug, description=description, body=body, files=extra_files, argument_hint=hint)
         rebuilt.pop("_hint", None)
-        existing = skills.get_row(user_id, slug)
-        on_disk = skill_dir(user_id, slug).exists()
+        origin = skills.existing_origin(user_id, slug)
         replacing = raw.get("replace") is True
-        if (existing or on_disk) and not replacing:
-            origin = (existing or {}).get("origin") or "disk"
-            _release_claim(user_id, proposal_id)
+        if origin and not replacing:
             raise SkillError(f"skill exists ({origin}); pass replace=true", 409)
         disk_files = _to_bytes(rebuilt)
         saved = skills.install_files(
@@ -417,7 +411,7 @@ def confirm_proposal(user_id: int, proposal_id: str, raw: dict) -> dict:
                        files=?, enable=?, resolved_at=? WHERE id=? AND user_id=? AND status='resolving'""",
                 (
                     slug, description.strip()[:DESC_MAX], body, hint,
-                    json.dumps(extra_files), 1 if enable else 0, db.now(), proposal_id, user_id,
+                    _files_json({k: v for k, v in rebuilt.items() if k != "SKILL.md"}), 1 if enable else 0, db.now(), proposal_id, user_id,
                 ),
             )
     except Exception:

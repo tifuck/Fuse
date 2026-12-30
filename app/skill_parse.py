@@ -32,7 +32,7 @@ def normalize_slug(raw: str) -> str:
     text = (raw or "").strip().lower().replace("_", "-")
     text = re.sub(r"[^a-z0-9-]+", "-", text)
     text = re.sub(r"-{2,}", "-", text).strip("-")
-    return text[:NAME_MAX]
+    return text[:NAME_MAX].rstrip("-")
 
 
 def _unquote(raw: str) -> str:
@@ -274,9 +274,10 @@ def parse_skill_md(text: str, *, slug: str | None = None) -> dict:
         user_inv = True if parsed is None else parsed
     disable = fields.get("disable-model-invocation", fields.get("disable_model_invocation", False))
     if isinstance(disable, str):
-        # An unrecognised value keeps the skill away from the model.
-        parsed = _as_bool(disable)
-        disable = True if parsed is None else parsed
+        disable = _as_bool(disable)
+    # An unrecognised value keeps the skill away from the model.
+    if not isinstance(disable, bool):
+        disable = True
     compat = str(fields.get("compatibility") or "")[:COMPAT_MAX]
     license_id = str(fields.get("license") or "")[:80]
     return {
@@ -286,7 +287,7 @@ def parse_skill_md(text: str, *, slug: str | None = None) -> dict:
         "body": body,
         "argument_hint": hint.strip(),
         "user_invocable": bool(user_inv),
-        "disable_model_invocation": bool(disable),
+        "disable_model_invocation": disable,
         "compatibility": compat,
         "license": license_id,
         "category": str(meta.get("category") or "").strip()[:40],
