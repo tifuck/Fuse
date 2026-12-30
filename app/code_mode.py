@@ -797,7 +797,11 @@ def _unquoted(text: str) -> str:
             out.append("_")
         elif c == "\\":
             i += 1
-            out.append("__")
+            if text[i:i + 1] != "\n":
+                out.append("__")
+        elif c == "#" and (not out or out[-1] in " \t\n;|&()<>"):
+            while i + 1 < len(text) and text[i + 1] != "\n":
+                i += 1
         elif c in "'\"":
             quote = c
             out.append("_")
@@ -814,7 +818,7 @@ def no_match(command, exit_code, output: str = "") -> bool:
     the code (code_worker okExitNote)."""
     raw = _unquoted(str(command))
     clean = re.sub(r">(?:&[012]|[ \t]*/dev/null)(?=$|[\s|;&<>])", "", raw)
-    if re.search(r"[<>]", clean):
+    if re.search(r"[<>`]|\$\(", clean):
         return False
     top = _strip_safe_cd(clean, output)
     if exit_code == 1 and not re.search(r"&&|\|\||[;&\n]", top):
@@ -2374,7 +2378,9 @@ def _result(code: str, rec: dict, outcome: dict | None, kind: str, one: _Run, st
         if not outcome.get("undef") or outcome.get("recovered"):
             value = str(outcome.get("value"))
             if outcome.get("recovered"):
-                text = ("[Fuse: no return value; showing finished call results below. End the code with an expression "
+                dropped = outcome.get("dropped_calls")
+                omitted = f" {dropped} omitted for size." if dropped else ""
+                text = (f"[Fuse: no return value; showing finished call results below.{omitted} End the code with an expression "
                         "or `return …` next time.]\n" + value)
             else:
                 text = f"<result>\n{value}\n</result>\n{console}" if console else value

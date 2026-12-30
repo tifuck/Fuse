@@ -50,6 +50,83 @@ def test_redirect_errors_are_not_empty_searches(repl):
         assert repl(f'await $({json.dumps(command)})')['ok'] is benign
 
 
+@pytest.mark.parametrize('index', [999, 1000, 1_000_000_000])
+def test_retained_array_slots_do_not_lend_the_next_run_to_old_work(repl, index):
+    repl(f'''const a = [], gate = new Promise(r => globalThis.release = r);
+             a[0] = a;
+             a[{index}] = (async () => {{await gate; return await read_file('old').catch(e => e.message)}})();
+             0''')
+    result = repl(f'release(); [(await a[{index}]).startsWith("Stopped:"), calls.length]')
+    assert json.loads(result['value']) == [True, 0]
+
+
+def test_hoisting_and_saved_functions_share_one_binding(repl):
+    repl('const first = rate(); function rate(){return 11} function quote(){return rate()}')
+    assert json.loads(repl('function rate(){return 22} [rate(), quote()]')['value']) == [22, 22]
+    assert json.loads(repl('const early = quote(); function rate(){return 33} [early, quote()]')['value']) == [33, 33]
+    repl('function price(){return rate()}')
+    assert repl('const v = price(); function rate(){return 44} v')['value'] == '44'
+
+
+def test_hoisted_aliases_keep_names_duplicates_and_locations(repl):
+    result = repl('''const __fn0 = 9; var f; const result = await f();
+function f(){return 1}
+async function f(){return g().next().value}
+function* g(){yield __fn0}
+[result, f.name, g.name]''')
+    assert json.loads(result['value']) == [9, 'f', 'g']
+    body = 'function x(){throw Error("bad")}'
+    failure = repl('x();\n' + body)
+    assert 'at x (' in failure['error'] and f"code.js:3:{body.index('Error') + 1}" in failure['error']
+
+
+def test_call_labels_use_the_dispatched_arguments(repl):
+    code = '''const a = {path:'one'}, first = read_file(a); a.path = 'two';
+              await Promise.all([first, read_file(a)]);'''
+    assert json.loads(repl(code + 'return;')['value']) == {'1_read_file_one': 'abc', '2_read_file_two': 'abc'}
+    repl(code + 'throw Error("fail")')
+    assert json.loads(repl('lastCalls.map(c => c.subject)')['value']) == ['one', 'two']
+    repl('''let reads = 0; await read_file({toJSON(){return {get path(){reads++; return 'original'}}}});
+            throw Error('fail')''')
+    assert json.loads(repl('[lastCalls[0].subject, reads]')['value']) == ['original', 1]
+
+
+def test_no_return_preserves_omissions_and_completion_numbers(repl):
+    result = repl("for (const path of ['a','b','large','c']) await read_file(path); return;")
+    assert result['dropped_calls'] == 1
+    values = json.loads(result['value'])
+    assert 'omitted' in values['3_read_file_large'] and values['4_read_file_c'] == 'abc'
+    assert 'omitted' in repl("await read_file('large'); return;")['value']
+    assert '2_read_file_small' in repl("await read_file('large'); await read_file('small'); return;")['value']
+
+
+def test_custom_serializers_use_original_receiver_and_key_once(repl):
+    result = repl('''let reads = 0, count = 0;
+        const price = Object.defineProperty({toJSON(k) {return [k, this === price, this.cents / 100]}},
+                                            'cents', {value:125});
+        const hidden = Object.defineProperty({text:'x\\ny'}, 'toJSON', {
+            get(){reads++; return function(){count++; return {value:Promise.resolve(42)}}}
+        });
+        const arr = [1]; arr.toJSON = () => 'array';
+        ({price, hidden, arr})''')
+    assert json.loads(result['value']) == {'price': ['price', True, 1.25], 'hidden': {'value': 42}, 'arr': 'array'}
+    assert repl('[reads,count].join()')['value'] == '1,1'
+    assert repl("({text:'x\\ny', toJSON() {return 7}})")['value'] == '7'
+    result = repl('let n = 0; ({toJSON(){n++; return this}, x:Promise.resolve(8)})')
+    assert json.loads(result['value']) == {'x': 8} and repl('n')['value'] == '1'
+
+
+def test_preview_does_not_split_surrogates(repl):
+    result = repl("[0, 1, 2, 2.9, 3, Infinity].map(n => preview('a𝄞b', n).split(' …')[0])")
+    assert json.loads(result['value']) == ['', 'a', 'a', 'a', 'a𝄞', 'a𝄞b']
+
+
+def test_fractional_slice_is_floored_before_reading(repl):
+    result = repl("[await file('a').slice(1, .5), await file('a').slice(1, 1.9), calls]")
+    assert json.loads(result['value']) == ['', 'abc', [{'path': 'a', 'offset': 1, 'limit': 1}]]
+    assert not repl("await file('a').slice(1, -.5)")['ok']
+
+
 def test_descriptor_file_redirects_are_writes():
     assert not mode.shell_reads('cat in 1>out')
     assert not mode.shell_reads('cat in 2>/dev/null.txt')

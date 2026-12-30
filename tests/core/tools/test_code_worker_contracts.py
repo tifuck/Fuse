@@ -89,6 +89,30 @@ def test_replace_lines_preserves_unterminated_crlf_files(start, end, text, expec
     assert files.files["win"] == expected
 
 
+@pytest.mark.parametrize('body, expected', [('A\n\nB', 'A\n\n'), ('\nB', '\n'), ('A\r\n\r\nB', 'A\r\n\r\n'),
+                                             ('A\r\n\nB', 'A\r\n\n')])
+def test_deletion_at_unterminated_eof_keeps_the_blank_line_above(body, expected):
+    files = Files(sample=body)
+    last = body.count('\n') + 1
+    out, trace = run_code(f"await replaceLines('sample', {last}, {last}, '')", files)
+    assert trace['status'] == 'done', out
+    assert files.files['sample'] == expected
+
+
+def test_shell_comments_cannot_turn_failure_into_no_match():
+    from app import code_mode
+
+    for command, benign in [('false # | test 1', False), ('false \\\n# | test 1', False),
+                            ('false $(echo | test 1)', False), ('grep x f # note | false', True),
+                            ('grep x # note\nfalse', False), ('grep a#b | false', False),
+                            ('grep "#" | false', False), (r'grep \# | false', False)]:
+        assert code_mode.no_match(command, 1) is benign, command
+        cmd = json.dumps(command)
+        got = runs(f"(await Promise.allSettled([sh({cmd}), $({cmd})])).map(r => r.status)",
+                   runner=Runner(command_answer(1)))
+        assert json.loads(got[0]) == ['fulfilled' if benign else 'rejected'] * 2, command
+
+
 def test_a_semicolonless_declaration_does_not_absorb_the_next_statement():
     assert runs("let x\n[1,2].forEach(n=>x=n);x", "x") == ["2", "2"]
 

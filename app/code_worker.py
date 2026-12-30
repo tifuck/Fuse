@@ -26,6 +26,7 @@ and kind unavailable, unless the parent set FUSE_CODE_UNCONFINED
 from __future__ import annotations
 
 import asyncio
+import codecs
 import ctypes
 import json
 import os
@@ -210,8 +211,11 @@ const unquoted = (s) => {
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q) { if (c === q) q = ""; else if (q === '"' && c === "\\") { i++; out += "_"; } out += "_"; }
+    else if (c === "\\" && s[i + 1] === "\n") i++;
     else if (c === "\\") { i++; out += "__"; }
-    else if (c === "'" || c === '"') { q = c; out += "_"; }
+    else if (c === "#" && (!out || /[ \t\n;|&()<>]/.test(out.at(-1)))) {
+      while (i + 1 < s.length && s[i + 1] !== "\n") i++;
+    } else if (c === "'" || c === '"') { q = c; out += "_"; }
     else out += c;
   }
   return out;
@@ -231,7 +235,7 @@ const okExitNote = (command, code, out) => {
   if (typeof code !== "number" || code < 1 || code > 7) return "";
   // Bash also exits 1 when opening a redirect fails, before the search starts.
   const clean = unquoted(String(command)).replace(/>(?:&[012]|[ \t]*\/dev\/null)(?=$|[\s|;&<>])/g, "");
-  if (/[<>]/.test(clean)) return "";
+  if (/[<>`]|\$\(/.test(clean)) return "";
   const top = stripSafeCd(clean, out);
   if (code === 1 && noMatch(top)) return "exit 1 here means no match (or a difference), not an error";
   if (!/[;&\n|]/.test(top) && ROBOCOPY.test(top.trimStart())) {
@@ -595,10 +599,13 @@ const setApart = (holder, depth, scanned) => {
   const previous = scanned.get(holder);
   if (previous !== undefined && previous <= depth) return;
   scanned.set(holder, depth);
-  const keys = Array.isArray(holder) ? null : Object.keys(holder);
-  const count = keys ? keys.length : Math.min(holder.length, 1000);
+  // Walk small arrays directly; a sparse array can have billions of holes.
+  const array = Array.isArray(holder);
+  const keys = !array ? Object.keys(holder) : holder.length <= 1000 ? null : Object.getOwnPropertyNames(holder);
+  const count = keys ? keys.length : holder.length;
   for (let i = 0; i < count; i++) {
     const key = keys ? keys[i] : i;
+    if (array && key === "length") continue;
     try {
       const d = Object.getOwnPropertyDescriptor(holder, key), v = d && d.value;
       if (v === null || typeof v !== "object" || apart.has(v)) continue;
@@ -672,8 +679,19 @@ const helpers = (run, shells) => {
   const subject = (a) => String(typeof a === "string" ? a : !plain(a) ? "" : a.path || a.pattern || a.command || a.query
     || (Array.isArray(a.queries) ? a.queries.join("; ") : "") || a.url || a.task_id || a.id || a.prompt || "").slice(0, 200);
   const send = async (name, args, st = activeState(), slot, meta) => {
-    let bad;
-    let raw = JSON.stringify(args === undefined ? {} : args, (k, v) => isThenable(v) ? (bad ??= k || "argument", undefined) : v);
+    // Record the dispatched fields, not the caller's object after an await.
+    const sent = Object.create(null);
+    let bad, root, queries;
+    let raw = JSON.stringify(args === undefined ? {} : args, function(k, v) {
+      if (isThenable(v)) { bad ??= k || "argument"; return undefined; }
+      if (root === undefined) root = v;
+      else if (this === root) {
+        if (k === "queries" && Array.isArray(v)) { queries = v; sent.queries = []; }
+        else sent[k] = v;
+      } else if (this === queries) sent.queries.push(v);
+      return v;
+    });
+    const label = bad === undefined ? subject(typeof root === "string" ? root : sent) : "";
     if (bad !== undefined) {
       const host = plain(args) && !isThenable(args.host) ? args.host : undefined;
       raw = JSON.stringify(host === undefined ? {unawaited: true} : {host, unawaited: true});
@@ -698,12 +716,12 @@ const helpers = (run, shells) => {
       // skips deep-cloning every call result into the 64 MB V8 heap.
       if (st.kept + rawReply.length <= %LAST_CALLS_CHARS%) {
         st.kept += rawReply.length;
-        const entry = {call: name, subject: subject(args)};
+        const entry = {call: name, subject: label};
         if (value !== null && typeof value === "object") entry._raw = rawReply;
         else entry.value = value;
         st.results.push(entry);
       } else {
-        st.results.push({call: name, subject: subject(args), value: undefined, dropped: true});
+        st.results.push({call: name, subject: label, value: undefined, dropped: true});
       }
     }
     return value;
@@ -714,6 +732,10 @@ const helpers = (run, shells) => {
   h.__call = async (name, raw) => issue(activeState(), String(name), String(raw), "");
   // What an earlier failed run kept (lastCalls): this run clears it when it succeeds without failing itself.
   h.__prev = globalThis.lastCalls;
+  h.__publish = (name, fn) => {
+    Object.defineProperty(fn, "name", {value: name});
+    globalThis[name] = fn;
+  };
   for (const [name, key] of HELPERS) {
     h[name] = async (args, more) => {
       // A string and options, merged as sh merges them: grep("TODO", {path: "src"}).
@@ -838,7 +860,7 @@ const helpers = (run, shells) => {
     const updated = [...lines.slice(lo, start - 1), ...fresh, ...lines.slice(end, hi)];
     // split("\n") leaves the CR on each terminated line. At an unterminated EOF,
     // appending terminates the old last line and deleting exposes a new last line.
-    if (end === lines.length && fresh.at(-1) === eol) updated.push("");
+    if (end === lines.length && (updated.at(-1) === "" || updated.at(-1) === eol)) updated.push("");
     if (eol && end === lines.length && updated.length) {
       if (start > n && fresh.length) updated[n - lo - 1] += eol;
       updated[updated.length - 1] = updated[updated.length - 1].replace(/\r$/, "");
@@ -884,7 +906,7 @@ const helpers = (run, shells) => {
         if (limit !== undefined && limit !== null) {
           const n = Number(limit);
           if (!Number.isFinite(n) || n < 0) return track(async () => { throw new RangeError("file().slice limit must be a non-negative number"); });
-          if (n === 0) return track(async () => "");
+          if (n < 1) return track(async () => "");
           return h.read_file(Object.assign({path, offset: offset || 1, limit: Math.floor(n)}, host));
         }
         return h.read_file(Object.assign({path, offset: offset || 1}, host));
@@ -894,8 +916,10 @@ const helpers = (run, shells) => {
   };
   h.preview = (value, n) => {
     const s = typeof value === "string" ? value : value instanceof ShellOutput ? value.output : String(render(value));
-    const most = n === undefined ? 200 : Math.max(0, Number(n) || 0);
-    return s.length <= most ? s : s.slice(0, most) + ` … [${s.length} characters]`;
+    let end = n === undefined ? 200 : Math.max(0, Math.floor(Number(n) || 0));
+    if (s.length <= end) return s;
+    if (end && s.codePointAt(end - 1) > 0xffff) end--;
+    return s.slice(0, end) + ` … [${s.length} characters]`;
   };
   h.self = Object.assign(Object.create(globalThis), {log: say});
   for (const name of [...HELPERS.map(([n]) => n), "sh", "edit", "replaceLines", "write", "read_result"]) {
@@ -928,7 +952,7 @@ const helpers = (run, shells) => {
     const dropped = ownState.results.filter((c) => c.dropped).length;
     return {kept_calls: ownState.results.length - dropped, dropped_calls: dropped};
   };
-  h.__results = () => materialize(ownState.results.filter((c) => !c.dropped && (c.value !== undefined || "_raw" in c)));
+  h.__results = () => materialize(ownState.results);
   // The calls of this run that failed while nothing awaited them: capped so a loop cannot overflow the pipe.
   h.__unhandled = () => {
     const all = ownState.failed.filter(([t]) => !seen.has(t));
@@ -1008,8 +1032,18 @@ const __fuse_transform = (source) => {
   if (bad) return JSON.stringify({ok: false, reject: `SyntaxError: ${bad}`});
   let helper = "__h", suffix = 0;
   while (identifiers.has(helper)) helper = "__h" + ++suffix;
-  const edits = [], hoisted = [], kept = [], declared = [];
-  const fnCounts = new Map(), fnReads = new Map(), earlyRead = new Set();
+  const edits = [], hoisted = new Map(), kept = [], declared = [];
+  // Hoist declarations under unused names, so every reference (including in a
+  // saved closure) goes through the shared global. Keep source positions intact.
+  let nextAlias = 65;
+  const aliasFor = (id) => {
+    if (!hoisted.has(id.name)) {
+      let alias;
+      do { alias = String.fromCodePoint(nextAlias++); } while (!/^\p{ID_Start}$/u.test(alias) || identifiers.has(alias));
+      hoisted.set(id.name, alias);
+    }
+    return hoisted.get(id.name).padEnd(id.end - id.start);
+  };
   const isFunction = (node) => /^(?:Function|ArrowFunction)/.test(node.type);
   const lexical = (body) => body.flatMap((s) => (s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") ? [s.id.name]
     : s.type === "VariableDeclaration" && s.kind !== "var" ? s.declarations.flatMap((d) => names(d.id, [])) : []);
@@ -1064,30 +1098,6 @@ const __fuse_transform = (source) => {
       freeReads(node[k], out, scope);
     }
   };
-  for (const s of ast.body) {
-    if (s.type === "FunctionDeclaration" && s.id) {
-      const reads = fnReads.get(s.id.name) || new Set();
-      freeReads(s, reads);
-      fnReads.set(s.id.name, reads);
-      fnCounts.set(s.id.name, (fnCounts.get(s.id.name) || 0) + 1);
-    }
-  }
-  // A function is hoisted when a statement before it reads it, itself or through the functions it reads:
-  // only then can it be called before its own line has run.
-  const hoistedFns = new Set();
-  for (const s of ast.body) {
-    if (s.type === "FunctionDeclaration" && s.id) {
-      if (!LOCAL.has(s.id.name) && (earlyRead.has(s.id.name) || fnCounts.get(s.id.name) > 1)) hoistedFns.add(s.id.name);
-      continue;
-    }
-    const reads = new Set();
-    freeReads(s, reads);
-    for (const n of reads) {
-      if (earlyRead.has(n)) continue;
-      earlyRead.add(n);
-      (fnReads.get(n) || []).forEach((r) => reads.add(r));
-    }
-  }
   const vars = new Set();
   const declaration = (s, parent) => {
     const loop = parent.init === s || parent.left === s;
@@ -1117,11 +1127,7 @@ const __fuse_transform = (source) => {
     } else if ((s.type === "FunctionDeclaration" || s.type === "ClassDeclaration") && s.id && LOCAL.has(s.id.name)) {
       kept.push(s.id.name);
     } else if (s.type === "FunctionDeclaration" && s.id) {
-      if (hoistedFns.has(s.id.name)) {
-        if (!hoisted.includes(s.id.name)) hoisted.push(s.id.name);
-      } else {
-        edits.push([s.start, s.start, `;${s.id.name} = `], [s.id.start, s.id.end, ""], [s.end, s.end, ";"]);
-      }
+      edits.push([s.id.start, s.id.end, aliasFor(s.id)]);
       declared.push(s.id.name);
     } else if (s.type === "ClassDeclaration" && s.id) {
       edits.push([s.start, s.start, `;${s.id.name} = `], [s.end, s.end, ";"]);
@@ -1157,15 +1163,7 @@ const __fuse_transform = (source) => {
     const key = JSON.stringify(n);
     head += ` if (!(${key} in globalThis)) globalThis[${key}] = void 0;`;
   }
-  if (hoisted.length) {
-    const sync = [];
-    hoisted.forEach((n, i) => {
-      const slot = `globalThis[${JSON.stringify(n)}]`, original = `${helper}.__published[${i}]`;
-      head += ` ${slot} = ${n};`;
-      sync.push(`if (${n} !== ${original} || ${slot} === ${original}) ${slot} = ${n};`);
-    });
-    head += ` ${helper}.__published = [${hoisted.join(",")}]; ${helper}.__sync = () => { ${sync.join(" ")} };`;
-  }
+  for (const [name, alias] of hoisted) head += ` ${helper}.__publish(${JSON.stringify(name)}, ${alias});`;
   return JSON.stringify({ok: true, code: out, head, helper, shift, kept, names: declared, used});
 };
 
@@ -1179,19 +1177,30 @@ const __fuse_held = (list) => JSON.stringify(JSON.parse(list).flatMap((n) => {
 }));
 
 const hasWork = (v, depth) => isThenable(v) || v instanceof ShellOutput || (depth < NESTED_DEPTH && (Array.isArray(v) || plain(v)));
-const resolveNested = async (v, depth = 0) => {
+const resolveNested = async (v, depth = 0, key = "", projected = false) => {
   if (isThenable(v)) v = await v;
   v = flat(v);
-  if (depth >= NESTED_DEPTH) return v;
+  if (depth >= NESTED_DEPTH || !(Array.isArray(v) || plain(v))) return v;
+  // A serializer needs its original receiver, including non-enumerable state.
+  // Snapshot its output at the same depth, without calling it again if it returned this.
+  const custom = !projected && "toJSON" in v;
+  const serialize = custom ? v.toJSON : undefined;
+  if (typeof serialize === "function") {
+    let result;
+    try { result = serialize.call(v, key); }
+    catch (e) { throw new TypeError("the return value is not JSON-serializable: " + e); }
+    const snapshot = await resolveNested(result, depth, key, true);
+    return {toJSON: () => snapshot};
+  }
   // Inspect and render the same snapshot: a getter may have side effects even when it returns no promise.
   if (Array.isArray(v)) {
     const items = v.slice();
-    return items.some((x) => hasWork(x, depth + 1)) ? Promise.all(items.map((x) => resolveNested(x, depth + 1))) : items;
+    return items.some((x) => hasWork(x, depth + 1)) ? Promise.all(items.map((x, i) => resolveNested(x, depth + 1, String(i)))) : items;
   }
   if (plain(v)) {
-    const entries = Object.entries(v);
+    const entries = custom ? Object.keys(v).map((k) => [k, k === "toJSON" ? serialize : v[k]]) : Object.entries(v);
     if (!entries.some(([, x]) => hasWork(x, depth + 1))) return Object.fromEntries(entries);
-    return Object.fromEntries(await Promise.all(entries.map(async ([k, x]) => [k, await resolveNested(x, depth + 1)])));
+    return Object.fromEntries(await Promise.all(entries.map(async ([k, x]) => [k, await resolveNested(x, depth + 1, k)])));
   }
   return v;
 };
@@ -1212,15 +1221,17 @@ const settle = async (v, h, run, budget, part) => {
   };
   try {
     if (v === undefined) {
-      const calls = h.__results();
-      if (!h.__logs.length && calls.length) {
-        const fallback = calls.length === 1 ? calls[0].value
-          : Object.fromEntries(calls.map((c, i) => [`${i + 1}_${c.call}${c.subject ? "_" + c.subject.slice(0, 30) : ""}`, c.value]));
+      const calls = h.__logs.length ? [] : h.__results();
+      if (calls.length) {
+        const dropped = calls.filter((c) => c.dropped).length;
+        const fallback = calls.length === 1 && !dropped ? calls[0].value
+          : Object.fromEntries(calls.map((c, i) => [`${i + 1}_${c.call}${c.subject ? "_" + c.subject.slice(0, 30) : ""}`,
+              c.dropped ? "[omitted: result retention limit]" : c.value]));
         settlingPromise = false;
         const [value, full] = shape(fallback, budget, part || budget);
         if (settlingPromise) promise_text = true;
         if (value !== undefined) {
-          return success({undef: true, recovered: true, value, full: full === value ? undefined : full});
+          return success({undef: true, recovered: true, dropped_calls: dropped || undefined, value, full: full === value ? undefined : full});
         }
       }
       return success({undef: true, value: ""});
@@ -1270,8 +1281,8 @@ return {__fuse_transform, __fuse_run, __fuse_held, __fuse_end};
 # one line before the code: the code's line n is the script's line OFFSET + n.
 # Its helpers are its own (calls carry its number); `let` so code may reassign
 # one for itself.
-HEAD = "(async (__h) => { let {" + ", ".join(LOCAL) + "} = __h; try { return await (async () => {\n"
-TAIL = f"\n}})(); }} finally {{ if (__h.__sync) __h.__sync(); }} }})\n//# sourceURL=run-%RUN%/{SOURCE}"
+HEAD = "(async (__h) => { let {" + ", ".join(LOCAL) + "} = __h; return await (async () => {\n"
+TAIL = f"\n}})(); }})\n//# sourceURL=run-%RUN%/{SOURCE}"
 OFFSET = HEAD.count("\n")
 # A run's script is run-N/code.js to V8, so a call's stack names the runs it went
 # through (PRELUDE owner); positions leave the worker as code.js.
@@ -1449,6 +1460,7 @@ async def _main() -> None:
     from py_mini_racer import JSEvalException, JSOOMException, init_mini_racer, mini_racer
 
     init_mini_racer(flags=("--single-threaded", "--jitless"))
+    codecs.lookup("utf-16-le")  # _prefix and _write need it after chroot hides the standard library.
     if not _confine():
         _write({"done": {"ok": False, "error": SANDBOX_FAILED, "logs": "", "kind": "unavailable"}})
         return
