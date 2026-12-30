@@ -19,9 +19,8 @@ from ..proxy import failed_finish
 
 _TOOLS_UNSUPPORTED = re.compile(
     r"does not support (tools|function.?call)"
-    r"|unknown (parameter|field) ['\"]tools"
+    r"|unknown (parameter|field) ['\"]tools['\"]"
     r"|['\"]tools['\"] is not (allowed|supported)"
-    r"|invalid tools\b"
     r"|failed to (parse|initialize).{0,20}(grammar|sampler)",
     re.I,
 )
@@ -78,7 +77,12 @@ _RESUMABLE_MESSAGE = re.compile(
 # is not treated as a transport failure.
 # One sentence, then only retry boilerplate: a longer reply that opens
 # with "The server was overloaded" is a report, not a failure.
-_ERROR_TAIL = r"[^.!?\n]{0,80}[.!?]?(?:\s*(?:please try again|sorry about that|you can retry)[^.!?\n]{0,80}[.!?]?)*"
+_ERROR_TAIL = (
+    r"(?: while processing your request)?[.!?]?"
+    r"(?:\s+sorry about that[.!?]?)?"
+    r"(?:,?\s+(?:please try again|you can retry(?: your request)?)"
+    r"(?: later| shortly| in (?:a few|\d+) (?:seconds?|minutes?))?[.!?]?)?"
+)
 _PROVIDER_CONTENT_ERROR = regex.compile(
     r"^\s*(?:error:\s*)?(?:"
     r"our servers? are currently overloaded\.?(?:\s*please try again later\.?)?"
@@ -207,7 +211,7 @@ def _error_code_and_message(raw) -> tuple[int, str]:
             if isinstance(val, int):
                 code = val
                 break
-            if isinstance(val, str) and val.isdigit():
+            if isinstance(val, str) and len(val) <= 10 and val.isascii() and val.isdigit():
                 code = int(val)
                 break
         if code is not None:
