@@ -2,6 +2,7 @@
 import { S } from '../state.js';
 import { fromHtml, messageRunLive } from '../core.js';
 import { waitingText } from '../agents/live.js';
+import { messageProjectionKey } from '../traces/rows.js';
 
 let dockTimer = 0;
 
@@ -290,10 +291,11 @@ export function createPaint(ctx) {
   }
 
     // What a settled reply's article is drawn from: its message, which one the
-  // article holds, and the page state the theme reads for it. Strings compare
+  // article holds, the page state the theme reads for it, and what the rest of
+  // the chat says of its background work. Strings compare
   // by value, objects by their JSON, calls by tracesSig.
   function assistantKey(article, msg) {
-    const key = [article._message === msg, S.showThinking, ui.visibleAssistantError(msg), traces.tracesSig(msg.tools)];
+    const key = [article._message === msg, S.showThinking, ui.visibleAssistantError(msg), messageProjectionKey(msg, S), traces.tracesSig(msg.tools)];
     const push = (name, value) => key.push(name, value && typeof value === "object" ? JSON.stringify(value) : value);
     for (const [name, value] of Object.entries(msg)) {
       if (name === "tools") continue;
@@ -311,12 +313,13 @@ export function createPaint(ctx) {
   // the newest keeps its article when nothing it is drawn from changed; the
   // theme clears the key whenever it draws the article itself. `unchanged`:
   // the snapshot left the message as it was (sync/apply.js), so only the page
-  // state the key starts with can have moved.
+  // state and the rest of the chat, which the key starts with, can have moved.
   function syncAssistant(article, msg, live, unchanged = false) {
     const settled = !live && S.messages[S.messages.length - 1] !== msg && !article.hasAttribute("data-deferred-message");
     const kept = settled && article._paintKey;
     if (kept) {
-      if (unchanged && kept[0] === (article._message === msg) && kept[1] === S.showThinking && kept[2] === ui.visibleAssistantError(msg)) return;
+      if (unchanged && kept[0] === (article._message === msg) && kept[1] === S.showThinking && kept[2] === ui.visibleAssistantError(msg) &&
+          kept[3] === messageProjectionKey(msg, S)) return;
       const key = assistantKey(article, msg);
       if (kept.length === key.length && kept.every((value, i) => value === key[i])) return;
     }
@@ -560,7 +563,7 @@ export function createPaint(ctx) {
       // Actions and edits address S.messages, which a compacted view starts partway into.
       const index = positions ? positions.get(msg) ?? -1 : shownIndex;
       const live = msg.role === "assistant" && messageRunLive(msg);
-      const signature = msg.role === "user" ? JSON.stringify([index, "console", live, msg.content, msg.attachments, msg.auto, msg.autoSteps, msg.noActions])
+      const signature = msg.role === "user" ? JSON.stringify([index, "console", live, msg.content, msg.attachments, msg.auto, msg.autoSteps, msg.noActions, msg.auto ? messageProjectionKey(msg, S) : ""])
         : msg.role === "marker" ? msg.summary : "";
       let article = existing.get(msg.id);
       const reusable = article && article.classList.contains(msg.role === "assistant" ? "is-assistant" : msg.role === "marker" ? "is-marker" : "is-user") &&

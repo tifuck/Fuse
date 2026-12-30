@@ -159,8 +159,8 @@ export function resultText(trace, deps) {
   if (name === "kill_command" || name === "kill_subagent") {
     // The header names the target; this says what the stop found.
     const already = preview.match(/^already (\w+)/);
-    if (!already) return "stopped";
-    return `already ${stateWord(already[1])}`;
+    if (already) return `already ${stateWord(already[1])}`;
+    return preview === "stop requested" ? preview : "stopped";
   }
   if (name === "monitor") {
     const n = Number(trace.event_count);
@@ -172,7 +172,7 @@ export function resultText(trace, deps) {
 
 // How a call ended or stands: always this vocabulary, italic, with stopped and
 // failed in their own colour. What follows a comma is a count, not a state.
-const STATE = /^(?:(?:already |was )?(?:still )?(?:starting|started|resumed|steered|queued|running|waiting|stopping|stopped|finished|failed|timed out)(?=$|[…, :(])|moved to background|in background|not run$|exit -?\d+$)[^,]*/;
+const STATE = /^(?:(?:already |was )?(?:still )?(?:starting|started|resumed|steered|queued|running|waiting|stopping|stop requested|stopped|finished|failed|timed out)(?=$|[…, :(])|moved to background|in background|not run$|exit -?\d+$)[^,]*/;
 const FAILED = /^(?:failed|timed out|not run$|exit )/;
 const UNIT = "(?:KB|MB|GB|bytes?|lines?|entry|entries|files?|matche?s?|results?|hosts?|skills?|tools?|models?|providers?|memory|memories|chats?|projects?|messages?|agents?|events?|queued|running|finished|stopped|failed|not)";
 const MEASURE = new RegExp(`^\\d[\\d.,]* (?:of \\d+ )?${UNIT}\\b`);
