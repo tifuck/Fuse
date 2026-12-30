@@ -351,10 +351,12 @@ def _chart_rows(spec: dict) -> dict:
     # Every row repeats every name: the least its cells take is "name":0 and a comma.
     if len(labels) * sum(len(name) + 5 for name in names) > HTML_MAX:
         raise ArtifactError(f"chart is too large as rows (max {HTML_MAX} bytes); use fewer points or series, or shorter names", 413)
+    if any(len(values) != len(labels) for _, values in columns):
+        raise ArtifactError("each chart series must have one value per label")
     x = "label"
     while x in names:
         x = f"x {x}"
-    rows = [{x: label, **{name: values[i] if i < len(values) else None for name, (_, values) in zip(names, columns)}}
+    rows = [{x: label, **{name: values[i] for name, (_, values) in zip(names, columns)}}
             for i, label in enumerate(labels)]
     rest = {k: v for k, v in spec.items() if k not in ("x", "y", "labels", "datasets")}
     return {**rest, "x": x, "y": names, "data": rows}
@@ -644,7 +646,7 @@ def _int_or_none(raw, name: str) -> int | None:
         value = int(raw)
     except (TypeError, ValueError, OverflowError):
         raise ArtifactError(f"{name} must be a version number") from None
-    if isinstance(raw, bool) or value < 1:
+    if value < 1 or not (type(raw) is int or isinstance(raw, str) and raw == str(value)):
         raise ArtifactError(f"{name} must be a version number")
     return value
 
@@ -734,11 +736,9 @@ def _row_view(row, *, versions: list[int] | None = None) -> dict:
     return data
 
 
-def _history(artifact_id: int) -> list[dict]:
-    rows = db.fetchall(
-        "SELECT version, note, doc_format, created_at FROM artifact_versions WHERE artifact_id=? ORDER BY version",
-        (artifact_id,),
-    )
+def _history(artifact_id: int, conn=None) -> list[dict]:
+    sql = "SELECT version, note, doc_format, created_at FROM artifact_versions WHERE artifact_id=? ORDER BY version"
+    rows = conn.execute(sql, (artifact_id,)).fetchall() if conn else db.fetchall(sql, (artifact_id,))
     return [
         {"version": int(r["version"]), "note": r["note"] or "", "format": r["doc_format"] or "html", "created_at": r["created_at"]}
         for r in rows
@@ -788,8 +788,8 @@ def get_for_view(public_id: str, user_id: int | None):
     return resolve(public_id, user_id)[0]
 
 
-def view(row, *, include_html: bool = False, version: int | None = None) -> dict:
-    history = _history(row["id"])
+def view(row, *, include_html: bool = False, version: int | None = None, conn=None) -> dict:
+    history = _history(row["id"], conn)
     ver = int(row["current_version"]) if version is None else int(version)
     data = _row_view(row, versions=[item["version"] for item in history])
     data["history"] = history
@@ -1049,7 +1049,7 @@ def update(
         # fully before this one reads, so neither is lost and current_version
         # can never regress. A plain read would be a snapshot that misses it.
         fresh = conn.execute(
-            "SELECT title, visibility, current_version, share_token, shared_version, expired_at, archived"
+            "SELECT title, visibility, current_version, share_token, shared_version, expired_at, archived, icon, display"
             " FROM artifacts WHERE id=? AND user_id=?"
             + db.for_update(conn),
             (row["id"], user_id),
@@ -1060,7 +1060,8 @@ def update(
         if fresh["archived"]:
             raise ArtifactError("artifact is archived", 409)
         current = int(fresh["current_version"])
-        if base_version is not None and int(base_version) != current:
+        base_version = _int_or_none(base_version, "base_version")
+        if base_version is not None and base_version != current:
             # Claude Code's stale-copy refusal: the change was made against
             # an older version than the one it would replace.
             raise ArtifactError(
@@ -1068,10 +1069,10 @@ def update(
                 "Call read_artifact, then reapply your change",
                 409,
             )
-        version = current + (1 if new_html is not None else 0)
-        # Write only the fields this call changes: metadata updates do not
-        # move current_version, so writing back the other field's read value
-        # could undo a concurrent change (e.g. re-publish a just-hidden one).
+        # Version editor metadata too. Sharing is a separate owner-only control.
+        changed = any(value is not None and value != fresh[key] for key, value in (
+            ("title", new_title), ("icon", new_icon), ("display", new_display)))
+        version = current + int(new_html is not None or changed)
         sets, args = ["current_version=?", "updated_at=?"], [version, ts]
         if new_title is not None:
             sets.append("title=?")
@@ -1110,10 +1111,22 @@ def update(
                 "INSERT INTO artifact_versions (artifact_id, version, html, created_at, doc_format, note) VALUES (?,?,?,?,?,?)",
                 (row["id"], version, new_html, ts, new_fmt, _note(note)),
             )
+        elif changed:
+            copied = conn.execute(
+                "INSERT INTO artifact_versions (artifact_id, version, html, created_at, doc_format, note) "
+                "SELECT artifact_id, ?, html, ?, doc_format, ? FROM artifact_versions WHERE artifact_id=? AND version=?",
+                (version, ts, _note(note), row["id"], current),
+            )
+            if copied.rowcount != 1:
+                raise ArtifactError("version not found", 404)
+        if version != current:
             _prune_versions(conn, int(row["id"]), keep=int(fresh["shared_version"] or 0) or None)
         _link_thread(conn, int(row["id"]), thread_id)
-    fresh_row = get_owned(user_id, public_id)
-    return view(fresh_row)
+        saved = conn.execute(
+            "SELECT a.*, t.public_id AS thread_public_id FROM artifacts a LEFT JOIN chat_threads t ON t.id=a.thread_id "
+            "WHERE a.id=? AND a.user_id=?", (row["id"], user_id),
+        ).fetchone()
+        return view(saved, conn=conn)
 
 
 def edit(
@@ -1196,7 +1209,7 @@ def read_source(user_id: int, public_id: str, *, version: int | None = None, off
         raise ArtifactError("artifact not found", 404)
     _live(row)
     current = int(row["current_version"])
-    ver = version or current
+    ver = _int_or_none(version, "version") or current
     vrow = _version_row(row["id"], ver)
     if vrow is None:
         raise ArtifactError(f"version {ver} not found (kept: the last {MAX_VERSIONS})", 404)
@@ -1208,6 +1221,8 @@ def read_source(user_id: int, public_id: str, *, version: int | None = None, off
         raise ArtifactError(f"offset {offset} is beyond the end ({len(lines)} lines)")
     more = offset - 1 + len(chunk) < len(lines)
     body = _read_render(chunk, offset, total=len(lines), more=more, max_chars=READ_CHARS)
+    shown = sum(line.startswith(f"{offset + i}: ") for i, line in enumerate(body.split("\n")))
+    span = f"lines {offset}-{offset + shown - 1}" if shown else "0 lines"
     fmt = vrow["doc_format"] or "html"
     head = (
         f"[Artifact {row['public_id']} {json.dumps(row['title'], ensure_ascii=False)} v{ver} "
@@ -1219,7 +1234,7 @@ def read_source(user_id: int, public_id: str, *, version: int | None = None, off
         "version": ver,
         "url": path_for(row["public_id"]),
         "visibility": row["visibility"],
-        "preview": f"v{ver} · lines {offset}-{offset + len(chunk) - 1} of {len(lines)}",
+        "preview": f"v{ver} · {span} of {len(lines)}",
     }
 
 
@@ -1420,6 +1435,8 @@ def execute_from_tool(name: str, args: dict, *, user_id: int, thread_id: int | N
         if name == "edit_artifact":
             if not ident:
                 raise ArtifactError("identifier is required")
+            from .workspace_ops.common import _as_bool
+
             edits = parsed.get("edits")
             if parsed.get("old_string") not in (None, ""):
                 # One edit, as search_replace takes it (schema-filling models also send an empty edits).
@@ -1427,7 +1444,8 @@ def execute_from_tool(name: str, args: dict, *, user_id: int, thread_id: int | N
                 if edits in (None, [], ""):
                     edits = [one]
                 elif not (isinstance(edits, list) and len(edits) == 1 and isinstance(edits[0], dict)
-                          and all(edits[0].get(k) == one.get(k) for k in ("old_string", "new_string"))):
+                          and all(edits[0].get(k) == one.get(k) for k in ("old_string", "new_string"))
+                          and _as_bool(edits[0].get("replace_all")) == _as_bool(one.get("replace_all"))):
                     raise ArtifactError("pass either edits or old_string/new_string, not both")
             art = edit(user_id, ident, edits, base_version=base, note=note, thread_id=thread_id)
             action = "edited"

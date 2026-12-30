@@ -62,9 +62,8 @@ def test_create_is_private_v1_and_updates_add_versions(fresh_db):
     two = artifacts.update(uid, art["identifier"], html=PAGE.format("v2"), note="second")
     assert (two["version"], two["versions"]) == (2, [1, 2])
     assert "v1" in html_at(uid, art["identifier"], 1) and "v2" in html_at(uid, art["identifier"])
-    # A metadata change is not a new version.
     renamed = artifacts.set_title(uid, art["identifier"], "Renamed")
-    assert (renamed["title"], renamed["version"]) == ("Renamed", 2)
+    assert (renamed["title"], renamed["version"]) == ("Renamed", 3)
 
 
 def test_a_stale_base_version_is_refused_without_a_new_version(fresh_db):
@@ -483,7 +482,7 @@ def test_inline_display_is_stored_traced_and_switchable(fresh_db):
                                             user_id=uid, thread_id=None)
     assert (edited["display"], edited["version"]) == ("inline", 2)
     _, moved = artifacts.execute_from_tool("update_artifact", {"identifier": ident, "display": "panel"}, user_id=uid, thread_id=None)
-    assert (moved["display"], moved["version"]) == ("panel", 2)
+    assert (moved["display"], moved["version"]) == ("panel", 3)
     _, bad = artifacts.execute_from_tool("create_artifact", {"title": "x", "html": PAGE.format(1), "display": "sidebar"},
                                          user_id=uid, thread_id=None)
     assert bad["status"] == "error" and "display" in bad["error"]
