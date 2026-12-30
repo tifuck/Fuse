@@ -1,4 +1,4 @@
-import { resultLabel, toolTitle } from '../../chat/traces/semantics.js';
+import { toolTitle } from '../../chat/traces/semantics.js';
 // tool-rows presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
 function toolImage(trace) {
@@ -175,7 +175,7 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
     const icon = (failed ? deps.STEP_ICONS.error : interrupted ? deps.STEP_ICONS.stop : artifact ? deps.STEP_ICONS.artifact : deps.toolIcon(trace.name, false, false));
     {
       const verbose = Boolean(opts.verbose);
-      const fold = trace.name === "run_code" ? deps.consoleCodeFold(trace, presentation, opts.calls || [], live, openMap, index) : deps.consoleFold(trace, presentation, verbose);
+      const fold = trace.name === "run_code" ? deps.consoleCodeFold(trace, presentation, opts.calls || [], live, openMap, index, opts.promotedCalls) : deps.consoleFold(trace, presentation, verbose);
       // A truncation notice closes the call's output (or, with none to open,
       // sits under its line); run_code's calls keep theirs in its tree.
       const ownNote = trace.name === "run_code" ? "" : deps.consoleTruncationNote(trace).replace(/<[^>]*>/g, "");
@@ -197,18 +197,18 @@ function toolStepHtml(trace, index, live, open, openMap, opts = {}) {
       // So is any count, measure or state: Models(glm) 15 models. Only output,
       // errors and what a live call is doing go on the line under it.
       const outputs = ["run_code", "run_terminal_command", "get_command_output"].includes(trace.name);
-      const beside = !verbose && !running && !failed && !trace.backgroundResult && Boolean(fold.status) && !preview && deps.consoleCallState(trace, presentation) !== "error" &&
+      const beside = !verbose && !running && !failed && Boolean(fold.status) && !preview && deps.consoleCallState(trace, presentation) !== "error" &&
         (deps.isState(fold.status) ? trace.name !== "run_code" : !outputs);
       const stat = !beside ? "" : !interrupted && ["search_replace", "write_file"].includes(trace.name) ? deps.consoleFileStatHtml(fold.status) : fold.statusHtml ?? deps.consoleStatusHtml(fold.status);
       const head = deps.toolHeadHtml({
         ...presentation, line: deps.consoleCallHtml(trace, presentation, verbose) + (stat ? `<span class="chat-console-took chat-console-stat"> ${stat}</span>` : ""), title: toolTitle(trace, label), expandable, open: revealed, openKind, openId,
-        result: trace.backgroundResult ? resultLabel(trace) : "", contextHost: "",
+        contextHost: "",
       });
       const hangOpen = verbose ? Boolean(inner) : revealed && expandable;
       // A collapsed row's output (file bodies, long command output) is most of
       // a long reply's DOM: it is drawn when the row opens (fillLazyBody).
       const body = opts.lazy && !hangOpen && !verbose && trace.name !== "run_code" ? lazyBodyHtml(live) : inner;
-      const status = stat || trace.backgroundResult ? "" : fold.status;
+      const status = stat ? "" : fold.status;
       // Opened, a command reads top to bottom: "$ command", its output, then
       // how it ended. The folded line says the last first. Any other call
       // that words its line differently opened keeps it on top.

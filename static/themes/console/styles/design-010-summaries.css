@@ -217,6 +217,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-tur
    line. A folding row (fold-motion.js) lets the band go with its own motion;
    margin and padding close together, so only the band moves. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-group.is-console-expanded:not(.is-folding),
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-completion-row.is-open:not(.is-folding),
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-console-expanded:not(.is-console-verbose):not(.is-folding) {
   background: var(--console-open);
   box-shadow: 0.45rem 0 0 var(--console-open);
@@ -225,7 +226,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step:is(.is-console-group, .is-console-call) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step:is(.is-console-group, .is-console-call, .is-completion-row) {
     transition: background-color 160ms cubic-bezier(0.2, 0, 0, 1), box-shadow 160ms cubic-bezier(0.2, 0, 0, 1), margin-block 160ms cubic-bezier(0.2, 0, 0, 1), padding-block 160ms cubic-bezier(0.2, 0, 0, 1);
   }
 }
@@ -324,57 +325,82 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
   & > .chat-console-stat { flex: none; margin: 0; white-space: nowrap; }
 }
 
-/* A joined or delivered report opens in place. Open goes to the agent. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head {
-  display: flex;
-  align-items: baseline;
-  min-height: 0;
-}
-
-/* One line, like a call's: a long name gives way, the link stays. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head > .chat-console-notice-text {
-  flex: 0 1 auto;
-  min-width: 0;
-  display: flex;
-  white-space: nowrap;
-}
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-report-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-report-state { flex: none; color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report.is-red .chat-report-state,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-error .chat-console-stat { color: var(--fault); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report.is-gold .chat-report-state,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call.is-interrupted .chat-console-stat { color: var(--status-live); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report {
-  & button.chat-console-notice-text:is(:hover, :focus-visible) .chat-report-name { text-decoration: underline; }
-  & .chat-report-counts { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); overflow-wrap: anywhere; color: color-mix(in srgb, var(--mist) 76%, var(--ink)); }
-  & .chat-report-counts > :first-child { color: var(--mute); user-select: none; }
-  & .chat-report-counts:has(> :empty) { display: none; }
-  & .chat-report-counts:not(:has(> :empty)) + .chat-step-reveal .chat-console-branch { visibility: hidden; }
-}
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head > .chat-step-open {
-  display: inline;
-  flex: none;
-  white-space: nowrap;
-  margin-left: 0;
+/* How background work ended (agent-report.js): one white line in the text
+   column, with no dot. The title gives way inside its quotes, so how it ended
+   and Open stay on the line at any width. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-completion-row {
+  --completion-ink: #fff;
+  --completion-link: #74c0fc;
+  grid-template-columns: var(--console-col) minmax(0, 1fr);
+  column-gap: 0.45rem;
+  margin: 0;
   padding: 0;
-  border: 0;
-  background: none;
-  color: color-mix(in srgb, var(--mist) 68%, var(--ink));
-  font: inherit;
-  max-width: none;
-  cursor: pointer;
+  font: var(--console-type)/var(--console-leading) var(--mono);
+  & > .chat-step-main { display: block; grid-column: 2; min-width: 0; }
+  & > .chat-step-main > .chat-step-head { display: flex; align-items: baseline; gap: 1ch; min-width: 0; min-height: var(--console-row); }
+  & .chat-completion-line {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: baseline;
+    gap: 1ch;
+    width: auto;
+    min-width: 0;
+    min-height: var(--console-row);
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    color: var(--completion-ink);
+    font: inherit;
+    font-style: normal;
+    text-align: left;
+    white-space: nowrap;
+  }
+  & :is(.chat-completion-kind, .chat-completion-state, .chat-completion-chev, .chat-step-open) { flex: none; }
+  & .chat-completion-quote { display: inline-flex; flex: 0 1 auto; min-width: 0; }
+  & .chat-completion-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  & .chat-completion-state { color: var(--completion-ink); font-style: normal; }
+  & .chat-completion-state.is-failed { color: var(--fault); }
+  & .chat-completion-state.is-stopped { color: var(--status-live); }
+  & .chat-completion-chev { display: inline-block; transition: transform 160ms cubic-bezier(0.2, 0, 0, 1); }
+  &.is-open .chat-completion-chev, & [aria-expanded="true"] > .chat-completion-chev { transform: rotate(90deg); }
+  & > .chat-step-main > .chat-step-head > .chat-step-open {
+    display: inline;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--completion-link);
+    font: inherit;
+    letter-spacing: 0;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  & > .chat-step-main > .chat-step-head > .chat-step-open:is(:hover, :focus-visible) {
+    color: color-mix(in srgb, var(--completion-link) 65%, var(--completion-ink));
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  /* Two controls could share the line: the ring goes around the one in focus. */
+  & > .chat-step-main > .chat-step-head:has(> .chat-step-open:focus-visible) { outline: none; }
+  & > .chat-step-main > .chat-step-head > .chat-step-open:focus-visible { outline: var(--con-ring); outline-offset: 1px; }
+  & .chat-report-counts { display: grid; grid-template-columns: 0.9rem minmax(0, 1fr); column-gap: 0.35rem; overflow-wrap: anywhere; color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+  & .chat-report-counts > :first-child { color: color-mix(in srgb, var(--mist) 34%, var(--ink)); user-select: none; }
+  & .chat-report-counts:has(> :empty) { display: none; }
+  /* Opened, it reads as a call's output does: under a └, the command first. */
+  & > .chat-step-main > .chat-step-reveal.is-open > .chat-step-reveal-inner { position: relative; margin: 0.05rem 0 0; padding: 0 0 0 1.25rem; }
+  & > .chat-step-main > .chat-step-reveal.is-open > .chat-step-reveal-inner::before { content: "└"; position: absolute; top: 0; left: 0; color: color-mix(in srgb, var(--mist) 34%, var(--ink)); }
+  & .chat-console-out {
+    max-height: min(calc(var(--console-row) * 25), 55vh);
+    max-height: min(calc(var(--console-row) * 25), round(down, 55vh, var(--console-row)));
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
 }
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report > .chat-step-main > .chat-step-head > .chat-step-open:is(:hover, :focus-visible) {
-  color: var(--brass);
-}
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-agent-report .chat-console-report {
-  color: color-mix(in srgb, var(--mist) 58%, var(--ink));
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+html[data-chat-console="true"][data-chat-scheme="light"] body.is-chat .chat[data-view="console"] .chat-step.is-completion-row { --completion-ink: var(--mist); --completion-link: #1864ab; }
 
 /* Results delivered mid-reply use the wake turn's rows, in the reply's flow. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-auto-steps.is-delivery { margin: 0; }

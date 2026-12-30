@@ -25,7 +25,7 @@ function consoleVerb(name, trace) {
     if (name === "kill_command") return "Stop Task";
     if (name === "kill_subagent") return "Stop";
     if (name === "spawn_subagent") return "Agent";
-    if (name === "get_subagent_output") return trace?.agentReport ? "Agent" : "Await";
+    if (name === "get_subagent_output") return "Await";
     if (name === "list_subagents") return "Agents";
     if (name === "run_code") return "Code";
     if (name === "search_models") return "Models";
@@ -63,7 +63,7 @@ function toolCaretHtml(expandable, open) {
     return `<span class="chat-step-caret" aria-hidden="true">${deps.STEP_CHEVRON}</span>`;
   }
 
-function toolHeadHtml({ line, title, result, running, failed, interrupted, expandable, open, openKind, openId, kind, statusLabel, openRow, contextHost }) {
+function toolHeadHtml({ line, title, running, failed, interrupted, expandable, open, openKind, openId, kind, statusLabel, openRow, contextHost }) {
     const label = `<span class="chat-step-label"${title ? ` title="${deps.escapeHtml(title)}"` : ""}>${line}</span>`;
     const inner = kind
       ? `<span class="chat-step-copy"><span class="chat-step-kind">${deps.escapeHtml(kind)}</span>${label}</span>`
@@ -78,8 +78,7 @@ function toolHeadHtml({ line, title, result, running, failed, interrupted, expan
       : openRow
         ? `<span class="chat-step-caret" aria-hidden="true">${deps.STEP_CHEVRON}</span>`
         : toolCaretHtml(false);
-    const outcome = result ? `<span class="chat-console-took chat-console-stat chat-state">${deps.escapeHtml(result)}</span>` : "";
-    return `<div class="chat-step-head">${copy}${outcome}${toolStateHtml(running, failed, interrupted, statusLabel)}${toolOpenHtml(openKind, openId)}${caret}` +
+    return `<div class="chat-step-head">${copy}${toolStateHtml(running, failed, interrupted, statusLabel)}${toolOpenHtml(openKind, openId)}${caret}` +
       (contextHost && !openId ? `<span class="chat-step-host" title="Machine ${deps.escapeHtml(contextHost)}">@${deps.escapeHtml(contextHost)}</span>` : "") + `</div>`;
   }
 

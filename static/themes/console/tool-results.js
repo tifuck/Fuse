@@ -1,5 +1,4 @@
 import { scriptCallCounts, toolTitle, writeSize } from '../../chat/traces/semantics.js';
-import { nestedResultHtml } from '../agent-report.js';
 import { isState, resultHtml, resultText } from '../../chat/traces/results.js';
 import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
 
@@ -290,12 +289,15 @@ function consoleCommandHtml(trace) {
     return `<div class="chat-console-cmd">${lines}</div>`;
   }
 
-function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
+// promotedCalls: the waits whose results are drawn after the script. They count
+// as its calls, but have no row in its tree.
+function consoleCodeFold(trace, presentation, calls, live, openMap, key, promotedCalls = []) {
     const { running, failed, interrupted } = presentation;
     const parts = deps.codeRunParts(trace);
     const failedCall = (call) => consoleCallState(call, deps.toolPresentation(call, live)) === "error";
-    const total = scriptCallCounts(parts.calls, calls).reduce((n, [, k]) => n + k, 0);
-    const counts = scriptCallCounts(parts.calls, calls, failedCall);
+    const made = [...calls, ...promotedCalls.map((call) => ({ trace: call }))];
+    const total = scriptCallCounts(parts.calls, made).reduce((n, [, k]) => n + k, 0);
+    const counts = scriptCallCounts(parts.calls, made, failedCall);
     const merged = new Map();
     for (const [name, n] of counts) {
       const words = CODE_CALL_WORDS[name] || ["used", name.replaceAll("_", " "), name.replaceAll("_", " ")];
@@ -328,7 +330,7 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // The last row of a level closes the branch (└); the rest continue it (├).
     const tree = (list) => list.map((r, i) => {
       const branch = i === list.length - 1 ? "└" : "├";
-      return r.result ? nestedResultHtml(r, branch, openMap, deps) : row(r.key, branch, r.head, r.body, r.state, r.tool, r.title);
+      return row(r.key, branch, r.head, r.body, r.state, r.tool, r.title);
     }).join("");
     const callRow = (c) => ({ key: c.key, ...consoleTreeCall(c.trace, live) });
     const items = [];
@@ -350,11 +352,11 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
         body: `<div class="chat-console-codetree">${tree(group.map(callRow))}</div>` });
       at = end;
     }
-    const failure = failed && !notRun ? scriptFailure(trace, parts, calls.map((c) => c.trace).filter(failedCall)) : null;
+    const failure = failed && !notRun ? scriptFailure(trace, parts, made.map((c) => c.trace).filter(failedCall)) : null;
     const own = failure?.child ? null : failure;
     // A child owns its failure, but not the script's separate console logs.
     const value = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n")
-      : failure?.child ? failure.rest : !failed && !calls.length && out ? parts.result : "");
+      : failure?.child ? failure.rest : !failed && !made.length && out ? parts.result : "");
     const n = parts.code ? parts.code.split("\n").length : 0;
     // A failure of some other kind (a call that drew no row) is not the script's.
     const ownLabel = !trace.kind || trace.kind === "code_error" ? "Script error" : "Error";
@@ -362,14 +364,14 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key) {
     // Folded, after the calls: where; with no calls before it, what as well.
     const ownShort = !own ? "" : !ownWhere ? `${ownLabel}: ${deps.escapeHtml(codeErrorShort(errorLine))}`
       : `${ownLabel}${ownWhere}${items.length ? "" : `: ${deps.escapeHtml(deps.toolText(String(own.message || "").replace(/^Error:\s*/i, "").trim(), 60))}`}`;
-    const caught = failed || interrupted || running ? 0 : items.filter((item) => item.state === "error").length;
+    const caught = failed || interrupted || running ? 0 : items.filter((item) => item.state === "error").length + promotedCalls.filter(failedCall).length;
     const statusHtml = trace.startedOnly ? moved
       : notRun ? `<span class="chat-console-codeerr">${deps.escapeHtml(errorLine)}</span>`
       : failed ? ended("", ownShort || deps.escapeHtml(codeErrorShort(errorLine)))
       : interrupted ? ended(" is-stopped", "stopped")
       // A run moved to the background goes on after its turn; its result comes
       // as a delivery of its own, so this row keeps saying where it went.
-      : deps.toolBackground(trace) && !trace.backgroundResult ? moved
+      : deps.toolBackground(trace) ? moved
       : running ? (total ? `${state("running…")}, <b>${total}</b> ${noun(total)} so far` : state("running…"))
       // A run that went on past calls that failed says how many did.
       : total ? (caught ? ended("", `${caught} failed`) : callsHtml) : said;
@@ -460,14 +462,6 @@ function consoleWithTruncNote(trace, html) {
 // on its line, opened or not; the open prints it whole above its output.
 function consoleTreeCall(trace, live) {
     const p = deps.toolPresentation(trace, live);
-    if (trace.backgroundResult) {
-      const head = deps.consoleCallHtml(trace, p, false);
-      const title = trace.agentReport ? trace.description || deps.agentSubject(trace) || "subagent" : toolTitle(trace, trace.description);
-      const body = trace.agentReport
-        ? consoleDetailHtml({ ...trace, output: trace.summary }, false, false) + consoleTruncationNote(trace)
-        : consoleCommandHtml(trace) + consoleFold(trace, p, false).full;
-      return { head, body, state: p.state, tool: trace.name, title, result: trace };
-    }
     const state = consoleCallState(trace, p);
     const fold = p.running ? null : consoleFold(trace, p, false);
     const stat = !p.running && !p.failed && !p.interrupted && ["search_replace", "write_file"].includes(trace.name) ? consoleFileStatHtml(fold.status) : "";
