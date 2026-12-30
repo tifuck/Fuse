@@ -39,6 +39,8 @@ function renderAutoSteps(msg, traces) {
       deps.saveDisclosures(msg);
       if (open) deps.tailConsoleOutput(li);
     });
+    // Restored open: its output starts at the newest line once it is on the page.
+    requestAnimationFrame(() => deps.tailConsoleOutput(article));
     return article;
   }
 

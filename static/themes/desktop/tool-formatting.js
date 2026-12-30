@@ -441,6 +441,7 @@ function sentenceVerb(verb, name, presentation, trace) {
     if (!running && trace) {
       if (unknownTool(trace, presentation)) return "Tried a tool that doesn't exist";
       if (name === "kill_command" && /^already /.test(String(trace.preview || ""))) return "Tried to stop";
+      if (name === "kill_command" && trace.preview === "stop requested") return "Requested stop on";
       if (name === "get_command_output" && deps.executionState(trace) === "running") return "Checked on";
       if (name === "monitor" && trace.startedOnly) return "Started watching";
       if (name === "monitor" && (presentation?.interrupted || (presentation?.failed && deps.executionState(trace) === "timed_out"))) return "Stopped watching";
