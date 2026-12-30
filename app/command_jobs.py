@@ -1648,15 +1648,7 @@ async def _withdraw_delivery(rec: dict, deadline: float | None = None) -> None:
             if not fut.done():
                 rec["_inline_taken"] = True
                 return
-    if deadline is None:
-        await asyncio.to_thread(_acknowledge, rec)
-        return
-    write = asyncio.create_task(_acknowledge_later(rec))
-    _persisting.add(write)
-    write.add_done_callback(_persisting.discard)
-    remaining = deadline - time.monotonic()
-    if remaining > 0:
-        await asyncio.wait({write}, timeout=remaining)
+    await asyncio.to_thread(_acknowledge, rec)
 
 
 async def hand_off(rec: dict) -> bool:

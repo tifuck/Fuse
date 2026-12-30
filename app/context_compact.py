@@ -918,16 +918,32 @@ def loaded_skills(messages: list | None) -> list[str]:
                 continue
             if isinstance(args, dict) and args.get("name"):
                 extra = ", ".join(f"{key}={args[key]}" for key in ("file", "host") if args.get(key))
-                pending[str(call.get("id") or "")] = str(args["name"]) + (f" ({extra})" if extra else "")
+                pending[str(call.get("id") or "")] = [(str(args["name"]), str(args["name"]) + (f" ({extra})" if extra else ""))]
+            elif isinstance(args, dict) and isinstance(args.get("names"), list) and not args.get("file"):
+                extra = f"host={args['host']}" if args.get("host") else ""
+                items = [
+                    (n.strip(), n.strip() + (f" ({extra})" if extra else ""))
+                    for n in args["names"] if isinstance(n, str) and n.strip()
+                ]
+                if items:
+                    pending[str(call.get("id") or "")] = items
         if msg.get("role") == "tool":
             # Nested calls can compute names and return arbitrary text. Trust only executor receipts.
             for skill in msg.get("_fuse_loaded_skills") or []:
                 if isinstance(skill, str) and skill:
                     names[skill] = None
-            label = pending.pop(str(msg.get("tool_call_id") or ""), "")
-            # A failed load's result names no skill (skills.load).
-            if label and not msg.get("_fuse_loaded_skills") and "Skill `" in str(msg.get("content") or ""):
-                names[label] = None
+            items = pending.pop(str(msg.get("tool_call_id") or ""), ())
+            if items and not msg.get("_fuse_loaded_skills"):
+                content = str(msg.get("content") or "")
+                low = content.lower()
+                if len(items) == 1:
+                    raw_name, label = items[0]
+                    if "Skill `" in content or f"## {raw_name.lower()} — loaded" in low:
+                        names[label] = None
+                else:
+                    for raw_name, label in items:
+                        if f"## {raw_name.lower()} — loaded" in low or f"skill `{raw_name.lower()}`" in low:
+                            names[label] = None
     return list(names)
 
 def split_recent(messages: list | None, budget: int) -> tuple[list[dict], list[dict]]:
