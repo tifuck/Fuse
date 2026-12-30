@@ -39,7 +39,7 @@ class SpawnCapError(Exception):
         self.detail = detail
 
 
-def _trim_results(conn, pending: list, is_child: bool) -> list:
+def _trim_results(conn, pending: list, is_child: bool) -> list | None:
     """Keep the queue to PENDING_CHILD_RESULTS, dropping the oldest entries that
     are also delivered another way: all of a root run's (wake_sent or delivered
     stays unset), only the child reports of a subagent's."""
@@ -56,8 +56,8 @@ def _trim_results(conn, pending: list, is_child: bool) -> list:
     dropped = set([index for index, ident in enumerate(ids[:-1]) if ident in reports][:excess])
     kept = [item for index, item in enumerate(pending) if index not in dropped]
     if len(kept) > PENDING_OWN_RESULTS:
-        logger.warning("Dropping %d queued results: a subagent holds too many", len(kept) - PENDING_OWN_RESULTS)
-    return kept[-PENDING_OWN_RESULTS:]
+        return None  # Reject the new result rather than losing one already accepted.
+    return kept
 
 
 def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None = None, *, notify: bool = True) -> bool:
@@ -69,7 +69,7 @@ def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None =
     receiving inline as a tool result (a join or foreground spawn): it must
     not cut short the parent's other waits as if something new arrived.
 
-    False means the parent cannot take it (not live, unreadable, superseded).
+    False means the parent cannot take it (not live, unreadable, superseded, full).
     A database error raises: callers must not read it as "parent finished".
     """
     if not parent_run_id or not envelope:
@@ -78,6 +78,12 @@ def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None =
         row = conn.execute("SELECT id,status,request,parent_run_id FROM chat_runs WHERE id=?", (parent_run_id,)).fetchone()
         if row is None or row["status"] not in chat_tx.ACTIVE:
             return False
+        # An inline tool result may have committed before its supervisor
+        # could queue the automatic copy. Serialize with that checkpoint.
+        if child_id and envelope.startswith(("<command_result ", "<monitor_result ")):
+            job = conn.execute("SELECT delivered FROM command_jobs WHERE id=? AND run_id=?", (child_id, parent_run_id)).fetchone()
+            if job and job["delivered"]:
+                return True
         req = _stored_request(row["request"])
         if req is None:
             return False
@@ -96,7 +102,10 @@ def queue_child_result(parent_run_id: str, envelope: str, child_id: str | None =
         if generation and f"<task_generation>{generation}</task_generation>" not in envelope:
             return False  # A result from a superseded execution must not be queued.
         pending.append({"id": str(child_id or ""), "text": str(envelope), "generation": generation})
-        agent["pending_child_results"] = _trim_results(conn, pending, bool(row["parent_run_id"]))
+        kept = _trim_results(conn, pending, bool(row["parent_run_id"]))
+        if kept is None:
+            return False
+        agent["pending_child_results"] = kept
         req["agent"] = agent
         conn.execute(
             "UPDATE chat_runs SET request=?,updated_at=? WHERE id=?",
@@ -1073,6 +1082,11 @@ def purge_orphan_subagents(conn, user_id: int, thread_id: int, kept_messages, *,
     doomed -= protected
     if not doomed:
         return []
+    removed_children = {r["id"] for r in children if r["id"] in doomed}
+    if removed_children:
+        from . import command_jobs
+
+        command_jobs.purge_child_jobs(conn, user_id, thread_id, removed_children)
     placeholders = ",".join("?" * len(doomed))
     conn.execute(
         f"DELETE FROM chat_runs WHERE user_id=? AND id IN ({placeholders})",
@@ -1108,6 +1122,15 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
         return None
     if pk is None:
         return None
+    if len(raw) >= 8:
+        matches = db.fetchall(
+            "SELECT id FROM chat_runs WHERE user_id=? AND thread_id=? AND parent_run_id IS NOT NULL"
+            " AND LEFT(id, ?) = ? LIMIT 2", (user_id, pk, len(raw), raw),
+        )
+        if len(matches) > 1:
+            raise ValueError("Ambiguous subagent id prefix; use a longer prefix or the full id.")
+        if matches:
+            return chat_views.get_run(user_id, matches[0]["id"], transcript=False)
     rows = db.fetchall(
         """SELECT id, CASE WHEN json_valid(request) THEN json_extract(request, '$.agent.description') END AS description
            FROM chat_runs WHERE user_id=? AND thread_id=? AND parent_run_id IS NOT NULL
@@ -1115,11 +1138,6 @@ def resolve_child_run(user_id, token: str, *, thread_id=None, parent_run_id: str
         (user_id, pk),
     )
     needle = raw.lower()
-    for row in rows:
-        # Prefix ids must be uuid-like: a 1-2 character token would resolve to
-        # whichever recent child happens to sort first.
-        if len(raw) >= 8 and str(row["id"]).startswith(raw):
-            return chat_views.get_run(user_id, row["id"], transcript=False)
     # Description fallback must be an exact, unique match: substring matching
     # resolves vague tokens (kill/get_output) to an arbitrary recent child.
     exact = []
