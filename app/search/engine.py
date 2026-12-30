@@ -9,10 +9,12 @@ from pathlib import Path
 import logging
 import math
 import re
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -122,10 +124,10 @@ _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # the subject ("Please Please Me album", "Tell Me Why lyrics"). A capital
 # after the filler's first letter reads as a title, so it is kept.
 _FILLER = re.compile(
-    r"^(?:(?:[Cc](?:an|ould) you|[Pp]lease(?![\s,;:.!?]*[A-Z])|[Ss]earch the web(?: for)?|[Tt]ell me)\b[\s,;:.!?]*)+"
+    r"^(?:(?:[Cc](?:an|ould) you|[Pp]lease(?![\s,;:.!?]*[A-Z])|[Ss]earch the web(?: for)?|[Tt]ell me)\b[\s,;:!?]*)+"
 )
 # Search verbs only lead a request; mid-query they are the subject
-# ("linux find command"). Capitalized Google is the company.
+# ("linux find command"). Google may itself be the subject.
 _LEAD_VERB = re.compile(r"^(?:(?i:look(?:ing)? up|find(?: me)?|lookup)|google)\b\s*")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ENTITY_START = (
@@ -256,13 +258,16 @@ async def _search_slot(user_id: int, cancel: asyncio.Event | None = None):
 
 
 def _parse_page(
-    body: str, ctype: str, url: str, download_truncated: bool, received: int
+    body: str, ctype: str, url: str, download_truncated: bool, received: int, extract_clipped: bool = False
 ) -> PageExtract:
     """Main-content extraction; CPU-bound, run off the loop."""
     base_extract = extract_page(body, content_type=ctype, url=url)
     if download_truncated:
         base_extract.truncated = True
         base_extract.download_truncated = True
+    if extract_clipped:
+        base_extract.truncated = True
+        base_extract.extract_clipped = True
     base_extract.bytes_in = received
     return base_extract
 
@@ -304,7 +309,8 @@ def _with_find(
         text = "" if start >= len(source) else source[start:end]
         return replace(
             extract, text=text, used_find=False, chars_out=len(text),
-            offset=start, truncated=len(source) > end, paged=True,
+            offset=start, paged=True,
+            truncated=len(source) > end or extract.extract_clipped or extract.download_truncated,
             next_offset=end if end < len(source) else None,
         )
     return replace(extract, used_find=False)
@@ -455,7 +461,7 @@ def _merge_hits(groups: list[list[SearchHit]], query: str) -> list[SearchHit]:
     on_topic = sum(1 for e in candidates if e["cov"] is not None and e["cov"] >= 0.5)
     if on_topic >= 4:
         candidates = [e for e in candidates if e["cov"] is None or e["cov"] >= MIN_COVERAGE]
-    ranked = sorted(candidates, key=lambda item: (-item["score"], item["order"]))
+    ranked = sorted(candidates, key=lambda item: ("quotes" not in item["providers"], -item["score"], item["order"]))
     selected: list[dict] = []
     deferred: list[dict] = []
     domains: dict[str, int] = {}
@@ -497,20 +503,26 @@ def _log(level: int, *, user_id: int, provider: str, status: int, latency_ms: in
     )
 
 
+def _trim_query(text: str) -> str:
+    return text.lstrip(" ?!,;:").rstrip(" ?!.,;:")
+
+
 def _strip_lead(text: str) -> str:
-    return _LEAD_VERB.sub("", _FILLER.sub("", text)).strip(" ?!.,;:")
+    return _trim_query(_LEAD_VERB.sub("", _FILLER.sub("", text)))
 
 
 def sanitize_query(raw: str) -> str:
     """The query as sent. Idempotent: the cache key is the sent query itself."""
     text = _CTRL.sub(" ", str(raw or ""))
     text = re.sub(r"\s+", " ", text).strip()[:MAX_QUERY].strip()
-    core = text.strip(" ?!.,;:")
+    core = _trim_query(text)
+    # Only treat "google" as a verb after explicit filler ("can you google …").
+    if re.match(r"google\b", core):
+        return core
     stripped = _strip_lead(core)
     if _strip_lead(stripped) != stripped:
-        # "find google maps api": the word after the verb is the subject, and
-        # a second pass would strip it too. Keep the verb.
-        stripped = _FILLER.sub("", core).strip(" ?!.,;:")
+        # Keep ambiguous requests like "find google maps api" intact.
+        stripped = _trim_query(_FILLER.sub("", core))
     if len(stripped) >= 2:
         text = stripped
     return text
@@ -575,14 +587,19 @@ def cache_ttl(bucket: str | None, kind: str) -> float | None:
     return 600.0
 
 
+_search_limit_lock = threading.Lock()
+
+
 def _search_limit(user_id: int) -> str:
     minute = f"chat-search:{user_id}"
     hour = f"chat-search-h:{user_id}"
-    # Minute first: a search the per-minute limit refuses must not spend the
-    # hourly budget (a model retrying through refusals locked itself out).
-    if limiter.allow(minute, SEARCH_PER_MIN, 60) and limiter.allow(hour, SEARCH_PER_HOUR, 3600):
-        return ""
-    wait = max(limiter.retry_after(minute, SEARCH_PER_MIN, 60), limiter.retry_after(hour, SEARCH_PER_HOUR, 3600))
+    # These keys are used only here. A refusal must spend neither budget.
+    with _search_limit_lock:
+        wait = max(limiter.retry_after(minute, SEARCH_PER_MIN, 60), limiter.retry_after(hour, SEARCH_PER_HOUR, 3600))
+        if not wait:
+            limiter.allow(minute, SEARCH_PER_MIN, 60)
+            limiter.allow(hour, SEARCH_PER_HOUR, 3600)
+            return ""
     secs = max(1, math.ceil(wait))
     when = f"{secs} seconds" if secs < 120 else f"{math.ceil(secs / 60)} minutes"
     return f"Search rate limit reached (shared by all your chats and agents). Try again in about {when}."
@@ -616,14 +633,15 @@ def _db_ttl(bucket: str | None) -> int:
 _HIT_FIELDS = ("title", "url", "snippet", "published", "provider", "rank")
 
 
-def _db_get(ck: str) -> QueryResult | None:
+def _db_get(ck: str) -> tuple[QueryResult, float] | None:
     """A stored search, or None. Never raises: a database hiccup is a cache miss."""
     from .. import db
 
     try:
-        row = db.fetchone("SELECT body FROM search_cache WHERE cache_key=? AND expires_at > ?", (ck, db.now()))
+        row = db.fetchone("SELECT body, expires_at FROM search_cache WHERE cache_key=? AND expires_at > ?", (ck, db.now()))
         if not row:
             return None
+        expires = datetime.fromisoformat(row["expires_at"]).timestamp()
         data = json.loads(row["body"])
         hits = [
             SearchHit(**{k: h.get(k) for k in _HIT_FIELDS}, providers=tuple(h.get("providers") or ()))
@@ -632,13 +650,12 @@ def _db_get(ck: str) -> QueryResult | None:
     except Exception:
         logger.warning("fuse.search cache read failed", exc_info=True)
         return None
-    return QueryResult(query="", hits=hits, error=None, kind="ok", provider=str(data.get("provider") or ""),
-                       latency_ms=0, cached=True, status=200)
+    result = QueryResult(query="", hits=hits, error=None, kind="ok", provider=str(data.get("provider") or ""),
+                         latency_ms=0, cached=True, status=200)
+    return result, expires
 
 
 def _db_put(ck: str, user_id: int, result: QueryResult, ttl: int) -> None:
-    from datetime import datetime, timedelta, timezone
-
     from .. import db
 
     body = json.dumps({
@@ -699,9 +716,10 @@ async def _query(
     db_ttl = 0 if live else _db_ttl(bucket)
     cached = None if live else _cache.get(ck)
     if cached is None and db_ttl:
-        cached = await asyncio.to_thread(_db_get, ck)
-        if cached is not None:
-            _cache.set(ck, cached, cache_ttl(bucket, "ok"))
+        stored = await asyncio.to_thread(_db_get, ck)
+        if stored is not None:
+            cached, expires = stored
+            _cache.set(ck, cached, min(cache_ttl(bucket, "ok"), max(1, expires - time.time())))
     if isinstance(cached, QueryResult):
         hit = QueryResult(
             query=original,
@@ -1044,7 +1062,7 @@ def _content_kind(ctype: str) -> str | None:
 
 
 def _decode(raw: bytes, ctype: str) -> str:
-    match = re.search(r"charset=([^;\s]+)", ctype, re.I)
+    match = re.search(r"charset\s*=\s*([^;\s]+)", ctype, re.I)
     charset = match.group(1).strip("\"'")[:40] if match else ""
     # A byte order mark wins over the header, as in browsers (WHATWG).
     if raw.startswith(b"\xef\xbb\xbf"):
@@ -1056,18 +1074,21 @@ def _decode(raw: bytes, ctype: str) -> str:
         declared = re.search(r"""<meta[^>]+charset\s*=\s*["']?([\w-]+)""", head, re.I) or re.search(
             r"""<\?xml[^>]+encoding\s*=\s*["']([\w-]+)""", head
         )
-        charset = declared.group(1) if declared else "utf-8"
+        if not declared:
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                text = raw.decode("utf-8", errors="replace")
+                if text.count("�") > max(20, len(text) // 200):
+                    return raw.decode("cp1252", errors="replace")
+                return text
+        charset = declared.group(1)
     try:
-        text = raw.decode(charset, errors="replace")
+        return raw.decode(charset, errors="replace")
     except (LookupError, UnicodeError):
         # Unknown charset, or one that cannot decode with errors="replace"
         # (idna, punycode): read it as UTF-8.
-        charset = "utf-8"
-        text = raw.decode("utf-8", errors="replace")
-    if charset.lower() in ("utf-8", "utf8") and text.count("�") > max(20, len(text) // 200):
-        # Undeclared legacy encoding: Windows-1252 is what browsers assume.
-        text = raw.decode("cp1252", errors="replace")
-    return text
+        return raw.decode("utf-8", errors="replace")
 
 
 async def _download(
@@ -1143,9 +1164,9 @@ async def _download(
                         raise FetchError("That page is not readable text (binary file).")
                     else:
                         kind, ctype, limit = "text", "text/plain", FETCH_MAX_BYTES
-                take = chunk[: limit - len(body)]
-                body.extend(take)
-                if len(take) < len(chunk) or len(body) >= limit:
+                body.extend(chunk[: limit + 1 - len(body)])
+                if len(body) > limit:
+                    body.pop()
                     truncated = True
                     break
             return current, ctype, bytes(body), truncated
@@ -1154,8 +1175,8 @@ async def _download(
 
 async def _fetch_document(
     clean: str, cancel: asyncio.Event | None
-) -> tuple[str, str, str, bool, int]:
-    """(final_url, content_type, text, download_truncated, bytes_received)."""
+) -> tuple[str, str, str, bool, int, bool]:
+    """(final_url, content_type, text, download_truncated, bytes_received, extract_clipped)."""
     plan = adapters.plan_for(clean)
     if plan is not None:
         got_truncated = False
@@ -1183,10 +1204,11 @@ async def _fetch_document(
             got = None
         if got and got_pdf and got[1].startswith("application/pdf"):
             pdf_url, raw, truncated = got_pdf
-            return got[0], "text/plain; source=pdf", await _pdf_document(pdf_url, raw, truncated), False, len(raw)
+            text, clipped = await _pdf_document(pdf_url, raw, truncated)
+            return got[0], "text/plain; source=pdf", text, False, len(raw), clipped
         if got:
             final, ctype, text = got
-            return final, ctype, text, got_truncated, got_bytes
+            return final, ctype, text, got_truncated, got_bytes, False
     path = urlparse(clean).path.lower()
     accept = BROWSER_ACCEPT if path.endswith(_FILE_SUFFIXES) else FETCH_ACCEPT
     async with asyncio.timeout(FETCH_DEADLINE):
@@ -1197,15 +1219,17 @@ async def _fetch_document(
                 raise
             final, ctype, raw, truncated = await _download(clean, cancel=cancel, accept=BROWSER_ACCEPT)
     if ctype.startswith("application/pdf"):
-        return final, "text/plain; source=pdf", await _pdf_document(final, raw, truncated), False, len(raw)
-    return final, ctype, _decode(raw, ctype), truncated, len(raw)
+        text, clipped = await _pdf_document(final, raw, truncated)
+        return final, "text/plain; source=pdf", text, False, len(raw), clipped
+    return final, ctype, _decode(raw, ctype), truncated, len(raw), False
 
 
-async def _pdf_document(final: str, raw: bytes, truncated: bool) -> str:
+async def _pdf_document(final: str, raw: bytes, truncated: bool) -> tuple[str, bool]:
     if truncated:
         raise FetchError(f"The PDF is larger than {PDF_MAX_BYTES // 1_000_000} MB and was not read.")
     try:
-        return await _pdf_text(raw)
+        text = await _pdf_text(raw)
+        return text.removesuffix("\0"), text.endswith("\0")
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -1273,8 +1297,8 @@ async def _fetch(
         return None, msg, msg
     host = host_of(clean)
     try:
-        final_url, ctype, body, truncated, received = await _fetch_document(clean, cancel)
-        base_extract = await _parse_off_loop(body, ctype, final_url, truncated, received)
+        final_url, ctype, body, truncated, received, clipped = await _fetch_document(clean, cancel)
+        base_extract = await _parse_off_loop(body, ctype, final_url, truncated, received, clipped)
         del body
     except asyncio.CancelledError:
         raise

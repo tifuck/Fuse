@@ -63,18 +63,21 @@ class WikipediaProvider:
             data = await read_json(resp)
         except ValueError:
             return ProviderResponse(hits=[], status=resp.status_code, error="parse", last_timeout=last_timeout)
-        rows = ((data.get("query") or {}).get("search") or []) if isinstance(data, dict) else []
+        payload = data.get("query") if isinstance(data, dict) else None
+        rows = payload.get("search") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or "error" in data:
+            return ProviderResponse(hits=[], status=200, error="parse", last_timeout=last_timeout)
         hits: list[SearchHit] = []
         for i, row in enumerate(rows):
             if not isinstance(row, dict) or not row.get("title"):
                 continue
-            title = str(row["title"])[:200]
+            title = str(row["title"])
             page = wiki_page_url(title)
             if not page:
                 continue
             hits.append(
                 SearchHit(
-                    title=title,
+                    title=title[:200],
                     url=page,
                     snippet=_strip(str(row.get("snippet") or ""))[:280],
                     provider="wikipedia",

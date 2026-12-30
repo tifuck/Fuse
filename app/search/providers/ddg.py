@@ -156,11 +156,7 @@ async def _request(client: httpx.AsyncClient, method: str, url: str, timeout: ht
             kwargs.pop("data", None)
             method = "GET"
             continue
-        text = getattr(resp, "text", None)
-        if isinstance(text, str):
-            raw = text.encode("utf-8", "replace")[:PROVIDER_BODY_MAX]
-        else:
-            raw = bytes(getattr(resp, "content", b"") or b"")[:PROVIDER_BODY_MAX]
+        raw = resp.content[:PROVIDER_BODY_MAX]
         return httpx.Response(
             status_code=resp.status_code,
             headers=resp.headers,

@@ -55,31 +55,48 @@ class _CappedStream(httpx.AsyncByteStream):
             received += len(chunk)
             if self._decoder is not None and received > self._max:
                 raise httpx.DecodingError("compressed response exceeds byte limit")
-            if self._decoder is not None:
+            if self._decoder is None:
+                chunk = chunk[: self._max - sent]
+                if chunk:
+                    sent += len(chunk)
+                    yield chunk
+                if sent >= self._max:
+                    return
+                continue
+            while chunk:
+                if self._decoder.eof:
+                    if self._deflate:
+                        raise httpx.DecodingError("trailing deflate data")
+                    self._decoder = zlib.decompressobj(zlib.MAX_WBITS | 16)
                 if first and self._deflate:
                     # zlib needs two bytes to reject a raw deflate stream.
                     chunk = prefix + chunk
                     if len(chunk) < 2:
                         prefix = chunk
-                        continue
+                        break
                 try:
                     # max_length bounds the inflated output of this chunk.
-                    chunk = self._decoder.decompress(chunk, self._max - sent + 1)
+                    decoded = self._decoder.decompress(chunk, self._max - sent + 1)
                 except zlib.error as exc:
                     if not (first and self._deflate):
                         raise httpx.DecodingError("invalid compressed response") from exc
                     self._decoder = zlib.decompressobj(-zlib.MAX_WBITS)
                     try:
-                        chunk = self._decoder.decompress(chunk, self._max - sent + 1)
+                        decoded = self._decoder.decompress(chunk, self._max - sent + 1)
                     except zlib.error as exc:
                         raise httpx.DecodingError("invalid deflate response") from exc
                 first = False
-            if chunk:
-                chunk = chunk[: self._max - sent]
-                sent += len(chunk)
-                yield chunk
-            if sent >= self._max or (self._decoder is not None and self._decoder.unconsumed_tail):
-                return
+                if sent + len(decoded) > self._max:
+                    if sent < self._max:
+                        yield decoded[: self._max - sent]
+                    return
+                if decoded:
+                    sent += len(decoded)
+                    yield decoded
+                # Another gzip member may start in this same wire chunk.
+                chunk = self._decoder.unused_data
+        if self._decoder is not None and not self._decoder.eof:
+            raise httpx.DecodingError("incomplete compressed response")
 
     async def aclose(self) -> None:
         await self._inner.aclose()

@@ -153,13 +153,13 @@ def record(engine: str, result: str, ms: int) -> None:
         elif result in ("blocked", "rate"):
             st.score += ALPHA * (0.0 - st.score)
             rest = (BLOCK_REST if result == "blocked" else RATE_REST) * 2 ** st.strikes
-            st.until = now + min(REST_MAX, rest)
+            st.until = max(st.until, now + min(REST_MAX, rest))
             st.strikes = min(st.strikes + 1, 10)
         elif result in ("timeout", "failed"):
             st.score += ALPHA * (0.0 - st.score)
             st.timeouts += 1
             if st.timeouts >= TIMEOUT_STRIKES:
-                st.until = now + TIMEOUT_REST
+                st.until = max(st.until, now + TIMEOUT_REST)
                 st.timeouts = 0
         # "late": cut at the soft deadline because others answered; no judgement.
         st.outcome = result
