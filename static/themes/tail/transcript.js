@@ -1,9 +1,8 @@
-import { createRowEntry } from '../../chat/traces/rows.js';
+import { projectAssistantSegments } from '../../chat/traces/rows.js';
 import { transcriptTools } from '../../chat/traces/semantics.js';
 
 // transcript presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
-const rowEntry = createRowEntry(deps);
 const ARTIFACT_VERBS = { create_artifact: "Created", update_artifact: "Updated", edit_artifact: "Edited" };
 
 // One card per artifact a reply made or changed, from its latest call there.
@@ -360,8 +359,7 @@ function markerBlockHtml(block) {
 // Background results handed to the model mid-reply: the same rows a wake
 // turn shows for them (consoleAutoStepsHtml), at the point they landed.
 function deliveryBlockHtml(block, msg) {
-    const autoSteps = block.result ? [block.result] : deps.deliveryTraces(block.text);
-    const steps = deps.consoleAutoStepsHtml({ id: `${msg.id || ""}-d${block.segmentIndex}`, autoSteps, stepOpen: msg.stepOpen });
+    const steps = deps.consoleAutoStepsHtml({ autoSteps: block.results, stepOpen: msg.stepOpen });
     return `<div class="chat-auto-steps is-delivery" data-delivery="${block.segmentIndex}" role="group" aria-label="Background results"${steps ? "" : " hidden"}>` +
       `<ol class="chat-timeline">${steps}</ol></div>`;
   }
@@ -476,10 +474,10 @@ function updateAssistant(article, msg, live) {
       }
       if (cardsEl.hidden !== !cards.length) cardsEl.hidden = !cards.length;
     }
-    const toolById = new Map(traces.map((trace, index) => [trace.id, { trace, index }]));
     const permById = new Map((msg.permissions || []).map((perm) => [perm.id, perm]));
-    const normalized = segments.flatMap((part, segmentIndex) => {
-      if (!part || !part.type) return [];
+    const normalized = projectAssistantSegments(msg, segments, traces, deps).flatMap((entry) => {
+      const { segmentIndex, part } = entry;
+      if (!part) return [entry];
       if (isNotice(part)) return showNotices && segmentIndex >= noticeFrom && part.text ? [{ type: "notice", segmentIndex, text: part.text }] : [];
       if (part.type === "marker") {
         // A compaction shows only its handoff, as the first message of the
@@ -487,12 +485,6 @@ function updateAssistant(article, msg, live) {
         const kind = part.kind || "compaction";
         if (kind === "prune" || (kind === "compaction" && !part.summary)) return [];
         return [{ type: "marker", segmentIndex, text: part.text || "", kind, summary: part.summary || "" }];
-      }
-      if (part.type === "delivery") return part.text ? [{ type: "delivery", segmentIndex, text: part.text }] : [];
-      if (part.type === "tool") {
-        const found = toolById.get(part.id);
-        if (!found) return [];
-        return [rowEntry(found, segmentIndex)];
       }
       if (part.type === "permission") {
         const found = permById.get(part.id);
@@ -515,7 +507,10 @@ function updateAssistant(article, msg, live) {
         return;
       }
       if (part.type === "delivery") {
-        blocks.push({ kind: "delivery", text: part.text, segmentIndex: part.segmentIndex, result: part.result });
+        const last = blocks[blocks.length - 1];
+        const results = part.results || [{ ...part.result, stepKey: part.stepKey }];
+        if (last && last.kind === "delivery") last.results.push(...results);
+        else blocks.push({ kind: "delivery", segmentIndex: part.segmentIndex, results: [...results] });
         return;
       }
       if (part.type === "notice") {
@@ -573,20 +568,25 @@ function updateAssistant(article, msg, live) {
     const phase = consoleLive ? deps.runPhase(msg) : "";
     const streamingReason = consoleLive && phase !== "calling" && segments.length && segments[segments.length - 1]?.type === "reasoning" ? segments.length - 1 : -1;
     const stepLive = live || Boolean(msg.tools_live);
+    // The last block is the live one. So is a burst whose call still runs
+    // when only the results its script already waited for come after it.
+    const isLive = (block, blockIndex) => live && (blockIndex === blocks.length - 1 ||
+      (block.kind === "activity" && blocks[blockIndex + 1].kind === "delivery" &&
+        block.entries.some(({ trace }) => trace && deps.toolPresentation(trace, true).running && !deps.toolBackground(trace))));
     const entrySigs = (block, blockIndex) => {
       const sigs = block.entries.map((entry) => {
         if (entry.type !== "tool") return `r:${entry.segmentIndex}:${entry.segmentIndex === streamingReason ? "" : entry.text || ""}`;
         const trace = entry.trace;
         const running = Boolean(trace && deps.toolPresentation(trace, stepLive).running);
-        return `t:${trace && trace.id}:${deps.tracesSig([trace])}:${running}`;
+        return `t:${trace && trace.id}:${deps.tracesSig([trace, ...(entry.promotedCalls || [])])}:${running}`;
       });
-      if (consoleLive && blockIndex === blocks.length - 1) sigs.push(`ph:${phase}:${liveKind}`);
+      if (isLive(block, blockIndex)) sigs.push(`ph:${phase}:${liveKind}`);
       return sigs;
     };
     const blockSig = (block, blockIndex) => {
       if (block.kind === "activity") return entrySigs(block, blockIndex).join("~");
       if (block.kind === "marker") return `m:${block.markerKind}:${block.text}:${block.summary || ""}`;
-      if (block.kind === "delivery") return `d:${block.segmentIndex}:${block.result ? deps.tracesSig([block.result]) : block.text.length}`;
+      if (block.kind === "delivery") return `d:${block.segmentIndex}:${deps.tracesSig(block.results)}`;
       if (block.kind === "notices") return `n:${Boolean(live)}:${block.lines.join("\n")}`;
       if (block.kind === "permission") return `p:${block.entries[0] && block.entries[0].perm && block.entries[0].perm.id}`;
       return `c:${blockIndex}`;
@@ -597,12 +597,12 @@ function updateAssistant(article, msg, live) {
     // What else a block is drawn from: a block whose key reads the same keeps
     // its node through a change of shape.
     const blockKey = (block, blockIndex, blockSigNow = blockSig(block, blockIndex)) => `${blockSigNow}|${block.kind === "permission" ? JSON.stringify(block.entries[0].perm) : ""}|` +
-      `${Boolean(live)}|${blockIndex === blocks.length - 1}|${blockIndex === lastActivity}|${deps.showThinking}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
+      `${Boolean(live)}|${isLive(block, blockIndex)}|${blockIndex === lastActivity}|${deps.showThinking}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
     // An activity block draws its frame (the summary line, the classes around
     // its rows) apart from its rows, so a new or changed call redraws its own
     // row, never the whole block (patchRows).
     const activityParts = (block, blockIndex) => {
-      const blockLive = live && blockIndex === blocks.length - 1;
+      const blockLive = isLive(block, blockIndex);
       const showElapsed = !live && blockIndex === lastActivity;
       const rows = deps.consoleActivityRows(block.entries, msg, stepLive, blockLive);
       return {

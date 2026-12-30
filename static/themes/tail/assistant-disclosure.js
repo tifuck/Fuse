@@ -187,7 +187,8 @@ function renderAssistant(msg, live) {
         deps.foldInPlace(li, li.querySelector(":scope > .chat-step-main > .chat-console-bundle"), open,
           () => li.classList.toggle("is-console-expanded", open));
       } else if (reveal) {
-        // run_code's own calls open in place, inside the pane's output.
+        // run_code's own calls open in place, inside the pane's output; a finished command under its line.
+        if (li.classList.contains("is-completion-row")) li.classList.toggle("is-open", open);
         deps.foldInPlace(li, reveal, open, () => { if (open) reveal.classList.add("is-open"); },
           () => { if (!open) reveal.classList.remove("is-open"); });
       }
@@ -230,7 +231,7 @@ function renderAssistant(msg, live) {
 // repaint patches the same node (or restores its offset), so scrolling up to
 // read stays put. Listings and file bodies keep reading from the top.
 function tailConsoleOutput(root) {
-    root.querySelectorAll(':is([data-tool="run_terminal_command"], [data-tool="get_command_output"], .is-event) .chat-console-hang.is-expanded pre.chat-console-out.is-stdout').forEach((box) => {
+    root.querySelectorAll(':is(:is([data-tool="run_terminal_command"], [data-tool="get_command_output"], .is-event) .chat-console-hang.is-expanded, .is-completion-row.is-open) pre.chat-console-out.is-stdout').forEach((box) => {
       // A folded summary line draws none of its rows: asking such a box for its
       // height on every repaint forced a layout to learn that.
       if (box._tailed || box.closest(".chat-step.is-console-group:not(.is-console-expanded) > .chat-step-main > .chat-console-bundle") || !box.clientHeight) return;
