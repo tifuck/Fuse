@@ -116,6 +116,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     get agentLiveDock() { return S.agentLiveDock; },
     get agentLiveSpin() { return S.agentLiveSpin; },
     get agentRun() { return S.agentRun; },
+    get contextCut() { return S.contextCut; },
     get agentStatusText() { return agents.agentStatusText; },
     get agentsRows() { return S.agentsRows; },
     get applySpinEl() { return sidebar.applySpinEl; },
