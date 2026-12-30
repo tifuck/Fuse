@@ -160,8 +160,9 @@ class SecretMap:
                     if it.strong and it.prefix_len and it.random and len(a) >= head + 8:
                         self.cuts.append((a, b, head, tail))
                 restores.append((b, a, it, a == it.real, loose))
-        self.masks = sorted(masks, key=lambda p: -len(p[0]))
-        self.restores = sorted(restores, key=lambda p: -len(p[0]))
+        # Older registries can contain a raw value equal to another's encoded form.
+        self.masks = sorted(masks, key=lambda p: (-len(p[0]), p[0] != p[2].real))
+        self.restores = sorted(restores, key=lambda p: (-len(p[0]), p[0] != p[2].fake))
         self.fakes = sorted({it.fake for it in items}, key=len, reverse=True)
 
     def __bool__(self) -> bool:
@@ -510,24 +511,35 @@ def _source(host_id, alias: str, found, root: str = "") -> dict:
             "line": int(found.line), "key": found.key}
 
 
-def _taken(conn, user_id: int) -> list[str]:
-    out = []
-    for row in conn.execute("SELECT fake, cipher FROM user_secrets WHERE user_id=? AND cipher<>''", (user_id,)).fetchall():
-        out.append(row["fake"])
+def _spellings(real: str, fake: str, strong: bool) -> set[str]:
+    return {word for a, b, _ in _forms(real, fake, strong) for word in (a, b)}
+
+
+def _taken(conn, user_id: int) -> set[str]:
+    out = set()
+    for row in conn.execute("SELECT fake, cipher, strong FROM user_secrets WHERE user_id=? AND cipher<>''", (user_id,)).fetchall():
         try:
-            out.append(decrypt(row["cipher"]))
+            out.update(_spellings(decrypt(row["cipher"]), row["fake"], bool(row["strong"])))
         except (DecryptionError, ValueError, TypeError):
-            pass
+            out.add(row["fake"])
     return out
 
 
-def _insert(conn, user_id: int, value: str, taken: list, *, label: str, kind: str, prefix_len: int, origin: str,
-            status: str, sources: list) -> int | None:
+def _stand_in(value: str, kind: str, prefix_len: int, taken: set[str]) -> tuple[str, bool]:
     if any(value in other or other in value for other in taken):
-        return None  # would overlap a value or stand-in already kept
+        raise ValueError("This value overlaps one you already keep.")
     fake = secret_fakes.make_fake(value, kind, prefix_len, taken)
-    taken += [value, fake]
     strong, _bits = secret_fakes.strength(value, kind, prefix_len)
+    forms = _spellings(value, fake, strong)
+    if taken.intersection(forms):
+        raise ValueError("This value overlaps one you already keep.")
+    taken.update(forms)
+    return fake, strong
+
+
+def _insert(conn, user_id: int, value: str, taken: set[str], *, label: str, kind: str, prefix_len: int, origin: str,
+            status: str, sources: list) -> int | None:
+    fake, strong = _stand_in(value, kind, prefix_len, taken)
     now = db.now()
     conn.execute(
         "INSERT INTO user_secrets (user_id, label, kind, origin, status, strong, prefix_len, length, real_hmac, fake, "
@@ -848,19 +860,28 @@ def add_manual(user_id: int, label: str, value: str, env: bool = False) -> int:
         raise ValueError("This value is too simple to protect: it would replace ordinary text.")
     fmt = secret_fakes.match_format(value)
     with db.tx() as conn:
-        row = conn.execute("SELECT id FROM user_secrets WHERE user_id=? AND real_hmac=?", (user_id, _digest(user_id, value))).fetchone()
-        if row is not None:
-            conn.execute("DELETE FROM user_secrets WHERE id=?", (row["id"],))
+        row = conn.execute("SELECT id, fake, kind, prefix_len FROM user_secrets WHERE user_id=? AND real_hmac=?"
+                           + db.for_update(conn), (user_id, _digest(user_id, value))).fetchone()
+        origin = "env" if env else "manual"
         if env:
-            conn.execute("DELETE FROM user_secrets WHERE user_id=? AND origin='env' AND label=?", (user_id, label))
-        if conn.execute("SELECT COUNT(*) FROM user_secrets WHERE user_id=?", (user_id,)).fetchone()[0] >= MAX_PER_USER:
-            raise ValueError(f"You can keep up to {MAX_PER_USER} values.")
-        made = _insert(conn, user_id, value, _taken(conn, user_id), label=label, kind=fmt[0] if fmt else "manual",
-                       prefix_len=fmt[1] if fmt else 0, origin="env" if env else "manual", status="protected",
-                       sources=[])
-        if not made:
-            raise ValueError("This value overlaps one you already keep.")
+            conn.execute("DELETE FROM user_secrets WHERE user_id=? AND origin='env' AND label=? AND id<>?",
+                         (user_id, label, row["id"] if row else 0))
+        if row is not None:
+            made = int(row["id"])
+            fake = row["fake"]
+            if not fake:  # A declined offer kept only its fingerprint and sources.
+                fake, _ = _stand_in(value, row["kind"], int(row["prefix_len"]), _taken(conn, user_id))
+            conn.execute("UPDATE user_secrets SET label=?, origin=?, status='protected', fake=?, cipher=?, updated_at=? "
+                         "WHERE id=?", (label[:190], origin, fake, encrypt(value), db.now(), made))
+        else:
+            if conn.execute("SELECT COUNT(*) FROM user_secrets WHERE user_id=?", (user_id,)).fetchone()[0] >= MAX_PER_USER:
+                raise ValueError(f"You can keep up to {MAX_PER_USER} values.")
+            made = _insert(conn, user_id, value, _taken(conn, user_id), label=label, kind=fmt[0] if fmt else "manual",
+                           prefix_len=fmt[1] if fmt else 0, origin=origin, status="protected", sources=[])
+            if not made:
+                raise ValueError("This value overlaps one you already keep.")
     _changed(user_id)
+    _wake(user_id)
     return made
 
 
