@@ -76,9 +76,12 @@ def test_has_load_skill_pair_recognizes_nested_and_batch_loads():
                "_fuse_loaded_skills": ["alpha (host=box)", "ref-only (file=docs.md)"]}]
     assert tool_jobs._has_load_skill_pair(nested, "ALPHA")
     assert not tool_jobs._has_load_skill_pair(nested, "ref-only")
-    direct_batch = [{"role": "assistant", "content": "", "tool_calls": [
-        {"id": "c2", "type": "function", "function": {"name": "load_skill", "arguments": '{"names":["Beta","Gamma"]}'}},
-    ]}]
+    direct_batch = [
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c2", "type": "function", "function": {"name": "load_skill", "arguments": '{"names":["Beta","Gamma"]}'}},
+        ]},
+        {"role": "tool", "tool_call_id": "c2", "content": "Loaded 2 of 2 skills.\n\n## Beta — loaded\nbody\n\n## Gamma — loaded\nbody"},
+    ]
     assert tool_jobs._has_load_skill_pair(direct_batch, "gamma")
     assert not tool_jobs._has_load_skill_pair(direct_batch, "delta")
 

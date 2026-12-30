@@ -2243,6 +2243,15 @@ async def _detach(one: _Run, code: str, rec: dict, background: Background, note:
             one.k.runs.pop(one.n, None)
             _after_run(one.k)
 
+    async def cancel_prestart() -> None:
+        try:
+            await asyncio.shield(one.stop("its background job was stopped"))
+        finally:
+            one.k.runs.pop(one.n, None)
+            _after_run(one.k)
+
+    finish.on_prestart_cancel = cancel_prestart
+
     try:
         job = await background.launch(rec["description"], finish)
     except asyncio.CancelledError:

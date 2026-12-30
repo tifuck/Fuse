@@ -527,8 +527,12 @@ async def spawn(
     resume_from = None
     existing = None
     if raw_resume:
-        existing = await asyncio.to_thread(chat_store.resolve_child_run, user["id"], raw_resume,
-                                           thread_id=thread_id or parent.get("thread_id"), parent_run_id=parent_run_id)
+        try:
+            existing = await asyncio.to_thread(chat_store.resolve_child_run, user["id"], raw_resume,
+                                               thread_id=thread_id or parent.get("thread_id"), parent_run_id=parent_run_id)
+        except ValueError as exc:
+            msg = str(exc)
+            return msg, {"name": "spawn_subagent", "status": "error", "error": msg, "kind": "invalid_arguments", "description": description}
         if existing is None:
             msg = f"task_id {raw_resume!r} matches no subagent in this chat; call list_subagents for ids."
             return msg, {"name": "spawn_subagent", "status": "error", "error": msg, "kind": "not_found", "description": description}
@@ -890,12 +894,16 @@ async def get_output(*, user_id: int, arguments: str, thread_id=None, parent_run
     misses = 0
     early = ""
     while True:
-        row = await asyncio.to_thread(chat_store.resolve_child_run,
-            user_id,
-            child_id,
-            thread_id=thread_id,
-            parent_run_id=parent_run_id,
-        )
+        try:
+            row = await asyncio.to_thread(chat_store.resolve_child_run,
+                user_id,
+                child_id,
+                thread_id=thread_id,
+                parent_run_id=parent_run_id,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            return msg, {"name": "get_subagent_output", "status": "error", "error": msg, "kind": "invalid_arguments", "child_id": child_id}
         if row is not None and scope_run_id and not await asyncio.to_thread(_descends_from, user_id, row, scope_run_id):
             row = None
             break
@@ -964,7 +972,11 @@ async def kill(*, user_id: int, arguments: str, thread_id=None, parent_run_id: s
     except json.JSONDecodeError:
         args = {}
     child_id = child_arg(args)
-    row = await asyncio.to_thread(chat_store.resolve_child_run, user_id, child_id, thread_id=thread_id, parent_run_id=parent_run_id)
+    try:
+        row = await asyncio.to_thread(chat_store.resolve_child_run, user_id, child_id, thread_id=thread_id, parent_run_id=parent_run_id)
+    except ValueError as exc:
+        msg = str(exc)
+        return msg, {"name": "kill_subagent", "status": "error", "error": msg, "kind": "invalid_arguments", "child_id": child_id}
     if row is not None and scope_run_id and not await asyncio.to_thread(_descends_from, user_id, row, scope_run_id):
         row = None
     if row is None:

@@ -110,7 +110,7 @@ def test_include_is_relative_to_path_and_lifts_the_size_cap(ssh_host):
     body = call(ssh_host, "grep", pattern="needle", path="app", include="app/web/*.py")
 
     command = asked(ssh_host)
-    assert "TGT=app;" in command and "--glob 'web/*.py'" in command
+    assert "TGT=app;" in command and "rg --files" in command and "web/[^/]*\\.py" in command
     assert "--max-filesize" not in command and "-size -1048577c" not in command
     assert rows(body) == ["app/web/main.py:1:needle web"]  # re-rooted at the searched path
 
@@ -132,7 +132,7 @@ def test_a_literal_include_narrows_only_to_a_file_right_in_the_searched_dir(ssh_
 
     through_link, plain = ssh_host.shell.asked
     # test -L sees only the last name: link/sudoers would be read through the link.
-    assert "TGT=./link/sudoers" not in through_link and "--glob link/sudoers" in through_link
+    assert "TGT=./link/sudoers" not in through_link and "rg --files" in through_link and "link/sudoers" in through_link
     assert "TGT=./notes.txt" in plain
 
 
@@ -219,7 +219,7 @@ def test_glob_patterns_are_relative_to_path(ssh_host):
     answer(ssh_host, "./web/main.py\n")
     assert rows(call(ssh_host, "glob", pattern="app/web/*.py", path="app")) == ["app/web/main.py"]
     command = asked(ssh_host)
-    assert "TGT=app;" in command and "-g 'web/*.py'" in command and "--glob '!node_modules'" in command
+    assert "TGT=app;" in command and "rg --files" in command and "web/[^/]*\\.py" in command and "--glob '!node_modules'" in command
 
 
 def test_glob_refuses_patterns_that_escape_or_are_not_globs(ssh_host):

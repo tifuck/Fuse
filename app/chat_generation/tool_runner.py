@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 from fastapi import Request
 
-from .. import chats, code_mode, injection_probe, tool_stats
+from .. import chats, code_mode, command_jobs, injection_probe, tool_stats
 from ..chat_tools import ARTIFACT_TOOL_IDS, HISTORY_TOOL_IDS
 from ..code_worker import CHECKPOINTED
 
@@ -390,9 +390,10 @@ async def run_tools(
         if persist is None:
             return
         async with persist_lock:
-            result = persist(jobs)
-            if hasattr(result, "__await__"):
-                await result
+            with command_jobs.checkpoint_receipts(jobs):
+                result = persist(jobs)
+                if hasattr(result, "__await__"):
+                    await result
 
     async def heartbeat():
         while not cancel.is_set():
@@ -559,11 +560,12 @@ async def run_tools(
                 # All helpers in this REPL share the secret-read taint scope.
                 gate = perm_gate.scoped(parent_scopes.get(job.parent, job.parent)) if job.parent else perm_gate
                 try:
-                    text, trace = await dispatch(
-                        job, gate, coding=run_coding, cancel=cancel, http_request=request,
-                        on_query_done=on_progress if job.name == "web_search" else None,
-                        on_started=on_started, on_output=on_output,
-                    )
+                    with command_jobs.defer_inline_receipts(job if persist is not None else None):
+                        text, trace = await dispatch(
+                            job, gate, coding=run_coding, cancel=cancel, http_request=request,
+                            on_query_done=on_progress if job.name == "web_search" else None,
+                            on_started=on_started, on_output=on_output,
+                        )
                 finally:
                     if launch_save is not None:
                         await launch_save
@@ -844,6 +846,7 @@ async def run_tools(
                 user_id=user_id, host_id=0, host="", thread_id=thread_id, run_id=str(session.get("run_id") or "") or None,
                 command=f"run_code: {description}", cwd="", background=True,
                 timeout_ms=command_jobs.BACKGROUND_DEFAULT_MS, runner=runner, kind="code", description=description,
+                on_prestart_cancel=getattr(finish, "on_prestart_cancel", None),
             )
             return str(rec["id"])
 
@@ -1058,10 +1061,7 @@ async def run_tools(
                 j.text = j.text or "Tool interrupted."
                 j.trace = {**j.trace, "name": j.name, "status": "interrupted", "id": j.event_id}
                 j.done = True
-        if persist is not None:
-            result = persist(jobs)
-            if hasattr(result, "__await__"):
-                await result
+        await persist_now()
         if failure is not None:
             if isinstance(failure, ExceptionGroup):
                 failure = next((e for e in failure.exceptions if isinstance(e, CheckpointFailed)), failure.exceptions[0])
