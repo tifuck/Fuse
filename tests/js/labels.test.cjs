@@ -651,6 +651,11 @@ test('a failed Console run_code drops its top-line error when opened and skips a
   assert.equal(withFailedChild.openStatus, '1 call', 'a failed edit edited nothing');
   assert.doesNotMatch(withFailedChild.full, />Error<\/span>\(/);
 
+  const live = (n) => consoleCodeFold({ name: 'run_code' }, { state: 'running', running: true, failed: false, interrupted: false },
+    Array.from({ length: n }, (_, i) => ({ key: `c${i}`, trace: { name: 'grep', status: 'done' } })), true, {}, 'k').statusHtml;
+  assert.equal(live(2), '<span class="chat-state">2 calls…</span>');
+  assert.equal(live(0), '<span class="chat-state">0 calls…</span>');
+
   const grepMissing = consoleCodeFold(
     { ...base, error: 'Error: grep /tmp/fuse/c-1/js.log: /tmp/fuse/c-1/js.log: No such file or directory (exit 2)' },
     failedPres,
@@ -660,8 +665,8 @@ test('a failed Console run_code drops its top-line error when opened and skips a
     ],
     false, {}, 'k2',
   );
-  assert.equal(grepMissing.status, '2 calls: ran 1 shell command No such file or directory');
-  assert.equal(grepMissing.openStatus, '2 calls: ran 1 shell command');
+  assert.equal(grepMissing.status, '2 calls No such file or directory');
+  assert.equal(grepMissing.openStatus, '2 calls');
 
   const shFailed = consoleCodeFold(
     { ...base, error: 'Error: sh scripts/test.sh js: exited 1' },
@@ -697,8 +702,8 @@ test('a Console run_code that threw after its calls draws the error in its sourc
       'Calls that finished before the error (1):\n- run_terminal_command git status: done, exit 0',
   }, { state: 'error', running: false, failed: true, interrupted: false },
   [{ key: 'c0', trace: { name: 'run_terminal_command', status: 'done', command: 'git status' } }], false, {}, 'k');
-  assert.equal(fold.status, '1 call: ran 1 shell command Script error on line 4');
-  assert.equal(fold.openStatus, '1 call: ran 1 shell command');
+  assert.equal(fold.status, '1 call Script error on line 4');
+  assert.equal(fold.openStatus, '1 call');
   // The error has no row of its own: the source's line names it, and the source opens to it.
   const [tree, source] = fold.full.split('<div class="chat-console-codetree is-source">');
   assert.doesNotMatch(tree, /ctx is not defined/, 'the error is not a row among the calls');
