@@ -1,9 +1,8 @@
-import { createRowEntry } from '../../chat/traces/rows.js';
-import { transcriptTools } from '../../chat/traces/semantics.js';
+import { projectAssistantSegments } from '../../chat/traces/rows.js';
+import { toolBackground, transcriptTools } from '../../chat/traces/semantics.js';
 
 // transcript presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
-const rowEntry = createRowEntry(deps);
 const ARTIFACT_VERBS = { create_artifact: "Created", update_artifact: "Updated", edit_artifact: "Edited" };
 
 // One card per artifact a reply made or changed, from its latest call there.
@@ -257,8 +256,7 @@ function markerBlockHtml(block) {
 // Background results handed to the model mid-reply: the same rows a wake
 // turn shows for them (consoleAutoStepsHtml), at the point they landed.
 function deliveryBlockHtml(block, msg) {
-    const autoSteps = block.result ? [block.result] : deps.deliveryTraces(block.text);
-    const steps = deps.consoleAutoStepsHtml({ id: `${msg.id || ""}-d${block.segmentIndex}`, autoSteps, stepOpen: msg.stepOpen });
+    const steps = deps.consoleAutoStepsHtml(block.results, msg.stepOpen);
     return `<div class="chat-auto-steps is-delivery" data-delivery="${block.segmentIndex}" role="group" aria-label="Background results"${steps ? "" : " hidden"}>` +
       `<ol class="chat-timeline">${steps}</ol></div>`;
   }
@@ -383,10 +381,11 @@ function updateAssistant(article, msg, live) {
       }
       if (cardsEl.hidden !== !cards.length) cardsEl.hidden = !cards.length;
     }
-    const toolById = new Map(traces.map((trace, index) => [trace.id, { trace, index }]));
     const permById = new Map((msg.permissions || []).map((perm) => [perm.id, perm]));
-    const normalized = segments.flatMap((part, segmentIndex) => {
-      if (!part || !part.type) return [];
+    const normalized = projectAssistantSegments(msg, segments, traces, deps).flatMap((entry) => {
+      if (entry.type === "tool") return [entry];
+      if (entry.type === "delivery") return [{ type: "delivery", segmentIndex: entry.segmentIndex, results: entry.results || [{ ...entry.result, stepKey: entry.stepKey }] }];
+      const { part, segmentIndex } = entry;
       if (isNotice(part)) return showNotices && segmentIndex >= noticeFrom && part.text ? [{ type: "notice", segmentIndex, text: part.text }] : [];
       if (part.type === "marker") {
         // A compaction shows only its handoff, as the first message of the
@@ -394,12 +393,6 @@ function updateAssistant(article, msg, live) {
         const kind = part.kind || "compaction";
         if (kind === "prune" || (kind === "compaction" && !part.summary)) return [];
         return [{ type: "marker", segmentIndex, text: part.text || "", kind, summary: part.summary || "" }];
-      }
-      if (part.type === "delivery") return part.text ? [{ type: "delivery", segmentIndex, text: part.text }] : [];
-      if (part.type === "tool") {
-        const found = toolById.get(part.id);
-        if (!found) return [];
-        return [rowEntry(found, segmentIndex)];
       }
       if (part.type === "permission") {
         const found = permById.get(part.id);
@@ -422,7 +415,7 @@ function updateAssistant(article, msg, live) {
         return;
       }
       if (part.type === "delivery") {
-        blocks.push({ kind: "delivery", text: part.text, segmentIndex: part.segmentIndex, result: part.result });
+        blocks.push({ kind: "delivery", segmentIndex: part.segmentIndex, results: part.results });
         return;
       }
       if (part.type === "notice") {
@@ -437,6 +430,12 @@ function updateAssistant(article, msg, live) {
       else blocks.push({ kind, entries: [part] });
     });
     const lastActivity = blocks.map((block) => block.kind).lastIndexOf("activity");
+    // A script's results are drawn after it, also while it still runs: the
+    // block with the running call stays the live one.
+    let liveBlock = blocks.length - 1;
+    while (blocks[liveBlock]?.kind === "delivery") liveBlock -= 1;
+    const working = ({ type, trace }) => type === "tool" && !toolBackground(trace) && deps.toolPresentation(trace, live).running;
+    if (!live || blocks[liveBlock]?.kind !== "activity" || !blocks[liveBlock].entries.some(working)) liveBlock = blocks.length - 1;
     const liveGroups = deps.groupTraces(traces);
     const liveKind = deps.activityKind(msg, liveGroups, live);
     // Structure only: types, ids and immutable marker text. Including segment
@@ -460,31 +459,32 @@ function updateAssistant(article, msg, live) {
         if (entry.type !== "tool") return `r:${entry.segmentIndex}:${entry.segmentIndex === streamingReason ? "" : entry.text || ""}`;
         const trace = entry.trace;
         const running = Boolean(trace && deps.toolPresentation(trace, stepLive).running);
-        return `t:${trace && trace.id}:${deps.tracesSig([trace])}:${running}`;
+        return `t:${trace && trace.id}:${deps.tracesSig([trace, ...(entry.promotedCalls || [])])}:${running}`;
       });
-      if (consoleLive && blockIndex === blocks.length - 1) sigs.push(`ph:${phase}`);
+      if (consoleLive && blockIndex === liveBlock) sigs.push(`ph:${phase}`);
       return sigs;
     };
     const blockSig = (block, blockIndex) => {
       if (block.kind === "activity") return entrySigs(block, blockIndex).join("~");
       if (block.kind === "marker") return `m:${block.markerKind}:${block.text}:${block.summary || ""}`;
-      if (block.kind === "delivery") return `d:${block.segmentIndex}:${block.result ? deps.tracesSig([block.result]) : block.text.length}`;
+      if (block.kind === "delivery") return `d:${block.segmentIndex}:${deps.tracesSig(block.results)}`;
       if (block.kind === "notices") return `n:${Boolean(live)}:${block.lines.join("\n")}`;
       if (block.kind === "permission") return `p:${block.entries[0] && block.entries[0].perm && block.entries[0].perm.id}`;
       return `c:${blockIndex}`;
     };
-    // showThinking changes which blocks exist without changing the segment
-    // structure, so it belongs to the shape: a toggle must reach the rebuild.
-    const sig = `${Boolean(live)}|${"console"}|${deps.showThinking}|${liveKind}|${structure}|${permSig}|${runNotices.length}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
+    // showThinking and a wait that gets its result change which blocks exist
+    // without changing the segment structure, so they belong to the shape: a
+    // change must reach the rebuild.
+    const sig = `${Boolean(live)}|${"console"}|${deps.showThinking}|${liveKind}|${structure}|${blocks.map((block) => block.kind).join()}|${permSig}|${runNotices.length}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
     // What else a block is drawn from: a block whose key reads the same keeps
     // its node through a change of shape.
     const blockKey = (block, blockIndex, blockSigNow = blockSig(block, blockIndex)) => `${blockSigNow}|${block.kind === "permission" ? JSON.stringify(block.entries[0].perm) : ""}|` +
-      `${Boolean(live)}|${blockIndex === blocks.length - 1}|${blockIndex === lastActivity}|${deps.showThinking}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
+      `${Boolean(live)}|${blockIndex === liveBlock}|${blockIndex === lastActivity}|${deps.showThinking}|${Boolean(msg.stopped)}|${Boolean(msg.error)}|${Boolean(msg.tools_live)}`;
     // An activity block draws its frame (the summary line, the classes around
     // its rows) apart from its rows, so a new or changed call redraws its own
     // row, never the whole block (patchRows).
     const activityParts = (block, blockIndex) => {
-      const blockLive = live && blockIndex === blocks.length - 1;
+      const blockLive = live && blockIndex === liveBlock;
       const showElapsed = !live && blockIndex === lastActivity;
       const rows = deps.consoleActivityRows(block.entries, msg, stepLive, blockLive);
       return {
