@@ -1262,18 +1262,25 @@ def _json_clip(payload: dict, limit: int = 6000) -> str:
 
 
 def pack_search_result(found: list[dict], *, added: list[str], note: str = "", index_only: bool = False,
-                       author: bool = True) -> str:
+                       author: bool = True, allowed_names: frozenset[str] | None = None) -> str:
     if index_only:
+        packs = {}
+        for key, names in PACKS.items():
+            if key == "artifacts" or (not author and key in AUTHOR_PACKS):
+                continue
+            visible = [n for n in names if allowed_names is None or n in allowed_names]
+            if visible:
+                packs[key] = visible
         payload = {
-            "index": index(),
-            "packs": {k: list(v) for k, v in PACKS.items() if k != "artifacts" and (author or k not in AUTHOR_PACKS)},
+            "index": [row for row in index() if allowed_names is None or row["name"] in allowed_names],
+            "packs": packs,
             "usage": (
-                "Call search_tools again with query 'workspace', 'shell', or 'artifact' "
+                "Call search_tools again with a listed pack as query "
                 "(or names=[...]) to load those tools for the next step. "
                 "query 'hosts' returns the machine catalog. "
                 "query 'skills' lists enabled skills for load_skill."
                 + (" query 'skills-author' loads propose_skill (draft only, for this user's own library; the user must confirm)."
-                   " query 'tasks' loads propose_task (draft only; the user must confirm)." if author else "")
+                   " query 'tasks' loads propose_task (draft only; the user must confirm)." if 'skills-author' in packs else "")
             ),
         }
         return _json_clip(payload, SCHEMA_RESULT_CHARS)

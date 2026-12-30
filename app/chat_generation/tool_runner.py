@@ -163,10 +163,8 @@ def _gate_failure(job: ToolJob, jobs: list[ToolJob] = ()) -> str:
     ran, changed nothing."""
     status, code = job.trace.get("status"), job.trace.get("exit_code")
     if job.name == "run_code" and job.trace.get("background"):
-        from ..workspace_ops.common import _as_bool
-
         try:
-            asked = _as_bool(json.loads(job.arguments or "{}").get("background"))
+            asked = json.loads(job.arguments or "{}").get("background") is True
         except (ValueError, AttributeError, RecursionError):
             asked = False
         # Moved there at its deadline, it may still change any host; started there, it was meant to run alongside.
@@ -409,9 +407,10 @@ async def run_tools(
         try:
             tool_truncated = await _run_job(job, phase)
         finally:
-            tool_stats.record(job.name, job.trace, phase="code" if job.parent else "", os=os_, **stats,
-                              latency_ms=int((time.monotonic() - started) * 1000), in_chars=len(job.arguments or ""),
-                              truncated=tool_truncated, probe=job.probe)
+            if job.done:
+                tool_stats.record(job.name, job.trace, phase="code" if job.parent else "", os=os_, **stats,
+                                  latency_ms=int((time.monotonic() - started) * 1000), in_chars=len(job.arguments or ""),
+                                  truncated=tool_truncated, probe=job.probe)
 
     async def _run_job(job: ToolJob, phase: str):
         started = time.monotonic()
@@ -608,7 +607,8 @@ async def run_tools(
                                 return store.command_rows(conn, user_id, thread_id, [child_id]).get(child_id)
 
                         row = await asyncio.to_thread(_command_row, trace["child_id"])
-                        if row:
+                        if row and not (job.name == "get_command_output" and trace.get("status") == "running"
+                                        and row["status"] not in ("running", "cancelling")):
                             stored_trace = store.command_trace(row, job.name)
                             if (row["status"] in ("running", "cancelling") and trace.get("status") != "running"
                                     and job.name != "kill_command"):

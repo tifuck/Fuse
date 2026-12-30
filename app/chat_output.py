@@ -672,7 +672,7 @@ class Output:
         choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
         delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
         message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
-        content = _take(delta.get("content")) or ("" if choice.get("delta") is not None else _take(message.get("content")))
+        content = _take(delta.get("content")) or _take(message.get("content"))
         # Some providers (vllm-mlx) send the same text under two keys: the
         # first one set is the reasoning, as consume reads it.
         reasoning = next((text for text in (_take(delta.get(key)) or _take(message.get(key)) or _take(obj.get(key))
@@ -739,7 +739,11 @@ class Output:
 def _clip_handoff(text, cap=24_000, tail=6_000):
     """A handoff as the reply stores it: a long one loses its middle, never the
     closing note on the skills to load again and what is still running."""
-    return text if len(text) <= cap else text[:cap - tail] + "\n\n[… cut for display …]\n\n" + text[-tail:]
+    if len(text) <= cap:
+        return text
+    marker = "\n\n[… cut for display …]\n\n"[:cap]
+    tail = min(tail, cap - len(marker))
+    return text[:cap - tail - len(marker)] + marker + text[len(text) - tail:]
 
 
 def _is_notice(part):
