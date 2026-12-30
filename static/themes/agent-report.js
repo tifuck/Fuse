@@ -19,24 +19,6 @@ export function reportParts(trace, label, { agentsRows, escapeHtml }) {
   return { open, counts };
 }
 
-// Script-owned joins stay in the script tree, with the same two separate
-// controls as a standalone result. Neither the status nor the tally toggles it.
-export function nestedResultHtml(row, branch, openMap, deps) {
-  const { result, key, state, title, head, body } = row;
-  const { escapeHtml } = deps;
-  const report = result.agentReport ? reportParts(result, title, deps) : null;
-  const attr = report ? 'data-agent-report' : 'data-execution';
-  const expanded = Boolean(body) && deps.stepOpenAt(openMap, key);
-  const label = `<span class="chat-console-branch" aria-hidden="true">${branch}</span><span class="chat-console-codeline">${head}</span>`;
-  const toggle = body
-    ? `<button type="button" class="chat-step-toggle" data-step-toggle aria-expanded="${expanded}" title="${escapeHtml(title)}">${label}</button>`
-    : `<span class="chat-step-toggle">${label}</span>`;
-  const reveal = body ? `<div class="chat-step-reveal${expanded ? ' is-open' : ''}"><div class="chat-step-reveal-inner">${body}</div></div>` : '';
-  return `<div class="chat-console-codecall is-result is-${state}" data-tool="${escapeHtml(result.name)}" data-step="${escapeHtml(key)}" ${attr}="${escapeHtml(deps.executionIdentity(result))}">` +
-    `<div class="chat-step-main"><div class="chat-step-head">${toggle}<span class="chat-report-state chat-state">${resultLabel(result)}</span>${report?.open || ''}</div>` +
-    `${report?.counts || ''}${reveal}</div></div>`;
-}
-
 const flatten = (text) => String(text || '').replace(/\s+/g, ' ').trim();
 const stripLeadingRunCode = (text) => text.replace(/^run_code:\s*/, '');
 const STATE_TONES = { resumed: 'plain', stopped: 'stopped', done: 'done', finished: 'done' };

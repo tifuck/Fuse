@@ -3,6 +3,7 @@ import { S } from '../state.js';
 import { acceptPool } from '../poolbadge.js';
 import { newSession, pickInitialModel, resolveListedModel } from '../state.js';
 import { deltaParts, messageRunLive, splitThink, untimed } from '../core.js';
+import { messageProjectionKey } from '../traces/rows.js';
 
 // Stored messages leave these out when empty (app/chat_schema.py
 // parse_messages). A merge into the prior object would keep the old value.
@@ -287,6 +288,7 @@ export function createApply(ctx) {
           const live = messageRunLive(msg);
           const article = msg.role === "user" ? ui.renderUser(msg, i) : ui.renderAssistant(msg, live);
           article.dataset.messageId = msg.id || "";
+          if (msg.role === "user" && msg.auto) article._autoProj = messageProjectionKey(msg, S);
           if (msg.role === "assistant" && S.log.childElementCount) transcript.markArriving(article);
           S.log.appendChild(article);
           if (msg.role === "assistant") transcript.retireWhenFar(article);
@@ -296,6 +298,14 @@ export function createApply(ctx) {
         if (msg.role === "assistant") {
           const live = messageRunLive(msg);
           transcript.syncAssistant(article, msg, live, unchanged.has(msg));
+        } else if (msg.role === "user" && msg.auto) {
+          const proj = messageProjectionKey(msg, S);
+          if (!unchanged.has(msg) || article._autoProj !== proj) {
+            const fresh = ui.renderUser(msg, i);
+            fresh.dataset.messageId = msg.id || "";
+            fresh._autoProj = proj;
+            article.replaceWith(fresh);
+          }
         } else if (!unchanged.has(msg) && article.querySelector("[data-user-text]")) {
           const text = article.querySelector("[data-user-text]");
           if (text.dataset.userText !== msg.content) ui.fillUserText(text, msg.content);
