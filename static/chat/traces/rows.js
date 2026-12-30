@@ -1,7 +1,7 @@
 // What the transcript shows of background work: where each result is drawn, once,
 // and what its launch and early waits say by then. Presentation only: polling,
 // the live status line and storage keep the real traces.
-import { deliveryTraces, executionIdentity, executionPending, executionState, toolBackground, waitResult } from './semantics.js';
+import { SETTLED_TOOL_STATUS, deliveryTraces, executionIdentity, executionPending, executionState, toolBackground, waitResult } from './semantics.js';
 
 const OUTPUT_FIELDS = ['output', 'output_chars', 'output_chars_exact', 'output_retained_chars', 'output_mode', 'output_start',
   'output_bytes', 'output_truncated', 'truncated'];
@@ -19,14 +19,22 @@ function deliveredIn(owner, text) {
   return traces;
 }
 
+// Traces are changed in place as events arrive: what was read from one holds
+// while its fields are the ones it was read with.
+const snapshot = (node) => ({ keys: Object.keys(node), values: Object.values(node) });
+function unchanged(node, kept) {
+  if (!kept) return false;
+  const keys = Object.keys(node);
+  return kept.keys.length === keys.length && keys.every((key, i) => key === kept.keys[i] && Object.is(node[key], kept.values[i]));
+}
+
 const parsedWaits = new WeakMap();
 function resultOf(trace) {
   if (!isWait(trace)) return null;
   const kept = parsedWaits.get(trace);
-  const keys = Object.keys(trace);
-  if (kept && kept.keys.length === keys.length && keys.every((key, i) => key === kept.keys[i] && Object.is(trace[key], kept.values[i]))) return kept.result;
+  if (unchanged(trace, kept?.read)) return kept.result;
   const result = waitResult(trace);
-  parsedWaits.set(trace, { keys, values: keys.map((key) => trace[key]), result });
+  parsedWaits.set(trace, { read: snapshot(trace), result });
   return result;
 }
 
@@ -48,6 +56,14 @@ function longestOutput(rows) {
     (size(row) === size(best) && best.trace.output_chars == null && row.trace.output_chars != null) ? row : best).trace;
 }
 
+// A settled launch can hold more of the output than its wake. Not one that
+// stopped being updated while its command ran on, nor a script's own output.
+function launchOutput(rows, launch) {
+  const whole = launch?.output && launch.name !== 'run_code' && SETTLED_TOOL_STATUS.has(launch.status) && !executionPending(launch) &&
+    !rows.some(({ trace }) => executionPending(trace) || trace.output_chars > launch.output_chars);
+  return whole ? [{ trace: launch }] : [];
+}
+
 // One result from every copy of it the chat holds: a wake carries a clipped
 // output, a join the whole one, the launch the full command.
 function richest(rows, launch) {
@@ -65,7 +81,7 @@ function richest(rows, launch) {
     }
     if (launch) fill(launch, ['description']);
   } else {
-    const best = longestOutput(rows);
+    const best = longestOutput([...rows, ...launchOutput(rows, launch)]);
     if (best !== first) for (const key of OUTPUT_FIELDS) {
       if (key in best) out[key] = best[key];
       else delete out[key];
@@ -83,10 +99,16 @@ function richest(rows, launch) {
   return Object.keys(out).length === Object.keys(first).length && Object.keys(out).every((key) => out[key] === first[key]) ? first : out;
 }
 
-// One pass over the chat, in the order things happened.
-function buildIndex(messages) {
+// Where a compacted chat's view starts in its messages; -1 when all are shown.
+export function visibleStart({ messages, contextCut: cut }) {
+  const at = cut ? (messages || []).findIndex((msg) => msg?.id === cut.id) : -1;
+  return at < 0 ? -1 : cut.include ? at : at + 1;
+}
+
+// One pass over the chat, in the order things happened. `start`: visibleStart.
+function buildIndex(messages, start = -1) {
   let at = 0;
-  const sites = new Map();     // a drawn trace or delivery part -> { at, rows }
+  const sites = new Map();     // a drawn trace or delivery part -> { at, rows, read }
   const groups = new Map();    // a completion's key -> every copy of it
   const launches = new Map();
   const jobEnds = new Map();   // job id -> where it was last reported ended
@@ -111,7 +133,7 @@ function buildIndex(messages) {
     const own = `agent:${id}:gen:${gen}`;
     const same = gen
       ? named.has(own) ? { key: named.get(own) } : seen.find((row) => !row.gen && alike(row, 1))
-      : seen.findLast((row) => row.gen && alike(row, 1)) || seen.findLast((row) => row.gen) || seen.find((row) => alike(row, 200));
+      : seen.findLast((row) => row.gen && alike(row, 1)) || seen.find((row) => alike(row, 200));
     const key = same ? same.key : gen ? own : `agent:${id}:leg:${leg}:${state}:${summary}`;
     if (gen) named.set(own, key);
     if (!same) seen.push({ key, gen, state, summary });
@@ -150,16 +172,18 @@ function buildIndex(messages) {
     return result ? [complete(result)] : null;
   }
 
-  for (const msg of messages) {
+  for (const [i, msg] of messages.entries()) {
+    // A result the view no longer shows is no reason to leave out a later copy.
+    if (i === start) for (const known of [groups, reports, named]) known.clear();
     if (!msg) continue;
     for (const trace of stepsOf(msg)) {
       at += 1;
-      if (!sites.has(trace)) sites.set(trace, { at, rows: [complete(trace)] });
+      if (!sites.has(trace)) sites.set(trace, { at, rows: [complete(trace)], read: snapshot(trace) });
     }
     for (const node of nodesOf(msg)) {
       at += 1;
       if (sites.has(node)) continue;
-      sites.set(node, { at, rows: node.type === 'delivery' ? deliveredIn(node, String(node.text)).map(complete) : call(node) });
+      sites.set(node, { at, rows: node.type === 'delivery' ? deliveredIn(node, String(node.text)).map(complete) : call(node), read: snapshot(node) });
     }
   }
   return { sites, jobEnds, jobKills, agentEnds };
@@ -172,10 +196,10 @@ let cached = null;
 function indexFor(deps, msg, nodes) {
   const agent = deps.agentRun;
   const live = msg?.id && msg.id === agent?.message_id ? msg : agent?.message;
-  const of = [deps.messages, deps.messages?.length, agent, agent?.messages, live];
-  const knows = (index) => nodes.every((node) => index.sites.has(node));
+  const of = [deps.messages, deps.messages?.length, agent, agent?.messages, live, deps.contextCut?.id, Boolean(deps.contextCut?.include)];
+  const knows = (index) => nodes.every((node) => unchanged(node, index.sites.get(node)?.read));
   if (cached && of.every((value, i) => value === cached.of[i]) && knows(cached.index)) return cached.index;
-  const index = buildIndex([...(deps.messages || []), ...(agent?.messages || []), live]);
+  const index = buildIndex([...(deps.messages || []), ...(agent?.messages || []), live], visibleStart(deps));
   if (!cached) queueMicrotask(() => { cached = null; });
   cached = { of, index };
   return knows(index) || !msg ? index : buildIndex([msg]);

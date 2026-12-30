@@ -7,7 +7,7 @@ const { S } = require('../../static/chat/state.js');
 const { createApply } = require('../../static/chat/sync/apply.js');
 const { createStream, ensureArchive, sendThreadView } = require('../../static/chat/sync/stream.js');
 const { createPersist } = require('../../static/chat/sync/persist.js');
-const { createPaint } = require('../../static/chat/transcript/paint.js');
+const { createPaint, drawUser } = require('../../static/chat/transcript/paint.js');
 const { createQueue } = require('../../static/chat/turns/queue.js');
 const { createSend } = require('../../static/chat/turns/send.js');
 const { createRender, longestRun } = require('../../static/chat/sidebar/render.js');
@@ -1301,4 +1301,34 @@ test('dismissing a suggestion hides it only for that reply id', () => {
   S.threadRecaps = [{ anchor_id: 'a2', next: ['Yes'] }];
   paint.syncSuggestion();
   assert.equal(S.suggestion, 'Yes');
+});
+
+test('a live reply that ends earlier work repaints only the turns that show it, once', async () => {
+  const drawn = [];
+  const el = (msg) => ({ dataset: { messageId: msg.id }, children: [], classList: { contains: (name) => name === 'is-' + msg.role }, hasAttribute: () => false,
+    replaceWith(fresh) { S.log.children[S.log.children.indexOf(this)] = fresh; } });
+  const ui = stub({ updateAssistant: (article, msg) => { drawn.push(msg.id); article._paintKey = null; return true; },
+    renderUser: (msg) => { drawn.push(msg.id); return el(msg); }, visibleAssistantError: () => '' });
+  const wake = '<command_result id="j" state="completed">\nhost: a command: make\nexit_code: 0\nduration_ms: 9\n\nok\n</command_result>';
+  const launch = (id, job) => ({ id, name: 'run_terminal_command', command_id: job, background: true, status: 'done', state: 'running' });
+  const live = { id: 'a3', role: 'assistant', content: '', tools: [] };
+  baseState({ messages: [{ id: 'a1', role: 'assistant', content: '', tools: [launch('l1', 'j')] }, { id: 'u', role: 'user', auto: true, content: wake },
+    { id: 'a2', role: 'assistant', content: '', tools: [launch('l2', 'k')] }, live], stickToBottom: true, threadRecaps: [], toolGestureOwner: null, root: { classList: { contains: (name) => name === 'is-active' } } });
+  const paint = createPaint(deps({ ui, images: stub(), traces: stub({ runIsActive, tracesSig: JSON.stringify }) }));
+  S.log.children = S.messages.map((msg, i) => (msg.role === 'user' ? drawUser(ui, msg, i) : el(msg)));
+  Object.defineProperty(S.log, 'lastElementChild', { get: () => S.log.children.at(-1) });
+  S.messages.forEach((msg, i) => msg.role === 'assistant' && paint.syncAssistant(S.log.children[i], msg, false));
+  global.requestAnimationFrame = (run) => run();
+  const frame = async () => { await tick(); drawn.length = 0; paint.schedulePaintLast(); return drawn.join(); };
+  try {
+    assert.equal(await frame(), 'a3');
+    live.tools.push({ id: 'w', name: 'get_command_output', command_id: 'k', status: 'done', state: 'completed', output: 'ok' });
+    assert.equal(await frame(), 'a3,a2');
+    assert.equal(await frame(), 'a3');
+    S.messages[0].tools.push({ id: 'w0', name: 'get_command_output', command_id: 'j', status: 'done', state: 'completed', output: 'ok' });
+    assert.equal(await frame(), 'a3,a1,u', 'a wake whose result an earlier wait now shows');
+    assert.equal(await frame(), 'a3');
+  } finally {
+    delete global.requestAnimationFrame;
+  }
 });

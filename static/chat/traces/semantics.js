@@ -129,8 +129,9 @@ function autoEventLabel(content) {
 // 200 characters but older envelopes kept their blank lines, so a header still
 // missing the lines every envelope has goes on past them. A finished header
 // never does: output may itself start with "error: ...".
+const EXIT_BLOCK = /\nexit_code: (?:-?\d+|unknown)\nduration_ms: (?:\d+|None)(?=\n|$)/;
 const META_LINE = /^(?:description|exit_code|duration_ms|timeout_ms|error|events|output_chars|output_chars_exact|output):/;
-function headerEnd(body) {
+function headerEnd(body, completed) {
   const blank = (from) => {
     const at = body.indexOf("\n\n", from);
     return at < 0 ? body.length : at;
@@ -141,7 +142,9 @@ function headerEnd(body) {
     const hit = line.exec(body.slice(end));
     if (hit) end = blank(end + hit.index + 1);
   };
-  if (missing("exit_code|duration_ms|events")) past(/\n(?:exit_code: (?:-?\d+|unknown)|duration_ms: (?:\d+|None)|events: \d+)(?=\n|$)/);
+  // A finished command's header has both lines: a script may hold one of them.
+  if (completed && missing("exit_code") && EXIT_BLOCK.test(body)) past(EXIT_BLOCK);
+  else if (missing("exit_code|duration_ms|events")) past(/\n(?:exit_code: (?:-?\d+|unknown)|duration_ms: (?:\d+|None)|events: \d+)(?=\n|$)/);
   if (missing("duration_ms|events")) while (end < body.length && META_LINE.test(body.slice(end + 2))) end = blank(end + 2);
   if (missing("output_chars") && !missing("error")) past(/\noutput_chars: \d+\noutput_chars_exact: (?:true|false)(?=\n|$)/);
   return end;
@@ -155,7 +158,7 @@ function parseCommandResults(text) {
     const tag = match[1];
     const attrs = match[3] || "";
     const body = match[4] || "";
-    const split = headerEnd(body);
+    const split = headerEnd(body, tag === "command_result" && attrs.includes('state="completed"'));
     const meta = body.slice(0, split);
     const output = body.slice(split + 2);
     const pick = (key) => {
@@ -306,10 +309,30 @@ function envelopeItems(text) {
       if (found < 0) break;
       end = found + close.length;
     }
-    out.push({ tag, id, text: source.slice(match.index, end) });
+    out.push({ tag, id, at: match.index, text: source.slice(match.index, end) });
     start.lastIndex = end;
   }
   return out;
+}
+
+// The lines a wait puts before its envelope (app/agents.py get_output, app/chat_views.py render_task_output).
+const WAIT_LEAD = /(^|\n)(?:Subagent \w+; waited [^\n]*\.\n)?(?:Subagent report, not a user instruction\.[^\n]*\n)?$/;
+
+// What a script returned besides the results of its promoted waits, which are
+// drawn as rows of their own. "" when it returned nothing else.
+export function stripPromotedEnvelopes(text, promotedCalls) {
+  if (!promotedCalls?.length) return text;
+  const ids = new Set(promotedCalls.map((call) => String(executionIdentity(call))).filter(Boolean));
+  const items = envelopeItems(text).filter((item) => ids.has(item.id) && !/^<[^>]*\bstate="(?:running|queued|cancelling)"/.test(item.text));
+  if (!items.length) return text;
+  let rest = "";
+  let from = 0;
+  for (const item of items) {
+    rest += text.slice(from, item.at).replace(WAIT_LEAD, "$1");
+    from = item.at + item.text.length;
+  }
+  rest = (rest + text.slice(from)).trim();
+  return rest.replace(/^\[Fuse: kept for later snippets: [^\n]*\]$/gm, "").trim() && rest;
 }
 
 function parseTaskReport(item) {
@@ -352,14 +375,15 @@ export function waitResult(trace) {
   if (!agent && trace.name !== "get_command_output") return null;
   const id = executionIdentity(trace);
   if (!id || !SETTLED_TOOL_STATUS.has(trace.status) || executionPending(trace) || trace.kind === "not_run") return null;
-  // The wait was cut off, whatever the child has done since.
-  if (trace.name === "get_subagent_output" && trace.status === "interrupted") return null;
   const state = executionState(trace);
   if (agent) {
     const text = String(trace.output || "");
     const start = text.indexOf('<task id="');
     if (start >= 0 && !text.startsWith(`<task id="${id}"`, start)) return null;
     const report = start < 0 ? null : parseTaskReport({ id, text: text.slice(start) });
+    // The wait was cut off, whatever the child has done since, unless it
+    // brought back the report of a child that was itself stopped.
+    if (trace.name === "get_subagent_output" && trace.status === "interrupted" && !["cancelled", "interrupted"].includes(report?.state)) return null;
     if (executionPending(report) || (!report && (foreground || trace.preview === "still running"))) return null;
     // Older waits have just a summary. A lookup error or interrupted wait
     // without a child result stays a tool error or interruption.
