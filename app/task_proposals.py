@@ -76,7 +76,10 @@ def _host_id(user_id: int, alias) -> int:
     rows = db.fetchall(
         "SELECT id, alias FROM user_hosts WHERE user_id=? AND auth_type='agent' AND disabled=0", (user_id,))
     for row in rows:
-        if row["alias"] == text or str(row["id"]) == text:
+        if row["alias"] == text:
+            return int(row["id"])
+    for row in rows:
+        if str(row["id"]) == text:
             return int(row["id"])
     names = ", ".join(r["alias"] for r in rows) or "none"
     raise ScheduleError(f"watch.host {text!r} is not one of your connector machines: {names}")

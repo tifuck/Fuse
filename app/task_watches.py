@@ -46,15 +46,6 @@ def _error(detail: str, code: int = 400):
     return ScheduleError(detail, code)
 
 
-def _int(value, name: str) -> int:
-    if isinstance(value, bool):
-        raise _error(f"{name} must be an integer")
-    try:
-        return int(value)
-    except (TypeError, ValueError, OverflowError):
-        raise _error(f"{name} must be an integer") from None
-
-
 def _host(user_id: int, host_id, conn=None):
     q = "SELECT id, alias, auth_type, disabled, agent_os FROM user_hosts WHERE id=? AND user_id=?"
     return conn.execute(q, (host_id, user_id)).fetchone() if conn is not None else db.fetchone(q, (host_id, user_id))
@@ -76,6 +67,7 @@ def _cwd_refused(cwd: str) -> str:
 def normalize(user_id: int, raw, *, min_cooldown: int, existing: dict | None = None, conn=None) -> dict:
     """Validate a watch spec (API shape), falling back per field to existing."""
     from . import monitor, permissions, workspace
+    from .schedules import _int_field
 
     raw = raw if isinstance(raw, dict) else {}
     ex = existing or {}
@@ -85,7 +77,7 @@ def normalize(user_id: int, raw, *, min_cooldown: int, existing: dict | None = N
 
     if get("host_id") in (None, ""):
         raise _error("watch host is required")
-    host_id = _int(get("host_id"), "watch host")
+    host_id = _int_field(get("host_id"), "watch host")
     host = _host(user_id, host_id, conn)
     if host is None:
         raise _error("watch host not found", 404)
@@ -107,7 +99,7 @@ def normalize(user_id: int, raw, *, min_cooldown: int, existing: dict | None = N
     why = permissions.check_probe_command(command, windows=windows, cwd=cwd)
     if why:
         raise _error(f"check command refused: {why}")
-    every = _int(get("every_seconds", 300), "check interval")
+    every = _int_field(get("every_seconds", 300), "check interval")
     if not EVERY_MIN <= every <= EVERY_MAX:
         raise _error("check interval must be between 1 minute and 1 day")
     rule = str(get("condition") or "")
@@ -123,7 +115,7 @@ def normalize(user_id: int, raw, *, min_cooldown: int, existing: dict | None = N
             raise _error(str(exc)) from None
     else:
         pattern = ""
-    cooldown = _int(get("cooldown_seconds", max(min_cooldown, every)), "cooldown")
+    cooldown = _int_field(get("cooldown_seconds", max(min_cooldown, every)), "cooldown")
     if cooldown < min_cooldown:
         raise _error(f"cooldown must be at least {min_cooldown // 60} min")
     if cooldown > COOLDOWN_MAX:

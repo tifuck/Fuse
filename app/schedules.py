@@ -136,12 +136,14 @@ def _parse_vars(raw) -> dict[str, str]:
 
 
 def _int_field(value, name: str) -> int:
-    if isinstance(value, bool):
-        raise ScheduleError(f"{name} must be an integer")
-    try:
-        return int(value)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ScheduleError(f"{name} must be an integer") from exc
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"0|-?[1-9][0-9]*", value):
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    raise ScheduleError(f"{name} must be an integer")
 
 
 def _stored_vars(schedule_id, raw) -> dict[str, str]:
@@ -477,7 +479,7 @@ def _normalize(user_id: int, raw: dict, *, existing: dict | None = None, conn=No
     every_seconds = None
     weekdays = _int_field(raw.get("weekdays") if "weekdays" in raw else (existing or {}).get("weekdays") or 0, "weekdays")
     at_local = str((raw.get("at_local") if "at_local" in raw else (existing or {}).get("at_local")) or "")
-    once_at = raw.get("once_at") if "once_at" in raw else (existing or {}).get("once_at")
+    once_at = None
     if recur_kind == "cron":
         builder = str(raw.get("builder") or "")
         if not builder and raw.get("cron_expr"):
@@ -502,14 +504,16 @@ def _normalize(user_id: int, raw: dict, *, existing: dict | None = None, conn=No
         if every_seconds <= 0 or every_seconds % 60 or every_seconds > EVERY_MAX:
             raise ScheduleError("every_seconds must be whole minutes, at most 30 days")
     elif recur_kind == "once":
+        once_at = raw.get("once_at", (existing or {}).get("once_at"))
         if not once_at:
             raise ScheduleError("once_at is required")
-        if not parse_iso_utc(str(once_at), tz):
+        parsed = parse_iso_utc(str(once_at), tz)
+        if not parsed:
             raise ScheduleError("once_at must be an ISO date and time")
-        once_at = iso_utc(parse_iso_utc(str(once_at), tz))
+        once_at = iso_utc(parsed)
         # A past instant would fire at once or be dropped as a missed catch-up.
-        if once_at != (existing or {}).get("once_at") and \
-                parse_iso_utc(once_at) < utcnow() - timedelta(seconds=ONCE_PAST_SLACK_S):
+        unchanged = existing and existing["recur_kind"] == "once" and once_at == existing.get("once_at")
+        if not unchanged and parsed < utcnow() - timedelta(seconds=ONCE_PAST_SLACK_S):
             raise ScheduleError("once_at must be in the future")
     allow_coding = _flag(raw.get("allow_coding") if "allow_coding" in raw else (existing or {}).get("allow_coding", 0), "allow_coding")
     if target == "project":
@@ -543,7 +547,7 @@ def _normalize(user_id: int, raw: dict, *, existing: dict | None = None, conn=No
     if recur_kind == "watch":
         from . import task_watches
 
-        weekdays, at_local, once_at = 0, "", None
+        weekdays, at_local = 0, ""
         coding = target == "project" or allow_coding
         watch = task_watches.normalize(
             user_id, raw.get("watch"), existing=(existing or {}).get("watch"),
