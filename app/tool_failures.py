@@ -373,7 +373,7 @@ def fingerprints(*, hours: int = 168, limit: int = 40) -> list[dict]:
     window = _hours_ago(hours)
     limit = max(1, min(int(limit), 200))
     rows = db.fetchall(
-        """SELECT tool_name, error_kind, error, COUNT(*) AS n,
+        """SELECT tool_name, error_kind, substr(error, 1, 160) AS error, COUNT(*) AS n,
                   MIN(created_at) AS first_seen, MAX(created_at) AS last_seen,
                   COUNT(DISTINCT model) AS models
            FROM tool_failures WHERE created_at >= ?
@@ -419,7 +419,7 @@ GUIDE = (
     "error / (ok + error + exit) and exit_rate = exit / the same (exit: a command that ran and exited non-zero, "
     "kind its exit code's bucket, 127 = command not found); refused = helper calls run_code refused before they "
     "ran (kind: unknown_helper, bad_args, args_too_big, ...); not_run = held back after an earlier failure; "
-    "jobs = how background commands and monitors ended; by_tool_model = each tool's rates per model; issues = the "
+    "jobs = how background commands, monitors and subagents ended; by_tool_model = each tool's rates per model; issues = the "
     "commonest non-ok outcomes with a scrubbed signature (an error's first line without quoted text, paths, numbers "
     "or ids; for exits and sh failures the program), first and last hour, likely_cause (fuse, model, command, "
     "environment, limit, user or cascade: who most likely has to act, by kind; a heuristic), per model its count, "
