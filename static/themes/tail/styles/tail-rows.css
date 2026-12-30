@@ -506,8 +506,11 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-recap::before { content: none !important; }
   & .chat-turn.chat-deferred-message { display: block !important; min-height: 0 !important; margin: 0.4rem 0 !important; padding: 0 0 0 var(--tl-g) !important; text-align: left !important; }
 }
-/* White does not read on a light palette: its own text colour does. */
-html[data-chat-view="tail"][data-chat-scheme="light"] body.is-chat .chat[data-view="tail"] li.chat-step.is-completion-row { --tl-done: var(--mist); }
+/* White does not read on a light palette: its own text colour does. The accent and the red are darkened to stay over 4.5:1 there. */
+html[data-chat-view="tail"][data-chat-scheme="light"] body.is-chat .chat[data-view="tail"] li.chat-step.is-completion-row {
+  --tl-done: var(--mist); --tl-ac: color-mix(in srgb, var(--brass) 80%, var(--mist));
+  & .chat-completion-state.is-failed { color: color-mix(in srgb, var(--fault) 80%, var(--mist)); }
+}
 @media (max-width: 800px) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & .tail-note-meta { display: none; }
