@@ -112,10 +112,7 @@ def parse_bing_html(raw: str) -> list[SearchHit]:
         h2 = element_html(block, _H2, _H2_END)
         if h2 is not None:
             title = _strip(h2)
-        url = _target_url(block)
-        cite_url = _cite_url(block)
-        if cite_url and (not url or len(cite_url.rstrip("/")) > len(url.rstrip("/"))):
-            url = cite_url
+        url = _target_url(block) or _cite_url(block)
         if not url or not title or url in seen:
             continue
         if "bing.com" in (urlparse(url).hostname or ""):

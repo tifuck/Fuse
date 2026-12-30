@@ -16,7 +16,7 @@ from ..cache import TtlLru
 from ..client import read_limited
 from ..extract import html_too_complex
 from ..ssrf import host_of, public_http_url
-from .base import ProviderResponse, SearchHit, empty_reason, read_json, safe_get, strip_html
+from .base import ProviderResponse, SearchHit, empty_reason, read_json, safe_get
 
 logger = logging.getLogger(__name__)
 
@@ -164,12 +164,12 @@ def parse_mojeek_html(raw: str) -> list[SearchHit]:
         if link is None or title_node is None:
             continue
         url = public_http_url(link.attributes.get("href") or "")
-        title = strip_html(title_node.text(deep=True))
+        title = " ".join(title_node.text(deep=True).split())
         if not url or not title or url in seen or _mojeek_host_ok(url):
             continue
         seen.add(url)
         snippet_node = item.css_first("p.s")
-        snippet = strip_html(snippet_node.text(deep=True)) if snippet_node is not None else ""
+        snippet = " ".join(snippet_node.text(deep=True).split()) if snippet_node is not None else ""
         hits.append(SearchHit(title=title[:200], url=url, snippet=snippet[:280], provider="mojeek", rank=len(hits)))
         if len(hits) >= MAX_HITS:
             break

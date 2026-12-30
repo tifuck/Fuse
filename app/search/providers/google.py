@@ -10,7 +10,7 @@ from selectolax.lexbor import LexborHTMLParser
 from ..client import read_limited
 from ..extract import html_too_complex
 from ..ssrf import host_of, public_http_url
-from .base import ProviderResponse, SearchHit, empty_reason, safe_get, strip_html
+from .base import ProviderResponse, SearchHit, empty_reason, safe_get
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ def _snippet(card) -> str:
     # are its date and separator.
     for span in card.css("span.FrIlee > span.fYyStc"):
         if "YVIcad" not in (span.attributes.get("class") or "").split():
-            return strip_html(span.text(deep=True))
+            return " ".join(span.text(deep=True).split())
     return ""
 
 
@@ -61,7 +61,7 @@ def parse_google_html(raw: str) -> list[SearchHit]:
             continue
         url = _target(link.attributes.get("href") or "")
         title_node = card.css_first("span.CVA68e")
-        title = strip_html(title_node.text(deep=True)) if title_node is not None else ""
+        title = " ".join(title_node.text(deep=True).split()) if title_node is not None else ""
         if not url or not title or url in seen:
             continue
         seen.add(url)

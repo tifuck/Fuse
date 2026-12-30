@@ -128,6 +128,7 @@ class PageExtract:
     modified: str = ""
     # The download stopped at the byte cap, so the page itself is incomplete.
     download_truncated: bool = False
+    extract_clipped: bool = False
     # (offset, level, heading) for every heading in full_text.
     outline: list[tuple[int, int, str]] = field(default_factory=list, repr=False)
 
@@ -660,7 +661,7 @@ def _trim_heading(text: str) -> str:
     """Drop trailing anchor marks ("Install ¶") and the spaces around them."""
     body = text.rstrip()
     core = body.rstrip(_HEADING_MARKS)
-    return core.rstrip() if len(core) < len(body) else text
+    return core.rstrip() if core and core[-1].isspace() else text
 
 
 def _render_pre(node) -> list[str]:
@@ -699,6 +700,12 @@ def _render_list(node, ctx: _Ctx, depth: int, *, ordered: bool) -> list[str]:
     for child in node.iter():
         if child.tag == "li":
             body = _join_item(_render_children(child, ctx, depth + 1))
+            value = child.attributes.get("value")
+            if ordered and value and re.fullmatch(r"[+-]?[0-9]+", value.strip()):
+                try:
+                    number = int(value)
+                except ValueError:
+                    pass  # Beyond Python's integer digit limit.
             marker = f"{number}. " if ordered else "- "
             number += step
             if body:
@@ -788,7 +795,12 @@ def _render_table(table, ctx: _Ctx, depth: int) -> list[str]:
                 carried[len(line)] = (text, left - 1)
             line.append(text)
 
-    for row in rows:
+    group_end = 0
+    for index, row in enumerate(rows):
+        if index == group_end:
+            group = row.parent.mem_id
+            while group_end < len(rows) and rows[group_end].parent.mem_id == group:
+                group_end += 1
         line: list[str] = []
         for cell in _cells(row):
             take_carried(line)
@@ -799,7 +811,8 @@ def _render_table(table, ctx: _Ctx, depth: int) -> list[str]:
             except ValueError:
                 span = 1
             try:
-                down = max(1, min(int(cell.attributes.get("rowspan") or 1), TABLE_MAX_ROWS))
+                down = int(cell.attributes.get("rowspan") or 1)
+                down = max(1, min(down or (group_end - index), TABLE_MAX_ROWS))
             except ValueError:
                 down = 1
             for k in range(span):
@@ -1004,7 +1017,7 @@ _FEED_FIELD = {
 }
 _LINK_OPEN = re.compile(r"(?i)<link")
 _LINK_PAIR = re.compile(r"(?is)<link[^>]*>(.*?)</link>")
-_LINK_HREF = re.compile(r"(?is)<link[^>]*href=[\"']([^\"']+)[\"']")
+_LINK_HREF = re.compile(r"(?is)<link[^>]*\bhref\s*=\s*[\"']([^\"']+)[\"']")
 
 
 def _feed_items(raw: str):
@@ -1037,20 +1050,20 @@ def _feed_field(name: str, block: str):
 
 
 def _feed_link(block: str):
-    """<link>url</link>, else the first <link … href="url"> (RSS, then Atom)."""
+    """Prefer Atom's href, falling back to RSS link text."""
     start = _LINK_OPEN.search(block)
     if start is None:
         return None
-    match = _LINK_PAIR.match(block, start.start())
+    match = _LINK_HREF.match(block, start.start())
+    if match is None or not match.group(1).strip():
+        match = _LINK_PAIR.match(block, start.start())
     while match is None:
-        match = _LINK_HREF.match(block, start.start())
-        if match is not None:
-            break
         # Openers before the same ">" see the same attributes: skip them.
         close = block.find(">", start.start())
         start = _LINK_OPEN.search(block, close) if close >= 0 else None
         if start is None:
             return None
+        match = _LINK_HREF.match(block, start.start())
     return match
 
 
@@ -1108,6 +1121,7 @@ def _passage_chunks(text: str, max_chars: int = PASSAGE_CHARS) -> list[_Passage]
         return [_Passage(0, len(text), text)]
     chunks: list[_Passage] = []
     heading = ""
+    heading_start = -1
     start = -1
     end = -1
     parts: list[str] = []
@@ -1121,7 +1135,10 @@ def _passage_chunks(text: str, max_chars: int = PASSAGE_CHARS) -> list[_Passage]
             if parts:
                 chunks.append(_Passage(start, end, "\n\n".join(parts), chunk_heading))
                 start, parts, chunk_heading = -1, [], ""
+            elif heading:
+                chunks.append(_Passage(heading_start, heading_start + len(heading), heading, heading))
             heading = block
+            heading_start = match.start(1)
             continue
         if len(block) <= max_chars:
             pieces = [(match.start(1), match.end(1), block)]
@@ -1147,6 +1164,8 @@ def _passage_chunks(text: str, max_chars: int = PASSAGE_CHARS) -> list[_Passage]
             parts.append(rendered)
     if parts:
         chunks.append(_Passage(start, end, "\n\n".join(parts), chunk_heading))
+    elif heading:
+        chunks.append(_Passage(heading_start, heading_start + len(heading), heading, heading))
     return chunks
 
 
@@ -1468,6 +1487,7 @@ def extract_page(
         next_offset=window_end if paged and window_end < len(full) else None,
         paged=paged,
         full_text=full,
+        extract_clipped=clipped,
         published=meta.get("published", ""),
         modified=meta.get("modified", ""),
         outline=_outline(full) if kind in ("html", "text") else [],
