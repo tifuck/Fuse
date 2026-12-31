@@ -263,8 +263,8 @@ def set_user_context(user_id: int, *, instructions=None, profile=None, recaps=No
 # Context meter of a thread view, keyed by the exact stored values it is
 # measured from. Rebuilding the replay re-reads and parses every run
 # transcript the retained history does not cover: tens of milliseconds on a
-# long thread, on every open. The TTL bounds a model window that moved with
-# a catalog refresh.
+# long thread, on every open. A catalog refresh can change the window without
+# changing any of the thread's stored values.
 _METER_TTL = 120.0
 _METER_MAX = 256
 _meters: dict[tuple, tuple[float, dict, bool]] = {}
@@ -361,7 +361,8 @@ def _view(row, *, include_messages: bool = False, coding: bool = False, conn=Non
         type_id = context_meter.source_type_for_model(model, stored)
         retained = row["retained_history"] if "retained_history" in keys else None if "retained_digest" in keys else "{}"
         retained_key = row["retained_digest"] if "retained_digest" in keys else _digest(retained)
-        meter_key = (row["id"], row["user_id"], model, _digest(row["messages"]), _digest(raw_comp), retained_key)
+        limit = context_meter.window_for(model, type_id, override=state.get("window_override"), prior=stored, user_id=row["user_id"])
+        meter_key = (row["id"], row["user_id"], model, _digest(row["messages"]), _digest(raw_comp), retained_key, limit)
 
         def measure(messages):
             # Measure the validated replay projection, including saved tool pairs,
@@ -370,25 +371,13 @@ def _view(row, *, include_messages: bool = False, coding: bool = False, conn=Non
             replay, history_info = chat_history.build(conn if conn is not None else db.connect(), row["user_id"], row["id"], messages, state,
                 retained=retained, model=model)
             preamble = any(isinstance(msg, dict) and ctxmod.is_compact_preamble(str(msg.get("content") or "")) for msg in replay)
-            rebuilt = context_meter.standing_meter(
+            meter = context_meter.standing_meter(
                 chat_history.for_model(replay, model), user_id=row["user_id"],
                 model=model,
                 type_id=type_id,
-                override=state.get("window_override"),
+                override=limit,
                 prior=stored if stored.get("model") == model else None,
             )
-            # Preserve a source-resolved window only for generic model IDs whose
-            # name cannot identify the backend (type_id None, e.g. a local Qwen
-            # model). Named pools resolve to their real window every time.
-            if (
-                type_id is None
-                and stored.get("model") == model
-                and stored.get("limit")
-                and not state.get("window_override")
-            ):
-                rebuilt.update(context_meter.meter(used=rebuilt["used"], limit=stored["limit"], model=model,
-                                           estimated=True))
-            meter = rebuilt
             meter["history_info"] = history_info
             _store_meter(meter_key, meter, preamble)
             return meter, preamble

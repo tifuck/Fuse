@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 
-from .. import model_caps
+from .. import context_meter, model_caps
 from .base import EFFORTS
 
 CHATGPT_MODELS = [
@@ -43,8 +43,7 @@ _models_cache: tuple[float, list[str]] | None = None
 _levels: dict[str, tuple[tuple[str, ...], str]] = {}
 # slug -> context window: the catalog's max_context_window (the ceiling Codex
 # opts into with model_context_window), else its default context_window.
-# Seeded from Codex's models.json until the live catalog is read.
-_windows: dict[str, int] = {slug: 872_000 for slug in CHATGPT_MODELS}
+_windows: dict[str, int] = {}
 # Responses Lite rows: Codex sends reasoning.context=all_turns so replayed
 # reasoning of earlier turns is rendered, not only the current turn's.
 _all_turns: set[str] = set()
@@ -140,7 +139,8 @@ def default_effort(model: str | None) -> str:
 
 def model_window(model: str | None) -> int | None:
     """The catalog's context window for this model; None while its row is unread."""
-    return _windows.get(base_slug(model or ""))
+    slug = base_slug(model or "")
+    return context_meter.pool_window("chatgpt", slug, _windows.get(slug), 872_000 if slug in CHATGPT_MODELS else None)
 
 
 def reasoning_all_turns(model: str | None) -> bool:
@@ -180,6 +180,7 @@ def _remember_models(names: list[str], complete: bool = False) -> list[str]:
     if not fresh and _models_cache and _models_cache[1]:
         return list(_models_cache[1])
     base = list(_models_cache[1]) if _models_cache and _models_cache[1] else list(CHATGPT_MODELS)
+    context_meter.store_windows("chatgpt", {mid: _windows[mid] for mid in fresh if mid in _windows})
     if complete and fresh:
         base = []
     merged: list[str] = []

@@ -687,16 +687,9 @@ def _generation_thread(user_id: int, thread_id: int, *, durable: bool) -> dict |
     if prior.get("model") != model:
         prior = {}
     if not (row["live_run"] and prior.get("scope") == "prompt" and prior.get("run_id") == row["live_run"]):
-        # As in the standing meter, refresh named windows and keep a local
-        # model's last resolved window. Boot measures occupancy from the request.
         source = context_meter.source_type_for_model(model, prior)
-        override = state["window_override"]
-        if not override and source is None:
-            override = prior.get("limit")
-        elif not override and source in ("llama", "ollama", "openai", "endpoint"):
-            override = context_meter.cached_window(source, model, user_id=user_id) or prior.get("limit")
-        state["meter"] = {**prior, "model": model, "source_type": source,
-                          "limit": context_meter.window_for(model, source, override=override, user_id=user_id)}
+        limit = context_meter.window_for(model, source, override=state["window_override"], prior=prior, user_id=user_id)
+        state["meter"] = {**prior, "model": model, "source_type": source, "limit": limit}
     return {
         "kind": row["kind"], "host_id": row["host_id"], "project_id": row["project_id"], "created_at": row["created_at"],
         "context": _legacy_text(row["context"], chats.CONTEXT_MAX), "tools": parse_thread_tools(row["tools"]),
@@ -1886,7 +1879,10 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         from .sources.explabs import cached_catalog
 
                         catalog = await asyncio.to_thread(cached_catalog, user["id"])
-                    resolved_window = context_meter.model_window(upstream or model, src_type, catalog=catalog, user_id=user["id"])
+                    resolved_window = context_meter.model_window(
+                        upstream or model, src_type, catalog=catalog, user_id=user["id"],
+                        prior_limit=resolved_window if src_type == src_type_guess else None,
+                    )
                     # A route alias can inherit the upstream limit, never the fallback budget.
                     if (resolved_window and not window_override and upstream and upstream != model
                             and src_type not in ("explabs", "llama", "ollama", "openai", "endpoint")):

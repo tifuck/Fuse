@@ -321,6 +321,41 @@ def test_a_401_refreshes_once_and_retries(pool, monkeypatch):
     assert [r.headers["Authorization"] for r in calls.requests] == ["Bearer at-1", "Bearer at-new"]
 
 
+def test_claude_catalog_window_survives_a_restart_and_incomplete_refresh(fresh_db, monkeypatch):
+    from app import context_meter
+
+    claude.ensure_claude_source()
+    slug = "claude-future"
+    model = claude.fuse_id(slug)
+
+    def fetch(runtime):
+        rows = [{"id": slug, "runtime": runtime}]
+        payload = {"surfaces": {"cc": {"model_selector_config": [{"models": rows}]}}}
+        monkeypatch.setattr(claude_catalog, "_models_cache", None)
+        with http(lambda request: httpx.Response(200, json=payload), monkeypatch):
+            run(claude.fetch_catalog())
+
+    def windows():
+        return context_meter.window_for(model), context_meter.window_for(slug, "claude")
+
+    assert windows() == (context_meter.TYPE_WINDOWS["claude"],) * 2
+    assert context_meter.window_for("claude/claude-haiku-4-5-20251001") == 200_000
+    prior = {"model": model, "source_type": "claude", "limit": 320_000}
+    assert context_meter.window_for(model, prior=prior) == 320_000
+    fetch({"max_input_tokens": 640_000})
+    assert windows() == (640_000, 640_000)
+    assert context_meter.window_for(model, prior=prior) == 640_000
+    monkeypatch.setattr(claude_catalog, "_catalog_meta", {})
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    context_meter.forget_stored()
+    assert windows() == (640_000, 640_000)
+    for runtime in ({}, {"max_input_tokens": 0}, {"max_input_tokens": "unknown"}):
+        fetch(runtime)
+        assert windows() == (640_000, 640_000)
+    fetch({"max_input_tokens": 200_000})
+    assert windows() == (200_000, 200_000)
+
+
 def test_catalog_keeps_first_party_models_and_earlier_ids_after_a_partial_fetch(fresh_db, monkeypatch):
     def cat(ids):
         return {"surfaces": {"cc": {"model_selector_config": [{"models": [

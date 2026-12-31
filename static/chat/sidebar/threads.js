@@ -437,23 +437,9 @@ export function createThreads(ctx) {
       }
       if (workLeft) loadWork({ ...data, messages: S.messages, run: S.activeRun });
     }
-    if (data.meter_pending) {
-      const model = S.modelId;
-      const stillOpen = () => current() && S.currentId === id && S.serverRevision === data.revision &&
-        S.viewCursor === data.event_cursor && S.modelId === model && !S.sending && !S.dirty;
-      transcript.whenIdle(async () => {
-        if (!stillOpen()) return;
-        const details = await net.api(`/chat/threads/${encodeURIComponent(id)}?history=1&meter=only`,
-          { signal: S.generationSignal }).catch(() => null);
-        if (!stillOpen() || details?.id !== id || details.revision !== data.revision ||
-            details.run_id !== (S.activeRun?.id ?? null)) return;
-        if (details.context_cut && !S.contextCut) {
-          S.contextCut = details.context_cut;
-          transcript.paint();
-        }
-        context.acceptMeter(details.meter);
-      });
-    }
+    const meter = data.compaction?.meter;
+    const listed = S.modelsById.get(meter?.model)?.contextWindow;
+    if (data.meter_pending || (listed && listed !== meter.limit && !data.compaction.window_override)) refreshMeter(data);
     // A kept snapshot's meter is up to its TTL old, and the account it names
     // may have lost its pin since: read the account the next request uses.
     refreshPool(true);
@@ -485,6 +471,33 @@ export function createThreads(ctx) {
         if (!S.streaming) turns.drainQueue();
       }
     }
+  }
+
+  // A catalog refresh can change the limit without advancing the thread cursor.
+  // Recheck the server's meter, not the picker's guess or a stale kept snapshot.
+  let meterRead = 0;
+  function refreshMeter(snapshot) {
+    if (!S.currentId || (!snapshot && (S.loading || traces.runIsActive(S.activeRun)))) return;
+    const id = S.currentId, gen = S.generation, nav = S.navigation;
+    const revision = snapshot?.revision ?? S.serverRevision;
+    const cursor = snapshot?.event_cursor ?? S.viewCursor;
+    const model = S.requestedModel || S.modelId;
+    const read = ++meterRead;
+    const stillOpen = () => read === meterRead && gen === S.generation && nav === S.navigation &&
+      S.currentId === id && S.serverRevision === revision && S.viewCursor === cursor &&
+      (S.requestedModel || S.modelId) === model && !S.sending && !S.dirty;
+    transcript.whenIdle(async () => {
+      if (!stillOpen()) return;
+      const details = await net.api(`/chat/threads/${encodeURIComponent(id)}?history=1&meter=only`,
+        { signal: S.generationSignal }).catch(() => null);
+      if (!stillOpen() || details?.id !== id || details.revision !== revision ||
+          details.run_id !== (S.activeRun?.id ?? null)) return;
+      if (details.context_cut && !S.contextCut) {
+        S.contextCut = details.context_cut;
+        transcript.paint();
+      }
+      context.acceptMeter(details.meter);
+    });
   }
 
     // The thread's subagents and background commands, when the snapshot does
@@ -868,6 +881,7 @@ export function createThreads(ctx) {
     savePinOrder,
     bindCreatePayload,
     openThread,
+    refreshMeter,
     loadHistoryUntil,
     pickerHostById,
     sessionProject,

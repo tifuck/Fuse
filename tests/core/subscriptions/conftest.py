@@ -36,6 +36,7 @@ def _backend_state(monkeypatch):
     monkeypatch.setattr(antigravity, "_marketplace_modified", {})
     monkeypatch.setattr(claude_catalog, "_catalog_meta", {})
     monkeypatch.setattr(chatgpt_catalog, "_levels", {})
+    monkeypatch.setattr(chatgpt_catalog, "_windows", {})
     monkeypatch.setattr(chatgpt_catalog, "_all_turns", set())
     monkeypatch.setattr(chatgpt_catalog, "_no_summary", set())
     monkeypatch.setattr(chatgpt, "_turn_states", {})

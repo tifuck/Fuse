@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import time
 
-from .. import model_caps
+from .. import context_meter, model_caps
 from .base import map_effort
 
 PREFIX = "antigravity/"
@@ -114,12 +114,9 @@ def model_label(model: str) -> str:
 
 
 def model_window(model: str) -> int | None:
-    raw = _meta_for(model).get("window")
-    try:
-        value = int(raw or 0)
-    except (TypeError, ValueError):
-        return None
-    return value if value > 0 else None
+    slug = upstream_id(model)
+    return context_meter.pool_window("antigravity", fuse_id(slug), _catalog_meta.get(slug, {}).get("window"),
+                                     ANTIGRAVITY_MODEL_META.get(slug, {}).get("window"))
 
 
 def efforts_for(model: str | None = None) -> tuple[str, ...]:
@@ -291,7 +288,7 @@ def parse_available_models(data: dict) -> list[dict]:
         return {
             "id": base_slug,
             "name": raw_name,
-            "window": window or 1_000_000,
+            "window": window,
             "max_output": max_output or 65_536,
             "efforts": efforts,
             "default_effort": default_eff,
@@ -346,6 +343,7 @@ def _remember_models(rows: list[dict]) -> list[str]:
         if fid not in names:
             names.append(fid)
     if names:
+        context_meter.store_windows("antigravity", {fuse_id(row["id"]): row.get("window") for row in rows if row.get("id")})
         _models_cache = (time.time(), names)
     return names
 

@@ -237,6 +237,33 @@ def meter_settings():
         yield
 
 
+def test_claude_window_on_reopen_and_next_turn_before_the_first_catalog(fresh_db, meter_settings, monkeypatch):
+    from app.sources import claude_catalog
+
+    uid = make_user()
+    model = "claude/claude-opus-5-6"
+    monkeypatch.setattr(claude_catalog, "_catalog_meta", {})
+    monkeypatch.setattr(context_meter, "_WINDOW_CACHE", {})
+    tid = chats.create_thread(uid, model=model)["id"]
+    chat_checkpoint.save_meter(uid, tid, {"model": model, "limit": 1_000_000, "parts": {"system": 544_000}})
+
+    def limits():
+        view = chats.get_thread(uid, tid)["compaction"]["meter"]
+        boot = chat_runtime._generation_thread(uid, chats.resolve_thread_pk(uid, tid), durable=False)
+        return view["limit"], boot["compaction"]["meter"]["limit"]
+
+    assert limits() == (1_000_000, 1_000_000)
+    meter = chats.get_thread(uid, tid)["compaction"]["meter"]
+    assert meter["used"] == 544_000 and meter["ratio"] == 0.544
+    assert not context_meter.should_auto_compact(meter["used"], meter["limit"], auto_ratio=0.75)
+
+    # A reported change must win immediately, even on the same cached transcript.
+    monkeypatch.setattr(claude_catalog, "_catalog_meta", {"claude-opus-5-6": {"window": 200_000}})
+    assert limits() == (200_000, 200_000)
+    _set_window(uid, tid, 400_000)
+    assert limits() == (400_000, 400_000)
+
+
 def test_meter_thresholds(meter_settings):
     low = context_meter.meter(used=79_999, limit=100_000)
     assert (low["ratio"], low["warn"], low["auto"]) == (0.8, False, False)

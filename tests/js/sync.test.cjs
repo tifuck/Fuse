@@ -665,6 +665,31 @@ test('a cold chat is usable before its meter arrives and a late meter cannot cha
   } finally { window.matchMedia = previous; }
 });
 
+test('a reconnect rechecks an unchanged thread and ignores a late cold-catalog reading', async () => {
+  global.WebSocket = class { close() {} send() {} };
+  baseState({ cursor: 9, viewCursor: 9, syncInitialized: true, socket: null, HEARTBEAT_MS: 35000,
+    reconnectAttempt: 1, syncEpoch: 0, modelId: '', requestedModel: 'm' });
+  const pending = [], accepted = [];
+  const threads = createThreads(deps({ transcript: stub({ whenIdle: fn => fn() }),
+    net: stub({ api: url => new Promise(resolve => pending.push({ url, resolve })) }),
+    context: stub({ acceptMeter: m => accepted.push(m.limit) }) }));
+  const stream = makeStream({}, {}, { sidebar: threads, persist: stub({ flushPending: async () => {} }) });
+  const reply = limit => ({ id: 't', revision: 3, run_id: null, meter: { model: 'm', used: 544000, limit } });
+  try {
+    threads.refreshMeter();
+    await stream.connectSync(false, true);
+    S.socket.onmessage({ data: JSON.stringify({ type: 'ready', cursor: 9 }) });
+    await tick();
+    assert.equal(pending.length, 2);
+    assert.match(pending[1].url, /meter=only/);
+    S.modelId = 'm'; // The requested id is now listed.
+    pending[1].resolve(reply(1000000));
+    pending[0].resolve(reply(200000));
+    await tick();
+    assert.deepEqual(accepted, [1000000]);
+  } finally { delete S.requestedModel; }
+});
+
 function makeSend(api, extra = {}) {
   // The pending bubble is built from theme markup through a <template>.
   global.document = { createElement: () => ({ className: '', setAttribute: noop, append: noop, remove: noop, textContent: '', content: { firstElementChild: { remove: noop } } }) };

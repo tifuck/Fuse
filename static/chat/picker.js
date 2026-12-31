@@ -25,6 +25,7 @@ export function createPicker(ctx) {
     sheet.modelsHint();
     ctx.composer.syncComposer();
     ctx.context.syncContextMeter();
+    if (S.liveMeter?.limit !== ctx.context.modelWindow()) ctx.sidebar.refreshMeter();
   }
   if (S.config.models_refreshing) refreshModels();
   return { ...list, ...sheet };

@@ -66,10 +66,6 @@ KNOWN_WINDOWS = {
     "kimi-for-coding-highspeed": 262_144,
     "mimo-v2.6-pro": 1_048_576,
     "mimo-v2.6-flash": 1_048_576,
-    "claude/claude-opus-5-5": 1_000_000,
-    "claude/claude-sonnet-5": 1_000_000,
-    "claude/claude-fable-5-1": 1_000_000,
-    "claude/claude-haiku-4-5-20251001": 200_000,
 }
 
 TYPE_WINDOWS = {s.id: s.context_window for s in registry.specs() if s.context_window}
@@ -87,7 +83,6 @@ PREFIX_WINDOWS = (
     ("k3-", 262_144),
     ("k3.", 262_144),
     ("mimo-", 1_048_576),
-    ("claude/", 200_000),
     ("cursor/", 200_000),
 )
 
@@ -219,12 +214,17 @@ def _stored(type_id: str) -> dict[str, int]:
             for model, window in saved.items() if isinstance(saved, dict) else ():
                 if isinstance(window, int) and window >= MIN_WINDOW:
                     windows[str(model)] = min(window, windows.get(str(model), window))
-        _STORED[type_id] = windows
+        _STORED.setdefault(type_id, windows)
     return _STORED[type_id]
 
 
 def stored_window(type_id: str, model: str) -> int | None:
     return _stored(type_id).get(str(model))
+
+
+def pool_window(type_id: str, model: str, reported, seed: int | None = None) -> int | None:
+    """A missing catalog field is not a reset to the provider's default."""
+    return _positive_int(reported) or stored_window(type_id, model) or seed
 
 
 def store_windows(type_id: str, windows: dict, source_id: int | None = None) -> None:
@@ -235,11 +235,12 @@ def store_windows(type_id: str, windows: dict, source_id: int | None = None) -> 
     shortcut: one window set per type; two sources of one type stating
     different windows for a name keep the last. Store per source if a type
     ever needs that."""
-    clean = {str(m): w for m, t in windows.items() if (w := _clamp_window(t, 0)) >= MIN_WINDOW}
-    stored = _stored(type_id)
-    if not clean or all(stored.get(m) == w for m, w in clean.items()):
+    clean = {str(m): min(w, MAX_WINDOW) for m, t in windows.items() if (w := _positive_int(t))}
+    if not clean:
         return
-    stored.update(clean)
+    stored = _stored(type_id)
+    if all(stored.get(m) == w for m, w in clean.items()):
+        return
     from . import db
     from .providers import catalogs
 
@@ -248,7 +249,8 @@ def store_windows(type_id: str, windows: dict, source_id: int | None = None) -> 
             row = db.fetchone("SELECT id FROM sources WHERE type=? ORDER BY id LIMIT 1", (type_id,))
             source_id = row["id"] if row else None
         if source_id is not None:
-            catalogs.save_detail(int(source_id), type_id, {"windows": stored}, time.time())
+            catalogs.save_detail(int(source_id), type_id, {"windows": {**stored, **clean}}, time.time())
+            stored.update(clean)
     except Exception:
         pass  # the learned cache serves; the next fetch stores them
 
@@ -276,7 +278,7 @@ def learned_window(model: str) -> int | None:
     if best:
         return best[1]
     # The types whose model ids carry no prefix to tell them by.
-    return min((w for kind in ("llama", "openai", "ollama") if (w := stored_window(kind, model))), default=None)
+    return min((w for kind in ("llama", "openai", "ollama", "kimi") if (w := stored_window(kind, model))), default=None)
 
 def type_id_for_model(model: str) -> str | None:
     """The provider a model id looks like by name alone (spec.guess; the
@@ -326,15 +328,26 @@ def window_for(
     catalog: dict | None = None,
     override: int | None = None,
     user_id: int | None = None,
+    prior: dict | None = None,
 ) -> int:
     """Compaction always needs a budget, even if no limit is published."""
+    prior_limit = None
+    if not override and prior and prior.get("model") == model:
+        source = source_type_for_model(model, prior)
+        type_id = type_id or source
+        if type_id == source:
+            prior_limit = prior.get("limit")
+        if type_id is None:
+            override = prior_limit
+        elif type_id in ("llama", "ollama", "openai", "endpoint"):
+            override = cached_window(type_id, model, user_id=user_id) or prior_limit
     if override:
         return _clamp_window(override, config().default_window)
-    return model_window(model, type_id, catalog=catalog, user_id=user_id) or config().default_window
+    return model_window(model, type_id, catalog=catalog, user_id=user_id, prior_limit=prior_limit) or config().default_window
 
 
 def model_window(model: str, type_id: str | None = None, *, catalog: dict | None = None,
-                 user_id: int | None = None) -> int | None:
+                 user_id: int | None = None, prior_limit: int | None = None) -> int | None:
     """The model limit for display and export, without the compaction fallback."""
     mid = (model or "").strip()
     kind = type_id or source_type_for_model(mid)
@@ -363,6 +376,10 @@ def model_window(model: str, type_id: str | None = None, *, catalog: dict | None
         got = _provider_window(kind, mid)
         if got:
             return _clamp_window(got, MIN_WINDOW)
+        # Older installations only saved the window on the thread. A matching
+        # reading beats a prefix guess while the first catalog is in flight.
+        if kind in _PROVIDER_WINDOWS and _positive_int(prior_limit):
+            return _clamp_window(prior_limit, MIN_WINDOW)
         cached = cached_window(kind, mid)
         if cached:
             return cached
@@ -424,8 +441,11 @@ def _positive_int(value) -> int | None:
         return None
     try:
         number = int(value)
-    except (TypeError, ValueError):
-        return None
+    except (TypeError, ValueError, OverflowError):
+        try:
+            number = int(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return None
     return number if number >= MIN_WINDOW else None
 
 # Tokens per char by script; a flat 4-char divide undercounts non-Latin text
@@ -818,8 +838,9 @@ def meter_from_messages(
     tools=None,
     calibration: dict | None = None,
     user_id: int | None = None,
+    prior: dict | None = None,
 ) -> dict:
-    limit = window_for(model, type_id, catalog=catalog, override=override, user_id=user_id)
+    limit = window_for(model, type_id, catalog=catalog, override=override, user_id=user_id, prior=prior)
     extra = max(0, extra_tokens)
     from_usage = used_from_usage(usage)
     if type_id:
@@ -981,10 +1002,9 @@ def standing_meter(
     # pairs. Dropping tool rows here would recreate the cross-turn undercount.
     rows = [msg for msg in messages or [] if isinstance(msg, dict)]
     type_id = type_id or source_type_for_model(model, prior)
-    if not override and type_id in ("llama", "ollama", "openai", "endpoint") and (prior or {}).get("model") == model:
-        override = cached_window(type_id, model, user_id=user_id) or (prior or {}).get("limit")
     snap = meter_from_messages(
         rows,
+        prior=prior,
         model=model,
         type_id=type_id,
         extra_tokens=extra_tokens,

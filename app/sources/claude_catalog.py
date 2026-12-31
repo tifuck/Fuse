@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import time
 
+from .. import context_meter
+
 CLAUDE_MODELS = [
     "claude/claude-opus-5-5",
     "claude/claude-sonnet-5-5",
@@ -69,12 +71,9 @@ def model_label(model: str) -> str:
 
 
 def model_window(model: str) -> int | None:
-    raw = _meta_for(model).get("window")
-    try:
-        value = int(raw or 0)
-    except (TypeError, ValueError):
-        return None
-    return value if value > 0 else None
+    slug = upstream_id(model)
+    return context_meter.pool_window("claude", fuse_id(slug), _catalog_meta.get(slug, {}).get("window"),
+                                     CLAUDE_MODEL_META.get(slug, {}).get("window"))
 
 
 def efforts_for(model: str | None = None) -> tuple[str, ...]:
@@ -127,7 +126,7 @@ def parse_catalog_payload(data: dict) -> list[dict]:
                 {
                     "id": mid,
                     "name": str(model.get("name") or mid),
-                    "window": window or 200_000,
+                    "window": window,
                     "max_output": max_output,
                     "efforts": efforts,
                     "default_effort": str(runtime.get("default_effort") or ""),
@@ -161,8 +160,8 @@ def _remember_models(rows: list[dict]) -> list[str]:
             # refetches) instead of resetting to the seed list.
             return list(_models_cache[1])
         names = list(CLAUDE_MODELS)
-        meta = {upstream_id(mid): {"id": upstream_id(mid), **CLAUDE_MODEL_META[upstream_id(mid)]} for mid in names}
     else:
+        context_meter.store_windows("claude", {fuse_id(row["id"]): row.get("window") for row in rows if row.get("id")})
         # Catalogs only grow: a partial fetch keeps earlier-discovered models
         # (and their metadata) after the fresh entries, like the other pools.
         prior_meta = dict(_catalog_meta or {})
@@ -175,8 +174,6 @@ def _remember_models(rows: list[dict]) -> list[str]:
         for seeded in CLAUDE_MODELS:
             if seeded not in names:
                 names.append(seeded)
-            slug = upstream_id(seeded)
-            meta.setdefault(slug, {"id": slug, **CLAUDE_MODEL_META.get(slug, {})})
     _catalog_meta = meta
     _models_cache = (time.time(), names)
     return names
