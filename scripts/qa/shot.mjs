@@ -75,6 +75,12 @@
 //                                  steady made-up voice: --click '[data-chat-mic]'
 //                                  opens the live overlay and words land in the
 //                                  box. The mic's markup is --tree's template
+//                         call     voice calls are on, with a made-up server and
+//                                  a silent microphone: --click '[data-chat-call]'
+//                                  starts one. --eval "__qaCall.hear('…')" is the
+//                                  caller's words, __qaCall.say('…') the reply
+//                                  (it plays for 30 s), __qaCall.push({type:
+//                                  'notice', text: '…'}) any server message
 //                         pool     the chat was served by shared Claude pool
 //                                  account "Claude plan 2" (5-hour 42%, weekly
 //                                  18%, Fable weekly 61%, moved from plan 1 at
