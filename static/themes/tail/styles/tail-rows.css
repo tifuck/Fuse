@@ -262,8 +262,10 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline.is-errnote:not(.is-quiet) .chat-console-nbody { font-style: italic; }
   @media (prefers-reduced-motion: no-preference) {
     & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta {
-      transition: opacity 140ms ease, visibility 140ms, max-width 160ms cubic-bezier(0.2, 0, 0, 1), padding 160ms cubic-bezier(0.2, 0, 0, 1);
+      transition: max-width 90ms ease, padding 90ms ease, opacity 70ms ease 90ms, visibility 70ms 90ms;
     }
+    /* It fades in its place, then gives up its width; it comes back the other way round. */
+    & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { transition: opacity 70ms ease, visibility 70ms, max-width 90ms ease 70ms, padding 90ms ease 70ms; }
   }
   & .chat-console-codecall > .chat-step-main > .chat-step-reveal:not(.is-open) { display: none; }
   & .chat-console-codecall > .chat-step-main > .chat-step-reveal.is-open { display: flow-root; overflow: visible; }
