@@ -253,11 +253,34 @@ function consoleFold(trace, presentation, verbose) {
     return { status, preview: "", full: detail() };
   }
 
-// run_code: the └ line counts its calls; opened,
+// run_code: the └ line counts its calls in the summary line's words; opened,
 // the calls it made hang under it as a tree, each opening to its own text,
 // and its code opens from one quiet line under them. What it returned is the
 // model's: drawn only when the run failed or made no calls, the way Claude
 // Code draws a script's calls and not its value.
+const CODE_CALL_WORDS = {
+    list_hosts: ["ran", "host lookup", "host lookups"], list_skills: ["ran", "skill lookup", "skill lookups"],
+    list_providers: ["ran", "provider lookup", "provider lookups"], list_memories: ["ran", "memory lookup", "memory lookups"],
+    list_chats: ["ran", "chat list", "chat lists"],
+    search_tools: ["ran", "tool lookup", "tool lookups"], search_models: ["ran", "model search", "model searches"],
+    load_skill: ["made", "skill request", "skill requests"], read_transcript: ["read", "transcript page", "transcript pages"],
+    propose_skill: ["drafted", "skill", "skills"], propose_task: ["drafted", "task", "tasks"],
+    todo_write: ["made", "todo update", "todo updates"], monitor: ["started", "monitor", "monitors"],
+    get_command_output: ["waited for", "job", "jobs"], kill_command: ["stopped", "job", "jobs"],
+    stop_requested: ["requested stop on", "job", "jobs"], stop_tried: ["tried to stop", "job", "jobs"],
+    list_subagents: ["ran", "agent lookup", "agent lookups"], kill_subagent: ["stopped", "subagent", "subagents"],
+    create_artifact: ["created", "artifact", "artifacts"], read_artifact: ["read", "artifact", "artifacts"],
+    update_artifact: ["updated", "artifact", "artifacts"], edit_artifact: ["edited", "artifact", "artifacts"],
+    remember: ["saved", "memory", "memories"], recall: ["ran", "memory search", "memory searches"], forget: ["forgot", "memory", "memories"],
+    search_chats: ["ran", "chat search", "chat searches"], find_chat: ["ran", "chat lookup", "chat lookups"],
+    read_chat: ["read", "chat", "chats"],
+    glob: ["searched for", "pattern", "patterns"], grep: ["searched for", "pattern", "patterns"], read_file: ["read", "file", "files"], view_image: ["viewed", "image", "images"],
+    list_dir: ["listed", "directory", "directories"], search_replace: ["edited", "file", "files"], write_file: ["wrote", "file", "files"], copy_file: ["copied", "file", "files"],
+    run_terminal_command: ["ran", "shell command", "shell commands"], read_result: ["read", "kept result", "kept results"],
+    web_search: ["ran", "web search", "web searches"], fetch_url: ["read", "web page", "web pages"],
+    steered: ["steered", "subagent", "subagents"], resumed: ["resumed", "subagent", "subagents"],
+    spawn_subagent: ["started", "subagent", "subagents"], get_subagent_output: ["waited for", "subagent", "subagents"],
+  };
 // An opened shell row's first lines: the command, "$ " before its first
 // line, every wrapped or later line indented under the command's text.
 function consoleCommandHtml(trace) {
@@ -277,10 +300,26 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key, promote
     const failedCall = (call) => consoleCallState(call, deps.toolPresentation(call, live)) === "error";
     const made = [...calls, ...promotedCalls.map((call) => ({ trace: call }))];
     const total = scriptCallCounts(parts.calls, made).reduce((n, [, k]) => n + k, 0);
+    const counts = new Map(scriptCallCounts(parts.calls, made, failedCall));
+    // A stop only asked for, or one that found the job over, stopped nothing.
+    for (const { trace: call } of made) {
+      const kind = call.name !== "kill_command" || failedCall(call) ? ""
+        : call.preview === "stop requested" ? "stop_requested" : /^already /i.test(call.preview || "") ? "stop_tried" : "";
+      if (!kind || !counts.get("kill_command")) continue;
+      counts.set("kill_command", counts.get("kill_command") - 1);
+      counts.set(kind, (counts.get(kind) || 0) + 1);
+    }
+    const merged = new Map();
+    for (const [name, n] of counts) {
+      if (!n) continue;
+      const words = CODE_CALL_WORDS[name] || ["used", name.replaceAll("_", " "), name.replaceAll("_", " ")];
+      merged.set(words.join("|"), [words, (merged.get(words.join("|"))?.[1] || 0) + n]);
+    }
+    const what = [...merged.values()].map(([[verb, one, many], n]) => `${deps.escapeHtml(verb)} <b>${n}</b> ${deps.escapeHtml(n === 1 ? one : many)}`).join(", ");
     const noun = (n) => `${n === 1 ? "call" : "calls"}`;
     // A failed or stopped run reads like a finished one, its calls first, then
     // how it ended on the same line.
-    const callsHtml = total ? `<span class="chat-console-codecount">${total} ${noun(total)}</span>` : "";
+    const callsHtml = total ? `<span class="chat-console-codecount"><b>${total}</b> ${noun(total)}${what ? ":" : ""}</span>${what ? ` ${what}` : ""}` : "";
     // A run with no calls says what it gave back instead.
     const out = parts.result.trim();
     const outLines = out.split("\n");
