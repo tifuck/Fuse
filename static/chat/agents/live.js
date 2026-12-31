@@ -126,6 +126,7 @@ export function createLive(ctx) {
       ? {
         ...row,
         status: run.status || row.status,
+        model: run.model || row.model,
         cancel_requested: run.cancel_requested ?? row.cancel_requested,
         cancel_requested_at: run.cancel_requested_at || row.cancel_requested_at,
         resume_count: run.resume_count ?? row.resume_count,

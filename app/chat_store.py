@@ -132,6 +132,7 @@ from .chat_children import (
     _settle_child_followups,
     _start_child_run,
     cancel_followup,
+    child_inbox,
     close_steer_window,
     continue_child_with_followups,
     drop_pending_child_result,
@@ -142,6 +143,7 @@ from .chat_children import (
     mark_followup_display,
     message_child,
     purge_orphan_subagents,
+    queue_child_model,
     queue_child_result,
     queue_followup,
     queue_steer,
@@ -154,7 +156,6 @@ from .chat_children import (
     steer_envelope,
     steer_message,
     take_child_results,
-    take_followup_items,
     take_followups,
     take_steers,
 )

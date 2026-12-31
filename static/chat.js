@@ -322,6 +322,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
   });
 
   const picker = createPicker({
+    pollAgentView: () => agents.pollAgentView(),
     composer: { persist: (...args) => composer.persist(...args), placeComposerPop: (...args) => composer.placeComposerPop(...args), syncComposer: (...args) => composer.syncComposer(...args) },
     context,
     net,

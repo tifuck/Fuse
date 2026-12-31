@@ -141,6 +141,7 @@ def test_threads_and_runs_are_private_to_their_owner(web, alice, bob):
         ("GET", f"/chat/runs/{run['id']}/images/ev-read-1", None),
         ("POST", f"/chat/runs/{run['id']}/cancel", None),
         ("POST", f"/chat/runs/{run['id']}/resume", None),
+        ("PUT", f"/chat/runs/{child['id']}/model", {"model": "other", "expected": "offline", "generation": ""}),
         ("POST", f"/chat/runs/{child['id']}/message", {"text": "pwned"}),
         ("DELETE", f"/chat/runs/{child['id']}/message/f1", None),
     ]
@@ -666,6 +667,7 @@ ISOLATED = {
     ("GET", "/chat/threads/{thread_id}/project-agents"), ("GET", "/chat/runs/{run_id}"),
     ("GET", "/chat/runs/{run_id}/images/{event_id}"), ("POST", "/chat/runs/{run_id}/cancel"),
     ("POST", "/chat/runs/{run_id}/resume"), ("POST", "/chat/runs/{run_id}/message"), ("DELETE", "/chat/runs/{run_id}/message/{message_id}"),
+    ("PUT", "/chat/runs/{run_id}/model"),
     # test_chat_images_notices_and_pin_order_belong_to_their_owner
     ("GET", "/chat/images/{sha}"), ("POST", "/chat/notices/{notice_id}/dismiss"),
     # test_project_instructions_cannot_be_written_into_another_accounts_project

@@ -1249,6 +1249,7 @@ def list_thread_agents(user_id, thread_id, limit=100, *, progress=False):
             "background": bool(agent.get("background")),
             "depth": int(row["agent_depth"] or 0),
             "model": str(req.get("model") or ""),
+            "next_model": agent.get("next_model") or "",
             "parent_run_id": row["parent_run_id"],
             "root_run_id": row["root_run_id"],
             "created_at": row["created_at"],
@@ -1370,7 +1371,9 @@ def finish_run(run_id, message, status, folded=None, *, expected_stop=None):
             # and replay with the next turn, so say so instead of dropping them
             # silently.
             _append_notice(message, "A queued message was not delivered this turn; it will be included with your next message.")
-        if not child:
+        if child:
+            agent.pop("next_model", None)
+        else:
             request.pop("messages", None)
         if not isinstance(request.get("agent"), dict):
             request["agent"] = {}  # checkpoints keep activity in its own column
