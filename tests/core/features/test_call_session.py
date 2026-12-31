@@ -221,7 +221,7 @@ def test_an_instruction_is_handed_over_once_with_its_receipt(world):
         assert (mode, text, root) == ("queue", "Add OAuth.", "r1") and delivery_id.startswith("call-")
         assert chosen["tools"] is None and chosen["kind"] == "chat"
         assert world.spoken == [call_session.RECEIPTS["queued"]]
-        assert c.of("notice")[0]["text"] == "Queued: Add OAuth."
+        assert c.of("notice") == [{"type": "notice"}]
         assert c.memory.history[-1]["handoff"] == {"when": "queue", "instruction": "Add OAuth.", "result": call_session.RECEIPTS["queued"]}
     run(body)
 

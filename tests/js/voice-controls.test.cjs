@@ -100,6 +100,15 @@ test('a bar is flat in silence, moves with quiet speech and never outgrows its s
   assert.equal(barHeight(1), 1);
 });
 
+test('a handoff refreshes the chat without a toast, a failed one says why', async () => {
+  const { call, log, sessions } = setup();
+  await call.start();
+  sessions[0]({ type: 'notice' });
+  sessions[0]({ type: 'notice', text: 'Not sent: That task has ended.' });
+  assert.deepEqual(log.slice(1), ['refresh', 'Not sent: That task has ended.', 'refresh']);
+  call.end();
+});
+
 test('a dead voice shows its captions', async () => {
   const { call, sessions, view } = setup();
   await call.start();
