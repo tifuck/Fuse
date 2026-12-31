@@ -59,11 +59,12 @@ def test_private_spoken_turn_uses_chosen_model_and_streams_before_finish():
     ("Actually change that to SQLite, but don't touch the tests.", '[STEER] “Change that to SQLite” Use SQLite, not Postgres. Leave the tests.',
      ("steer", "Use SQLite, not Postgres. Leave the tests.")),
     ("Yes.", '<think>they agree</think>\n[SAVE] "yes" Add OAuth.', ("save", "Add OAuth.")),
+    ("Save this for later: use blue.", 'Okay.\n[SAVE] "save this for later" Use blue.', ("save", "Use blue.")),
     ("Dile que use azul.", '[STEER] "Dile que use azul" Usa azul.', ("steer", "Usa azul.")),
 ])
 def test_a_clear_direction_becomes_one_instruction(said, reply, action):
     with fake_provider([_delta(content=reply[:9]), *text_frames(reply[9:])]):
-        assert _collect(said) == [action]
+        assert _collect(said)[-1] == action
 
 
 @pytest.mark.parametrize("frames", [
@@ -72,12 +73,13 @@ def test_a_clear_direction_becomes_one_instruction(said, reply, action):
     text_frames('[STEER] "delete everything" Delete everything.'),  # words the caller never said
     text_frames('[STEER] Use blue.'),
     text_frames('[STEER] "use blue" Use blue.\n[QUEUE] "use blue" Use red.'),
+    text_frames('Shall I pass that on? [STEER] "use blue" Use blue.'),
     text_frames('[RUN] "use blue" Use blue.'),
 ])
 def test_an_ungrounded_partial_or_malformed_instruction_is_asked_about_not_sent(frames):
     with fake_provider(frames):
-        [(kind, _)] = _collect("Would you use blue?")
-    assert kind == "say"
+        [(kind, said)] = _collect("Would you use blue?")
+    assert kind == "say" and "[" not in said
 
 
 @pytest.mark.parametrize("frames", [
@@ -111,6 +113,12 @@ def test_broken_registry_prevents_dispatch(masks):
     with fake_provider() as provider, pytest.raises(RuntimeError):
         _collect("Hello")
     assert not provider.bodies
+
+
+def test_an_instruction_is_never_spoken_while_it_streams():
+    frames = [_delta(content="Sure. "), _delta(content='[STE'), _delta(content='ER] "use blue" Use blue. '), *text_frames("Not green.")]
+    with fake_provider(frames):
+        assert _collect("Please use blue.") == [("say", "Sure."), ("steer", "Use blue. Not green.")]
 
 
 def test_upstream_failure_is_sanitized_without_model_fallback():

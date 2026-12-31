@@ -459,6 +459,9 @@ class Call:
         except chats.ChatValidationError as exc:
             await self._send({"type": "notice", "text": str(exc.detail)[:300]})
             self._say(reply, "I can't reach this chat right now.")
+        except call_brain.Refused as exc:
+            await self._send({"type": "notice", "text": str(exc)})
+            self._say(reply, "The model refused that. The reason is on screen.")
         except Exception as exc:
             logger.warning("Call reply failed: %s", type(exc).__name__)
             self._say(reply, "The model didn't answer. Try again.")
