@@ -327,6 +327,23 @@ def test_history_error_does_not_block_other_retention(fresh_db, monkeypatch):
     assert steps == ["transcripts"]
 
 
+def test_history_prunes_only_obsolete_recaps_after_grace_period(fresh_db, monkeypatch):
+    monkeypatch.setattr(retention, "_DELETE_BATCH", 2)
+    uid = quick_user()
+    tid = pk(uid, _chat(uid, "recaps", idle_days=1)["id"])
+    obsolete = ("stale", "skipped", "failed", "disabled")
+    states = (*obsolete, "ready", "pending", "generating")
+    rows = [(state, _iso(age)) for age in (6, 7, 8) for state in states]
+    for epoch, (state, stamp) in enumerate(rows, 1):
+        db.execute("INSERT INTO chat_recaps(user_id,thread_id,epoch,state,updated_at) VALUES(?,?,?,?,?)",
+                   (uid, tid, epoch, state, stamp))
+
+    assert retention.prune_history(now=NOW)["recaps"] == 4
+    left = db.fetchall("SELECT state,updated_at FROM chat_recaps WHERE thread_id=? ORDER BY id", (tid,))
+    assert [(r["state"], r["updated_at"]) for r in left] == [
+        (state, stamp) for state, stamp in rows if state not in obsolete or stamp >= _iso(7)]
+
+
 def test_history_prunes_old_tool_failures_without_new_writes(fresh_db):
     uid = quick_user()
     for age in (1, 31):

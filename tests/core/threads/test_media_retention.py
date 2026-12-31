@@ -191,11 +191,51 @@ def test_finished_subagent_and_replaced_root_transcripts_are_dropped(fresh_db):
     _set(old_child["id"])
     second = chat_store.start_turn(uid, thread["id"], "again", chats.get_thread(uid, thread["id"])["revision"], None)["run"]
     _set(second["id"], created=2.5)
+    snapshot = json.dumps({"prompt_snapshot": {"model": "offline"}})
+    db.execute("UPDATE chat_runs SET request=? WHERE id=?", (snapshot, second["id"]))
 
     assert retention.prune_transcripts() == {"agent_runs": 1, "replaced_runs": 1}
     assert not _kept(first["id"]) and not _kept(old_child["id"])
     assert _kept(second["id"])
+    assert db.fetchone("SELECT request FROM chat_runs WHERE id=?", (second["id"],))["request"] == snapshot
     assert retention.prune_transcripts() == {"agent_runs": 0, "replaced_runs": 0}
+
+
+def test_request_history_expires_only_after_transcript_and_run_cutoff(fresh_db, monkeypatch):
+    monkeypatch.setattr(retention.settings, "chat_run_transcript_days", 4)
+    monkeypatch.setattr(retention.settings, "chat_agent_transcript_days", 2)
+    monkeypatch.setattr(retention, "_CLEAR_BATCH", 2)
+    uid = make_user()
+    tid = pk(uid, chats.create_thread(uid, model="offline")["id"])
+    keep = {"agent": {"name": "helper"}, "model": "offline", "message": "hello", "history_start_anchor": [1]}
+    full = dict(keep, prompt_snapshot={"text": "prompt"}, history_input_hashes=["hash"], history_cutoffs=[1])
+    for ident, parent, status, age in (
+        ("legacy", None, "completed", 6), ("expired", None, "completed", 5),
+        ("young", None, "completed", 3), ("live", None, "running", 5),
+        ("child", "legacy", "failed", 3), ("recent", "legacy", "cancelled", 1),
+        ("held", "legacy", "completed", 5), ("broken", None, "completed", 6),
+    ):
+        db.execute("""INSERT INTO chat_runs(id,thread_id,user_id,parent_run_id,status,request,message_id,message,
+                      created_at,updated_at,display_legs) VALUES(?,?,?,?,?,?,'msg','{}',?,?,'[]')""",
+                   (ident, tid, uid, parent, status, "{" if ident == "broken" else json.dumps(full), _iso(age), _iso(age)))
+    _set("expired", days=5)
+    _set("held", days=5)
+    if db.provider_split():
+        db.execute("UPDATE chat_runs SET provider_tail=provider_base, provider_base=NULL WHERE id='held'")
+
+    retention.sweep()
+    assert not _kept("expired") and _kept("held")
+    query = "SELECT id,request,display_legs FROM chat_runs ORDER BY id"
+    rows = [dict(row) for row in db.fetchall(query)]
+    for row in rows:
+        assert row["display_legs"] == "[]"
+        if row["id"] == "broken":
+            assert row["request"] == "{"
+        else:
+            expected = keep if row["id"] in {"legacy", "expired", "child"} else full
+            assert json.loads(row["request"]) == expected
+    retention.prune_transcripts()
+    assert [dict(row) for row in db.fetchall(query)] == rows
 
 
 def test_subagent_transcripts_stay_while_anything_in_their_chat_is_live_or_recent(fresh_db):

@@ -42,6 +42,7 @@ MAX_DELETE_DAYS = 3650
 # Operational history nothing else deletes: fire rows cascade only with their
 # schedule and command_jobs rows outlive their threads.
 HISTORY_DAYS = 30
+_RECAP_GRACE_DAYS = 7
 # Chats, or projects, each pass archives or deletes per sweep, across all
 # users: a backlog (CHAT_MAX_IDLE_DAYS first set, or after downtime) drains
 # over several sweeps instead of one that runs for minutes.
@@ -380,10 +381,16 @@ def sweep_user(user_id: int, prefs: dict | None = None, *, now: datetime | None 
 
 
 def prune_history(*, now: datetime | None = None) -> dict:
-    """Age out terminal fire/command history and the judge's verdict log older than HISTORY_DAYS."""
-    cutoff = _iso((now or datetime.now(timezone.utc)) - timedelta(days=HISTORY_DAYS))
+    """Age out operational history and obsolete recap generations."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = _iso(now - timedelta(days=HISTORY_DAYS))
     counts = {"fires": 0, "jobs": 0, "orphan_jobs": 0, "terminals": 0, "orphan_runs": 0, "judge_verdicts": 0,
               "tool_stats_rolled": 0, "tool_stats_pruned": 0}
+    # Stale and disabled rows still signal cancellation to in-flight recap tasks.
+    counts["recaps"] = _prune_unindexed(
+        "chat_recaps", "state IN ('stale','skipped','failed','disabled') AND updated_at < ?",
+        (_iso(now - timedelta(days=_RECAP_GRACE_DAYS)),), start=0,
+    )
     fires = "status NOT IN ('queued','running') AND finished_at IS NOT NULL AND finished_at < ?"
     counts["fires"] = _prune_old("schedule_fires", fires, cutoff)
     if db.fetchone("SELECT 1 FROM sqlite_master WHERE type='table' AND name='command_jobs'"):
@@ -395,7 +402,7 @@ def prune_history(*, now: datetime | None = None) -> dict:
                      OR (thread_id IS NOT NULL
                          AND NOT EXISTS (SELECT 1 FROM chat_threads t WHERE t.id=command_jobs.thread_id)))"""
         gone = f"status NOT IN ('running','cancelling') AND {orphan}"
-        counts["orphan_jobs"] = _prune_orphans("command_jobs", gone, ())
+        counts["orphan_jobs"] = _prune_unindexed("command_jobs", gone, ())
     with db.tx() as conn:
         terminals = conn.native("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()"
                                 " AND table_name='terminal_sessions'").fetchone()
@@ -415,7 +422,7 @@ def prune_history(*, now: datetime | None = None) -> dict:
         counts["tool_failures"] = tool_failures.prune(now=now)
     except Exception:
         logger.exception("tool failure log prune failed")
-    counts["orphan_runs"] = _prune_orphans(
+    counts["orphan_runs"] = _prune_unindexed(
         "chat_runs",
         """status NOT IN ('queued','running') AND updated_at < ? AND thread_id IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM chat_threads t WHERE t.id=chat_runs.thread_id)""",
@@ -430,9 +437,9 @@ def _prune_old(table, where, cutoff):
     return _delete_ids(table, rows, where, (cutoff,))
 
 
-def _prune_orphans(table, where, args):
-    # No index on 'orphan': cap rows examined, not only matches returned.
-    page = _page(table, f"SELECT id, ({where}) AS gone FROM {table} WHERE id>? ORDER BY id LIMIT ?", args, start="")
+def _prune_unindexed(table, where, args, *, start=""):
+    # Cap rows examined, not only matches returned.
+    page = _page(table, f"SELECT id, ({where}) AS gone FROM {table} WHERE id>? ORDER BY id LIMIT ?", args, start=start)
     rows = []
     for row in page:
         if row["gone"]:
@@ -453,8 +460,13 @@ def _delete_ids(table: str, rows, where: str, args: tuple) -> int:
     for start in range(0, len(ids), _DELETE_BATCH):
         batch = ids[start:start + _DELETE_BATCH]
         with db.tx() as conn:
-            cur = conn.execute(f"DELETE FROM {table} WHERE id IN ({','.join('?' * len(batch))}) AND {where}",
-                               (*batch, *args))
+            if table == "chat_recaps":
+                # Match chat_recaps._ids: lock in page order, never via the state index.
+                cur = conn.executemany(f"DELETE FROM chat_recaps WHERE id=? AND {where}",
+                                       [(ident, *args) for ident in batch])
+            else:
+                cur = conn.execute(f"DELETE FROM {table} WHERE id IN ({','.join('?' * len(batch))}) AND {where}",
+                                   (*batch, *args))
         deleted += int(cur.rowcount or 0)
     return deleted
 
@@ -486,6 +498,20 @@ def _clear_transcripts(ids, cutoff, split) -> int:
     return total
 
 
+def _strip_request_history(ids, agent, root, split):
+    # Only inspect request blobs for this batch, after clearing any newly expired transcripts.
+    empty = "provider_base IS NULL AND provider_tail IS NULL" if split else "provider_messages IS NULL"
+    paths = "'$.prompt_snapshot','$.history_input_hashes','$.history_cutoffs'"
+    for start in range(0, len(ids), _CLEAR_BATCH):
+        batch = ids[start:start + _CLEAR_BATCH]
+        with db.tx() as conn:
+            conn.native(f"""UPDATE chat_runs FORCE INDEX (PRIMARY) SET request=JSON_REMOVE(request,{paths})
+                WHERE id IN ({','.join(['%s'] * len(batch))}) AND status IN {_TERMINAL} AND {empty}
+                  AND updated_at < IF(parent_run_id IS NULL,%s,%s)
+                  AND IF(JSON_VALID(request),JSON_CONTAINS_PATH(request,'one',{paths}),0)""",
+                        (*batch, root, agent))
+
+
 def prune_transcripts(*, now: datetime | None = None) -> dict:
     """Drop stored provider transcripts nothing needs any more.
 
@@ -509,22 +535,27 @@ def prune_transcripts(*, now: datetime | None = None) -> dict:
     # While anything in the chat is live or recent, the main agent may
     # still steer or continue its subagents. Check both policies in one pass.
     page = _page("transcripts", f"""SELECT r.id, CASE
-        WHEN r.status NOT IN {_TERMINAL} OR NOT {held} THEN NULL
-        WHEN r.parent_run_id IS NOT NULL AND r.updated_at < ?
+        WHEN r.status NOT IN {_TERMINAL} OR r.updated_at >= CASE WHEN r.parent_run_id IS NULL THEN ? ELSE ? END THEN NULL
+        WHEN NOT {held} THEN 'request'
+        WHEN r.parent_run_id IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM chat_runs t WHERE t.thread_id=r.thread_id
                           AND (t.status NOT IN {_TERMINAL} OR t.updated_at >= ?)) THEN 'agent_runs'
-        WHEN r.parent_run_id IS NULL AND r.updated_at < ?
+        WHEN r.parent_run_id IS NULL
           AND EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=r.thread_id AND n.parent_run_id IS NULL
                       AND n.created_at > r.created_at) THEN 'replaced_runs'
-        END AS policy FROM chat_runs r WHERE r.id>? ORDER BY r.id LIMIT ?""", (agent, agent, root), start="")
+        END AS policy FROM chat_runs r WHERE r.id>? ORDER BY r.id LIMIT ?""", (root, agent, agent), start="")
     ids = {key: [] for key in counts}
+    requests = []
     for row in page:
         if row["policy"]:
-            ids[row["policy"]].append(row["id"])
-            if len(ids[row["policy"]]) >= _CLEAR_MAX:
+            if row["policy"] != "request":
+                ids[row["policy"]].append(row["id"])
+            requests.append(row["id"])
+            if len(requests) >= _CLEAR_MAX:
                 break
     counts["agent_runs"] = _clear_transcripts(ids["agent_runs"], agent, split)
     counts["replaced_runs"] = _clear_transcripts(ids["replaced_runs"], root, split)
+    _strip_request_history(requests, agent, root, split)
     return counts
 
 
