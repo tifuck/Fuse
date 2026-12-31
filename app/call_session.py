@@ -81,8 +81,6 @@ RECEIPTS = {
     "steered": "Passed on.",
     "held": "It's on hold in the queue.",
 }
-_NOTICES = {"saved": "Saved for later", "queued": "Queued", "sent": "Sent to the agent",
-            "steered": "Passed to the agent", "held": "On hold in the queue"}
 
 
 def is_noise(text: str, voiced_ms: int = 1000, asked: bool = False) -> bool:
@@ -624,7 +622,7 @@ class Call:
             await self._send({"type": "bound", "thread_id": out["thread_id"]})
         if out["status"] in ("queued", "sent", "steered"):
             self._working = True
-        await self._send({"type": "notice", "text": f"{_NOTICES[out['status']]}: {text}"})
+        await self._send({"type": "notice"})  # no words: the page shows the message itself
         reply.handoff = {"when": mode, "instruction": text, "result": RECEIPTS[out["status"]]}
         return RECEIPTS[out["status"]]
 

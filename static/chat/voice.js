@@ -47,7 +47,7 @@ export function createCall({ createVoiceSession, picker, panels, sidebar, sync, 
         caption = (event.role === 'user' ? 'You: ' : 'Fuse: ') + event.text;
         break;
       case 'notice':
-        picker.setHint(event.text);
+        if (event.text) picker.setHint(event.text);
         // The voice failed: the words are all there is.
         if (event.captions && !captions) { captions = true; draw(); }
         if (target) refresh();
