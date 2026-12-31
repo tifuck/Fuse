@@ -260,7 +260,7 @@ test('skills loaded together are one row; a skill file load stays apart', async 
   assert.deepEqual(tailRows.map((row) => row.key), ['skills-tool-a', 'tool-a', 'tool-b', 'tool-c']);
 });
 
-test('console: spawns that started nothing fold into one row that opens to each reason', async () => {
+test('console: every spawn has its own line, one that started nothing with its reason', async () => {
   const deps = {
     toolPresentation: (trace) => ({ running: false, failed: trace.status === 'error', interrupted: false, state: trace.status }),
     toolBackground: () => false,
@@ -271,7 +271,6 @@ test('console: spawns that started nothing fold into one row that opens to each 
     ccDuration: (ms) => Math.round(ms / 1000) + 's',
     ccTokens: (n) => String(n),
     escapeHtml: (text) => String(text),
-    stepOpenAt: (open, key) => Boolean(open[key]),
     agentModelParts: (trace) => trace.model ? { provider: 'zai', name: 'GLM 5.4' } : null,
     consoleCallState: (trace, presentation) => presentation.state,
     toolHeadHtml: ({ line }) => line,
@@ -284,7 +283,7 @@ test('console: spawns that started nothing fold into one row that opens to each 
     { key: 'c', entry: { trace: { name: 'spawn_subagent', status: 'error', error: 'prompt is required' } } },
   ];
   const { ccAgentsGroupHtml } = (await import('../../static/themes/console/call-progress.js')).create(deps);
-  const html = ccAgentsGroupHtml(agents, false, { 'agents-a:fails': true });
+  const html = ccAgentsGroupHtml(agents, false);
   assert.ok(html.includes('>Agent<') && html.includes('>1 started, <') && html.includes('2 could not start'));
   // Only the agents strip names the model and shows the clock.
   assert.ok(html.includes('>started<') && !html.includes('data-cc-clock') && !html.includes('2s'));
@@ -292,9 +291,9 @@ test('console: spawns that started nothing fold into one row that opens to each 
   const steer = ccAgentsGroupHtml([{ key: 'd', entry: { trace: { ...agents[0].entry.trace, steered: true } } }], true, {});
   assert.ok(steer.includes('>1 steered<') && steer.includes('>steered<'));
   assert.doesNotMatch(steer, /resumed|zai|glm/i);
-  assert.equal((html.match(/data-spawn-fails=/g) || []).length, 1);
-  assert.ok(html.includes('prompt is required ×2') && html.includes('is-fails-open'));
-  assert.equal((html.match(/chat-console-agent-why/g) || []).length, 2);
+  assert.equal((html.match(/<li class="chat-console-agent[ "]/g) || []).length, 3);
+  assert.equal((html.match(/>prompt is required</g) || []).length, 2);
+  assert.doesNotMatch(html, /\d calls|×/);
   assert.ok(ccAgentsGroupHtml(agents.slice(1), false, {}).includes('>2 could not start<'));
   // The larger count comes first; a tie reads started first.
   const mix = (...resumed) => ccAgentsGroupHtml(resumed.map((on, i) => ({ key: 'm' + i,
