@@ -33,7 +33,7 @@
     </div>
     <div class="dk-wallpicker" data-wallpaper-picker hidden></div>
     {% import "themes/_voice.html" as voice %}
-    {{ voice.bar() }}
+    {{ voice.caption() }}
     <div class="dk-stats-strip" data-host-stats-narrow="(max-width: 640px)" data-dictation-slot></div>
     <div class="chat-queue" data-chat-queue hidden role="region" aria-label="Queued messages">
       <p class="chat-queue-hold" data-chat-queue-hold hidden><span>Paused because you stopped the reply.</span><button type="button" data-queue-resume>Resume</button></p>
@@ -103,7 +103,7 @@
             <button type="button" class="dictation-btn is-done" data-dictation-done aria-label="Finish dictation" title="Done (Enter)">Done<kbd aria-hidden="true">↵</kbd></button>
           </template>
           {% endif %}
-          {{ voice.button("dk-tb is-icon") }}
+          {{ voice.controls("dk-tb is-icon") }}
           <button type="submit" class="dk-send chat-send" data-chat-send disabled aria-label="Send">
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M12.5 3.5v5.2a1.5 1.5 0 0 1-1.5 1.5H3.8M6.6 7.2L3.5 10.2l3.1 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>

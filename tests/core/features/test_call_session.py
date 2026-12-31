@@ -44,7 +44,7 @@ def world(monkeypatch):
             return ""
         return w.words.pop(0)
 
-    async def synthesize(text, cfg=None):
+    async def synthesize(text, cfg=None, user_id=None):
         if text != "Ready.":
             w.spoken.append(text)
         return b"mp3:" + text.encode(), "audio/mpeg"
@@ -315,7 +315,7 @@ def test_speaking_over_an_unfinished_answer_keeps_the_request_open(world):
 
 
 def test_a_dead_voice_turns_captions_on_before_the_words(world, monkeypatch):
-    async def broken(text, cfg=None):
+    async def broken(text, cfg=None, user_id=None):
         raise tts.SpeechError("down")
 
     async def body(c):
@@ -564,3 +564,24 @@ def test_the_newest_window_takes_the_call_and_logout_ends_it(fresh_db, web):
             with pytest.raises(WebSocketDisconnect) as closed:
                 second.receive_json()
             assert closed.value.code == 4401
+
+
+def test_a_picked_voice_introduces_itself_but_never_over_a_reply(world):
+    async def body(c):
+        await c.call.sample("Bella")
+        await wait_until_async(lambda: c.of("audio"))
+        await c.call.sample("Emma")  # trying the next one before the first has finished
+        await wait_until_async(lambda: world.spoken[-1] == "Hi, this is Emma.")
+        assert c.of("interrupt")
+        await c.hear(2)
+        await c.idle()
+        assert c.memory.history == [] and c.memory.carry == ""
+        hold = asyncio.Event()
+        world.script.append([hold, ("say", "Sure.")])
+        await c.say("What is it doing?", world)
+        await wait_until_async(lambda: world.asked)
+        await c.call.sample("Kore")
+        hold.set()
+        await wait_until_async(lambda: world.spoken[-1] == "Sure.")
+        assert "Hi, this is Kore." not in world.spoken
+    run(body)

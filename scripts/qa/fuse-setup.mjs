@@ -358,6 +358,22 @@ const CALL_FAKE = `(${(() => {
     q.push({ type: 'caption', role: 'assistant', text });
     q.push({ type: 'state', state: 'listening' });
   };
+  const realFetch = window.fetch;
+  q.voice = 'af_heart';
+  window.fetch = async (url, opts) => {
+    const path = new URL(url?.url || url, location.href).pathname;
+    if (path === '/speech/voice') {
+      q.voice = JSON.parse(opts.body).voice;
+      return Response.json({ voice: q.voice });
+    }
+    if (path !== '/speech/voices') return realFetch(url, opts);
+    const list = (group, about, names) => names.split(' ').map((name) => ({ id: name === 'Heart' ? 'af_heart' : name, name, group, about }));
+    return Response.json({ voice: q.voice, voices: [
+      ...list('English (US)', 'Female', 'Heart Bella'), ...list('English (US)', 'Male', 'Michael Fenrir Puck'),
+      ...list('English (US)', 'Female', 'Sarah Kore Aoede Nicole'), ...list('English (UK)', 'Female', 'Emma Isabella'),
+      ...list('English (UK)', 'Male', 'George Fable'), ...list('Spanish', 'Female', 'Dora'),
+    ] });
+  };
   const RealSocket = window.WebSocket;
   window.WebSocket = function (url, protocols) {
     if (new URL(url, location.href).pathname !== '/chat/call') return new RealSocket(url, protocols);

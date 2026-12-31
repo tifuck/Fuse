@@ -17,7 +17,7 @@ function setup(overrides = {}) {
       sessions.push(onEvent);
       return {
         start: payload => log.push(payload), pause: () => log.push('pause'), resume: () => log.push('resume'),
-        end: () => log.push('end'), interrupt: () => log.push('interrupt'), bind: id => log.push({ bind: id }),
+        end: () => log.push('end'), bind: id => log.push({ bind: id }),
       };
     },
     render: data => { view = data; }, dictation,
@@ -41,7 +41,6 @@ test('one tap uses the chosen settings, not the draft or the running agent', asy
   emit({ type: 'caption', text: 'hidden', role: 'user' });
   assert.equal(view().caption, '');
   emit({ type: 'state', state: 'speaking' });
-  call.interrupt();
   call.toggleCaptions();
   emit({ type: 'caption', text: 'private', role: 'user' });
   assert.equal(view().caption, 'You: private');
@@ -52,7 +51,7 @@ test('one tap uses the chosen settings, not the draft or the running agent', asy
   emit({ type: 'state', state: 'listening' });
   assert.equal(view().state, 'listening');
   call.end();
-  assert.deepEqual(log.slice(1), ['interrupt', 'pause', 'resume', 'end']);
+  assert.deepEqual(log.slice(1), ['pause', 'resume', 'end']);
   assert.equal(S.input.value, 'unsent');
   assert.deepEqual(S.activeRun, { status: 'running' });
 });

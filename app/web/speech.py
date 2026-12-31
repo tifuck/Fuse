@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from .. import jev, speech, tts
 from ..config import settings
 from ..security import allowed_base_url, limiter
+from . import call
 from .deps import _chat_auth, _notices, render, require_admin
 
 router = APIRouter()
@@ -103,7 +104,7 @@ async def speech_speak(request: Request):
     if not isinstance(text, str) or not text.strip() or len(text) > 200_000:
         return _fail("Send the text to read.", 400)
     try:
-        audio, kind = await tts.synthesize(text)
+        audio, kind = await tts.synthesize(text, user_id=user["id"])
     except tts.SpeechError as exc:
         logger.warning("Text to speech failed: %s", exc)
         return _fail("The speech server could not read that.", 502)
@@ -111,6 +112,37 @@ async def speech_speak(request: Request):
         logger.warning("Text to speech failed: %s", str(exc) or type(exc).__name__)
         return _fail("The speech server did not answer.", 502)
     return Response(audio, media_type=kind, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/speech/voices")
+async def speech_voices(request: Request):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    cfg = await asyncio.to_thread(tts.backend)
+    if cfg is None:
+        return _fail("Text to speech is off.", 404)
+    return {"voices": await tts.voices(cfg), "voice": await tts.voice_for(user["id"], cfg)}
+
+
+@router.put("/speech/voice")
+async def speech_voice(request: Request):
+    """The voice this user hears. A call in progress says something in it."""
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    if not limiter.allow(f"voice:{user['id']}", 30, 60):
+        return _fail("Too many voices at once. Wait a moment.", 429)
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = None
+    voice = payload.get("voice") if isinstance(payload, dict) else None
+    found = await tts.pick(user["id"], voice) if isinstance(voice, str) and len(voice) <= tts.VOICE_MAX else None
+    if found is None:
+        return _fail("The speech server has no such voice.", 400)
+    await call.sample(user["id"], found["name"])
+    return {"voice": found["id"]}
 
 
 @router.post("/admin/tts")

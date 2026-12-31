@@ -46,7 +46,7 @@ export function createInput(ctx) {
     const b = anchor.getBoundingClientRect();
     const box = anchor.closest("[data-chat-box]");
     // The dictation overlay and the queued messages sit on the composer's top edge while they show.
-    const lids = [...(S.form?.querySelectorAll(".dictation:not([hidden]), [data-call-bar]:not([hidden]), [data-chat-queue]:not([hidden])") || [])];
+    const lids = [...(S.form?.querySelectorAll(".dictation:not([hidden]), [data-chat-queue]:not([hidden])") || [])];
     const top = Math.min(box ? box.getBoundingClientRect().top : b.top, ...lids.map((el) => el.getBoundingClientRect().top)) - 6;
     menu.style.maxHeight = Math.max(200, Math.min(maxHeight, Math.round(top - 48))) + "px";
     // Room is the transcript's column, not the window: a side pane (an

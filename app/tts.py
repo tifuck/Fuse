@@ -8,12 +8,13 @@ tables, URLs, hashes and long paths are not read out character by character."""
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 
 import httpx
 
-from . import site_services
+from . import db, site_services
 from .sources import http_pool
 from .sources.openai_compat import _v1
 
@@ -23,6 +24,14 @@ NAME = "Text to speech"
 # stream sentence chunks if long replies need to be read whole.
 MAX_CHARS = 4_000
 DEFAULT_VOICE = "af_heart"
+VOICE_MAX = 80
+VOICES_TTL = 600
+_LANGUAGES = {"en-us": "English (US)", "en-gb": "English (UK)", "en": "English", "es": "Spanish", "fr": "French", "fr-fr": "French",
+              "it": "Italian", "pt": "Portuguese", "pt-br": "Portuguese (Brazil)", "de": "German", "hi": "Hindi", "ja": "Japanese",
+              "zh": "Chinese", "cmn": "Chinese"}
+# Kokoro's own grades: these lead their language, the rest follow by name.
+_BEST = ("af_heart", "af_bella", "am_michael", "am_fenrir", "am_puck", "af_sarah", "af_kore", "af_aoede", "bf_emma", "bm_george", "bm_fable", "bf_isabella")
+_KOKORO = re.compile(r"[a-z][fm]_(\w+)")
 # A whole reply: MAX_CHARS is about 5 minutes of speech, which a slow server
 # streams as it goes (14 MB if it ignores mp3 and sends WAV).
 REPLY_SECONDS = 180
@@ -112,12 +121,75 @@ def _client(cfg: dict, timeout: float) -> httpx.AsyncClient:
     return http_pool.client(timeout, verify=bool(cfg.get("verify", 1)))
 
 
-async def _post(cfg: dict, key: str, text: str) -> tuple[bytes, str]:
+_voices: dict[str, tuple[float, list[dict]]] = {}
+
+
+async def voices(cfg: dict | None = None) -> list[dict]:
+    """The server's voices, [{"id", "name", "group", "about"}], or [] when it
+    lists none (/audio/voices is not OpenAI's: Speaches and others have it)."""
+    cfg = cfg or await asyncio.to_thread(backend)
+    if cfg is None:
+        return []
+    where = _v1(cfg["base_url"]) + "/audio/voices"
+    at, known = _voices.get(where, (0.0, []))
+    if at and time.monotonic() - at < (VOICES_TTL if known else 30):
+        return known
+    try:
+        r, body = await site_services.fetch(_client(cfg, 10), "GET", where, seconds=10, limit=1_000_000,
+                                            headers={"Authorization": f"Bearer {cfg['key']}"} if cfg["key"] else {})
+        listed = json.loads(body)["voices"] if r.status_code == 200 else []
+        found = [v for v in map(_voice, listed) if v]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        found = known  # a busy server has not lost its voices
+    order = {name: i for i, name in enumerate(_BEST)}
+    found = sorted({v["id"]: v for v in found}.values(),
+                   key=lambda v: (not v["group"].startswith("English"), v["group"] != "English (US)", v["group"], order.get(v["id"], 99), v["name"]))
+    _voices.clear()  # one server
+    _voices[where] = (time.monotonic(), found)
+    return found
+
+
+def _voice(entry) -> dict | None:
+    entry = {"id": entry} if isinstance(entry, str) else entry
+    if not isinstance(entry, dict):
+        return None
+    ident = entry.get("id") or entry.get("name")
+    if not isinstance(ident, str) or not 0 < len(ident) <= VOICE_MAX:
+        return None
+    short = _KOKORO.fullmatch(ident)
+    name = short[1].replace("_", " ").title() if short else str(entry.get("name") or ident)[:VOICE_MAX]
+    language = str(entry.get("language") or "").lower()
+    about = str(entry.get("description") or entry.get("gender") or "")[:120]
+    return {"id": ident, "name": name, "group": _LANGUAGES.get(language, language.upper()[:20]), "about": about[:1].upper() + about[1:]}
+
+
+def _saved(user_id: int) -> str:
+    row = db.fetchone("SELECT voice FROM users WHERE id=?", (user_id,))
+    return (row["voice"] or "") if row else ""
+
+
+async def voice_for(user_id: int, cfg: dict) -> str:
+    """The user's own pick while the server still has it, else the site's."""
+    saved = await asyncio.to_thread(_saved, user_id)
+    if saved and any(v["id"] == saved for v in await voices(cfg)):
+        return saved
+    return cfg.get("voice") or DEFAULT_VOICE
+
+
+async def pick(user_id: int, voice: str) -> dict | None:
+    """Make voice this user's, for calls and Read aloud. None: no such voice."""
+    found = next((v for v in await voices() if v["id"] == voice), None)
+    if found is not None:
+        await asyncio.to_thread(db.execute, "UPDATE users SET voice=? WHERE id=?", (voice, user_id))
+    return found
+
+
+async def _post(cfg: dict, key: str, text: str, voice: str = "") -> tuple[bytes, str]:
     r, audio = await site_services.fetch(
         _client(cfg, 60), "POST", _v1(cfg["base_url"]) + "/audio/speech",
         seconds=REPLY_SECONDS, limit=REPLY_BYTES,
         headers={"Authorization": f"Bearer {key}"} if key else {},
-        json={"model": cfg["model"], "voice": cfg.get("voice") or DEFAULT_VOICE, "input": text, "response_format": "mp3"},
+        json={"model": cfg["model"], "voice": voice or cfg.get("voice") or DEFAULT_VOICE, "input": text, "response_format": "mp3"},
     )
     if r.status_code != 200:
         raise SpeechError(f"speech server returned HTTP {r.status_code}")
@@ -127,9 +199,9 @@ async def _post(cfg: dict, key: str, text: str) -> tuple[bytes, str]:
     return audio, kind
 
 
-async def synthesize(text: str, cfg: dict | None = None) -> tuple[bytes, str]:
-    """(audio bytes, content type) for text, cleaned for listening. cfg: a
-    backend() a call already checked."""
+async def synthesize(text: str, cfg: dict | None = None, user_id: int | None = None) -> tuple[bytes, str]:
+    """(audio bytes, content type) for text, cleaned for listening, in the
+    user's voice. cfg: a backend() a call already checked."""
     if cfg is None:
         cfg = await asyncio.to_thread(backend)
     if cfg is None:
@@ -137,7 +209,7 @@ async def synthesize(text: str, cfg: dict | None = None) -> tuple[bytes, str]:
     said = spoken(text)
     if not said:
         raise SpeechError("nothing to read")
-    return await _post(cfg, cfg["key"], said)
+    return await _post(cfg, cfg["key"], said, await voice_for(user_id, cfg) if user_id else "")
 
 
 async def probe() -> dict:

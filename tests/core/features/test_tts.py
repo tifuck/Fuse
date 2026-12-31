@@ -113,3 +113,33 @@ def test_a_reply_that_never_ends_is_cut_by_size_and_by_time(fresh_db, server, mo
     monkeypatch.setattr(tts, "REPLY_SECONDS", 0.05)
     with pytest.raises(httpx.ReadTimeout, match="no complete reply"):
         asyncio.run(tts.synthesize("hello"))
+
+
+def test_each_user_hears_the_voice_they_picked_while_the_server_has_it(fresh_db, server):
+    seen, state = server
+    tts._voices.clear()
+    listed = [{"name": "bf_emma", "language": "en-gb", "gender": "female", "id": "bf_emma"}, {"name": "am_adam", "language": "en-us", "gender": "male"},
+              {"name": "af_heart", "language": "en-us", "gender": "female"}, "Easton", 7, {"name": ""}]
+    state["reply"] = lambda request: (httpx.Response(200, json={"voices": listed}) if request.method == "GET" else
+                                      httpx.Response(200, content=b"ID3", headers={"content-type": "audio/mpeg"}))
+    tts.save(base_url="https://tts.test/v1", model="kokoro", voice="af_heart", api_key="", verify=True, enabled=True)
+    site_services.mark_tested(tts.TYPE, True)
+    uid, other = (db.fetchone("SELECT id FROM users WHERE email=?", (_user(e),))["id"] for e in ("a@voice.test", "b@voice.test"))
+
+    def spoken_in(user_id):
+        asyncio.run(tts.synthesize("Hello.", user_id=user_id))
+        return json.loads(seen[-1].content)["voice"]
+
+    found = asyncio.run(tts.voices())
+    assert [(v["name"], v["group"]) for v in found] == [("Heart", "English (US)"), ("Adam", "English (US)"), ("Emma", "English (UK)"), ("Easton", "")]
+    assert asyncio.run(tts.pick(uid, "nobody")) is None and spoken_in(uid) == "af_heart"
+    assert asyncio.run(tts.pick(uid, "bf_emma"))["name"] == "Emma"
+    assert (spoken_in(uid), spoken_in(other)) == ("bf_emma", "af_heart")
+    del listed[0]  # another server, or model: a voice it lacks would fail every reply
+    tts._voices.clear()
+    assert spoken_in(uid) == "af_heart"
+
+
+def _user(email):
+    db.execute("INSERT INTO users (email, password_hash, created_at) VALUES (?,?,?)", (email, "x", "2026-01-01"))
+    return email

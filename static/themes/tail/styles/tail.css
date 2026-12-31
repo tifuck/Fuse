@@ -497,8 +497,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"]:has([data-perm-
     & .chat-box::before { height: 2.75rem; }
     & .chat-box > .chat-box-bar .chat-send { width: 2.75rem !important; height: 2.75rem !important; bottom: 100%; right: 0.125rem; }
     /* The bar has no room for one more touch target: Call sits beside Send. */
-    & .chat-box > .chat-box-bar [data-chat-call] { position: absolute; bottom: 100%; right: 2.875rem; width: 2.75rem !important; height: 2.75rem !important; margin: 0; border: 0 !important; background: none; }
-    & .chat-box:has([data-chat-call]:not([hidden])) :is([data-chat-input], .chat-compose-mirror) { padding-right: 2.75rem; }
+    & .chat-box > .chat-box-bar .chat-call { position: absolute; bottom: 100%; right: 2.875rem; height: 2.75rem; margin: 0; border: 0 !important; }
+    & .chat-box:has(.chat-call:not([hidden])) :is([data-chat-input], .chat-compose-mirror) { padding-right: 2.75rem; }
+    & .chat-box:has(.chat-call[data-state]) :is([data-chat-input], .chat-compose-mirror) { padding-right: 8.25rem; }
   }
 }
 @media (pointer: coarse) {

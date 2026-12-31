@@ -528,7 +528,7 @@ const [mic, voice, calls] = await Promise.all([
   });
 
   const dictation = mic ? mic.createDictation({ picker }) : null;
-  const call = voice ? voice.createVoice({ createVoiceSession: calls.createVoiceSession, picker, panels, sidebar, sync, dictation }) : null;
+  const call = voice ? voice.createVoice({ createVoiceSession: calls.createVoiceSession, picker, panels, sidebar, sync, dictation, net, composer, overlays }) : null;
   // Read aloud, for every view: Desktop's reply action calls it, Console and
   // Tail draw a [data-speak] button in the reply's foot.
   if (S.config.tts) {

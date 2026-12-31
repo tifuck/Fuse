@@ -1,71 +1,32 @@
-/* Call controls stay in the dock. The waveform takes only a normal tool
-   slot, including while the adjacent Send button is Stop. */
+/* A call takes no row of its own. Its button turns into the live meter, Pause
+   and End stand beside it (dictation, off during a call, makes the room), and
+   what is said floats over the transcript. */
 html[data-chat-view] body.is-chat .chat[data-view] .chat-dock {
-  & :is([data-chat-call], [data-call-bar], [data-call-caption])[hidden] { display: none !important; }
-  & [data-chat-call] { cursor: pointer; touch-action: manipulation; }
-  & [data-chat-call].is-calling { color: var(--brass); }
-  & [data-chat-mic]:disabled { opacity: 0.35; cursor: default; }
-  & .chat-call-bar {
-    position: relative;
-    z-index: 6;
-    align-self: flex-end;
-    max-width: 100%;
-    margin: 0 0 5px auto;
-    width: fit-content;
-    color: var(--dk-soft, var(--mute));
-    font: 500 0.75rem/1.4 var(--mono);
+  & :is(.chat-call, .chat-call > *, .chat-call-caption)[hidden] { display: none !important; }
+  & .chat-call { display: inline-flex; align-items: stretch; }
+  & .chat-call > button { margin: 0 !important; cursor: pointer; touch-action: manipulation; }
+  & .chat-call-wave, & .chat-call[data-state] [data-chat-call] > svg { display: none; }
+  & .chat-call[data-state] {
+    & .chat-call-wave { display: flex; gap: 2px; align-items: center; justify-content: center; height: 18px; }
+    & [data-chat-call] { color: var(--brass); }
+    & [data-call-end], & [data-call-end]:hover { color: var(--fault); }
   }
-  & [data-call-caption] {
-    max-width: min(100%, 48rem);
-    padding: 6px 10px 0;
-    font: 0.8125rem/1.4 var(--sans);
-    overflow-wrap: anywhere;
-    color: var(--dk-text, var(--mist));
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
+  /* Its own voice is in the text's colour, yours in the accent. */
+  & .chat-call[data-state="speaking"] [data-chat-call] { color: var(--mist); }
+  & .chat-call[data-state="paused"] {
+    & [data-chat-call] { color: var(--mute); }
+    & [data-call-pause] { color: var(--brass); }
+    & [data-call-pause] path:first-child { display: none; }
   }
-  /* Console: the strip spans the dock, its controls at the right. */
-  .chat[data-view="console"] > .chat-stage > & > .chat-call-bar {
-    box-sizing: border-box;
-    align-self: stretch;
-    display: grid;
-    justify-items: end;
-    width: auto;
-    max-width: none;
-    margin: 0 calc(-1 * var(--console-gutter));
-    padding: 0 var(--console-gutter) 5px;
-  }
-  & .chat-call-row { display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; }
-  & [data-call-status] { margin: 0 auto 0 5px; padding-right: 10px; }
-  & .chat-call-row button {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 30px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--dk-ctl-r, 4px);
-    color: inherit;
-    background: none;
-    cursor: pointer;
-    touch-action: manipulation;
-  }
-  & .chat-call-row button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
-  & .chat-call-row [data-call-cc][aria-pressed="true"] { color: var(--brass); }
-  & .chat-call-row [data-call-end] { color: var(--fault); background: color-mix(in srgb, currentColor 10%, transparent); }
-  & .chat-call-row [data-call-end]:hover { background: color-mix(in srgb, currentColor 20%, transparent); }
-  & [data-state="paused"] [data-call-pause] path:first-child,
-  & [data-call-bar]:not([data-state="paused"]) [data-call-pause] path:last-child { display: none; }
-  & .chat-call-wave { display: flex; gap: 2px; align-items: center; height: 18px; color: var(--brass); }
+  & .chat-call:not([data-state="paused"]) [data-call-pause] path:last-child { display: none; }
+  & .chat-box:has(.chat-call[data-state]) [data-chat-mic] { display: none; }
+
   & .chat-call-wave i { width: 2px; height: 5px; border-radius: 2px; background: currentColor; }
   & .chat-call-wave i:nth-child(even) { height: 10px; }
   & .chat-call-wave i:nth-child(3) { height: 14px; }
-  & [data-state="paused"] .chat-call-wave { color: inherit; opacity: 0.6; }
   @media (prefers-reduced-motion: no-preference) {
     & :is([data-state="listening"], [data-state="thinking"], [data-state="connecting"], [data-state="reconnecting"]) .chat-call-wave { animation: call-breathe 2s ease-in-out infinite alternate; }
-    & [data-state="thinking"] .chat-call-wave { animation-duration: 700ms; }
+    & :is([data-state="thinking"], [data-state="connecting"], [data-state="reconnecting"]) .chat-call-wave { animation-duration: 600ms; }
     & [data-state="speaking"] .chat-call-wave i { animation: call-wave 400ms ease-in-out infinite alternate; }
     & [data-state="speaking"] .chat-call-wave i:nth-child(even) { animation-delay: -250ms; }
     & [data-state="speaking"] .chat-call-wave i:nth-child(3) { animation-delay: -100ms; }
@@ -77,29 +38,64 @@ html[data-chat-view] body.is-chat .chat[data-view] .chat-dock {
     & i:nth-child(even) { transform: scaleY(calc(0.17 + 0.7 * var(--level, 0))); }
     & i:is(:first-child, :last-child) { transform: scaleY(calc(0.17 + 0.5 * var(--level, 0))); }
   }
-  @media (max-width: 800px), (pointer: coarse) {
-    & .chat-call-row button { width: 40px; height: 40px; }
-    & .chat-call-row { gap: 2px; }
+
+  & .chat-call-caption {
+    position: absolute;
+    z-index: 6;
+    right: var(--console-gutter, 0);
+    bottom: calc(100% + 6px);
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: min(100% - 2 * var(--console-gutter, 0px), 34rem);
+    max-height: 4.4em;
+    padding: 6px 10px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--dk-row-r, 4px);
+    background: color-mix(in srgb, var(--panel, var(--ink)) 94%, transparent);
+    color: var(--dk-text, var(--mist));
+    font: 0.8125rem/1.45 var(--sans);
+    overflow-wrap: anywhere;
+    pointer-events: none;
   }
 }
+
+/* The menu is the composer's own popover (chat-perms-menu); here only what a
+   long list of voices needs. */
+html[data-chat-view] body.is-chat .chat[data-view] .chat-voice-menu {
+  &:not(.is-sheet) { width: min(19rem, calc(100vw - 1rem)); }
+  &:not([hidden]) { display: flex; flex-direction: column; }
+  & .chat-voice-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  & .chat-voice-group { margin: 0; padding: 0.5rem 0.6rem 0.15rem; color: var(--mute); font-size: 0.72rem; }
+  & .chat-mode-opt { min-height: 0; padding-block: 0.3rem; align-items: center; }
+  & .chat-voice-name { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; }
+  & .chat-voice-about { overflow: hidden; color: var(--mute); font-weight: 400; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
+  &.is-sheet .chat-mode-opt { min-height: 2.75rem; }
+  & .chat-mode-foot { flex: none; }
+}
+
 /* Touch: a suggestion's Use button is wider than the Send it stands in for,
    so the controls beside it move over and the suggestion fades out sooner. */
 @media (pointer: coarse) {
-  html[data-chat-view] body.is-chat .chat[data-view] .chat-box:has([data-chat-call]:not([hidden])):has([data-suggest-accept]:not([hidden])) {
-    &.dk-box .dk-row2 [data-chat-call] { right: calc(60px - var(--dk-card-out)); }
+  html[data-chat-view] body.is-chat .chat[data-view] .chat-box:has(.chat-call:not([hidden])):has([data-suggest-accept]:not([hidden])) {
+    --suggest-clear: 8.5rem;
+    &:has(.chat-call[data-state]) { --suggest-clear: 10.75rem; }
+    &.dk-box .dk-row2 .chat-call { right: calc(60px - var(--dk-card-out)); }
     &.dk-box .dk-row2 [data-chat-mic] { right: calc(98px - var(--dk-card-out)); }
     &.dk-box [data-chat-input] {
-      -webkit-mask-image: linear-gradient(to left, transparent 8.5rem, #000 10rem);
-      mask-image: linear-gradient(to left, transparent 8.5rem, #000 10rem);
+      -webkit-mask-image: linear-gradient(to left, transparent var(--suggest-clear), #000 calc(var(--suggest-clear) + 1.5rem));
+      mask-image: linear-gradient(to left, transparent var(--suggest-clear), #000 calc(var(--suggest-clear) + 1.5rem));
     }
   }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box:has([data-chat-call]:not([hidden])):has([data-suggest-accept]:not([hidden])) {
-    & > .chat-box-bar [data-chat-call] { right: 4.25rem; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box:has(.chat-call:not([hidden])):has([data-suggest-accept]:not([hidden])) {
+    --suggest-clear: 4rem;
+    &:has(.chat-call[data-state]) { --suggest-clear: 9.5rem; }
+    & > .chat-box-bar .chat-call { right: 4.25rem; }
     & [data-chat-input] {
-      -webkit-mask-image: linear-gradient(to left, transparent 4rem, #000 5.5rem);
-      mask-image: linear-gradient(to left, transparent 4rem, #000 5.5rem);
+      -webkit-mask-image: linear-gradient(to left, transparent var(--suggest-clear), #000 calc(var(--suggest-clear) + 1.5rem));
+      mask-image: linear-gradient(to left, transparent var(--suggest-clear), #000 calc(var(--suggest-clear) + 1.5rem));
     }
   }
 }
-@keyframes call-breathe { to { opacity: 0.55; } }
+@keyframes call-breathe { to { opacity: 0.45; } }
 @keyframes call-wave { to { transform: scaleY(0.35); } }
