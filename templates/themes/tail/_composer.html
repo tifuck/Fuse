@@ -31,7 +31,7 @@
     <div class="chat-agent-live-todos" data-agent-live-todos hidden role="region" aria-label="Subagent todo list"></div>
     <div class="chat-wallpaper-picker" data-wallpaper-picker hidden></div>
     {% import "themes/_voice.html" as voice %}
-    {{ voice.bar() }}
+    {{ voice.caption() }}
     <div class="chat-queue" data-chat-queue hidden role="region" aria-label="Queued messages">
       <p class="chat-queue-hold" data-chat-queue-hold hidden><span>Paused because you stopped the reply.</span><button type="button" data-queue-resume>Resume</button></p>
       <ol class="chat-queue-list" data-chat-queue-list></ol>
@@ -113,7 +113,7 @@
             <button type="button" class="dictation-btn is-done" data-dictation-done aria-label="Finish dictation" title="Done (Enter)"><kbd>↵</kbd>done</button>
           </template>
           {% endif %}
-          {{ voice.button("chat-mic-btn") }}
+          {{ voice.controls("chat-mic-btn") }}
           <button type="submit" class="chat-send" data-chat-send disabled aria-label="Send">
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.2v9.6M4.2 7l3.8-3.8L11.8 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>

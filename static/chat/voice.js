@@ -1,4 +1,5 @@
 import { S, bindNewThread, draftKey } from './state.js';
+import { createVoiceMenu } from './voice-menu.js';
 
 const LABELS = {
   connecting: 'Connecting', reconnecting: 'Reconnecting', listening: 'Listening',
@@ -120,7 +121,7 @@ export function createCall({ createVoiceSession, picker, panels, sidebar, sync, 
   }
 
   return {
-    start, end, pause, togglePause,
+    start, end, togglePause,
     get active() { return Boolean(session); },
     threadChanged(id) {
       if (!session || (id && id === target)) return;
@@ -133,10 +134,6 @@ export function createCall({ createVoiceSession, picker, panels, sidebar, sync, 
       picker.setHint('Call ended: you left its chat.');
       end();
     },
-    interrupt() {
-      if (!paused && (state === 'speaking' || state === 'thinking')) session.interrupt();
-      else pause();
-    },
     toggleCaptions() { captions = !captions; caption = ''; draw(); },
   };
 }
@@ -147,53 +144,53 @@ export function barHeight(rms) {
 }
 
 export function createVoice(deps) {
-  const find = selector => S.form.querySelector(selector);
+  const box = S.form.querySelector('[data-call]');
+  if (!box) return null;
+  const find = selector => box.querySelector(selector);
   const button = find('[data-chat-call]');
-  if (!button) return null;
-  const mic = find('[data-chat-mic]');
-  const bar = find('[data-call-bar]');
   const status = find('[data-call-status]');
   const pause = find('[data-call-pause]');
-  const cc = find('[data-call-cc]');
-  const line = find('[data-call-caption]');
-  const wave = [...bar.querySelectorAll('.chat-call-wave i')];
+  const hangUp = find('[data-call-end]');
+  const line = S.form.querySelector('[data-call-caption]');
+  const mic = S.form.querySelector('[data-chat-mic]');
+  const wave = [...box.querySelectorAll('.chat-call-wave i')];
   // The newest loudness stands in the middle and travels outward.
   let levels = [0, 0, 0];
   function meter(rms) {
     levels = [Math.max(barHeight(rms), levels[0] * 0.75), levels[0], levels[1]];
-    bar.classList.add('is-live');
+    box.classList.add('is-live');
     wave.forEach((el, i) => el.style.setProperty('--level', levels[Math.abs(i - 2)].toFixed(2)));
   }
+  let shown = false;
   const call = createCall({ ...deps, meter, render({ state, captions, caption }) {
     const active = Boolean(state);
+    shown = captions;
     if (mic) mic.disabled = active;
-    bar.hidden = !active;
+    pause.hidden = hangUp.hidden = !active;
     // Until a level comes for the new state (some phones send none of the
     // call's own voice) its plain animation runs.
-    if (bar.dataset.state !== state) bar.classList.remove('is-live');
-    bar.dataset.state = state;
+    if (box.dataset.state !== state) box.classList.remove('is-live');
+    if (active) box.dataset.state = state;
+    else {
+      delete box.dataset.state;
+      menu.close();
+    }
     const label = LABELS[state] || '';
     if (status.textContent !== label) status.textContent = label;
     pause.title = state === 'paused' ? 'Resume call' : 'Pause call';
     pause.setAttribute('aria-label', pause.title);
-    cc.setAttribute('aria-pressed', String(captions));
     if (line.textContent !== caption) line.textContent = caption;
     line.hidden = !caption;
-    button.title = !active ? 'Call' : state === 'paused' ? 'Resume call' :
-      state === 'speaking' || state === 'thinking' ? 'Interrupt voice' : 'Pause call';
+    button.title = active ? label + ': voice and captions' : 'Call';
     button.setAttribute('aria-label', button.title);
-    button.classList.toggle('is-calling', active);
+    if (active) button.setAttribute('aria-haspopup', 'dialog');
+    else button.removeAttribute('aria-haspopup');
   } });
-  button.hidden = false;
-  button.addEventListener('click', () => {
-    if (call.active) {
-      if (bar.dataset.state === 'paused') call.togglePause();
-      else call.interrupt();
-    } else call.start();
-  });
+  const menu = createVoiceMenu({ ...deps, anchor: button, captions: { get on() { return shown; }, toggle: () => call.toggleCaptions() } });
+  box.hidden = false;
+  button.addEventListener('click', () => (call.active ? menu.toggle() : call.start()));
   pause.addEventListener('click', call.togglePause);
-  cc.addEventListener('click', call.toggleCaptions);
-  find('[data-call-end]').addEventListener('click', () => {
+  hangUp.addEventListener('click', () => {
     call.end();
     button.focus({ preventScroll: true });
   });

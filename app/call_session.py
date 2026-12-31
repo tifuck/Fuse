@@ -278,8 +278,9 @@ class Phrase:
 class Reply:
     """One answer, from the caller's words to the last phrase they heard."""
 
-    def __init__(self, text: str):
+    def __init__(self, text: str, sample: bool = False):
         self.text = text
+        self.sample = sample  # a voice introducing itself
         self.news = ""  # what happened, when it answers no words of the caller's
         self.phrases: list[Phrase] = []
         self.done = False
@@ -348,7 +349,7 @@ class Call:
         async def wake():
             found = await asyncio.to_thread(backends)
             if found is not None:  # a failure shows when the words come
-                await asyncio.gather(speech.transcribe(speech.silence_wav(), found[0]), tts.synthesize("Ready.", found[1]),
+                await asyncio.gather(speech.transcribe(speech.silence_wav(), found[0]), tts.synthesize("Ready.", found[1], self.user["id"]),
                                      return_exceptions=True)
 
         self._warming = asyncio.create_task(wake())
@@ -545,7 +546,7 @@ class Call:
             found = await asyncio.to_thread(backends)
             if found is None:
                 raise tts.SpeechError("speech is off")
-            return (await tts.synthesize(text, found[1]))[0]
+            return (await tts.synthesize(text, found[1], self.user["id"]))[0]
 
     async def _think(self, reply: Reply) -> None:
         try:
@@ -753,6 +754,22 @@ class Call:
             await self._send({"type": "interrupt"})
             if not self.paused:
                 await self._state("listening")
+
+    async def sample(self, name: str) -> None:
+        """The caller picked another voice: let them hear it, unless someone
+        is talking (the next words are in it anyway)."""
+        async with self._saying:
+            sampling = self.reply is not None and self.reply.sample
+            if (self.reply is not None and not sampling) or self.ear.active or self.paused or self._closed:
+                return
+            if sampling:  # trying one after another
+                await self._silence()
+
+            async def say(reply):
+                self._say(reply, f"Hi, this is {name}.")
+                reply.done = True
+
+            self._answer(Reply("", sample=True), say)
 
     # -- the agent's news --
 

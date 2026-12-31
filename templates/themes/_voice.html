@@ -1,32 +1,28 @@
-{% macro button(classes) -%}
-<button type="button" class="{{ classes }}" data-chat-call hidden aria-label="Call" title="Call">
-  <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-    <path d="M2.5 8v2M5.75 5v8M9 2v14M12.25 6v6M15.5 7.5v3"/>
-  </svg>
-</button>
+{# The call lives in its button's place in the tools row: the button turns into
+   the live meter (its menu has the voices and captions). End and Pause open to
+   its left, so it stays put and a second tap never hangs up. #}
+{% macro controls(classes) -%}
+<div class="chat-call" data-call hidden role="group" aria-label="Voice call">
+  <button type="button" class="{{ classes }}" data-call-end hidden aria-label="End call" title="End call">
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
+      <path d="M1 10c.6-2.7 5.6-4 9-4s8.4 1.3 9 4v2.3c0 .8-.7 1.4-1.5 1.2l-3.1-.9c-.5-.2-.8-.6-.8-1.2V9.5a12 12 0 0 0-7.2 0v1.9c0 .6-.3 1-.8 1.2l-3.1.9c-.8.2-1.5-.4-1.5-1.2z"/>
+    </svg>
+  </button>
+  <button type="button" class="{{ classes }}" data-call-pause hidden aria-label="Pause call" title="Pause call">
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+      <path d="M4 2.5h2.6v11H4zm5.4 0H12v11H9.4z"/><path d="M4 2.25 13 8l-9 5.75z"/>
+    </svg>
+  </button>
+  <button type="button" class="{{ classes }}" data-chat-call aria-label="Call" title="Call">
+    <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <path d="M2.5 8v2M5.75 5v8M9 2v14M12.25 6v6M15.5 7.5v3"/>
+    </svg>
+    <span class="chat-call-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+  </button>
+  <span class="visually-hidden" data-call-status role="status"></span>
+</div>
 {%- endmacro %}
 
-{% macro bar() -%}
-<div class="chat-call-bar" data-call-bar hidden role="group" aria-label="Voice call">
-  <div data-call-caption hidden aria-live="polite" dir="auto"></div>
-  <div class="chat-call-row">
-    <span class="chat-call-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-    <span data-call-status role="status"></span>
-    <button type="button" data-call-cc aria-pressed="false" aria-label="Call captions" title="Call captions">
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-        <rect x="1.5" y="3.5" width="17" height="13" rx="2.5"/><path d="M8.5 8a2.5 2.5 0 1 0 0 4m6.5-4a2.5 2.5 0 1 0 0 4"/>
-      </svg>
-    </button>
-    <button type="button" data-call-pause aria-label="Pause call" title="Pause call">
-      <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
-        <path d="M4 2.5h2.6v11H4zm5.4 0H12v11H9.4z"/><path d="M4 2.25 13 8l-9 5.75z"/>
-      </svg>
-    </button>
-    <button type="button" data-call-end aria-label="End call" title="End call">
-      <svg viewBox="0 0 20 20" width="19" height="19" fill="currentColor" aria-hidden="true">
-        <path d="M1 10c.6-2.7 5.6-4 9-4s8.4 1.3 9 4v2.3c0 .8-.7 1.4-1.5 1.2l-3.1-.9c-.5-.2-.8-.6-.8-1.2V9.5a12 12 0 0 0-7.2 0v1.9c0 .6-.3 1-.8 1.2l-3.1.9c-.8.2-1.5-.4-1.5-1.2z"/>
-      </svg>
-    </button>
-  </div>
-</div>
+{% macro caption() -%}
+<div class="chat-call-caption" data-call-caption hidden aria-live="polite" dir="auto"></div>
 {%- endmacro %}

@@ -553,12 +553,13 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   body.is-keyboard & .dk-compose :is(textarea, .chat-compose-mirror) { max-height: min(18rem, calc(var(--vv-height, 100dvh) * 0.24)); }
   & .dk-row2 { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--dk-band-h); min-width: 0; margin-top: var(--dk-band-gap); }
   /* + leads the card, mic and send end it, level with its last line. */
-  & .dk-row2 :is([data-chat-attach], [data-chat-mic], [data-chat-call], [data-chat-send]) { position: absolute; bottom: calc(100% + var(--dk-band-gap) + 8px); }
+  & .dk-row2 :is([data-chat-attach], [data-chat-mic], .chat-call, [data-chat-send]) { position: absolute; bottom: calc(100% + var(--dk-band-gap) + 8px); }
   & .dk-row2 [data-chat-attach] { left: calc(6px - var(--dk-card-out)); }
   & .dk-row2 [data-chat-send] { right: calc(6px - var(--dk-card-out)); }
-  & .dk-row2 :is([data-chat-mic], [data-chat-call]) { right: calc(38px - var(--dk-card-out)); }
-  & .dk-box:has([data-chat-call]:not([hidden])) .dk-row2 [data-chat-mic] { right: calc(70px - var(--dk-card-out)); }
-  & .dk-box:has([data-chat-call]:not([hidden])) .dk-compose :is(textarea, .chat-compose-mirror) { padding-right: 104px; }
+  & .dk-row2 :is([data-chat-mic], .chat-call) { right: calc(38px - var(--dk-card-out)); }
+  & .dk-box:has(.chat-call:not([hidden])) .dk-row2 [data-chat-mic] { right: calc(70px - var(--dk-card-out)); }
+  & .dk-box:has(.chat-call:not([hidden])) .dk-compose :is(textarea, .chat-compose-mirror) { padding-right: 104px; }
+  & .dk-box:has(.chat-call[data-state]) .dk-compose :is(textarea, .chat-compose-mirror) { padding-right: 130px; }
   /* The mode's text and the context ring sit on the transcript text's edges:
      out by the chip's padding and the ring's inset in its button. */
   & .dk-group-l { margin-left: -8px; }
@@ -664,13 +665,14 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     /* A taller card, so the larger touch buttons keep an even gap inside it:
        6px around + and the mic, 8px around send. */
     & .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 44px; padding: 10px 88px 10px 46px; font-size: 1rem; }
-    & .dk-row2 :is([data-chat-attach], [data-chat-mic], [data-chat-call]) { bottom: calc(100% + var(--dk-band-gap) + 0.75rem - 6px); }
+    & .dk-row2 :is([data-chat-attach], [data-chat-mic], .chat-call) { bottom: calc(100% + var(--dk-band-gap) + 0.75rem - 6px); }
     & .dk-box:has(.dk-row1 [data-chat-stash]:not([hidden])) .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 86px; }
     & .dk-row2 [data-chat-attach] { left: calc(6px - var(--dk-card-out)); }
     & .dk-row2 [data-chat-send] { right: calc(8px - var(--dk-card-out)); bottom: calc(100% + var(--dk-band-gap) + 0.75rem - 4px); }
-    & .dk-row2 :is([data-chat-mic], [data-chat-call]) { right: calc(44px - var(--dk-card-out)); }
-    & .dk-box:has([data-chat-call]:not([hidden])) .dk-row2 [data-chat-mic] { right: calc(82px - var(--dk-card-out)); }
-    & .dk-box:has([data-chat-call]:not([hidden])) .dk-compose :is(textarea, .chat-compose-mirror) { padding-right: 126px; }
+    & .dk-row2 :is([data-chat-mic], .chat-call) { right: calc(44px - var(--dk-card-out)); }
+    & .dk-box:has(.chat-call:not([hidden])) .dk-row2 [data-chat-mic] { right: calc(82px - var(--dk-card-out)); }
+    & .dk-box:has(.chat-call:not([hidden])) .dk-compose :is(textarea, .chat-compose-mirror) { padding-right: 126px; }
+    & .dk-box:has(.chat-call[data-state]) .dk-compose :is(textarea, .chat-compose-mirror) { padding-right: 160px; }
     & .dk-group-r { margin-right: -8px; }
     & :is(.dk-tb.is-icon, .dk-ring) { width: 36px; height: 36px; }
     & :is(.dk-tb[data-perm-chip], .dk-tb[data-tool-code], .dk-model .chat-picker-btn) { height: 36px; }
@@ -1287,7 +1289,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   &.dk-reading .dk-stats-strip .chat-host-stats { visibility: hidden; opacity: 0; translate: 0 4px; transition: opacity var(--dur-2, 200ms) ease, translate var(--dur-2, 200ms) ease, visibility 0s var(--dur-2, 200ms); }
   /* Jump to latest takes its spot, unless something else sits above the
      strip; the spot is inside the dock, so it sits over the dock to be tapped. */
-  & .chat-latest:has(~ :where(.chat-dock) > .dk-stats-strip > .chat-host-stats:not([hidden])):not(:has(~ .chat-dock > :is(.chat-slash, .chat-rewind, .chat-queue, .chat-perm-queue, .chat-context-alert, .dk-wallpicker, .chat-live-todos.is-open, .dictation, .chat-call-bar):not([hidden]))) {
+  & .chat-latest:has(~ :where(.chat-dock) > .dk-stats-strip > .chat-host-stats:not([hidden])):not(:has(~ .chat-dock > :is(.chat-slash, .chat-rewind, .chat-queue, .chat-perm-queue, .chat-context-alert, .dk-wallpicker, .chat-live-todos.is-open, .dictation):not([hidden]))) {
     z-index: 7;
     bottom: calc(var(--dock-h, 6rem) - 20px + var(--todo-lift, 0px) + var(--sync-lift, 0px));
   }

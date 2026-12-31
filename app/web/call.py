@@ -77,6 +77,13 @@ async def close_user(uid: int, code: int = 4401) -> None:
         _live[uid].end(code)
 
 
+async def sample(uid: int, name: str) -> None:
+    """Let this account's call, if one is open, be heard in its new voice."""
+    call = getattr(_live.get(uid), "call", None)
+    if call is not None:
+        await call.sample(name)
+
+
 async def close_session(uid: int, sid) -> None:
     call_session.forget_user(uid)
     line = _live.get(uid)
@@ -126,6 +133,7 @@ async def call_socket(ws: WebSocket):
     line.call_id, line.memory = call_id, memory
     call = call_session.Call(dict(user), start, memory, line.send,
                              allow=lambda: limiter.allow(f"call:{uid}", 40, 60))
+    line.call = call
     try:
         await _run(line, call)
     finally:
