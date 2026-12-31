@@ -1,5 +1,5 @@
 // Send path: slash parse, complete, stop, retry, rewind.
-import { S, draftKey } from '../state.js';
+import { S, bindNewThread, draftKey } from '../state.js';
 import { fromHtml } from '../core.js';
 import { newSession } from '../state.js';
 import { claimPoolChoice } from '../poolbadge.js';
@@ -323,20 +323,9 @@ export function createSend(ctx) {
           if (patched && patched.revision != null) created.revision = patched.revision;
           created.memory_off = Boolean(patched ? patched.memory_off : S.threadMemoryOff);
         }
-        const createdDraft = draftKey();
-        S.currentId = created.id;
+        bindNewThread(created.id);
         S.serverRevision = created.revision;
         S.historyStart = created.history_start ?? null;
-        S.pendingCreate = null;
-        S.pendingProject = null;
-        // Files still being read for that unsent chat follow it here.
-        S.createdFrom = { key: createdDraft, id: created.id };
-        // The thread exists, but its first turn can still be refused. Move
-        // the draft now and clear it only once the turn is acknowledged.
-        S.drafts.set(created.id, S.input.value);
-        S.draftFiles.set(created.id, S.pendingAttachments);
-        S.drafts.delete(createdDraft);
-        S.draftFiles.delete(createdDraft);
         sidebar.upsertLocal(created);
         sync.setThreadUrl(S.currentId);
         await claimPoolChoice();

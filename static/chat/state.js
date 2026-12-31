@@ -579,6 +579,20 @@ function draftKey() {
   return project ? `p:${project.host_id}:${project.project_id}` : null;
 }
 
+// The first accepted send may come from the composer or a call. Keep
+// unsent text and files (including reads still pending) with its new chat.
+export function bindNewThread(id) {
+  const key = draftKey();
+  S.currentId = id;
+  S.pendingCreate = null;
+  S.pendingProject = null;
+  S.createdFrom = { key, id };
+  S.drafts.set(id, S.input.value);
+  S.draftFiles.set(id, S.pendingAttachments);
+  S.drafts.delete(key);
+  S.draftFiles.delete(key);
+}
+
 // Captured keys (a file read, a reload) may predate a project move.
 export function currentDraftKey(key) {
   const match = /^p:\d+:(\d+)$/.exec(key);
