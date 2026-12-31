@@ -147,7 +147,9 @@ class Ear:
         self.floor = level if level < self.floor else self.floor + (level - self.floor) * 0.002
         # The same speech level as dictation (static/chat/dictation-core.js).
         # Over the companion's own voice, what echo cancelling leaves is loud.
-        bar = max(0.0056, min(0.012, self.floor * 1.5)) * (2.5 if over_playback and not self.active else 1)
+        bar = max(0.0056, min(0.012, self.floor * 1.5))
+        if over_playback and not self.active:
+            bar = max(0.02, bar * 2.5)
         voiced = level > bar
         self._windows.append(window)
         if not self.active:
@@ -472,6 +474,10 @@ class Call:
             if now.get("model") and now["model"] != chosen["model"]:
                 chosen.update(model=now["model"], reasoning_effort=None)
         chosen.update(self.memory.binding)
+        if mode == "steer" and now.get("waiting"):
+            await self._send({"type": "notice", "text": "Not sent: the agent is waiting for your answer in the chat."})
+            reply.record = f"That was not sent, because the agent is waiting for an answer in the chat: {text}"
+            return "The agent is waiting for your answer in the chat. Do that first, then tell me again."
         delivery_id = f"call-{uuid4()}"
         try:
             for attempt in (1, 2):

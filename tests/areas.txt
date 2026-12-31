@@ -159,6 +159,9 @@ app/hosts.py                     features
 app/tool_failures.py             features
 app/tool_stats.py                features
 app/speech.py                    features
+app/tts.py                       features
+app/call_*.py                    features
+app/web/call.py                  features
 app/changelog.py                 features
 app/backdrops.py                 features
 app/notices.py                   features

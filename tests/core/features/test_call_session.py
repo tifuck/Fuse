@@ -185,7 +185,7 @@ def test_an_unfinished_sentence_waits_for_its_end(world):
     async def body(c):
         world.script += [[("say", "Okay.")]]
         await c.say("I want a page and", world)
-        await asyncio.sleep(0)
+        await wait_until_async(lambda: not world.words)
         world.words.append("I want a page and a form.")
         await c.call.audio(tone(300))
         await c.call.audio(hush(600))

@@ -56,7 +56,7 @@ def test_concurrent_save_creates_one_chat_and_one_held_item(fresh_db):
     assert chat_queue.next_item(uid, pk)["model"] == "offline"
 
 
-def test_new_project_chat_requires_an_owned_binding_and_starts_in_ask_mode(fresh_db):
+def test_new_project_chat_requires_an_owned_binding_and_keeps_the_projects_permissions(fresh_db):
     uid, other = quick_user(), quick_user("other@core.test")
     host = make_host(uid)
     project = make_project(uid, host)
@@ -69,7 +69,7 @@ def test_new_project_chat_requires_an_owned_binding_and_starts_in_ask_mode(fresh
     saved = run_async(call_delivery.deliver(uid, target, options, "save", "direction", "one"))
     thread = chats.get_thread(uid, saved["thread_id"])
     assert thread["project_id"] == project and thread["host_id"] == host
-    assert not thread["bypass_permissions"] and not thread["auto_permissions"]
+    assert thread["bypass_permissions"] and not thread["auto_permissions"]
 
 
 def test_refused_dispatch_rolls_back_the_new_chat(fresh_db, monkeypatch):
@@ -176,7 +176,7 @@ def test_permission_is_never_approved_or_bypassed(fresh_db):
                                             db.now(), "2999-01-01T00:00:00Z"))
     with pytest.raises(chats.ChatValidationError, match="waiting"):
         run_async(_send(uid, target, "steer"))
-    assert run_async(_send(uid, target))["status"] == "held"
+    assert run_async(_send(uid, target))["status"] == "queued"  # after the live run, not instead of its question
     assert db.fetchone("SELECT status FROM chat_permission_asks WHERE id='ask'")[0] == "pending"
 
 
@@ -193,7 +193,7 @@ def test_stale_steer_never_retargets_a_new_root(fresh_db):
     assert [m["content"] for m in chats.get_thread(uid, thread["id"])["messages"] if m["role"] == "user"] == ["original", "another"]
 
 
-def test_steer_waits_for_the_tool_boundary_and_lands_once(fresh_db):
+def test_steer_reaches_the_run_like_a_typed_one_and_lands_once(fresh_db):
     uid = quick_user()
 
     async def scenario():
@@ -204,7 +204,7 @@ def test_steer_waits_for_the_tool_boundary_and_lands_once(fresh_db):
         with run_inbox.listen(run["id"]) as arrival:
             first, retry = await asyncio.gather(*(_send(uid, target, "steer", "check avocados") for _ in range(2)))
             assert first == retry == {"thread_id": thread["id"], "status": "steered"}
-            assert not arrival.done() and not task.done()
+            assert arrival.done() and not task.done()
         tools.gate.set()
         await wait_run(task, 5)
         await settle()

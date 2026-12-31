@@ -50,12 +50,14 @@ def _stage(user_id, snapshot, settings, mode, text, ident):
         if pk is None:
             pk = chats.create_thread(user_id, **target, model=options["model"] or "", tools=options["tools"],
                                      context=options["context"] or "", memory_off=settings.get("memory_off"),
-                                     bypass_permissions=False, auto_permissions=False, _turn_conn=conn)
+                                     _turn_conn=conn)
             binding["public_id"] = public = chats.public_id_for(pk, conn)
             if target["kind"] == "project":
                 hosts.projects_changed(conn, user_id)
             chat_tx.thread_event(conn, user_id, pk)
-        hold = mode == "save" or snapshot.get("waiting") or chat_queue.waiting(conn, user_id, pk)
+        # Behind a live run its open permission is no obstacle: admission
+        # (chat_queue.eligible) looks again when the turn would start.
+        hold = mode == "save" or (not root and (snapshot.get("waiting") or chat_queue.waiting(conn, user_id, pk)))
         raw = {"id": ident, "text": text, "created": time.time_ns() // 1_000_000, **options}
         held = chat_queue.put(user_id, pk, raw, _conn=conn, _binding=binding, _hold=hold)
         if held is None:

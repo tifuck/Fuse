@@ -171,9 +171,8 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None, *, expect
         chat_tx.remember(conn, user_id, command_id, fingerprint,
                          {"thread_id": pk, "run_id": run["id"], "message_id": user_message.get("id")})
         result = {"idempotent": False, "thread": chat_views.publish_thread_view(conn, user_id, pk, transcript_changed=True)}
-    # Call directions wait for the next boundary without cutting a wait short.
-    if binding is None:
-        run_inbox.arrived(run["id"], f"steer:{command_id}")
+    # Committed: a wait the run is blocked in returns so the steer lands now.
+    run_inbox.arrived(run["id"], f"steer:{command_id}")
     return result
 
 
