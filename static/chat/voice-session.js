@@ -271,7 +271,7 @@ function browserCall(emit) {
 
   async function resume() {
     if (!paused || ended) return;
-    if (ctx.state !== "running") {
+    if (ctx && ctx.state !== "running") {
       try { await ctx.resume(); }
       catch (_) { return finish("Could not resume call audio."); }
       if (ended || !paused) return;
@@ -292,13 +292,6 @@ function browserCall(emit) {
     }
     try {
       settings = { ...msg, call_id: window.crypto.randomUUID() };
-      // Unlock output in the tap, before the microphone permission prompt.
-      ctx = new window.AudioContext();
-      output = ctx.createAnalyser();
-      output.fftSize = 1024;
-      output.buffer = new Float32Array(1024);
-      output.connect(ctx.destination);
-      if (ctx.state !== "running") ctx.resume().catch(() => finish("Could not start call audio."));
       stream = await media.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
@@ -306,6 +299,15 @@ function browserCall(emit) {
       update();
       const micLost = () => finish("Microphone disconnected. Start the call again.");
       for (const track of stream.getAudioTracks()) track.onended = micLost;
+      // Only once the microphone is open: Android then plays this as the call,
+      // on the speaker at the volume its keys change. Opened before, it stays
+      // on the media stream, which can be silent. A page that is recording may
+      // play sound without a tap.
+      ctx = new window.AudioContext();
+      output = ctx.createAnalyser();
+      output.fftSize = 1024;
+      output.buffer = new Float32Array(1024);
+      output.connect(ctx.destination);
       await ctx.audioWorklet.addModule(new URL("./dictation-worklet.js", import.meta.url));
       if (ended) return;
       capture = new window.AudioWorkletNode(ctx, "dictation-capture");
@@ -313,7 +315,6 @@ function browserCall(emit) {
       capture.onprocessorerror = micLost;
       ctx.createMediaStreamSource(stream).connect(capture);
       capture.connect(ctx.destination);
-      // The permission prompt may have suspended it.
       if (ctx.state !== "running") await Promise.race([ctx.resume(), new Promise(done => window.setTimeout(done, 1000))]);
       if (ended) return;
       ctx.onstatechange = () => {
