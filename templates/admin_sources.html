@@ -171,7 +171,7 @@
     </label>
     <label class="check">
       <input type="checkbox" name="enabled" value="1"{% if speech.enabled %} checked{% endif %}>
-      Show the mic in chat for every user
+      Enabled: the mic in chat (SPEECH_ENABLED) and voice calls (CALL_ENABLED)
     </label>
     <button type="submit" class="btn">Save speech to text</button>
   </form>
@@ -208,7 +208,7 @@
     </label>
     <label class="check">
       <input type="checkbox" name="enabled" value="1"{% if tts.enabled %} checked{% endif %}>
-      Show Read aloud on replies for every user, once Test passes
+      Enabled, once Test passes: Read aloud on replies, and voice calls (CALL_ENABLED)
     </label>
     <button type="submit" class="btn">Save text to speech</button>
   </form>

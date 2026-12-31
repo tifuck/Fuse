@@ -8,7 +8,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from .. import artifacts, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, permissions as permissions_mod, skills, vault, context_meter, zai_start
+from .. import artifacts, call_session, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, permissions as permissions_mod, skills, vault, context_meter, zai_start
 from .. import chat_recall, chat_scrollback
 from ..config import settings
 from ..search import egress
@@ -66,6 +66,7 @@ async def chat_page(request: Request):
                 "auto_judge": jev.active_judge(user["id"]),
                 "speech": speech.available(),
                 "tts": tts.available(),
+                "call": call_session.available(),
                 "web": web,
                 # Until web search is set up, its card asks a while after the
                 # page opens, worded by whether there is a machine to pick.

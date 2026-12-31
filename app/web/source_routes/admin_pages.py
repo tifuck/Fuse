@@ -195,7 +195,7 @@ def _admin_sources_ctx(error: str | None = None, notice: str | None = None, olla
         "openrouter_user_count": int(openrouter_user_n["n"] if openrouter_user_n else 0),
         "extras": extras,
         "extra_counts": extra_counts,
-        "speech": speech.admin_view() if settings.speech_enabled else None,
+        "speech": speech.admin_view() if settings.speech_enabled or settings.call_enabled else None,
         "tts": tts.admin_view(),
         "judge": jev.admin_view(),
         "error": error,

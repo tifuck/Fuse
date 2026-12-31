@@ -1,0 +1,645 @@
+"""Call mode: one live voice conversation beside a chat (/chat/call,
+app/web/call.py).
+
+The caller talks to a companion, not to the working agent: each utterance is
+transcribed, answered by the chat's own model in a request of its own
+(app/call_brain.py) and spoken back. Nothing said reaches the chat, except an
+instruction the caller clearly gave, which app/call_delivery.py hands to the
+agent. Speech in both directions uses the site's own servers (app/speech.py,
+app/tts.py), and only ones on a private address.
+
+Audio, transcripts and the conversation live in memory for the call and are
+never stored or logged."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import ipaddress
+import logging
+import math
+import re
+import socket
+import time
+import wave
+from array import array
+from collections import deque
+from dataclasses import dataclass, field
+from operator import mul
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import httpx
+
+from . import call_brain, call_context, call_delivery, chats, speech, tts
+from .config import settings
+
+logger = logging.getLogger(__name__)
+
+RATE = 16_000
+WINDOW_MS = 20
+WINDOW_BYTES = RATE * 2 * WINDOW_MS // 1000
+# A pause this long is transcribed at once. A finished sentence is answered
+# then; one that trails off ("and then…") waits for HARD_PAUSE_MS.
+SOFT_PAUSE_MS = 480
+HARD_PAUSE_MS = 1300
+# One request's audio, under speech.MAX_SECONDS: longer speech goes in parts.
+PART_MS = 24_000
+HISTORY_MESSAGES = 24
+HISTORY_CHARS = 12_000
+WATCH_SECONDS = 5
+# A dropped connection may come back to its conversation for this long.
+KEEP_SECONDS = 120
+KEEP_CALLS = 200
+
+_TRAILING = re.compile(
+    r"(?:\b(?:and|but|or|so|because|the|a|an|to|of|with|for|if|then|um+|uh+|like|that|also)[.,…]*|,|…|\.\.\.|-)$", re.I)
+# Sounds of listening, not a turn. "Yes" and "okay" may answer a question.
+_BACKCHANNEL = re.compile(r"^(?:(?:mm+|hm+|mhm+|uh|um|uh[ -]?huh|mm+[ -]?hm+)[\s.,!?…-]*)+$", re.I)
+_HANG_UP = re.compile(r"^(?:okay |ok |please )?(?:hang up|end (?:the |this )?call)(?: now| please)?[\s.!]*$", re.I)
+_QUIET = re.compile(r"^(?:okay |ok |please )?(?:stop talking|be quiet|shush)(?: now| please)?[\s.!]*$", re.I)
+
+RECEIPTS = {
+    "saved": "Saved for later. It won't start on its own.",
+    "queued": "Queued. The agent gets to it after what it's doing now.",
+    "sent": "Sent. The agent is starting on it.",
+    "steered": "Passed that on. The agent picks it up at its next step.",
+    "held": "It's in the queue, on hold. You can send it from the chat.",
+}
+_NOTICES = {"saved": "Saved for later", "queued": "Queued", "sent": "Sent to the agent",
+            "steered": "Passed to the agent", "held": "On hold in the queue"}
+
+
+# --- availability ---------------------------------------------------------
+
+_hosted: dict[str, tuple[float, bool]] = {}
+
+
+def self_hosted(url: str) -> bool:
+    """Whether every address of the URL's host is private: a call's audio
+    must not leave for a public speech service. Unresolvable counts as public."""
+    host = (urlsplit(url or "").hostname or "").strip()
+    if not host:
+        return False
+    at, known = _hosted.get(host, (0.0, False))
+    if at and time.monotonic() - at < 60:
+        return known
+    try:
+        found = {info[4][0].split("%")[0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+        ok = bool(found) and all(ipaddress.ip_address(ip).is_private for ip in found)
+    except (OSError, ValueError):
+        ok = False
+    if len(_hosted) > 32:
+        _hosted.clear()
+    _hosted[host] = (time.monotonic(), ok)
+    return ok
+
+
+def backends() -> tuple[dict, dict] | None:
+    """(speech to text, text to speech) settings a call can use, or None."""
+    if not settings.call_enabled:
+        return None
+    heard, spoken = speech.backend(), tts.backend()
+    if not heard or not spoken:
+        return None
+    return (heard, spoken) if self_hosted(heard["base_url"]) and self_hosted(spoken["base_url"]) else None
+
+
+def available() -> bool:
+    return backends() is not None
+
+
+# --- listening ------------------------------------------------------------
+
+class Ear:
+    """Turns 16 kHz mono PCM16 into utterances. push() returns what happened:
+    "start" (someone is speaking), "pause" (long enough to transcribe),
+    "resume" (they went on), "end" (a pause no sentence spans), "part" (cut:
+    transcribe this much, more follows)."""
+
+    def __init__(self):
+        self.floor = 0.003
+        self._rest = b""
+        self.reset()
+
+    def reset(self) -> None:
+        self._windows: deque[bytes] = deque()
+        self._onset: deque[bool] = deque()
+        self.active = False
+        self.quiet_ms = 0
+        self._paused = self._ended = False
+
+    def audio(self) -> bytes:
+        return b"".join(self._windows)
+
+    def push(self, data: bytes, *, over_playback: bool = False) -> list[str]:
+        out: list[str] = []
+        data = self._rest + data
+        cut = len(data) - len(data) % WINDOW_BYTES
+        self._rest = data[cut:]
+        for at in range(0, cut, WINDOW_BYTES):
+            out += self._window(data[at:at + WINDOW_BYTES], over_playback)
+        return out
+
+    def _window(self, window: bytes, over_playback: bool) -> list[str]:
+        samples = array("h", window)
+        level = math.sqrt(sum(map(mul, samples, samples)) / len(samples)) / 32768
+        self.floor = level if level < self.floor else self.floor + (level - self.floor) * 0.002
+        # The same speech level as dictation (static/chat/dictation-core.js).
+        # Over the companion's own voice, what echo cancelling leaves is loud.
+        bar = max(0.0056, min(0.012, self.floor * 1.5)) * (2.5 if over_playback and not self.active else 1)
+        voiced = level > bar
+        self._windows.append(window)
+        if not self.active:
+            span, need = (400, 240) if over_playback else (300, 140)
+            self._onset.append(voiced)
+            while len(self._onset) * WINDOW_MS > span:
+                self._onset.popleft()
+            while len(self._windows) * WINDOW_MS > 400:  # keep the first word's start
+                self._windows.popleft()
+            if sum(self._onset) * WINDOW_MS < need:
+                return []
+            self.active, self.quiet_ms = True, 0
+            return ["start"]
+        self.quiet_ms = 0 if voiced else self.quiet_ms + WINDOW_MS
+        out = []
+        if voiced and self._paused:
+            self._paused = self._ended = False
+            out.append("resume")
+        if self.quiet_ms >= SOFT_PAUSE_MS and not self._paused:
+            self._paused = True
+            out.append("pause")
+        if self.quiet_ms >= HARD_PAUSE_MS and not self._ended:
+            self._ended = True
+            out.append("end")
+        if not self._paused and len(self._windows) * WINDOW_MS >= PART_MS:
+            out.append("part")
+        return out
+
+    def take(self) -> bytes:
+        """The audio so far, leaving the utterance open."""
+        audio = self.audio()
+        self._windows.clear()
+        return audio
+
+
+def wav(pcm: bytes) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+# --- the conversation -----------------------------------------------------
+
+@dataclass
+class Memory:
+    """What outlives one connection of a call."""
+    thread_id: str | None
+    binding: dict
+    history: list[dict] = field(default_factory=list)
+    # Said, but neither answered nor acted on: it joins the next utterance.
+    carry: str = ""
+
+    def add(self, said: str, answered: str) -> None:
+        self.history += [{"role": "user", "content": said}, {"role": "assistant", "content": answered}]
+        while len(self.history) > HISTORY_MESSAGES or sum(len(m["content"]) for m in self.history) > HISTORY_CHARS:
+            if len(self.history) <= 2:
+                break
+            del self.history[:2]
+
+
+_kept: dict[tuple[int, str], tuple[float, Memory]] = {}
+
+
+def keep(user_id: int, call_id: str, memory: Memory) -> None:
+    now = time.monotonic()
+    for key in [k for k, (at, _) in _kept.items() if now - at > KEEP_SECONDS]:
+        del _kept[key]
+    while len(_kept) >= KEEP_CALLS:
+        del _kept[next(iter(_kept))]
+    _kept[(user_id, call_id)] = (now, memory)
+
+
+def recall(user_id: int, call_id: str) -> Memory | None:
+    at, memory = _kept.pop((user_id, call_id), (0.0, None))
+    return memory if memory is not None and time.monotonic() - at <= KEEP_SECONDS else None
+
+
+def forget_user(user_id: int) -> None:
+    for key in [k for k in _kept if k[0] == user_id]:
+        del _kept[key]
+
+
+class Phrase:
+    def __init__(self, text: str, audio: asyncio.Task):
+        self.text, self.audio = text, audio
+        self.id: int | None = None  # set while the client holds it
+        self.heard = False
+
+
+class Reply:
+    """One answer, from the caller's words to the last phrase they heard."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self.phrases: list[Phrase] = []
+        self.done = False
+        self.changed = asyncio.Event()
+        self.tasks: list[asyncio.Task] = []
+        self.delivery: asyncio.Task | None = None
+        self.record = ""  # what was handed over, for the conversation
+
+    @property
+    def playing(self) -> bool:
+        return any(p.id is not None and not p.heard for p in self.phrases)
+
+
+# A handoff in flight finishes even when its call has gone.
+_deliveries: set[asyncio.Task] = set()
+
+
+class Call:
+    """`send(message, audio=None)` puts one JSON message on the wire, with the
+    binary message that belongs to it right behind."""
+
+    def __init__(self, user: dict, start: dict, memory: Memory, send, *, allow=lambda: True):
+        self.user, self.start, self.memory = user, start, memory
+        self._send, self._allow = send, allow
+        self.ear = Ear()
+        self.paused = bool(start.get("paused"))
+        self.reply: Reply | None = None
+        self.ended = asyncio.Event()
+        self.last_voice = time.monotonic()
+        self._free = asyncio.Event()  # clear while the caller talks over a reply
+        self._free.set()
+        self._hard = asyncio.Event()
+        self._turn = 0  # changes whenever a pending transcript goes stale
+        self._parts: list[asyncio.Task] = []
+        self._hearing: asyncio.Task | None = None
+        self._audio_id = 0
+        self._tts = asyncio.Semaphore(2)
+        self._watched: dict | None = None
+        self._saying = asyncio.Lock()
+
+    # -- lifecycle --
+
+    async def open(self) -> None:
+        """Raises chats.ChatValidationError when the chat cannot be called."""
+        self._watched = await self._snapshot()
+        await self._send({"type": "ready"})
+        if self.memory.thread_id and self.memory.thread_id != self.start.get("thread_id"):
+            await self._send({"type": "bound", "thread_id": self.memory.thread_id})
+        await self._state("paused" if self.paused else "listening")
+
+    async def close(self) -> None:
+        self._stale()
+        await self._drop()
+
+    async def _state(self, state: str) -> None:
+        await self._send({"type": "state", "state": state})
+
+    async def _snapshot(self) -> dict:
+        return await asyncio.to_thread(call_context.snapshot, self.user["id"], self.memory.thread_id, self.memory.binding)
+
+    # -- what the client sends --
+
+    async def control(self, message: dict) -> None:
+        kind = message.get("type")
+        if kind == "heard":
+            self._heard(message.get("id"))
+        elif kind == "interrupt":
+            await self._silence()
+        elif kind == "pause" and not self.paused:
+            self.paused = True
+            self._stale()
+            await self._silence()
+            await self._state("paused")
+        elif kind == "resume" and self.paused:
+            self.paused = False
+            self.last_voice = time.monotonic()
+            await self._state("listening")
+        elif kind == "end":
+            self.ended.set()
+
+    async def audio(self, data: bytes) -> None:
+        if self.paused:
+            return
+        for event in self.ear.push(data, over_playback=bool(self.reply and self.reply.playing)):
+            if event == "start":
+                self.last_voice = time.monotonic()
+                await self._hold()
+            elif event == "part":
+                pcm = self.ear.take()
+                if pcm:
+                    self._parts.append(asyncio.create_task(self._transcribe(pcm)))
+            elif event == "pause":
+                self._turn += 1
+                self._hard.clear()
+                self._hearing = asyncio.create_task(self._listen(self._turn, self.ear.audio()))
+            elif event == "resume":
+                self._turn += 1
+                if self._hearing is not None:
+                    self._hearing.cancel()
+            elif event == "end":
+                self._hard.set()
+
+    # -- hearing --
+
+    def _stale(self) -> None:
+        self._turn += 1
+        self.ear.reset()
+        for task in (self._hearing, *self._parts):
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+        self._hearing, self._parts = None, []
+
+    async def _transcribe(self, pcm: bytes) -> str:
+        found = await asyncio.to_thread(backends)
+        if found is None:
+            raise speech.SpeechError("speech is off")
+        return await speech.transcribe(wav(pcm), found[0])
+
+    async def _listen(self, turn: int, pcm: bytes) -> None:
+        try:
+            # Shielded: going on after a pause drops this try, not the parts.
+            words = [await asyncio.shield(part) for part in list(self._parts)] + [await self._transcribe(pcm)]
+            text = " ".join(w for w in words if w).strip()
+            if turn == self._turn and _TRAILING.search(text):
+                await self._hard.wait()
+            if turn != self._turn:
+                return
+            # From here the words are ours: what is said next is a new turn.
+            self._turn += 1
+            self._parts = []
+            self.ear.reset()
+            await self._said(text)
+        except asyncio.CancelledError:
+            raise
+        except (speech.SpeechError, httpx.HTTPError) as exc:
+            logger.warning("Call transcription failed: %s", type(exc).__name__)
+            if turn == self._turn:
+                self._stale()
+            await self._release()
+            await self._send({"type": "notice", "text": "Could not hear that. Say it again."})
+        except Exception:
+            logger.exception("Call turn failed")
+            await self._release()
+
+    async def _said(self, text: str) -> None:
+        async with self._saying:
+            await self._respond(text)
+
+    async def _respond(self, text: str) -> None:
+        text = await asyncio.to_thread(call_brain.safe_text, self.user["id"], text)
+        if not text or (self.reply is not None and _BACKCHANNEL.match(text)):
+            await self._release()  # a noise or an "mm-hm": go on talking
+            return
+        self.last_voice = time.monotonic()
+        await self._send({"type": "caption", "role": "user", "text": text})
+        if _HANG_UP.match(text):
+            self.ended.set()
+            return
+        await self._drop()
+        if _QUIET.match(text):
+            self.memory.carry = ""
+            await self._state("listening")
+            return
+        if not self._allow():
+            await self._send({"type": "notice", "text": "Too many requests. Wait a moment."})
+            await self._state("listening")
+            return
+        await self._state("thinking")
+        text = f"{self.memory.carry} {text}".strip()[-6000:]
+        self.memory.carry = ""
+        self._answer(Reply(text), self._think)
+
+    # -- answering --
+
+    def _answer(self, reply: Reply, work) -> None:
+        self.reply = reply
+        reply.tasks = [asyncio.create_task(work(reply)), asyncio.create_task(self._speak(reply))]
+
+    def _say(self, reply: Reply, text: str) -> None:
+        if not tts.spoken(text):
+            return
+        reply.phrases.append(Phrase(text, asyncio.create_task(self._synthesize(text))))
+        reply.changed.set()
+
+    async def _synthesize(self, text: str) -> bytes:
+        async with self._tts:
+            return (await tts.synthesize(text))[0]
+
+    async def _think(self, reply: Reply) -> None:
+        try:
+            now = await self._snapshot()
+            self._watched = now
+            model = now.get("model") or self.start.get("model") or ""
+            async for kind, value in call_brain.respond(self.user, model, now["context"], self.memory.history, reply.text):
+                if kind == "say":
+                    self._say(reply, value)
+                    continue
+                # The caller may be adding to it: wait until they are not.
+                await self._free.wait()
+                reply.delivery = asyncio.create_task(self._deliver(reply, now, kind, value))
+                _deliveries.add(reply.delivery)
+                reply.delivery.add_done_callback(_deliveries.discard)
+                self._say(reply, await asyncio.shield(reply.delivery))
+                break
+        except asyncio.CancelledError:
+            raise
+        except chats.ChatValidationError as exc:
+            await self._send({"type": "notice", "text": str(exc.detail)[:300]})
+            self._say(reply, "I can't reach this chat right now.")
+        except Exception as exc:
+            logger.warning("Call reply failed: %s", type(exc).__name__)
+            self._say(reply, "The model didn't answer. Try again.")
+        finally:
+            reply.done = True
+            reply.changed.set()
+
+    async def _deliver(self, reply: Reply, now: dict, mode: str, text: str) -> str:
+        """Hand one instruction to the agent; returns what to tell the caller."""
+        chosen = {k: self.start.get(k) for k in ("model", "tools", "context", "reasoning_effort", "memory_off")}
+        if now.get("pk") is not None:
+            # The chat's saved settings are newer than the call's.
+            chosen.update(tools=None, context=None)
+            if now.get("model") and now["model"] != chosen["model"]:
+                chosen.update(model=now["model"], reasoning_effort=None)
+        chosen.update(self.memory.binding)
+        delivery_id = f"call-{uuid4()}"
+        try:
+            for attempt in (1, 2):
+                try:
+                    out = await call_delivery.deliver(self.user["id"], now, chosen, mode, text, delivery_id)
+                    break
+                except chats.ChatValidationError:
+                    raise
+                except Exception:
+                    # The same id: what the first try did is found, not redone.
+                    if attempt == 2:
+                        raise
+                    await asyncio.sleep(0.3)
+        except chats.ChatValidationError as exc:
+            await self._send({"type": "notice", "text": f"Not sent: {str(exc.detail)[:300]}"})
+            reply.record = f"That was not sent to the agent: {text}"
+            return "I couldn't send that. The reason is on screen."
+        except Exception:
+            logger.exception("Call handoff failed")
+            await self._send({"type": "notice", "text": "Could not confirm the handoff. Check the chat."})
+            reply.record = f"I could not confirm whether the agent got this: {text}"
+            return "I couldn't confirm that went through. Check the chat before trying again."
+        if self.memory.thread_id != out["thread_id"]:
+            self.memory.thread_id = out["thread_id"]
+            await self._send({"type": "bound", "thread_id": out["thread_id"]})
+        await self._send({"type": "notice", "text": f"{_NOTICES[out['status']]}: {text}"})
+        reply.record = f"{RECEIPTS[out['status']]} The instruction was: {text}"
+        return RECEIPTS[out["status"]]
+
+    async def _speak(self, reply: Reply) -> None:
+        failed = False
+        try:
+            while True:
+                await self._free.wait()
+                reply.changed.clear()
+                phrase = next((p for p in reply.phrases if p.id is None and not p.heard), None)
+                if phrase is None:
+                    if reply.done and not reply.playing:
+                        return await self._finish(reply)
+                    if reply.done:
+                        await self._state("listening")
+                    await reply.changed.wait()
+                    continue
+                try:
+                    audio = await phrase.audio
+                except (tts.SpeechError, httpx.HTTPError) as exc:
+                    logger.warning("Call speech failed: %s", type(exc).__name__)
+                    phrase.heard = True  # the caption carries it
+                    await self._send({"type": "caption", "role": "assistant", "text": phrase.text})
+                    if not failed:
+                        failed = True
+                        await self._send({"type": "notice", "text": "The voice is not answering. Replies show as captions."})
+                    continue
+                if not self._free.is_set():
+                    continue
+                self._audio_id += 1
+                phrase.id = self._audio_id
+                # Audio first, with nothing awaited since the check above: an
+                # interruption is then always behind it on the wire.
+                await self._send({"type": "audio", "id": phrase.id}, audio)
+                if phrase.id is not None:
+                    await self._send({"type": "caption", "role": "assistant", "text": phrase.text})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Call playback failed")
+            self.ended.set()
+
+    async def _finish(self, reply: Reply) -> None:
+        self._remember(reply)
+        if self.reply is reply:
+            self.reply = None
+        if not self.paused:
+            await self._state("listening")
+
+    def _heard(self, audio_id) -> None:
+        if self.reply is None or type(audio_id) is not int:
+            return
+        for phrase in self.reply.phrases:
+            if phrase.id == audio_id:
+                phrase.heard = True
+        self.reply.changed.set()
+
+    def _remember(self, reply: Reply) -> None:
+        heard = " ".join(p.text for p in reply.phrases if p.heard)
+        if reply.record:
+            heard = f"{heard} {reply.record}".strip()
+        if reply.text and heard:
+            self.memory.add(reply.text, heard)
+        elif reply.text:
+            self.memory.carry = reply.text
+
+    # -- being talked over --
+
+    async def _hold(self) -> None:
+        """The caller started speaking: be quiet, but keep the reply until
+        their words show it was meant."""
+        self._free.clear()
+        reply = self.reply
+        if reply is None:
+            return
+        playing = reply.playing
+        for phrase in reply.phrases:
+            if not phrase.heard:
+                phrase.id = None  # said again if this was only a noise
+        if playing:
+            await self._send({"type": "interrupt"})
+
+    async def _release(self) -> None:
+        self._free.set()
+        if self.reply is not None:
+            self.reply.changed.set()
+        elif not self.paused:
+            await self._state("listening")
+
+    async def _drop(self) -> None:
+        """Give up the current reply. A handoff already on its way is kept."""
+        reply, self.reply = self.reply, None
+        if reply is not None:
+            mine = asyncio.current_task()
+            pending = [t for t in (*reply.tasks, *(p.audio for p in reply.phrases)) if t is not mine]
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            if reply.delivery is not None:
+                await asyncio.gather(asyncio.shield(reply.delivery), return_exceptions=True)
+            self._remember(reply)
+        if not self.ear.active:  # else they are speaking again already
+            self._free.set()
+
+    async def _silence(self) -> None:
+        playing = self.reply is not None
+        await self._drop()
+        self.memory.carry = ""
+        if playing:
+            await self._send({"type": "interrupt"})
+            if not self.paused:
+                await self._state("listening")
+
+    # -- the agent's news --
+
+    async def watch(self) -> None:
+        """Say when the agent finishes or needs an answer; nothing else is
+        volunteered."""
+        while True:
+            await asyncio.sleep(WATCH_SECONDS)
+            if self.paused or self.memory.thread_id is None:
+                continue
+            before = self._watched or {}
+            try:
+                now = await self._snapshot()
+            except chats.ChatValidationError as exc:
+                await self._send({"type": "error", "text": str(exc.detail)[:300]})
+                self.ended.set()
+                return
+            except Exception:
+                logger.exception("Call watch failed")
+                continue
+            if self.reply is not None or self.ear.active:
+                continue  # told on a later look: _watched stays as it was
+            self._watched = now
+            if now.get("waiting") and not before.get("waiting"):
+                news = "The agent needs your answer in the chat."
+            elif before.get("root_id") and not now.get("root_id"):
+                news = "The agent has stopped working. Ask me how it went."
+            else:
+                continue
+
+            async def tell(reply, news=news):
+                self._say(reply, news)
+                reply.done = True
+
+            self._answer(Reply(""), tell)

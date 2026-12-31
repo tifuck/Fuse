@@ -209,7 +209,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
-        mic = "(self)" if settings.speech_enabled else "()"
+        mic = "(self)" if settings.speech_enabled or settings.call_enabled else "()"
         response.headers.setdefault("Permissions-Policy", f"camera=(), microphone={mic}, geolocation=()")
         response.headers.setdefault(
             "Content-Security-Policy",

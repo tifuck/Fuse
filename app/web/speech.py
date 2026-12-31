@@ -62,8 +62,8 @@ def admin_speech_save(
     user, redir = require_admin(request)
     if redir:
         return redir
-    if not settings.speech_enabled:
-        raise HTTPException(404, "Speech to text is off (SPEECH_ENABLED).")
+    if not (settings.speech_enabled or settings.call_enabled):
+        raise HTTPException(404, "Speech to text is off (SPEECH_ENABLED, CALL_ENABLED).")
     from .source_routes.admin_pages import _admin_sources_ctx
 
     url, name, key = base_url.strip(), model.strip()[:200], api_key.strip()
