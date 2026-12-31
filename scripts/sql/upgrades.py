@@ -206,6 +206,35 @@ def _owner_orphans(ctx):
             ctx.dml(f"DELETE x FROM `{table}` x LEFT JOIN `{parent}` p ON p.id = x.`{column}` WHERE p.id IS NULL")
 
 
+# 2026-12-31 compress-chat-columns: one copy per table. Large tables require
+# a maintenance window (FUSE_ALLOW_BLOCKING_DDL=1).
+_CHAT_COLUMNS = {
+    "chat_threads": {"messages": "NOT NULL DEFAULT '[]'", "retained_history": "NOT NULL DEFAULT '{}'"},
+    "chat_runs": {"request": "NOT NULL DEFAULT ''", "message": "NOT NULL DEFAULT ''",
+                  "provider_base": "DEFAULT NULL INVISIBLE", "display_legs": "DEFAULT NULL"},
+}
+
+
+def _chat_compression_changes(ctx, table):
+    changes = []
+    for name, attributes in _CHAT_COLUMNS[table].items():
+        col = ctx.column(table, name)
+        if col and "compressed" not in (col["type"] or "").lower():
+            changes.append(f"MODIFY COLUMN `{name}` LONGTEXT COMPRESSED {_UTF8} {attributes}")
+    return changes
+
+
+def _compress_chat_columns_needed(ctx):
+    return any(_chat_compression_changes(ctx, table) for table in _CHAT_COLUMNS)
+
+
+def _compress_chat_columns(ctx):
+    for table in _CHAT_COLUMNS:
+        changes = _chat_compression_changes(ctx, table)
+        if changes:
+            ctx.ddl(table, f"ALTER TABLE `{table}` " + ", ".join(changes))
+
+
 STEPS = (
     Step("2026-10-20-provider-tail", _provider_tail_needed, _provider_tail),
     Step("2026-10-26-grant-scope", _grant_scope_needed, _grant_scope),
@@ -215,6 +244,7 @@ STEPS = (
     Step("2026-11-20-usage-rollups", _usage_rollups_needed, _usage_rollups),
     Step("2026-11-24-schedule-columns", _schedule_columns_needed, _schedule_columns),
     Step("2026-11-24-owner-orphans", _owner_orphans_needed, _owner_orphans),
+    Step("2026-12-31-compress-chat-columns", _compress_chat_columns_needed, _compress_chat_columns),
 )
 
 

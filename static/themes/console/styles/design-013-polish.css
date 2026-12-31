@@ -47,8 +47,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
    failure reads red there too. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault); font-style: italic; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head .chat-console-codemeta { padding-inline-end: 0.2em; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open { width: min(100%, 80ch); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-fails-open .chat-console-agent-reason { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { opacity: 0; display: none; }
 @media (prefers-reduced-motion: no-preference) {
   /* A script with no calls swaps the entire line for its source. */

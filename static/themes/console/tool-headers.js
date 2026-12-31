@@ -23,7 +23,7 @@ function consoleVerb(name, trace) {
     if (name === "monitor") return "Monitor";
     if (name === "get_command_output") return "Await";
     if (name === "kill_command") return "Stop Task";
-    if (name === "kill_subagent") return "Stop";
+    if (name === "kill_subagent") return "Stop Agent";
     if (name === "spawn_subagent") return "Agent";
     if (name === "get_subagent_output") return "Await";
     if (name === "list_subagents") return "Agents";

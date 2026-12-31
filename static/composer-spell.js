@@ -6,7 +6,6 @@
   const SPELL_STORE = "fuse.chat.spell.v1";
   const IDB_NAME = "fuse-composer";
   const IDB_STORE = "dict";
-  const LETTERS = "abcdefghijklmnopqrstuvwxyz'";
   const TWO_LETTER_ENGLISH = new Set(
     "am an as at be by do go he if in is it me my no of ok on or ox so to up us we ye".split(" ")
   );
@@ -36,8 +35,7 @@
   const DICT_RETRY_MS = 30000;
   let env = null;
   let composing = false;
-  let lastIssues = [];
-  let lastText = "";
+  let main = null;
   let lastPainted = "";
   let checkTimer = 0;
   let paintFrame = 0;
@@ -45,16 +43,13 @@
   let metricsCopied = false;
   // The mirror's lines as drawn: { html, node }, one span each.
   let mirrorLines = [];
-  let popIndex = 0;
-  let popIssue = null;
-  let popSuggestions = [];
-  let prevEnterKeyHint = null;
-  let hintOverridden = false;
-  let ignored = new Set();
-  let sessionLearned = new Set();
+  let menu = null;
+  const ignored = new Set();
+  const sessionLearned = new Set();
+  const seenOnce = new Set();
   // Sent prompts that arrived before the dictionary did.
   let unlearned = [];
-  let added = loadAdded();
+  const added = loadAdded();
   let debug = false;
 
   try {
@@ -71,10 +66,17 @@
     }
   }
 
-  function persistAdded() {
+  function addWord(word) {
+    if (added.size >= 2000) {
+      root.fuseUI?.toast({ kind: "err", msg: "Dictionary full. Use Ignore for this session." });
+      return;
+    }
+    added.add(word);
     try {
-      root.localStorage.setItem(SPELL_STORE, JSON.stringify({ v: 1, added: Array.from(added).slice(0, 2000) }));
-    } catch (_) {}
+      root.localStorage.setItem(SPELL_STORE, JSON.stringify({ v: 1, added: [...added] }));
+    } catch (_) {
+      root.fuseUI?.toast({ kind: "err", msg: "Could not save this word. It will be remembered until you reload." });
+    }
   }
 
   function isCamel(t) {
@@ -310,6 +312,7 @@
 
   function classifyWord(part) {
     if (!part) return "skip";
+    part = part.replaceAll("’", "'");
     if (hasNonLatin(part)) return "skip";
     if (isIdentSkip(part)) return "skip";
     if (/^[A-Z][A-Za-z]*'[A-Z][A-Za-z]+$/.test(part)) return "skip";
@@ -397,10 +400,15 @@
       end = skipHostOrModel(text, i);
       if (end > i) { emit(tokens, text, "skip", i, end); i = end; continue; }
 
-      if (/[A-Za-z0-9'.-]/.test(text[i])) {
+      if (/[\p{L}\p{M}\d]/u.test(text[i])) {
         let j = i + 1;
-        while (j < n && /[A-Za-z0-9'.-]/.test(text[j])) j += 1;
-        emitIdent(tokens, text, i, j);
+        while (j < n && /[\p{L}\p{M}\d_’'.-]/u.test(text[j])) j += 1;
+        // Quotes, sentence stops and Markdown emphasis aren't part of a word.
+        // Keep interior dots/underscores together so identifiers stay skipped.
+        let endWord = j;
+        while (endWord > i && /[.’'_\-]/.test(text[endWord - 1])) endWord -= 1;
+        emitIdent(tokens, text, i, endWord);
+        emit(tokens, text, "skip", endWord, j);
         i = j;
         continue;
       }
@@ -453,75 +461,82 @@
     if (!ready || !english) return [];
     const caret = opts.caret;
     const learned = opts.learned || sessionLearned;
-    const ctxSet = contextWords(opts.context);
+    const ctxSet = opts.contextSet || contextWords(opts.context);
     const lex = root.FuseComposerLexicon;
     const issues = [];
     const tokens = tokenize(text);
     for (const tok of tokens) {
       if (tok.kind !== "word") continue;
       if (suppressCurrent(tok, caret, text)) continue;
-      let stem = tok.text;
-      if (/^[A-Za-z]+'s$/i.test(stem)) stem = stem.slice(0, -2);
-      const low = stem.toLowerCase();
+      const word = tok.text.replace(/['’]s$/i, "");
+      const low = word.toLowerCase().replaceAll("’", "'");
       if (ignored.has(low) || added.has(low) || learned.has(low)) continue;
       if (lex && lex.has(low)) continue;
       if (ctxSet.has(low)) continue;
       if (CONTRACTIONS.has(low)) continue;
       if (english.has(low)) continue;
-      issues.push({ start: tok.start, end: tok.end, word: tok.text });
+      issues.push({ start: tok.start, end: tok.start + word.length, word });
     }
     return issues;
   }
 
-  function edits1(word) {
-    const splits = [];
-    for (let i = 0; i <= word.length; i += 1) splits.push([word.slice(0, i), word.slice(i)]);
-    const out = new Set();
-    for (const [a, b] of splits) {
-      if (b) out.add(a + b.slice(1));
-      if (b.length > 1) out.add(a + b[1] + b[0] + b.slice(2));
-      if (b) {
-        for (const c of LETTERS) out.add(a + c + b.slice(1));
-      }
-      for (const c of LETTERS) out.add(a + c + b);
+  // Only branch at a mismatch, at most twice. Scanning actual words avoids
+  // generating hundreds of thousands of two-edit strings on the UI thread.
+  function distance(a, b, i, j, left) {
+    const gap = (a.length - i) - (b.length - j);
+    if (Math.abs(gap) > left) return Infinity;
+    while (i < a.length && a[i] === b[j]) { i++; j++; }
+    if (i === a.length || j === b.length) return Math.abs(gap);
+    if (!left) return Infinity;
+    let best = Infinity;
+    if (Math.abs(gap) < left) {
+      if (a[i] === b[j + 1] && a[i + 1] === b[j]) best = distance(a, b, i + 2, j + 2, left - 1);
+      best = Math.min(best, distance(a, b, i + 1, j + 1, left - 1));
     }
-    return out;
+    if (gap >= 0) best = Math.min(best, distance(a, b, i + 1, j, left - 1));
+    if (gap <= 0) best = Math.min(best, distance(a, b, i, j + 1, left - 1));
+    return 1 + best;
   }
 
-  function suggest(word) {
-    const low = String(word || "").toLowerCase();
-    const english = englishSet || new Set();
-    const lex = root.FuseComposerLexicon;
-    const pool = (w) => english.has(w) || (lex && lex.has(w)) || added.has(w) || sessionLearned.has(w);
-    const hits = [];
-    const seen = new Set();
-    const consider = (w, dist) => {
-      if (!w || seen.has(w) || !pool(w) || w === low) return;
-      seen.add(w);
-      const lexHit = lex && lex.has(w) ? 0 : 1;
-      hits.push({ w, dist, lexHit });
-    };
-    for (const w of edits1(low)) consider(w, 1);
-    hits.sort((a, b) => a.lexHit - b.lexHit || a.dist - b.dist || a.w.length - b.w.length || a.w.localeCompare(b.w));
-    if (hits.length < 3) {
-      const start = Date.now();
-      for (const e1 of edits1(low)) {
-        if (Date.now() - start > 8) break;
-        for (const w of edits1(e1)) consider(w, 2);
+  // The word list has no frequencies. Prefer swapped letters, missing
+  // apostrophes and doubled letters to an arbitrary substitution or deletion.
+  function rank(a, b) {
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    let suffix = 0;
+    while (suffix + i < Math.min(a.length, b.length) && a.at(-1 - suffix) === b.at(-1 - suffix)) suffix++;
+    const swap = a[i] === b[i + 1] && a[i + 1] === b[i];
+    const longer = a.length > b.length ? a : b;
+    const duplicate = a.length !== b.length && i > 0 && longer[i] === longer[i - 1];
+    return (swap ? 10 : b[i] === "'" ? 9 : duplicate ? 7 : 0)
+      + (i ? 2 : 0) + (suffix ? 2 : 0) + i + suffix + (b.length >= a.length ? 1 : 0);
+  }
+
+  function suggest(word, english = englishSet) {
+    const low = word.toLowerCase().replaceAll("’", "'");
+    const hits = new Map();
+    let limit = low.length < 5 ? 1 : 2;
+    for (const words of [added, CONTRACTIONS, root.FuseComposerLexicon?.WORDS, english]) {
+      if (!words) continue;
+      for (const w of words) {
+        if (Math.abs(w.length - low.length) > limit || w === low) continue;
+        const d = distance(low, w, 0, 0, limit);
+        if (d > limit || !isLatinWord(w)) continue;
+        if (d < limit) { limit = d; hits.clear(); }
+        hits.set(w, rank(low, w));
       }
-      hits.sort((a, b) => a.lexHit - b.lexHit || a.dist - b.dist || a.w.length - b.w.length || a.w.localeCompare(b.w));
     }
-    return hits.slice(0, 5).map((h) => preserveCase(word, h.w));
+    // Don't fill the menu with weak alternatives to a clear match.
+    const best = Math.max(...hits.values());
+    return [...hits.keys()].filter((w) => hits.get(w) >= best - 4)
+      .sort((a, b) => hits.get(b) - hits.get(a) || a.localeCompare(b))
+      .slice(0, 4).map((w) => preserveCase(word, word.includes("’") ? w.replace("'", "’") : w));
   }
 
   function preserveCase(orig, next) {
     if (orig === orig.toUpperCase()) return next.toUpperCase();
     if (orig[0] === orig[0].toUpperCase()) return next[0].toUpperCase() + next.slice(1);
     return next;
-  }
-
-  function escapeHtml(value) {
-    return escapeText(value);
   }
 
   function prefs() {
@@ -600,30 +615,20 @@
       root.cancelAnimationFrame(paintFrame);
       paintFrame = 0;
     }
-    // Not shown (the code-block fields stand in for the field): drawn once it is.
-    if (env.hidden && env.hidden()) return;
+    const prose = env.proseFields?.();
+    if (prose) {
+      prose.forEach(env.paintProse);
+      return;
+    }
     const mirror = env.mirror;
     const text = env.input.value;
     lastPainted = text;
     // Marks found on older text are kept only where their word still is.
-    const issues = prefs().spell ? lastIssues.filter((iss) => text.slice(iss.start, iss.end) === iss.word) : [];
-    let html = "";
-    let styled = false;
-    let parts = null;
-    // An IME's unfinished text is in the field only: show the field itself.
-    if (text && env.markup && !composing) ({ html, styled, parts } = env.markup(text, issues));
-    else if (text && issues.length) {
-      let pos = 0;
-      for (const iss of issues) {
-        html += escapeHtml(text.slice(pos, iss.start));
-        html += `<span class="chat-misspell" data-i="${iss.start}:${iss.end}">${escapeHtml(text.slice(iss.start, iss.end))}</span>`;
-        pos = iss.end;
-      }
-      html += escapeHtml(text.slice(pos));
-    }
-    fillMirror(mirror, !html ? [] : parts || [html]);
+    const issues = main.issues.filter((iss) => text.slice(iss.start, iss.end) === iss.word);
+    const { parts, styled } = text && !composing ? env.markup(text, issues) : { parts: [], styled: false };
+    fillMirror(mirror, parts);
     if (typeof env.onStyled === "function") env.onStyled(styled);
-    if (html) syncMetrics();
+    if (parts.length) syncMetrics();
   }
 
   function schedulePaint() {
@@ -634,215 +639,252 @@
     });
   }
 
+  // Each prose textarea has its own mirror and local character offsets. Code
+  // and language fields never participate, even in a very large paste.
+  function fields() {
+    return env.proseFields?.() || [main];
+  }
+
   function refresh() {
-    if (!env || !env.input) return;
-    if (!prefs().spell || composing || !env.input.offsetParent) {
-      lastIssues = [];
-      lastText = env.input.value;
-      schedulePaint();
-      return;
-    }
+    if (!env || composing) return;
+    root.clearTimeout(checkTimer);
+    checkTimer = 0;
+    const active = prefs().spell;
     const text = env.input.value;
-    lastText = text;
-    // Text that arrived without typing (a restored draft) needs the dictionary too.
-    if (text) startDictLoad();
-    const caret = env.input.selectionStart;
-    if (text.length > 20000) {
-      const head = text.slice(0, 1000);
-      const tail = text.slice(-8000);
-      // Full-text check on last 8k + first 1k: map issues from tail.
-      const headIssues = check(head, {
-        caret: caret <= 1000 ? caret : -1,
-        composing: false,
-        learned: sessionLearned,
-        context: env.getContext ? env.getContext() : null,
-      });
-      const tailStart = text.length - 8000;
-      const tailIssues = check(tail, {
-        caret: caret >= tailStart ? caret - tailStart : -1,
-        composing: false,
-        learned: sessionLearned,
-        context: env.getContext ? env.getContext() : null,
-      }).map((iss) => ({ start: iss.start + tailStart, end: iss.end + tailStart, word: iss.word }));
-      lastIssues = headIssues.concat(tailIssues);
-    } else {
-      lastIssues = check(text, {
-        caret,
-        composing: false,
-        learned: sessionLearned,
-        context: env.getContext ? env.getContext() : null,
-      });
+    if (text && active) startDictLoad();
+    const contextSet = active && text && englishSet ? contextWords(env.getContext?.()) : null;
+    const prose = fields();
+    for (const field of prose) {
+      const value = field.el.value;
+      if (!active || !value || !field.el.offsetParent) field.issues = [];
+      else if (value.length <= 20000) field.issues = check(value, { contextSet });
+      else {
+        const offset = value.length - 8000;
+        field.issues = check(value.slice(0, 1000), { contextSet }).concat(
+          check(value.slice(offset), { contextSet }).map(({ word, start, end }) => ({ word, start: start + offset, end: end + offset }))
+        );
+      }
     }
+    if (menu && (!prose.includes(menu.field) || !menu.field.issues.some((i) => sameIssue(i, menu.issue)))) close();
     if (debug) {
-      try {
-        console.info("composer-spell", {
-          dictStatus: dictState,
-          tokens: tokenize(text).length,
-          skipped: tokenize(text).filter((t) => t.kind === "skip").length,
-          issues: lastIssues.length,
-        });
-      } catch (_) {}
+      const tokens = tokenize(text);
+      console.info("composer-spell", {
+        dictStatus: dictState, tokens: tokens.length,
+        skipped: tokens.filter((t) => t.kind === "skip").length,
+        issues: prose.reduce((n, field) => n + field.issues.length, 0),
+      });
     }
     schedulePaint();
   }
 
   function debounceCheck() {
+    close();
     schedulePaint();
     root.clearTimeout(checkTimer);
-    const text = env && env.input ? env.input.value : "";
-    const delay = text.length > 4000 ? 400 : 200;
-    checkTimer = root.setTimeout(refresh, delay);
+    // After a pause check even the final word, without requiring a space.
+    checkTimer = root.setTimeout(refresh, /[a-z]$/i.test(env.input.value) ? 550 : 200);
   }
 
-  function issueAtCaret() {
-    if (!env || !env.input) return null;
-    const caret = env.input.selectionStart;
-    if (caret !== env.input.selectionEnd) return null;
-    return lastIssues.find((iss) => caret >= iss.start && caret <= iss.end) || null;
+  function valueChanged() {
+    if (!env) return;
+    debounceCheck();
+    paint();
   }
 
-  function hidePopover() {
-    popIssue = null;
-    popSuggestions = [];
-    popIndex = 0;
-    if (env && env.input) {
-      env.input.removeAttribute("aria-activedescendant");
-      if (hintOverridden) {
-        env.input.setAttribute("enterkeyhint", prevEnterKeyHint || "send");
-        hintOverridden = false;
-      }
-    }
-    if (env && env.popover) {
-      env.popover.hidden = true;
-      env.popover.innerHTML = "";
-    }
-  }
-
-  function isOpen() {
-    return Boolean(env && env.popover && !env.popover.hidden && popIssue);
-  }
-
-  function placePopover(issue) {
-    const pop = env.popover;
-    if (!pop || !env.mirror) return;
-    const span = env.mirror.querySelector(`[data-i="${issue.start}:${issue.end}"]`);
-    const rect = span ? span.getBoundingClientRect() : env.input.getBoundingClientRect();
-    const vv = root.visualViewport;
-    const vh = (vv && vv.height) || root.innerHeight || 800;
-    pop.hidden = false;
-    const box = pop.getBoundingClientRect();
-    let top = rect.bottom + 6;
-    if (top + box.height > vh - 8) top = Math.max(8, rect.top - box.height - 6);
-    let left = rect.left;
-    const maxLeft = (root.innerWidth || 800) - box.width - 8;
-    if (left > maxLeft) left = Math.max(8, maxLeft);
-    pop.style.left = Math.round(left) + "px";
-    pop.style.top = Math.round(top) + "px";
-  }
-
-  // Suggestions, then Ignore and Add to dictionary: one list the arrow keys
-  // walk while focus stays in the textarea (aria-activedescendant).
-  function popChoices() {
-    return popSuggestions.map((word) => ({ label: word, run: () => applyCorrection(popIssue, word) }))
-      .concat([
-        { label: "Ignore", attr: "data-spell-ignore", run: () => ignore(popIssue.word) },
-        { label: "Add to dictionary", attr: "data-spell-add", run: () => add(popIssue.word) },
-      ]);
-  }
-
-  function renderPopover() {
-    const pop = env && env.popover;
-    if (!pop || !popIssue) return;
-    pop.innerHTML = "";
-    const actions = document.createElement("div");
-    actions.className = "chat-spell-pop-actions";
-    actions.setAttribute("role", "group");
-    actions.setAttribute("aria-label", "Actions");
-    popChoices().forEach((choice, index) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.id = "chat-spell-opt-" + index;
-      btn.tabIndex = -1;
-      btn.setAttribute("role", "option");
-      btn.setAttribute("aria-selected", String(index === popIndex));
-      if (choice.attr) btn.setAttribute(choice.attr, "");
-      btn.className = index === popIndex ? "is-active" : "";
-      btn.textContent = choice.label;
-      btn.addEventListener("mousedown", (event) => event.preventDefault());
-      btn.addEventListener("click", choice.run);
-      (choice.attr ? actions : pop).appendChild(btn);
-    });
-    pop.appendChild(actions);
-    if (env.input) env.input.setAttribute("aria-activedescendant", "chat-spell-opt-" + popIndex);
-    placePopover(popIssue);
-  }
-
-  function openAtCaret() {
-    if (!env || !env.input || composing || !prefs().spell) return;
-    if (env.input.selectionStart !== env.input.selectionEnd) return;
-    openIssue(issueAtCaret());
-  }
-
-  function openIssue(issue) {
-    if (!issue) return;
-    popIssue = issue;
-    popSuggestions = suggest(issue.word);
-    popIndex = 0;
-    if (env.input) {
-      if (!hintOverridden) {
-        prevEnterKeyHint = env.input.getAttribute("enterkeyhint");
-        hintOverridden = true;
-      }
-      env.input.setAttribute("enterkeyhint", "enter");
-    }
-    renderPopover();
-  }
-
-  function applyCorrection(issue, replacement) {
-    if (!env || !env.input || composing || !issue) return;
-    const value = env.input.value;
-    if (value.slice(issue.start, issue.end) !== issue.word) {
-      hidePopover();
-      return;
-    }
-    env.input.setRangeText(replacement, issue.start, issue.end, "end");
-    hidePopover();
-    if (typeof env.onChange === "function") env.onChange();
-    refresh();
-  }
-
-  function ignore(word) {
-    ignored.add(String(word || "").toLowerCase());
-    hidePopover();
-    refresh();
-  }
-
-  function add(word) {
-    const low = String(word || "").toLowerCase();
-    if (/^[a-z][a-z']{0,31}$/.test(low)) {
-      added.add(low);
-      persistAdded();
-    }
-    hidePopover();
-    refresh();
-  }
-
-  function accept() {
-    if (!isOpen()) return;
-    const choice = popChoices()[popIndex];
-    if (choice) choice.run();
-    else hidePopover();
-  }
-
-  function move(delta) {
-    if (!isOpen()) return;
-    const count = popSuggestions.length + 2;
-    popIndex = (popIndex + delta + count) % count;
-    renderPopover();
+  function sameIssue(a, b) {
+    return a.start === b.start && a.end === b.end && a.word === b.word;
   }
 
   function close() {
-    hidePopover();
+    if (!menu) return;
+    const { el } = menu.field;
+    menu.span.classList.remove("is-target");
+    el.removeAttribute("aria-controls");
+    el.removeAttribute("aria-activedescendant");
+    el.setAttribute("enterkeyhint", "send");
+    env.popover.hidden = true;
+    env.popover.replaceChildren();
+    menu = null;
+  }
+
+  function placePopover(rect) {
+    const pop = env.popover;
+    const vv = root.visualViewport;
+    const x = (vv?.offsetLeft || 0) + 8;
+    const y = (vv?.offsetTop || 0) + 8;
+    const width = (vv?.width || root.innerWidth) - 16;
+    const height = (vv?.height || root.innerHeight) - 16;
+    const gap = 5;
+    const above = rect.top - y - gap;
+    const below = y + height - rect.bottom - gap;
+    pop.style.maxWidth = width + "px";
+    pop.style.maxHeight = Math.max(above, below) + "px";
+    pop.style.left = "0px";
+    pop.style.top = "0px";
+    pop.style.transformOrigin = "top left";
+    pop.hidden = false;
+    pop.scrollTop = 0;
+    // A transformed dock can be the fixed positioning origin, not the page.
+    const origin = pop.getBoundingClientRect();
+    // Align the replacement text with the typo. Use the unscaled size even
+    // during the menu's opening animation.
+    const left = Math.max(x, Math.min(rect.left - 14, x + width - pop.offsetWidth));
+    // Expanding the quick fix must not flip the menu across the word.
+    const up = above > below;
+    const top = up ? rect.top - gap - pop.offsetHeight : rect.bottom + gap;
+    pop.style.left = Math.round(left - origin.left) + "px";
+    pop.style.top = Math.round(Math.max(y, Math.min(top, y + height - pop.offsetHeight)) - origin.top) + "px";
+    pop.style.transformOrigin = `${rect.left - left}px ${up ? "bottom" : "top"}`;
+  }
+
+  function highlight(index, scroll = false) {
+    const { buttons, field } = menu;
+    menu.index = index;
+    buttons.forEach((btn, i) => btn.setAttribute("aria-selected", String(i === index)));
+    const active = buttons[index];
+    if (active) field.el.setAttribute("aria-activedescendant", active.id);
+    else field.el.removeAttribute("aria-activedescendant");
+    if (scroll) active.scrollIntoView({ block: "nearest" });
+  }
+
+  function choose(action, label) {
+    const { field: { el }, issue, value } = menu;
+    close();
+    if (composing || el.disabled || el.readOnly || !el.isConnected || el.value !== value) return;
+    const { word, start, end } = issue;
+    const low = word.toLowerCase().replaceAll("’", "'");
+    el.focus({ preventScroll: true });
+    if (action === "ignore") ignored.add(low);
+    else if (action === "add") addWord(low);
+    else {
+      el.setSelectionRange(start, end);
+      if (action === "select") return;
+      // Like a typed edit: keep native Undo and notify drafts, prompt fields,
+      // the context meter and (for a prose segment) the whole-message field.
+      if (!document.execCommand?.("insertText", false, label) && el.value === value) {
+        el.setRangeText(label, start, end, "end");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+    refresh();
+  }
+
+  function openIssue(field, issue, span, rect, trigger) {
+    const pop = env.popover;
+    const { el } = field;
+    if (!pop || !rect || el.disabled || el.readOnly || el.value.slice(issue.start, issue.end) !== issue.word) return;
+    close();
+    env.closeSlash?.();
+    el.focus({ preventScroll: true });
+    const buttons = [];
+    menu = { field, issue, span, buttons, value: el.value };
+    span.classList.add("is-target");
+    el.setAttribute("enterkeyhint", "enter");
+    el.setAttribute("aria-controls", pop.id);
+    const words = suggest(issue.word);
+    const title = words.length ? "Spelling" : "No suggestions";
+    pop.setAttribute("aria-label", `${title} for ${issue.word}`);
+    const option = (label, action = "replace", hint = "") => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "chat-spell-opt-" + buttons.length;
+      btn.tabIndex = -1;
+      btn.setAttribute("role", "option");
+      btn.setAttribute("data-spell-" + action, "");
+      if (action === "more") btn.setAttribute("aria-label", label);
+      else btn.textContent = label;
+      if (hint) btn.setAttribute("aria-description", hint);
+      const index = buttons.push(btn) - 1;
+      btn.addEventListener("pointermove", (e) => {
+        if (e.pointerType === "mouse" && menu?.buttons[index] === btn && menu.index !== index) highlight(index);
+      });
+      btn.addEventListener("pointerleave", (e) => {
+        if (e.pointerType === "mouse" && menu?.buttons[index] === btn && menu.index === index) highlight(-1);
+      });
+      btn.addEventListener("click", (e) => {
+        if (menu?.buttons[index] !== btn) return;
+        if (action === "more") show(false, e.detail === 0);
+        else choose(action, label);
+      });
+      pop.append(btn);
+    };
+    // A primary click offers one quick fix. More, right-click and Alt+Enter
+    // share the full menu, without moving focus or searching a second time.
+    function show(quick, keyboard) {
+      pop.replaceChildren();
+      buttons.length = 0;
+      pop.classList.toggle("is-quick", quick);
+      if (quick) {
+        option(words[0]);
+        option("More spelling options", "more");
+      } else {
+        if (words.length) words.forEach((word) => option(word));
+        else {
+          const note = document.createElement("div");
+          note.className = "chat-spell-empty";
+          note.textContent = "No suggestions";
+          pop.append(note);
+          option("Select word", "select", "Select to retype the word");
+        }
+        option("Ignore", "ignore", "Ignore this spelling until you reload");
+        option("Add to dictionary", "add", "Remember this spelling on this device");
+      }
+      highlight(keyboard ? 0 : -1);
+      placePopover(rect);
+    }
+    show(trigger === "click" && words.length > 0, trigger === "keyboard");
+  }
+
+  function openAtCaret() {
+    if (!env || composing || !prefs().spell) return;
+    const field = fields().find((f) => f.el === document.activeElement);
+    if (!field || field.el.selectionStart !== field.el.selectionEnd) return;
+    if (checkTimer) refresh();
+    if (paintFrame) paint();
+    const caret = field.el.selectionStart;
+    const issue = field.issues?.find((i) => caret >= i.start && caret <= i.end);
+    if (!issue) return;
+    const span = field.mirror.querySelector(`[data-i="${issue.start}:${issue.end}"]`);
+    if (span) openIssue(field, issue, span, span.getBoundingClientRect(), "keyboard");
+  }
+
+  function openAtPointer(event) {
+    if (composing || !prefs().spell || event.shiftKey || event.detail > 1) return;
+    const field = fields().find((f) => f.el === event.target);
+    if (!field || field.el.selectionStart !== field.el.selectionEnd) return;
+    // Hit the actual line fragment, not the caret: clicking empty space at
+    // the end of a line also puts the caret at the end of its last word.
+    for (const span of field.mirror.querySelectorAll(".chat-misspell")) {
+      for (const rect of span.getClientRects()) {
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top - 2 || event.clientY > rect.bottom + 3) continue;
+        const issue = field.issues?.find((i) => span.dataset.i === `${i.start}:${i.end}`);
+        if (!issue) return;
+        openIssue(field, issue, span, rect, event.type);
+        if (menu) event.preventDefault();
+        return;
+      }
+    }
+  }
+
+  function handleKey(event) {
+    const key = event.key;
+    if (key === "Enter" && event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      openAtCaret();
+      return true;
+    }
+    if (!menu) return false;
+    if (event.shiftKey || !["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(key)) {
+      if (!["Shift", "Alt", "Control", "Meta"].includes(key)) close();
+      return false;
+    }
+    event.preventDefault();
+    const { buttons, index } = menu;
+    if (key === "Escape") close();
+    else if (key === "Enter" || key === "Tab") buttons[Math.max(0, index)].click();
+    else if (key === "ArrowDown") highlight((index + 1) % buttons.length, true);
+    else highlight(index <= 0 ? buttons.length - 1 : index - 1, true);
+    return true;
   }
 
   function learnFromSent(text) {
@@ -852,16 +894,18 @@
       unlearned.push(text);
       return;
     }
-    const issues = new Set(check(text, { ready: true, caret: -1, learned: sessionLearned }).map((i) => i.word.toLowerCase()));
-    for (const tok of tokenize(text)) {
-      if (tok.kind !== "word") continue;
-      const low = tok.text.toLowerCase();
-      if (issues.has(low) && sessionLearned.size < 500) sessionLearned.add(low);
+    // Sending one typo must not teach it as a correction. Only suppress a
+    // term repeated in distinct messages, and only within this conversation.
+    const words = new Set(check(text).map((i) => i.word.toLowerCase().replaceAll("’", "'")));
+    for (const word of words) {
+      if (seenOnce.has(word)) sessionLearned.add(word);
+      else if (seenOnce.size < 500) seenOnce.add(word);
     }
   }
 
   function rebuildLearned(prompts) {
-    sessionLearned = new Set();
+    sessionLearned.clear();
+    seenOnce.clear();
     unlearned = [];
     (prompts || []).forEach((p) => learnFromSent(p));
   }
@@ -911,9 +955,11 @@
   async function loadEnglish() {
     try {
       const db = await idbOpen();
-      const cached = await idbGet(db, "en-US:" + DICT_VER);
-      if (cached instanceof Uint8Array && cached.length) return decodeWords(cached);
-      if (cached instanceof ArrayBuffer && cached.byteLength) return decodeWords(new Uint8Array(cached));
+      const cached = await idbGet(db, "en-US:" + DICT_VER).finally(() => db.close());
+      if (cached instanceof Uint8Array || cached instanceof ArrayBuffer) {
+        const words = await decodeWords(cached);
+        if (words.size >= 1000) return words;
+      }
     } catch (_) {}
     const res = await fetch(DICT_URL, { credentials: "same-origin" });
     if (!res.ok) throw new Error("dict http " + res.status);
@@ -925,11 +971,13 @@
         new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))
       ).arrayBuffer());
     }
+    const words = await decodeWords(buf);
+    if (words.size < 1000) throw new Error("incomplete dictionary");
     try {
       const db = await idbOpen();
-      await idbPut(db, "en-US:" + DICT_VER, buf);
+      await idbPut(db, "en-US:" + DICT_VER, buf).finally(() => db.close());
     } catch (_) {}
-    return decodeWords(buf);
+    return words;
   }
 
   function startDictLoad(force = false) {
@@ -943,19 +991,16 @@
       dictState = "failed";
       dictFailedAt = Date.now();
       englishSet = null;
-      lastIssues = [];
-      schedulePaint();
+      refresh();
     };
     const timer = root.setTimeout(fail, 8000);
     loadEnglish().then((set) => {
       root.clearTimeout(timer);
       if (attempt !== dictAttempt) return;
-      if (set && set.size >= 1000) {
-        englishSet = set;
-        dictState = "ready";
-        unlearned.splice(0).forEach((text) => learnFromSent(text));
-        refresh();
-      } else fail();
+      englishSet = set;
+      dictState = "ready";
+      unlearned.splice(0).forEach((text) => learnFromSent(text));
+      refresh();
     }).catch(() => {
       root.clearTimeout(timer);
       fail();
@@ -973,8 +1018,9 @@
 
   function bindInput() {
     const input = env.input;
-    // The dictionary (260 KB, a 100k-word Set) loads when typing starts, not
-    // with the page. Not on focus: Desktop focuses the field on load.
+    const compose = env.compose || input;
+    // The dictionary loads on the first text, not on focus (Desktop focuses
+    // the empty field on load). A restored draft is text too.
     input.addEventListener("input", () => { if (input.value) startDictLoad(); });
     input.addEventListener("scroll", () => {
       if (metricsFrame) return;
@@ -983,59 +1029,45 @@
         syncMetrics();
       });
     });
-    input.addEventListener("compositionstart", () => {
+    compose.addEventListener("compositionstart", () => {
       composing = true;
-      hidePopover();
+      close();
       paint();
     });
-    input.addEventListener("compositionend", () => {
+    compose.addEventListener("compositionend", () => {
       composing = false;
-      paint();
       refresh();
+      paint();
     });
-    // A change no input event announced (a value set by script) still repaints.
-    const catchUp = () => { if (lastPainted !== input.value) paint(); };
-    input.addEventListener("keyup", () => { if (lastPainted !== input.value) schedulePaint(); });
-    input.addEventListener("focus", catchUp);
-    input.addEventListener("click", () => {
-      if (composing) return;
-      if (input.selectionStart !== input.selectionEnd) return;
-      openAtCaret();
-    });
-    // Right-click on an underlined word offers the same corrections; anywhere
-    // else, and on a selection, it keeps the browser's (or Fuse Desktop's)
-    // Cut/Copy/Paste menu.
-    input.addEventListener("contextmenu", (event) => {
-      if (composing || !prefs().spell || !env.mirror || input.selectionStart !== input.selectionEnd) return;
-      const hit = (rect) => event.clientX >= rect.left && event.clientX <= rect.right
-        && event.clientY >= rect.top && event.clientY <= rect.bottom;
-      const span = [...env.mirror.querySelectorAll(".chat-misspell")]
-        .find((el) => [...el.getClientRects()].some(hit));
-      const issue = span && lastIssues.find((iss) => span.dataset.i === iss.start + ":" + iss.end);
-      if (!issue) return;
-      event.preventDefault();
-      openIssue(issue);
-    });
+    input.addEventListener("focus", () => { if (lastPainted !== input.value) paint(); });
+    compose.addEventListener("click", openAtPointer);
+    compose.addEventListener("contextmenu", openAtPointer);
+    compose.addEventListener("scroll", close, true);
+    compose.addEventListener("focusout", close);
+    if (env.popover) {
+      env.popover.addEventListener("mousedown", (e) => e.preventDefault());
+      document.addEventListener("pointerdown", (e) => {
+        if (menu && !env.popover.contains(e.target)) close();
+      }, true);
+      root.addEventListener("resize", close);
+      root.visualViewport?.addEventListener("resize", close);
+    }
   }
 
   function mount(next) {
     env = next || null;
     if (!env || !env.input) return;
+    main = { el: env.input, mirror: env.mirror, issues: [] };
     bindInput();
     metricsCopied = false;
     syncMetrics();
-  }
-
-  function dispose() {
-    hidePopover();
-    root.clearTimeout(checkTimer);
-    env = null;
-    lastIssues = [];
+    if (env.input.value) refresh();
   }
 
   root.FuseComposerSpell = {
     tokenize,
     check,
+    suggest,
     isCamel,
     isPascalInterior,
     isInteriorCapital,
@@ -1046,16 +1078,11 @@
     mount,
     syncMetrics,
     refresh,
-    paintNow: paint,
+    valueChanged,
     debounceCheck,
-    dispose,
-    applyCorrection,
-    ignore,
-    add,
-    isOpen,
+    isOpen: () => Boolean(menu),
     close,
-    accept,
-    move,
+    handleKey,
     openAtCaret,
     dictStatus() { return dictState; },
     learnFromSent,

@@ -1451,13 +1451,13 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
       }
     }
 
-    const spellOpen = window.FuseComposerSpell && FuseComposerSpell.isOpen();
+    if (window.FuseComposerSpell?.handleKey(event)) return;
     const slashOpen = S.slashMenu && !S.slashMenu.hidden;
     const extraOpen = composer.extraPaletteOpen();
     const slashItems = slashOpen && S.slashKind === "slash" ? composer.filteredSlash() : S.paletteItems;
 
     // Dispatch local commands ahead of the slash menu and send queue.
-    if (event.key === "Enter" && !event.shiftKey && !event.altKey && !spellOpen) {
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
       const local = turns.parseSlashCommand(S.input.value);
       if (local && turns.LOCAL_SLASH.has(local.name)) {
         event.preventDefault();
@@ -1468,26 +1468,8 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     }
 
     if (event.key === "Enter" && event.shiftKey) {
-      if (spellOpen) FuseComposerSpell.close();
-      else if (extraOpen) composer.closeSlash();
+      if (extraOpen) composer.closeSlash();
       return;
-    }
-
-    if (spellOpen) {
-      if (["ArrowDown", "ArrowUp", "Tab", "Enter", "Escape"].includes(event.key)) {
-        event.preventDefault();
-        if (event.key === "Escape") FuseComposerSpell.close();
-        else if (event.key === "Enter" || event.key === "Tab") FuseComposerSpell.accept();
-        else FuseComposerSpell.move(event.key === "ArrowDown" ? 1 : -1);
-        if (!FuseComposerSpell.isOpen()) composer.restoreEnterKeyHint();
-        composer.syncComposerAria();
-        return;
-      }
-      if (composer.isComposerPrintable(event) || event.key === "Backspace" || event.key === "Delete") {
-        FuseComposerSpell.close();
-        composer.restoreEnterKeyHint();
-        composer.syncComposerAria();
-      }
     }
 
     if (slashOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -1544,14 +1526,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
       return;
     }
 
-    if (event.key === "Enter" && event.altKey && !event.shiftKey) {
-      event.preventDefault();
-      if (window.FuseComposerSpell) FuseComposerSpell.openAtCaret();
-      composer.syncComposerAria();
-      return;
-    }
-
-    if (event.key === "ArrowUp" && !S.input.value && !slashOpen && !spellOpen) {
+    if (event.key === "ArrowUp" && !S.input.value && !slashOpen) {
       event.preventDefault();
       composer.openHistoryPeek();
       return;
@@ -2345,12 +2320,6 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     document.addEventListener("click", (event) => {
     const t = event.target;
     if (t.closest && t.closest("[data-chat-send], .chat-send, [data-chat-stash]")) return;
-    if (window.FuseComposerSpell && FuseComposerSpell.isOpen() &&
-        S.spellPop && !S.spellPop.contains(t) && !t.closest?.("[data-chat-compose]")) {
-      FuseComposerSpell.close();
-      composer.restoreEnterKeyHint();
-      composer.syncComposerAria();
-    }
     if (S.slashMenu && !S.slashMenu.hidden && !S.slashMenu.contains(t) && !t.closest?.("[data-chat-compose]") &&
         !(S.spellPop && S.spellPop.contains(t))) composer.closeSlash();
     if (S.rewindPanel && !S.rewindPanel.hidden && !S.rewindPanel.contains(event.target)) turns.closeRewind();
@@ -2381,8 +2350,6 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
       let closed = true;
       if (window.FuseComposerSpell && FuseComposerSpell.isOpen()) {
         FuseComposerSpell.close();
-        composer.restoreEnterKeyHint();
-        composer.syncComposerAria();
       } else if (S.pop) overlays.closePop();
       else if (S.contextPop && !S.contextPop.hidden) {
         context.closeContextPop();
@@ -2440,7 +2407,10 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
       getContext: composer.getComposerContext,
       markup: marksHtml,
       patch: patchHtml,
-      hidden: () => S.composeMirror.parentElement.classList.contains("is-blocks"),
+      compose: S.composeMirror.parentElement,
+      proseFields: composer.proseFields,
+      paintProse: composer.paintProse,
+      closeSlash: composer.closeSlash,
       // Styled text shows from the mirror; the field keeps only its caret.
       onStyled(styled) {
         const compose = S.composeMirror.parentElement;
@@ -2449,12 +2419,6 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
         compose.classList.toggle("is-styled", styled);
         compose.classList.toggle("is-oblique", styled && styledInk.oblique);
         S.composeMirror.style.color = styled ? styledInk.color : "";
-      },
-      onChange() {
-        S.drafts.set(draftKey(), S.input.value);
-        composer.resizeInput();
-        composer.syncComposer();
-        composer.syncEmptyComposer();
       },
     });
   }

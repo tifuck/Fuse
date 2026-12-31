@@ -125,13 +125,9 @@ export function createSlash(ctx) {
 
     function syncComposerAria() {
     if (!S.input) return;
-    const spellOpen = window.FuseComposerSpell && FuseComposerSpell.isOpen();
-    const palOpen = S.slashMenu && !S.slashMenu.hidden;
-    // Focus stays in the textarea, so the highlighted option is named by its
-    // aria-activedescendant (the spell popover sets its own).
-    if (spellOpen) {
-      S.input.setAttribute("aria-controls", "chat-spell-pop");
-    } else if (palOpen) {
+    // The spelling menu owns the focused field while open.
+    if (window.FuseComposerSpell?.isOpen()) return;
+    if (S.slashMenu && !S.slashMenu.hidden) {
       S.input.setAttribute("aria-autocomplete", "list");
       S.input.setAttribute("aria-controls", "chat-slash-list");
       if (S.slashActiveId) S.input.setAttribute("aria-activedescendant", S.slashActiveId);
@@ -580,7 +576,6 @@ export function createSlash(ctx) {
     skillInvokeFromText,
     slashQuery,
     stashPrompt,
-    syncComposerAria,
     composerPrefs,
   };
 }

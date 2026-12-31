@@ -84,57 +84,81 @@
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-box textarea:focus { outline: none; border-color: transparent; }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-misspell {
-  background-image: linear-gradient(
-    135deg,
-    transparent 0 46%,
-    var(--spell, var(--fault)) 46% 58%,
-    transparent 58%
-  );
-  background-size: 7px 3px;
-  background-repeat: repeat-x;
-  background-position: 0 calc(100% - 1px);
+  text-decoration: underline wavy var(--spell, var(--fault)) 1px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 2px;
 }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-misspell.is-target { border-radius: 2px; background: color-mix(in srgb, var(--steel) 15%, transparent); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop {
   position: fixed;
   z-index: 20;
-  min-width: 11rem;
-  max-width: min(18rem, calc(100vw - 1.5rem));
-  padding: 0.3rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--dk-pop-shadow);
-}
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop[hidden] { display: none !important; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop button {
-  display: block;
-  width: 100%;
-  min-height: 2.15rem;
-  padding: 0.35rem 0.65rem;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
+  width: max-content;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--dk-pop-sheen), color-mix(in srgb, var(--dk-card) var(--dk-pop-a), transparent);
+  border: 1px solid var(--dk-pop-edge);
+  border-radius: 11px;
+  box-shadow: var(--dk-pop-rim), var(--dk-pop-shadow);
+  -webkit-backdrop-filter: var(--dk-pop-glass);
+  backdrop-filter: var(--dk-pop-glass);
+  font: 0.8125rem/1.4 var(--sans);
   color: var(--mist);
-  text-align: left;
-  font: 0.9rem var(--sans);
-  cursor: pointer;
-}
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop button:hover,
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop button.is-active {
-  background: var(--raise);
-}
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop-actions {
-  display: flex;
-  gap: 0.3rem;
-  margin-top: 0.25rem;
-  padding-top: 0.25rem;
-  border-top: 1px solid var(--line);
-}
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-spell-pop-actions button {
-  flex: 1;
-  min-height: 2.2rem;
-  color: var(--mute);
-  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+
+  &[hidden] { display: none; }
+  &:not(.is-quick) { min-width: min(11rem, calc(100vw - 16px)); }
+  & .chat-spell-empty { padding: 5px 9px; color: var(--mute); }
+  & button {
+    display: block;
+    width: 100%;
+    min-height: 1.875rem;
+    padding: 4px 9px;
+    border: 0;
+    border-radius: var(--dk-row-r);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  & [data-spell-replace] { font-weight: 600; }
+  & [data-spell-ignore] { position: relative; margin-top: 7px; }
+  & [data-spell-ignore]::before {
+    content: "";
+    position: absolute;
+    inset: -4px 4px auto;
+    border-top: 1px solid var(--line);
+  }
+  & button[aria-selected="true"], & button:active { background: var(--dk-hover); }
+  &.is-quick:not([hidden]) {
+    display: flex;
+    align-items: stretch;
+    padding: 3px;
+    & button { width: auto; min-width: 2rem; text-align: center; }
+    & [data-spell-more] {
+      display: grid;
+      place-items: center;
+      flex: none;
+      color: color-mix(in srgb, var(--mist) 60%, var(--mute));
+    }
+    & [data-spell-more]::after {
+      content: "";
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: -5px 0, 5px 0;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &:not([hidden]) { animation: chat-pop-in var(--dur-1) var(--ease-snap); }
+  }
+  @media (pointer: coarse) {
+    & button { min-height: 44px; font-size: 0.9375rem; }
+    &.is-quick:not([hidden]) button { min-width: 44px; }
+  }
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-box-bar {
   display: flex;

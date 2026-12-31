@@ -377,7 +377,7 @@ export function createLibrary(ctx) {
       picker.setHint(`“${firstBlank(S.input.value)}” is still blank. Fill it in, or send again to send it as is.`, "warn");
     }
     S.input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing) guard(event);
+      if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing && !window.FuseComposerSpell?.isOpen()) guard(event);
     }, true);
     S.form?.addEventListener("submit", guard, true);
 

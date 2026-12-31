@@ -466,7 +466,7 @@ function consoleActivityRows(entries, msg, live, blockLive = false) {
       }
       if (row.agents) {
         return { key: `agents-${row.agents[0].key}`, sig: row.agents.map(({ entry }) => callSig(entry.trace)).join(","),
-          html: () => deps.ccAgentsGroupHtml(row.agents, live, stepOpen) };
+          html: () => deps.ccAgentsGroupHtml(row.agents, live) };
       }
       // A script starts folded like any row, running or not: its line counts
       // its calls as they come, so it never opens and then folds by itself.
