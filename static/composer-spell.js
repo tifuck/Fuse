@@ -698,6 +698,7 @@
   function close() {
     if (!menu) return;
     const { el } = menu.field;
+    menu.span.classList.remove("is-target");
     el.removeAttribute("aria-controls");
     el.removeAttribute("aria-activedescendant");
     el.setAttribute("enterkeyhint", "send");
@@ -713,20 +714,27 @@
     const y = (vv?.offsetTop || 0) + 8;
     const width = (vv?.width || root.innerWidth) - 16;
     const height = (vv?.height || root.innerHeight) - 16;
-    const above = rect.top - y - 7;
-    const below = y + height - rect.bottom - 7;
+    const gap = 5;
+    const above = rect.top - y - gap;
+    const below = y + height - rect.bottom - gap;
     pop.style.maxWidth = width + "px";
     pop.style.maxHeight = Math.max(above, below) + "px";
     pop.style.left = "0px";
     pop.style.top = "0px";
+    pop.style.transformOrigin = "top left";
     pop.hidden = false;
     pop.scrollTop = 0;
     // A transformed dock can be the fixed positioning origin, not the page.
-    const box = pop.getBoundingClientRect();
-    const left = Math.max(x, Math.min(rect.left, x + width - box.width));
-    const top = above >= box.height ? rect.top - 7 - box.height : rect.bottom + 7;
-    pop.style.left = Math.round(left - box.left) + "px";
-    pop.style.top = Math.round(Math.max(y, Math.min(top, y + height - box.height)) - box.top) + "px";
+    const origin = pop.getBoundingClientRect();
+    // Align the replacement text with the typo. Use the unscaled size even
+    // during the menu's opening animation.
+    const left = Math.max(x, Math.min(rect.left - 14, x + width - pop.offsetWidth));
+    // Expanding the quick fix must not flip the menu across the word.
+    const up = above > below;
+    const top = up ? rect.top - gap - pop.offsetHeight : rect.bottom + gap;
+    pop.style.left = Math.round(left - origin.left) + "px";
+    pop.style.top = Math.round(Math.max(y, Math.min(top, y + height - pop.offsetHeight)) - origin.top) + "px";
+    pop.style.transformOrigin = `${rect.left - left}px ${up ? "bottom" : "top"}`;
   }
 
   function highlight(index, scroll = false) {
@@ -734,7 +742,8 @@
     menu.index = index;
     buttons.forEach((btn, i) => btn.setAttribute("aria-selected", String(i === index)));
     const active = buttons[index];
-    field.el.setAttribute("aria-activedescendant", active.id);
+    if (active) field.el.setAttribute("aria-activedescendant", active.id);
+    else field.el.removeAttribute("aria-activedescendant");
     if (scroll) active.scrollIntoView({ block: "nearest" });
   }
 
@@ -760,7 +769,7 @@
     refresh();
   }
 
-  function openIssue(field, issue, rect) {
+  function openIssue(field, issue, span, rect, trigger) {
     const pop = env.popover;
     const { el } = field;
     if (!pop || !rect || el.disabled || el.readOnly || el.value.slice(issue.start, issue.end) !== issue.word) return;
@@ -768,7 +777,8 @@
     env.closeSlash?.();
     el.focus({ preventScroll: true });
     const buttons = [];
-    menu = { field, issue, buttons, value: el.value };
+    menu = { field, issue, span, buttons, value: el.value };
+    span.classList.add("is-target");
     el.setAttribute("enterkeyhint", "enter");
     el.setAttribute("aria-controls", pop.id);
     const words = suggest(issue.word);
@@ -781,27 +791,48 @@
       btn.tabIndex = -1;
       btn.setAttribute("role", "option");
       btn.setAttribute("data-spell-" + action, "");
-      btn.textContent = label;
-      if (hint) btn.title = hint;
+      if (action === "more") btn.setAttribute("aria-label", label);
+      else btn.textContent = label;
+      if (hint) btn.setAttribute("aria-description", hint);
       const index = buttons.push(btn) - 1;
       btn.addEventListener("pointermove", (e) => {
-        if (e.pointerType === "mouse" && menu?.buttons === buttons && menu.index !== index) highlight(index);
+        if (e.pointerType === "mouse" && menu?.buttons[index] === btn && menu.index !== index) highlight(index);
       });
-      btn.addEventListener("click", () => { if (menu?.buttons === buttons) choose(action, label); });
+      btn.addEventListener("pointerleave", (e) => {
+        if (e.pointerType === "mouse" && menu?.buttons[index] === btn && menu.index === index) highlight(-1);
+      });
+      btn.addEventListener("click", (e) => {
+        if (menu?.buttons[index] !== btn) return;
+        if (action === "more") show(false, e.detail === 0);
+        else choose(action, label);
+      });
       pop.append(btn);
     };
-    if (words.length) words.forEach((word) => option(word));
-    else {
-      const note = document.createElement("div");
-      note.className = "chat-spell-empty";
-      note.textContent = `No suggestions for “${issue.word}”`;
-      pop.append(note);
-      option("Select word", "select", "Select to retype the word");
+    // A primary click offers one quick fix. More, right-click and Alt+Enter
+    // share the full menu, without moving focus or searching a second time.
+    function show(quick, keyboard) {
+      pop.replaceChildren();
+      buttons.length = 0;
+      pop.classList.toggle("is-quick", quick);
+      if (quick) {
+        option(words[0]);
+        option("More spelling options", "more");
+      } else {
+        if (words.length) words.forEach((word) => option(word));
+        else {
+          const note = document.createElement("div");
+          note.className = "chat-spell-empty";
+          note.textContent = "No suggestions";
+          pop.append(note);
+          option("Select word", "select", "Select to retype the word");
+        }
+        option("Ignore", "ignore", "Ignore this spelling until you reload");
+        option("Add to dictionary", "add", "Remember this spelling on this device");
+      }
+      highlight(keyboard ? 0 : -1);
+      placePopover(rect);
     }
-    option("Ignore", "ignore", "Ignore this spelling until you reload");
-    option("Add to dictionary", "add", "Remember this spelling on this device");
-    highlight(0);
-    placePopover(rect);
+    show(trigger === "click" && words.length > 0, trigger === "keyboard");
   }
 
   function openAtCaret() {
@@ -814,7 +845,7 @@
     const issue = field.issues?.find((i) => caret >= i.start && caret <= i.end);
     if (!issue) return;
     const span = field.mirror.querySelector(`[data-i="${issue.start}:${issue.end}"]`);
-    if (span) openIssue(field, issue, span.getBoundingClientRect());
+    if (span) openIssue(field, issue, span, span.getBoundingClientRect(), "keyboard");
   }
 
   function openAtPointer(event) {
@@ -828,7 +859,7 @@
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top - 2 || event.clientY > rect.bottom + 3) continue;
         const issue = field.issues?.find((i) => span.dataset.i === `${i.start}:${i.end}`);
         if (!issue) return;
-        openIssue(field, issue, rect);
+        openIssue(field, issue, span, rect, event.type);
         if (menu) event.preventDefault();
         return;
       }
@@ -850,8 +881,9 @@
     event.preventDefault();
     const { buttons, index } = menu;
     if (key === "Escape") close();
-    else if (key === "Enter" || key === "Tab") buttons[index].click();
-    else highlight((index + (key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length, true);
+    else if (key === "Enter" || key === "Tab") buttons[Math.max(0, index)].click();
+    else if (key === "ArrowDown") highlight((index + 1) % buttons.length, true);
+    else highlight(index <= 0 ? buttons.length - 1 : index - 1, true);
     return true;
   }
 
