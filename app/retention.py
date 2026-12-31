@@ -387,10 +387,14 @@ def prune_history(*, now: datetime | None = None) -> dict:
     counts = {"fires": 0, "jobs": 0, "orphan_jobs": 0, "terminals": 0, "orphan_runs": 0, "judge_verdicts": 0,
               "tool_stats_rolled": 0, "tool_stats_pruned": 0}
     # Stale and disabled rows still signal cancellation to in-flight recap tasks.
-    counts["recaps"] = _prune_unindexed(
-        "chat_recaps", "state IN ('stale','skipped','failed','disabled') AND updated_at < ?",
-        (_iso(now - timedelta(days=_RECAP_GRACE_DAYS)),), start=0,
-    )
+    try:
+        counts["recaps"] = _prune_unindexed(
+            "chat_recaps", "state IN ('stale','skipped','failed','disabled') AND updated_at < ?",
+            (_iso(now - timedelta(days=_RECAP_GRACE_DAYS)),), start=0,
+        )
+    except Exception:
+        logger.exception("recap prune failed")
+        counts["recaps"] = 0
     fires = "status NOT IN ('queued','running') AND finished_at IS NOT NULL AND finished_at < ?"
     counts["fires"] = _prune_old("schedule_fires", fires, cutoff)
     if db.fetchone("SELECT 1 FROM sqlite_master WHERE type='table' AND name='command_jobs'"):
@@ -511,20 +515,23 @@ def _missing_transcript(split):
     return "provider_base IS NULL AND provider_tail IS NULL" if split else "provider_messages IS NULL"
 
 
+_DEAD_REQUEST_PATHS = "'$.prompt_snapshot','$.history_input_hashes','$.history_cutoffs'"
+
+
 def _strip_request_history(ids, agent, root, split) -> int:
-    # Only inspect request blobs for this batch, after clearing any newly expired transcripts.
+    # Update one primary key at a time so we never take range/batch locks on clean rows.
     total = 0
     empty = _missing_transcript(split)
-    paths = "'$.prompt_snapshot','$.history_input_hashes','$.history_cutoffs'"
     for start in range(0, len(ids), _CLEAR_BATCH):
-        batch = ids[start:start + _CLEAR_BATCH]
+        batch = sorted(ids[start:start + _CLEAR_BATCH])
         with db.tx() as conn:
-            cur = conn.native(f"""UPDATE chat_runs FORCE INDEX (PRIMARY) SET request=JSON_REMOVE(request,{paths})
-                WHERE id IN ({','.join(['%s'] * len(batch))}) AND status IN {_TERMINAL} AND {empty}
-                  AND updated_at < IF(parent_run_id IS NULL,%s,%s)
-                  AND IF(JSON_VALID(request),JSON_CONTAINS_PATH(request,'one',{paths}),0)""",
-                              (*batch, root, agent))
-        total += int(cur.rowcount or 0)
+            for ident in batch:
+                cur = conn.native(f"""UPDATE chat_runs SET request=JSON_REMOVE(request,{_DEAD_REQUEST_PATHS})
+                    WHERE id=%s AND status IN {_TERMINAL} AND {empty}
+                      AND updated_at < IF(parent_run_id IS NULL,%s,%s)
+                      AND IF(JSON_VALID(request),JSON_CONTAINS_PATH(request,'one',{_DEAD_REQUEST_PATHS}),0)""",
+                                  (ident, root, agent))
+                total += int(cur.rowcount or 0)
     return total
 
 
@@ -534,8 +541,10 @@ def prune_request_history(*, now: datetime | None = None) -> dict:
     if not agent and not root:
         return {"requests": 0}
     split = db.provider_split()
+    # Filter clean rows in the plain read so already-stripped rows are never locked by UPDATE.
     page = _page("request_history", f"""SELECT id, (status IN {_TERMINAL} AND {_missing_transcript(split)}
-        AND updated_at < CASE WHEN parent_run_id IS NULL THEN ? ELSE ? END) AS expired
+        AND updated_at < CASE WHEN parent_run_id IS NULL THEN ? ELSE ? END
+        AND IF(JSON_VALID(request), JSON_CONTAINS_PATH(request, 'one', {_DEAD_REQUEST_PATHS}), 0)) AS expired
         FROM chat_runs WHERE id>? ORDER BY id LIMIT ?""", (root, agent), start="",
                  limit=min(_REQUEST_SCAN_PAGE, _CLEAR_MAX))
     ids = [row["id"] for row in page if row["expired"]]
