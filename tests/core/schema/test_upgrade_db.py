@@ -6,7 +6,7 @@ schema.sql at startup, and does it safely.
   definition for definition, keeps and fixes its rows, and a second start
   changes nothing;
 - a start killed after any statement, then started again, ends the same;
-- production's shape needs only the newest additive columns, all online;
+- only chat compression needs a maintenance window on production's large tables;
 - the previous release's code still finds every table and column it uses and
   can insert into every table it knows (new columns have defaults): rollback;
 - cleanups wait until the release a rollback would restart no longer uses
@@ -30,7 +30,8 @@ SNAPSHOTS = Path(__file__).parent / "snapshots"
 EXPECTED_TEXT = check_schema.SCHEMA_SQL.read_text(encoding="utf-8")
 EXPECTED = check_schema.expected_schema(EXPECTED_TEXT)
 PRODUCTION = "2026-12-05"
-# Production's tables over the 64 MB guard (2026-12-06): a change to them must run online.
+COMPRESSION = "2026-12-31-compress-chat-columns"
+# Production's tables over the 64 MB guard (2026-12-06).
 LARGE = {"chat_runs": 2345, "chat_events": 754, "chat_threads": 746, "chat_images": 616, "command_jobs": 251,
          "usage_events": 148}
 
@@ -160,7 +161,7 @@ def test_every_released_schema_upgrades_to_schema_sql_and_a_second_start_changes
         assert_matches_schema_sql(schema)
         assert set(_steps(url)) == {s.id for s in upgrades.STEPS}
         assert set(_steps(url).values()) <= {"done", "found"}
-        capsys.readouterr()
+        assert "differs from schema.sql" not in capsys.readouterr().out
         executed = []
         assert upgrade(url, executed=executed) == 0
         assert executed == [], executed
@@ -230,11 +231,23 @@ def test_a_start_killed_after_any_statement_ends_the_same_when_started_again(mon
         assert starts > 50
 
 
-def test_productions_shape_needs_only_additive_changes_and_none_blocks_a_large_table(production_sizes, capsys):
+def test_production_compression_refuses_boot_without_a_maintenance_window(production_sizes, monkeypatch, capsys):
+    with old_database(PRODUCTION) as (url, _schema):
+        monkeypatch.setattr(settings, "database_url", url)
+        monkeypatch.setattr(upgrade_db, "release_id", lambda: None)
+        monkeypatch.setattr(upgrade_db.signal, "signal", lambda *args: None)
+        monkeypatch.delenv("FUSE_ALLOW_BLOCKING_DDL", raising=False)
+        monkeypatch.delenv("FUSE_BLOCKING_DDL_MAX_MB", raising=False)
+        assert upgrade_db.main([]) == upgrade_db.EXIT_REFUSED == 78
+        assert "REFUSED: chat_threads is 746 MB and this change cannot run online" in capsys.readouterr().out
+        assert _steps(url)[COMPRESSION] == "pending"
+
+
+def test_production_pre_is_additive_and_only_compression_blocks_large_tables(production_sizes, capsys):
     with old_database(PRODUCTION) as (url, schema):
         executed, blocking = [], []
-        assert upgrade(url, executed=executed, blocking=blocking) == 0
-        assert set(_steps(url).values()) == {"found"}
+        assert upgrade(url, "pre", executed=executed, blocking=blocking) == 0
+        assert _steps(url) == {s.id: "pending" if s.id == COMPRESSION else "found" for s in upgrades.STEPS}
         changes = [s for s in executed if not s.startswith(("INSERT INTO schema_meta", "SET "))]
         # Additions only: new columns, new indexes, and new tables.
         assert changes and all(s.startswith("CREATE TABLE") or s.startswith("ALTER TABLE")
@@ -242,7 +255,35 @@ def test_productions_shape_needs_only_additive_changes_and_none_blocks_a_large_t
         # users has a hashed unique key, so even ADD COLUMN pauses its writes: fine while it is small.
         assert not set(blocking) & set(LARGE), blocking
         assert "phase C" not in capsys.readouterr().out
+
+        executed, blocking = [], []
+        assert upgrade(url, env={"FUSE_ALLOW_BLOCKING_DDL": "1"}, executed=executed, blocking=blocking) == 0
+        assert blocking == ["chat_threads", "chat_runs"]
+        changes = [s for s in executed if not s.startswith("INSERT INTO schema_meta")]
+        # Phase A already added display_legs compressed; don't modify it again.
+        assert [s.count("LONGTEXT COMPRESSED") for s in changes] == [2, 3]
+        assert "display_legs" not in changes[1]
+        assert _steps(url)[COMPRESSION] == "done"
         assert_matches_schema_sql(schema)
+
+
+def test_compression_preserves_chat_json_and_generated_columns():
+    with old_database(PRODUCTION) as (url, schema):
+        run(url, "ALTER TABLE chat_runs ADD COLUMN display_legs LONGTEXT DEFAULT NULL")
+        seed(url, "users", id=1, email="a@example.invalid")
+        messages = json.dumps([{"content": "hello" * 1000}])
+        seed(url, "chat_threads", id=1, user_id=1, messages=messages, retained_history='{"revision":1}')
+        request = '{"agent":{"background":1}}'
+        seed(url, "chat_runs", id="run1", user_id=1, thread_id=1, parent_run_id="parent", status="completed",
+             request=request, message=messages, provider_base='["a"]', provider_tail='["b"]', display_legs='[1]')
+        assert upgrade(url) == 0
+        assert_matches_schema_sql(schema)
+        assert _query(url, "SELECT messages, retained_history, j.content FROM chat_threads "
+                           "CROSS JOIN JSON_TABLE(messages, '$[*]' COLUMNS(content LONGTEXT PATH '$.content')) AS j") == \
+            ((messages, '{"revision":1}', "hello" * 1000),)
+        assert _query(url, "SELECT request, message, provider_base, display_legs, provider_messages, wake_pending, "
+                           "message_digest = MD5(message), request_digest = MD5(request) FROM chat_runs") == \
+            ((request, messages, '["a"]', '[1]', '["a","b"]', 1, 1, 1),)
 
 
 def test_plan_changes_nothing(capsys):
@@ -250,7 +291,8 @@ def test_plan_changes_nothing(capsys):
         before = structure(schema)
         assert upgrade(url, "plan") == 0
         out = capsys.readouterr().out
-        assert "plan (read-only" in out and "would run" not in out
+        assert "plan (read-only" in out and out.count("would run") == 1
+        assert f"step {COMPRESSION}: would run" in out
         assert structure(schema) == before
         assert _steps(url) == {}
 
