@@ -281,9 +281,10 @@ def test_compression_preserves_chat_json_and_generated_columns():
         assert _query(url, "SELECT messages, retained_history, j.content FROM chat_threads "
                            "CROSS JOIN JSON_TABLE(messages, '$[*]' COLUMNS(content LONGTEXT PATH '$.content')) AS j") == \
             ((messages, '{"revision":1}', "hello" * 1000),)
-        assert _query(url, "SELECT request, message, provider_base, display_legs, provider_messages, wake_pending, "
-                           "message_digest = MD5(message), request_digest = MD5(request) FROM chat_runs") == \
-            ((request, messages, '["a"]', '[1]', '["a","b"]', 1, 1, 1),)
+        row = _query(url, "SELECT request, message, provider_base, display_legs, provider_messages, wake_pending, "
+                          "message_digest, MD5(message), request_digest, MD5(request) FROM chat_runs")[0]
+        assert row[:6] == (request, messages, '["a"]', '[1]', '["a","b"]', 1)
+        assert row[6] == row[7] and row[8] == row[9]
 
 
 def test_plan_changes_nothing(capsys):
