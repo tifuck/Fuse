@@ -445,6 +445,25 @@ which adds `/sources/p/<id>/…`). Tests: sign-in, refresh and routing in
   `wallpaperPickerHtml` and keeps the `data-wallpaper-*` hooks. Desktop
   also opens it from Sidebar › Customize.
 
+## Voice calls
+
+A call is a private conversation beside a chat, never a turn in it.
+
+- `app/web/call.py` is the socket (`/chat/call`), `app/call_session.py` the call:
+  it finds utterances, transcribes them, speaks replies and drops them when talked
+  over. `static/chat/voice-session.js` is the browser's end, `static/chat/voice.js`
+  the controls. `fuse-mobile/` runs the same protocol natively; the page then only
+  draws the controls. Change the messages in all three.
+- `app/call_context.py` is all the companion sees of the chat: masked, bounded and
+  read only. `app/call_brain.py` asks the chat's model for the reply, in a request
+  of its own. It never restores secret stand-ins, since its text is spoken.
+- An instruction counts only if the model returns the exact action line quoting the
+  caller's own words. `app/call_delivery.py` then puts it in the chat's queue or
+  steers the run the call saw, never a later one. One delivery id, one message.
+- Calls need `CALL_ENABLED` and both speech servers (/admin/sources) on private
+  addresses. Audio, transcripts and call memory are never stored or logged.
+- See it without a speech server: `shot.mjs --fake call`.
+
 ## run_code (code mode)
 
 Coding agents get `run_code`: JavaScript whose tool calls are real tool

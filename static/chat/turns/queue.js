@@ -281,6 +281,11 @@ export function createQueue(ctx) {
     }
   }
 
+    // Kept for later on a voice call (app/chat_queue.py SAVED_PREFIX).
+    function isSaved(id) {
+    return String(id).startsWith("voice-call-saved-");
+  }
+
     function queueHeld(id = S.currentId) {
     return heldIds(id).size > 0;
   }
@@ -418,7 +423,7 @@ export function createQueue(ctx) {
     S.queueEl.hidden = !count;
     S.root.classList.toggle("is-queued", count > 0);
     const holdNote = S.queueEl.querySelector("[data-chat-queue-hold]");
-    if (holdNote) holdNote.hidden = !items.some((item) => held.has(item.id));
+    if (holdNote) holdNote.hidden = !items.some((item) => held.has(item.id) && !isSaved(item.id));
     if (!count) {
       S.queueListEl.innerHTML = "";
       composer.syncDockSpace();
@@ -433,7 +438,7 @@ export function createQueue(ctx) {
     const html = items
       .map((item, index) => {
         const sending = queueItemSending(item);
-        const state = recalling.has(item.id) ? "Removing…" : sending ? "Sending…" : item.immediate ? "Next" : "";
+        const state = recalling.has(item.id) ? "Removing…" : sending ? "Sending…" : item.immediate ? "Next" : held.has(item.id) && isSaved(item.id) ? "Saved" : "";
         return ui.queueItemHtml(item, { index, agent, open: item.id === S.queueMenuId, sending, held: held.has(item.id), streaming: Boolean(S.streaming), state, attached: item.attachments?.length || 0 });
       })
       .join("");
@@ -701,12 +706,13 @@ export function createQueue(ctx) {
     drainQueue({ follow: false });
   }
 
-    // Resume releases every Stop hold: each item goes back to the server in
+    // Resume releases every Stop hold (not what a call saved for later): each item goes back to the server in
     // queue order (one at a time, so a later one cannot start first), then
     // the queue drains as usual.
     async function resumeQueue() {
     if (unconfirmed()) return;
-    const ids = heldIds();
+    const held = heldIds();
+    const ids = new Set([...held].filter((id) => !isSaved(id)));
     if (!ids.size) return;
     const origin = S.currentId;
     // Every item with the settings shown now, even if another chat opens meanwhile.
@@ -715,7 +721,7 @@ export function createQueue(ctx) {
       item.releasedAt = Date.now();
       persistQueue(item);
     }
-    heldMemory.delete(String(origin));
+    heldMemory.set(String(origin), [...held].filter(isSaved));
     try { for (const id of ids) localStorage.removeItem(queueHoldKey() + '.' + id); } catch (_) {}
     renderQueue();
     const done = beginChange();

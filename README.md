@@ -163,6 +163,14 @@ Connect Linux, macOS and Windows machines with the `fuse-agent` connector (outbo
 HTTPS only, no ports to open) or over SSH. One command runs on a whole list of
 hosts at once, with a row per host so a failing box stands out.
 
+### Talk to it while it works
+Start a call from the message box and speak with a companion that knows the chat
+and what the agent is doing. Think out loud without interrupting anything; say
+"go ahead" and it hands the agent the instruction. Pause, interrupt or hang up at
+any time. Speech runs on your own speech servers (`CALL_ENABLED`, set up in Admin
+› Sources). `fuse-mobile/` holds iOS and Android shells that keep a call going
+with the screen locked.
+
 ### Subagents that fan out
 
 <img src="docs/screenshots/subagents.png" alt="Desktop view with the Activity inspector: one subagent running with its context and time, three finished, one failed and one stopped" width="100%">

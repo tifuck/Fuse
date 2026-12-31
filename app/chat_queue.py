@@ -11,12 +11,17 @@ ledger. A user Stop holds what is queued then; held items wait for Send now.
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 from . import chat_tx, db
 from .chat_schema import (CONTENT_MAX, ChatValidationError, _text, clip_context, parse_attachments,
                           parse_reasoning_effort, parse_thread_tools)
 
+CALL_PREFIX = "voice-call-"
+# Kept for later on a call: held, but no Stop did it, so Resume leaves it alone
+# (static/chat/turns/queue.js knows it by this id).
+SAVED_PREFIX = CALL_PREFIX + "saved-"
 ID_MAX = 100
 PER_THREAD = 50
 PER_THREAD_BYTES = 32 * 1024 * 1024  # Stored JSON, including attachments and held messages.
@@ -58,7 +63,34 @@ def items(user_id: int, thread_id: int, have=()) -> list[dict]:
     return list(out.values())
 
 
-def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
+def lock_target(conn, user_id, thread_id):
+    row = conn.execute("SELECT created_at, public_id, kind, host_id, project_id FROM chat_threads "
+                       "WHERE id=? AND user_id=?" + db.for_update(conn), (thread_id, user_id)).fetchone()
+    if not row:
+        raise ChatValidationError("chat not found", 404)
+    return row
+
+
+def check_binding(conn, user_id, thread, binding):
+    """The thread is already locked. Never follow a move to another workspace."""
+    if not binding or any(thread[key] != binding[key] for key in ("public_id", "kind", "host_id", "project_id")):
+        raise ChatValidationError("chat binding changed; reload the chat", 409)
+    if thread["kind"] == "project" and not conn.execute(
+        "SELECT p.id FROM user_projects p JOIN user_hosts h ON h.id=p.host_id "
+        "WHERE p.id=? AND p.host_id=? AND p.user_id=? AND h.user_id=?" + db.for_share(conn),
+        (thread["project_id"], thread["host_id"], user_id, user_id),
+    ).fetchone():
+        raise ChatValidationError("project binding changed; reload the chat", 409)
+
+
+def waiting(conn, user_id, thread_id):
+    args = (user_id, thread_id)
+    return bool(conn.execute("SELECT 1 FROM chat_questions WHERE user_id=? AND thread_id=?" + db.for_share(conn), args).fetchone()
+                or conn.execute("SELECT 1 FROM chat_permission_asks WHERE user_id=? AND thread_id=? AND status='pending' LIMIT 1"
+                                + db.for_share(conn), args).fetchone())
+
+
+def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False, _conn=None, _binding=None, _hold=False):
     """Insert or update one item. Returns whether it is held, or None when its
     id was already settled (sent or cancelled)."""
     item_id = raw.get("id")
@@ -77,16 +109,15 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
         "context": clip_context(raw["context"], strict=True) if raw.get("context") is not None else None,
         "reasoning_effort": parse_reasoning_effort(raw.get("reasoning_effort"), strict=True),
     }
+    if _binding is not None:
+        body["binding"] = _binding
     order = [raw.get("priority") or 0, raw.get("created") or 0]
     if any(type(value) is not int or not 0 <= value < 2 ** 62 for value in order):
         raise ChatValidationError("priority and created must be non-negative integers")
-    with chat_tx.transaction() as conn:
+    with chat_tx.transaction() if _conn is None else nullcontext(_conn) as conn:
         # Serialize with delete and turn admission before reading the ledger:
         # no snapshot predating their commit may resurrect an item.
-        thread = conn.execute("SELECT created_at FROM chat_threads "
-                              "WHERE id=? AND user_id=?" + db.for_update(conn), (thread_id, user_id)).fetchone()
-        if not thread:
-            raise ChatValidationError("chat not found", 404)
+        thread = lock_target(conn, user_id, thread_id)
         if conn.execute("SELECT 1 FROM chat_commands WHERE user_id=? AND command_id=?",
                         (user_id, command_id(item_id))).fetchone():
             conn.execute("DELETE FROM chat_queue WHERE thread_id=? AND id=? AND user_id=?", (thread_id, item_id, user_id))
@@ -97,7 +128,20 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
         current = conn.execute("SELECT priority, OCTET_LENGTH(body) AS size FROM chat_queue WHERE thread_id=? AND id=?",
                                (thread_id, item_id)).fetchone()
         payload = None
-        if not current or order[0] > current["priority"] or (release and order[0] == current["priority"]):
+        if item_id.startswith(CALL_PREFIX) and _binding is None:
+            # Send now and Resume may release, but never recreate the item,
+            # replace its text/settings or strip the server's binding.
+            original = conn.execute("SELECT body FROM chat_queue WHERE thread_id=? AND user_id=? AND id=?",
+                                    (thread_id, user_id, item_id)).fetchone()
+            saved = json.loads(original["body"]) if original else {}
+            if saved.get("text") != text or attachments:
+                raise ChatValidationError("invalid call queue item", 409)
+            check_binding(conn, user_id, thread, saved.get("binding"))
+            if release and waiting(conn, user_id, thread_id):
+                raise ChatValidationError("chat is waiting for your response", 409)
+        elif _binding is not None and current:
+            raise ChatValidationError("call already queued", 409)
+        elif not current or order[0] > current["priority"] or (release and order[0] == current["priority"]):
             payload = json.dumps(body, ensure_ascii=True)
             # Count all rows, including held messages. A queue
             # from before the byte limit may still shrink or drain.
@@ -124,7 +168,7 @@ def put(user_id: int, thread_id: int, raw: dict, *, release: bool = False):
                 and thread["created_at"] <= cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
             conn.execute(
                 "INSERT INTO chat_queue(thread_id,id,user_id,body,priority,created,held,updated_at) VALUES(?,?,?,?,?,?,?,?)",
-                (thread_id, item_id, user_id, payload, order[0], order[1], int(stale), db.now()),
+                (thread_id, item_id, user_id, payload, order[0], order[1], int(_hold or stale), db.now()),
             )
         held = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=?" + db.for_update(conn),
                             (thread_id, item_id)).fetchone()["held"]
@@ -182,12 +226,22 @@ def next_item(user_id: int, thread_id: int) -> dict | None:
     return {"id": row["id"], **json.loads(row["body"])} if row else None
 
 
-def eligible(conn, user_id, thread_id, item_id) -> bool:
+def eligible(conn, user_id, thread_id, item_id, thread) -> bool:
     """Recheck selection under the turn's thread lock. Stop updates held
     directly, so lock the queue row as well until admission commits."""
-    row = conn.execute("SELECT held FROM chat_queue WHERE thread_id=? AND id=? AND user_id=? AND id NOT LIKE 'as-%'"
+    call = item_id.startswith(CALL_PREFIX)
+    fields = "held, body" if call else "held"
+    row = conn.execute(f"SELECT {fields} FROM chat_queue WHERE thread_id=? AND id=? AND user_id=? AND id NOT LIKE 'as-%'"
                        + db.for_update(conn), (thread_id, item_id, user_id)).fetchone()
-    return bool(row and not row["held"])
+    if not row or row["held"]:
+        return False
+    if call:
+        check_binding(conn, user_id, thread, json.loads(row["body"]).get("binding"))
+        if waiting(conn, user_id, thread_id):
+            conn.execute("UPDATE chat_queue SET held=1 WHERE thread_id=? AND id=?", (thread_id, item_id))
+            _changed(conn, user_id, thread_id)
+            return False
+    return True
 
 
 def outcome(user_id, thread_id, item_id):

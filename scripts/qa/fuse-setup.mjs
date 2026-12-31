@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const THEMES = join(ROOT, 'static', 'themes');
 const VIEWS = readdirSync(THEMES).filter((id) => existsSync(join(THEMES, id, 'theme.json')));
-const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'waiting', 'queued', 'followup', 'stats', 'dictation', 'pool', 'pool-next', 'balance', 'terminal'];
+const FAKES = ['running', 'compacting', 'ask', 'asks', 'skill', 'env', 'secrets', 'error', 'agents', 'waiting', 'queued', 'followup', 'stats', 'dictation', 'call', 'pool', 'pool-next', 'balance', 'terminal'];
 const SESSION = join(ROOT, 'data', 'dev-qa-session.json');
 
 // --fake: states no fixture can hold, made by rewriting what the page reads
@@ -311,6 +311,68 @@ const dictationFake = (root, view) => {
   };
 })();`;
 };
+
+// --fake call: voice calls are on, with a silent microphone and a call server
+// in the page. __qaCall.say(text) speaks a phrase that lasts until the next
+// event, .hear(text) is what the caller said, .push(message) sends any other
+// server message and .sent holds what the page sent.
+const CALL_FAKE = `(${(() => {
+  const q = window.__qaCall = { sent: [], socket: null };
+  document.addEventListener('readystatechange', () => {
+    const config = document.getElementById('chat-config');
+    if (config) config.textContent = JSON.stringify({ ...JSON.parse(config.textContent), call: true });
+  }, { once: true });
+  if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+  const tone = () => {
+    const samples = 16000 * 30;
+    const view = new DataView(new ArrayBuffer(44 + samples * 2));
+    [0x52494646, 0, 0x57415645, 0x666d7420].forEach((word, i) => view.setUint32(i * 4, word));
+    view.setUint32(4, 36 + samples * 2, true);
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 16000, true);
+    view.setUint32(28, 32000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    view.setUint32(36, 0x64617461);
+    view.setUint32(40, samples * 2, true);
+    return view.buffer;
+  };
+  let id = 0;
+  q.push = (message) => q.socket?.onmessage?.({ data: JSON.stringify(message) });
+  q.hear = (text) => { q.push({ type: 'caption', role: 'user', text }); q.push({ type: 'state', state: 'thinking' }); };
+  q.say = (text) => {
+    q.push({ type: 'audio', id: ++id });
+    q.socket?.onmessage?.({ data: tone() });
+    q.push({ type: 'caption', role: 'assistant', text });
+    q.push({ type: 'state', state: 'listening' });
+  };
+  const RealSocket = window.WebSocket;
+  window.WebSocket = function (url, protocols) {
+    if (new URL(url, location.href).pathname !== '/chat/call') return new RealSocket(url, protocols);
+    const sock = {
+      readyState: 0, binaryType: 'blob', bufferedAmount: 0, onopen: null, onmessage: null, onclose: null,
+      send(data) {
+        if (typeof data !== 'string') return;
+        const message = JSON.parse(data);
+        q.sent.push(message);
+        if (message.type === 'start') { q.push({ type: 'ready' }); q.push({ type: 'state', state: message.paused ? 'paused' : 'listening' }); }
+        if (message.type === 'pause') q.push({ type: 'state', state: 'paused' });
+        if (message.type === 'resume') q.push({ type: 'state', state: 'listening' });
+      },
+      close(code = 1000) {
+        if (sock.readyState === 3) return;
+        sock.readyState = 3;
+        setTimeout(() => sock.onclose?.({ code }), 0);
+      },
+    };
+    q.socket = sock;
+    setTimeout(() => { sock.readyState = 1; sock.onopen?.({}); }, 20);
+    return sock;
+  };
+  Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3, prototype: RealSocket.prototype });
+})})();`;
 
 let opts = {};
 let fake = new Set();
@@ -643,6 +705,7 @@ export default {
     // A touch screen has touch points: pages (xterm among them) ask for them.
     if (opts.touch) await api.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     if (fake.has('stats')) await api.send('Page.addScriptToEvaluateOnNewDocument', { source: STATS_FAKE });
+    if (fake.has('call')) { faked.push('the call server and microphone'); await api.send('Page.addScriptToEvaluateOnNewDocument', { source: CALL_FAKE }); }
     if (fake.has('terminal')) await api.send('Page.addScriptToEvaluateOnNewDocument', { source: TERMINAL_FAKE });
   },
 

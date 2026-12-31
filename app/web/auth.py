@@ -11,6 +11,7 @@ from .. import accounts, chat_events, vault
 from ..config import settings
 from ..crypto import run_password_work
 from ..security import client_ip, ensure_csrf, limiter
+from . import call
 from .deps import (
     _auth_failed,
     _auth_limited,
@@ -125,6 +126,7 @@ async def logout(request: Request):
         uid = user["id"]
         await asyncio.to_thread(accounts.revoke_session, request.session)
         await chat_events.close_session(uid, request.session.get("csrf"))
+        await call.close_session(uid, request.session.get("sid"))
         try:
             from .. import host_events
             await host_events.close_session(uid, request.session.get("sid"))
@@ -198,6 +200,7 @@ async def account_password(request: Request):
         # After the response, so this browser already holds its re-stamped
         # cookie when its sockets reconnect; revoked cookies then get 4401.
         await chat_events.reauth_user(user["id"])
+        await call.close_user(user["id"], 1012)
         await host_events.close_user(user["id"], code=1012)
         from .. import terminal
 
