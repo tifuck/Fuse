@@ -55,7 +55,6 @@ function initState() {
   S.newBtns = [...S.root.querySelectorAll("[data-chat-new]")];
   S.pickerHost = S.root.querySelector("[data-chat-picker]");
   S.attachBtn = S.root.querySelector("[data-chat-attach]");
-  S.stashBtn = S.root.querySelector("[data-chat-stash]");
   S.fileInput = S.root.querySelector("[data-chat-file]");
   S.attachList = S.root.querySelector("[data-chat-attach-list]");
   S.chatBox = S.root.querySelector("[data-chat-box]");

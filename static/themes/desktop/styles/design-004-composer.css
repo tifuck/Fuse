@@ -1,19 +1,5 @@
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-attach-btn:hover { border: 0; background: none; color: var(--mist); }
 
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-search-btn {
-  order: 2;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--mute);
-}
-
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-search-btn:hover { color: var(--mist); }
-
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-search-btn.is-on { color: var(--brass); background: none; }
-
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-perm-host { order: 2; }
 
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-perm-btn {
@@ -27,12 +13,6 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-perm-btn {
   background: none;
   color: var(--brass);
 }
-
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-perm-btn.is-bypass { color: var(--mute); }
-
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-perm-btn.is-bypass:hover { color: var(--mist); }
-
-html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-perm-btn .chat-perm-btn-label { display: none; }
 
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-context-wrap { order: 4; }
 

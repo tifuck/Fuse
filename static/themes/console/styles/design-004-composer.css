@@ -1,18 +1,6 @@
 html[data-chat-console="true"] .chat[data-view="console"] .chat-attach-btn:hover { border: 0; background: none; color: var(--mist); }
 
-html[data-chat-console="true"] .chat[data-view="console"] .chat-search-btn {
-  order: 2;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--mute);
-}
-
-html[data-chat-console="true"] .chat[data-view="console"] :is(.chat-search-btn, .chat-search-btn.is-on, .chat-perm-btn, .chat-context):hover { color: var(--mist); }
-
-html[data-chat-console="true"] .chat[data-view="console"] .chat-search-btn.is-on { color: var(--brass); background: none; }
+html[data-chat-console="true"] .chat[data-view="console"] :is(.chat-perm-btn, .chat-context):hover { color: var(--mist); }
 
 html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-host { order: 2; }
 
@@ -27,12 +15,6 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-btn {
   background: none;
   color: var(--brass);
 }
-
-html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-btn.is-bypass { color: var(--mute); }
-
-html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-btn.is-bypass:hover { color: var(--mist); }
-
-html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-btn .chat-perm-btn-label { display: none; }
 
 html[data-chat-console="true"] .chat[data-view="console"] .chat-context-wrap { order: 4; }
 

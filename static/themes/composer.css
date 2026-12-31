@@ -1,0 +1,45 @@
+/* What the three composers share. */
+html[data-chat-view] body.is-chat .chat[data-view] {
+  /* The model's name is never cut mid-word: it wraps at its spaces and only its
+     first line shows. The hidden short name (picker/list.js shortModelName) is
+     the least it can shrink to, so the version always stays. */
+  & .chat-model, & .chat-model .chat-picker-btn { min-width: min-content; }
+  & .chat-model .chat-picker-btn > span[data-short] {
+    display: block;
+    flex: 0 1 auto;
+    min-width: min-content;
+    height: 1lh;
+    overflow: hidden;
+    line-height: 1.4;
+    text-align: right;
+    white-space: normal;
+    &::before {
+      content: attr(data-short);
+      display: block;
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+      white-space: nowrap;
+    }
+  }
+
+  /* The permission mode is its icon (templates/themes/_perm_icon.html): quiet
+     while calls ask, the accent on auto, amber on bypass. */
+  & [data-perm-chip] {
+    color: var(--mute);
+    opacity: 1;
+    &:is(:hover, [aria-expanded="true"]) { color: var(--mist); }
+    &.is-auto { color: var(--brass); }
+    &.is-bypass { color: var(--status-live); }
+    & svg { display: block; }
+    &.is-on .perm-ask, &:not(.is-auto) .perm-auto, &:not(.is-bypass) .perm-bypass { display: none; }
+  }
+
+  /* The code mode card opens where its row in the header's menu was. */
+  & .chat-code-menu:not(.is-sheet) { top: calc(100% + 0.35rem); right: 0; bottom: auto; left: auto; z-index: 40; max-height: calc(100dvh - 4rem); }
+
+  /* A call's three buttons stand where the context ring, the mic and the call
+     button were, so starting one moves nothing. */
+  &:not([data-view="desktop"]) .chat-box:has(.chat-call[data-state]) .chat-context-wrap { display: none !important; }
+  @media (min-width: 801px) { &[data-view="console"] .chat-call[data-state] { gap: 0.1rem; } }
+}

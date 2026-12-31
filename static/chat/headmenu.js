@@ -1,7 +1,7 @@
 // The header's ⋯ menu, the same in every view: [data-head-more] opens
 // [data-head-menu] (role=menu) at the bar's end. The theme draws both
 // and may add items of its own after the shared ones; the runtime's hooks
-// inside it (data-terminal-toggle, data-memory-toggle, data-skills-toggle,
+// inside it (data-tool-search, data-tool-code, data-terminal-toggle, data-memory-toggle, data-skills-toggle,
 // data-view-toggle, data-notif-toggle) work as they would in the bar.
 // Arrow keys wrap, Home/End jump, Tab or Escape close it and refocus ⋯, a
 // click outside closes it, and an item's click runs and closes it (a

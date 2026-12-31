@@ -602,8 +602,7 @@ nothing: run_code is off until a restart (not listed, the prompt without code
 mode, calls answered kind `unavailable`). A server that is not root, as in the
 Docker image, never offers it; a root server starts one worker at boot to find
 out (`code_mode.probe`), and a first call that finds out later turns it off too. `CODE_MODE=false`, or a missing `mini-racer`, turns it off.
-A chat picks its code mode from the composer's code button (Desktop: the chip
-beside the permission mode), kept in the chat's tools as web search keeps
+A chat picks its code mode from Code mode in the header's ⋯ menu, kept in the chat's tools as web search keeps
 `web_search` (`chat_tools.code_setting`): Code only (`code_only`; `run_code`
 plus direct file edits where allowed; no mode key follows the account default), Code + tools
 (`code_mixed`: run_code beside the direct tools, with the hybrid Code mode

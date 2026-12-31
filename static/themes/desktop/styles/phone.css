@@ -13,16 +13,15 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* The attach glyph shares a centre line with send. */
   & .dk-row2 [data-chat-attach] { border-radius: 50%; color: var(--dk-text); }
 
-  /* Keep both mode labels intact. Give up the meter bars before the
-     percentages and shorten the model only in the space that remains. */
+  /* A narrow row stacks the two usage windows, then gives up the model's mark
+     and its effort gauge, so its name stays whole. */
   @container (max-width: 440px) {
-    & .chat-pool-meter { grid-template-columns: auto auto; column-gap: 4px; padding-inline: 5px; }
-    & .chat-pool-meter .chat-pool-track { display: none; }
+    & .chat-pool-meter { flex-direction: column; gap: 3px; font-size: 0.6875rem; }
+    & .chat-pool-row { justify-content: space-between; }
     & .dk-group-r:has(.chat-pool:not([hidden])) .chat-picker-btn .provider-logo { display: none; }
   }
   @container (max-width: 374px) {
     & .dk-group-r:has(.chat-pool:not([hidden])) .chat-picker-btn > small { display: none; }
-    & .dk-group-l .dk-tb.is-lab { padding-inline: 5px; }
   }
 
   @media (max-width: 800px) {

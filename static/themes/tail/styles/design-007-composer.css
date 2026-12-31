@@ -12,7 +12,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box texta
 
 /* Composer: one grid for every state.
      +  >  [attachments …]
-     +  >  text …            model  web  perms  context  mic  send
+     +  >  text …            model  perms  context  mic  send
    The +/> gutter sits on the first text line and the tools on the last, so
    typing never moves either. Once the text wraps, it takes the full width
    and + and the tools drop to their own row under it, as on a phone. The
@@ -64,39 +64,21 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box > .ch
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-attach-btn { grid-area: 2 / 1; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-compose { grid-area: 2 / 3; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-model { grid-area: 2 / 4; min-width: 0; max-width: 18rem; margin-left: 0.75rem; }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-search-btn { grid-area: 2 / 5; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-perm-host { grid-area: 2 / 6; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-context-wrap { grid-area: 2 / 7; }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-stash-btn { grid-area: 2 / 8; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-mic-btn { grid-area: 2 / 9; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-send { grid-area: 2 / 10; }
 
-/* Stash: on while the box has text (stash it) or the stash has prompts (list them). */
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-stash-btn {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--mute);
-  line-height: 0;
-  cursor: pointer;
-  transition: color var(--dur-hover) ease, scale var(--dur-1) var(--ease-snap);
-}
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-stash-btn[hidden] { display: none; }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-stash-btn:hover { color: var(--mist); }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-stash-btn:active { scale: 0.92; }
-
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { align-self: end; }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-model, .chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-send) { align-self: end; }
 
 html[data-chat-view="tail"] body.is-chat .chat.is-composer-expanded[data-view="tail"] .chat-box { grid-template-columns: auto auto minmax(0, 1fr) minmax(0, max-content) repeat(6, auto); }
 html[data-chat-view="tail"] body.is-chat .chat.is-composer-expanded[data-view="tail"] .chat-compose { grid-column: 3 / -1; }
 html[data-chat-view="tail"] body.is-chat .chat.is-composer-expanded[data-view="tail"] .chat-attach-btn { grid-area: 3 / 1 / 4 / 4; justify-self: start; }
-html[data-chat-view="tail"] body.is-chat .chat.is-composer-expanded[data-view="tail"] :is(.chat-attach-btn, .chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) {
+html[data-chat-view="tail"] body.is-chat .chat.is-composer-expanded[data-view="tail"] :is(.chat-attach-btn, .chat-model, .chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-send) {
   grid-row: 3;
   margin-top: 0.15rem;
 }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { margin-left: 0.3rem; }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-send) { margin-left: 0.3rem; }
 
 /* One row needs ~34rem (10rem of text, the model chip and six tools). A
    column narrowed by the artifact pane on a wide window misses the 800px
@@ -106,13 +88,13 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-dock { co
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box { grid-template-columns: auto auto minmax(0, 1fr) minmax(0, max-content) repeat(6, auto); }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-compose { grid-column: 3 / -1; }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-attach-btn { grid-area: 3 / 1 / 4 / 4; justify-self: start; }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attach-btn, .chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) {
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attach-btn, .chat-model, .chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-send) {
     grid-row: 3;
     margin-top: 0.15rem;
   }
 }
 
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-context, .chat-stash-btn, .chat-mic-btn, .chat-send) {
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attach-btn, .chat-perm-btn, .chat-context, .chat-mic-btn, .chat-send) {
   width: var(--composer-row);
   height: var(--composer-row);
   min-width: 0;
@@ -120,8 +102,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attac
 }
 
 /* One stroke for the whole tool row, and no glow on the on-states. */
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-stash-btn, .chat-mic-btn, .chat-send) svg :is(path, circle, ellipse, rect) { stroke-width: 1.4; }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-search-btn, .chat-perm-btn, .chat-search-btn:hover, .chat-perm-btn:hover) { filter: none; }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attach-btn, .chat-perm-btn, .chat-mic-btn, .chat-send) svg :is(path, circle, ellipse, rect) { stroke-width: 1.4; }
+html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-perm-btn, .chat-perm-btn:hover) { filter: none; }
 
 /* An empty meter reads as a closed ring, not a spinner's tick. */
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-context svg { width: 1.1rem; height: 1.1rem; }
@@ -240,20 +222,15 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-foot-meta
      column 1 empty, so it collapses and the > moves to the edge. */
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-compose { grid-column: 3 / -1; }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-attach-btn { grid-area: 3 / 1 / 4 / 4; justify-self: start; }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attach-btn, .chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) {
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-attach-btn, .chat-model, .chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-send) {
     grid-row: 3;
     margin-top: 0.15rem;
   }
 
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box textarea { font-size: 16px; }
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-model { max-width: none; margin-left: 0.45rem; }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-send) { margin-left: 0.15rem; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] :is(.chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-send) { margin-left: 0.15rem; }
 
-  /* A phone always shows the provider mark, so the chip keeps one shape. */
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-picker-btn > :is(span, small) { display: none; }
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-picker-btn .provider-logo { display: block; width: 1rem; height: 1rem; opacity: 0.7; }
-  /* Choose a model first: with no mark to show, the words say what is missing. */
-  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-picker-btn.is-unset > span { display: block; }
 }
 
 @media (max-width: 800px) {

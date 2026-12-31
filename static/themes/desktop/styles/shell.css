@@ -384,7 +384,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   @media (min-width: 801px) {
     &:is(:not(.history-collapsed), .history-peek) .dk-head .chat-history-toggle { display: none; }
     /* ⋯ leaves out what the open sidebar already shows. */
-    &:not(.history-collapsed) .dk-menu :is([data-theme-new], [data-theme-customize], [data-theme-scheme], [href="/schedules"]) { display: none; }
+    &:not(.history-collapsed) .dk-menu :is([data-theme-new], [data-theme-customize], [data-theme-scheme], [href="/tasks"]) { display: none; }
   }
   & .dk-head svg { flex: none; }
   & .dk-back {
@@ -456,6 +456,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   @media (hover: hover) { & .dk-mi:hover { background: var(--dk-hover); } }
   & .dk-mi[hidden] { display: none; }
   & .dk-mi kbd { margin-left: auto; color: var(--dk-mute); font: 0.6875rem var(--mono); }
+  & .dk-mi-val { margin-left: auto; padding-left: 16px; color: var(--dk-mute); }
   & .dk-mi[aria-checked="true"]::after { content: "✓"; margin-left: auto; color: var(--dk-mute); }
   /* Desktop's menu is words only; the shared items carry the other views' glyphs. */
   & .dk-mi > svg { display: none; }
@@ -474,7 +475,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
 
   /* ---- Activity and the artifact workspace: activity.css ---- */
 
-  /* ---- Composer: a one-line card (stash above +, the message, mic and
+  /* ---- Composer: a one-line card (+, the message, mic and
      send), then the controls row in the bottom band (mode left; model and
      context right) ---- */
   /* The card's edges are the transcript text's: the log's gutter, and the
@@ -539,11 +540,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-box .chat-attach-list:not([hidden]) { padding: 8px 8px 0; }
   & :is(.dk-box > .chat-attach-list, .dk-row1) { margin-inline: calc(-1 * var(--dk-card-out)); }
   & .dk-row1 { position: relative; display: block; min-width: 0; padding: 2px 0; }
-  /* Stash sits at the card's top-left, above +, while it shows (text in the
-     box, or stashed prompts); the card is then tall enough for both. */
-  & .dk-row1 [data-chat-stash] { position: absolute; z-index: 2; top: 8px; left: 6px; }
-  & .dk-row1 [data-chat-stash][hidden] { display: none; }
-  & .dk-box:has(.dk-row1 [data-chat-stash]:not([hidden])) .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 70px; }
   & .dk-compose { position: relative; min-width: 0; margin: 0; padding: 0; border: 0; background: none; }
   /* The spell mirror shares every metric with the textarea and paints only its marks. */
   & .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 40px; max-height: min(40dvh, 18rem); padding: 8px 72px 8px 42px; font: 0.9375rem/1.5rem var(--sans); letter-spacing: 0; text-rendering: optimizeLegibility; }
@@ -588,22 +584,16 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-send.is-stop { background: var(--dk-text); color: var(--dk-canvas); }
   & .dk-send.is-stop svg { display: none; }
   & .dk-send.is-stop::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
-  /* The permission mode is quiet text naming the mode (the runtime writes it); Bypass alone reads in the body colour. */
   & .dk-perm { position: static; display: flex; min-width: 0; }
-  & .dk-tb:is([data-perm-chip], [data-tool-code]) { min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: var(--dk-row-r); background: none; color: var(--dk-mute); font: 0.75rem var(--sans); }
-  & .dk-tb[data-tool-code][hidden] { display: none; }
-  & .dk-tb[data-perm-chip] svg { display: none; }
-  & .dk-tb[data-perm-chip].is-bypass { color: var(--dk-text); }
-  & .dk-tb:is([data-perm-chip], [data-tool-code]):is([aria-expanded="true"]) { background: var(--dk-hover); color: var(--dk-text); }
-  @media (hover: hover) { & .dk-tb:is([data-perm-chip], [data-tool-code]):hover { background: var(--dk-hover); color: var(--dk-text); } }
+  & .dk-tb[data-perm-chip][aria-expanded="true"] { background: var(--dk-hover); }
+  @media (hover: hover) { & .dk-tb[data-perm-chip]:hover { background: var(--dk-hover); } }
   /* Popovers rise from the card top inside the column: perms from the card's left edge, context from its right. */
-  & :is(.dk-perm .chat-perms-menu, .dk-group-l > .chat-code-menu):not(.is-sheet) { left: 0 !important; right: auto !important; }
-  & .dk-model { position: relative; flex: 0 1 auto; min-width: 0; max-width: none; margin: 0; }
+  & .dk-perm .chat-perms-menu:not(.is-sheet) { left: 0 !important; right: auto !important; }
+  & .dk-model { position: relative; flex: 0 1 auto; max-width: none; margin: 0; }
   & .dk-model .chat-picker-btn {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    min-width: 0;
     max-width: 100%;
     height: 28px;
     padding: 0 8px;
@@ -617,7 +607,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-model .chat-picker-btn:is([aria-expanded="true"]) { background: var(--dk-hover); color: var(--dk-text); }
   @media (hover: hover) { & .dk-model .chat-picker-btn:hover { background: var(--dk-hover); color: var(--dk-text); } }
   & .dk-model .chat-picker-btn:focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
-  & .dk-model .chat-picker-btn > span { display: inline; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* Thinking effort is a gauge: --effort-on lit segments of --effort-n (set by
      the runtime). The word stays in the button for screen readers and the title. */
   & .dk-model .chat-picker-btn > small {
@@ -666,7 +655,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
        6px around + and the mic, 8px around send. */
     & .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 44px; padding: 10px 88px 10px 46px; font-size: 1rem; }
     & .dk-row2 :is([data-chat-attach], [data-chat-mic], .chat-call) { bottom: calc(100% + var(--dk-band-gap) + 0.75rem - 6px); }
-    & .dk-box:has(.dk-row1 [data-chat-stash]:not([hidden])) .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 86px; }
     & .dk-row2 [data-chat-attach] { left: calc(6px - var(--dk-card-out)); }
     & .dk-row2 [data-chat-send] { right: calc(8px - var(--dk-card-out)); bottom: calc(100% + var(--dk-band-gap) + 0.75rem - 4px); }
     & .dk-row2 :is([data-chat-mic], .chat-call) { right: calc(44px - var(--dk-card-out)); }
@@ -675,7 +663,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .dk-box:has(.chat-call[data-state]) .dk-compose :is(textarea, .chat-compose-mirror) { padding-right: 160px; }
     & .dk-group-r { margin-right: -8px; }
     & :is(.dk-tb.is-icon, .dk-ring) { width: 36px; height: 36px; }
-    & :is(.dk-tb[data-perm-chip], .dk-tb[data-tool-code], .dk-model .chat-picker-btn) { height: 36px; }
+    & .dk-model .chat-picker-btn { height: 36px; }
     & .dk-send { width: 32px; height: 32px; }
     /* Hit areas reach about 44px past the drawn controls. */
     & .dk-send::after { content: ""; position: absolute; inset: -6px; }
@@ -742,14 +730,9 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
         background: var(--dk-soft);
         mask: url("../../../icon.svg") center / contain no-repeat;
       }
-      /* Reserve the action line before the first keystroke so showing Stash
-         doesn't move the caret or change the wrapping width. */
+      /* The action line under the text: +, mic, call and send. */
       & .dk-row1:not(:has(.is-blocks)) { padding-bottom: 44px; }
       & .dk-box .dk-row1 .dk-compose:not(.is-blocks) :is(textarea, .chat-compose-mirror) { min-height: 56px; padding: 10px 16px 0; }
-      & .dk-row1:not(:has(.is-blocks)) [data-chat-stash] { inset: auto auto 8px 40px; }
-      @media (max-width: 800px), (pointer: coarse) {
-        & .dk-row1:not(:has(.is-blocks)) [data-chat-stash] { bottom: 6px; left: 48px; }
-      }
       & .chat-library-body { margin-block: 0 auto; }
       & .chat-dock:has(> :is(.chat-slash, .chat-rewind, .dk-wallpicker, .chat-queue, .chat-perm-queue):not([hidden]), .chat-attach-list:not([hidden])) .dk-welcome { display: none; }
     }
@@ -761,7 +744,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     & .chat-dock .dk-box::before { transition: border-color var(--dur-2) ease, box-shadow var(--dur-2) ease; }
     & .dk-send { transition: background-color var(--dur-1) ease, color var(--dur-1) ease, scale var(--dur-1) var(--ease-snap); }
     & .dk-send:active:not(:disabled) { scale: 0.92; }
-    & .dk-row1 [data-chat-stash], & .chat-library-body, & .dk-welcome, & .chat-slash, & .chat-rewind {
+    & .chat-library-body, & .dk-welcome, & .chat-slash, & .chat-rewind {
       transition: opacity var(--dur-2) ease, translate var(--dur-2) var(--ease-snap);
       @starting-style { opacity: 0; translate: 0 5px; }
     }
@@ -997,8 +980,6 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     /* A literal 45px: the runtime publishes the bar's measured height (inset included) as --chat-bar-h here. */
     & :is(.dk-head, .dk-side-head) { height: calc(45px + var(--safe-top, 0px)); padding-inline: 4px; }
     & .chat-dock { padding-inline: 8px; }
-    & .dk-model .chat-picker-btn { max-width: 10rem; }
-    & .dk-model .chat-picker-btn > :is(span, strong, b) { display: inline; overflow: hidden; text-overflow: ellipsis; }
     & .dk-row { height: 44px; }
     & .dk-open { font-size: 0.9375rem; }
     & .dk-act { height: 40px; font-size: 0.9375rem; }
@@ -1227,14 +1208,8 @@ html[data-chat-view="desktop"][data-chat-scheme="light"][data-chat-backdrop]:not
    that stops reporting greys out in place (data-host-stats-keep). On phones
    the runtime moves the card into the strip above the input
    ([data-host-stats-narrow]): it steps aside while the chat is read back
-   (dk-reading, chrome.js) and Jump to latest takes its spot. The model
-   picker shows its short name on phones (the id is its title). */
+   (dk-reading, chrome.js) and Jump to latest takes its spot. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
-  & .dk-model .chat-picker-btn > span[data-short]::before {
-    content: attr(data-short); content: attr(data-short) / "";
-    display: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-size: 0.75rem;
-  }
-  @media (max-width: 640px) { & .dk-model .chat-picker-btn > span[data-short] { max-width: 10rem; font-size: 0; &::before { display: inline-block; } } }
   & .chat-host-stats { --hs-hi: var(--dk-text); position: relative; display: flex; flex: none; align-items: center; }
   & :is(.chat-host-stats[hidden], .chat-host-stats.is-squeezed, .chat-host-stats .is-dropped, .chat-host-stats [hidden]) { display: none; }
   & .hs-toggle {

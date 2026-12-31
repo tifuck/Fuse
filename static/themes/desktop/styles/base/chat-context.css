@@ -273,7 +273,6 @@
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-picker-btn { max-width: 11.5rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-empty { padding: 1.1rem 0 1.4rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-empty h2 { font-size: 1.45rem; }
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-search-btn { width: 1.85rem; height: 1.85rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-attach-btn { width: 1.85rem; height: 1.85rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-files { max-width: 88%; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-user-file img { max-width: min(14rem, 62vw); max-height: 11.5rem; }

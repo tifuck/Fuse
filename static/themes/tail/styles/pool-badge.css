@@ -5,26 +5,22 @@
    from 75%, red from 95%: fixed status colors, never the accent or the
    palette's own. */
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
-  /* A status bar segment: two windows, each a letter, five cells and its
-     percent. A phone stacks them. */
+  /* A status bar segment: two windows, each a tag and its percent. A phone
+     stacks them. */
   & .chat-box-bar .chat-pool { position: relative; display: flex; align-items: stretch; }
   & .chat-box-bar .chat-pool[hidden] { display: none !important; }
   & .chat-pool-btn { display: flex; align-items: center; height: auto; padding: 0 0.7rem; border: 0; border-radius: 0; background: none; color: var(--mute); font: inherit; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
   & .chat-pool-btn[aria-expanded="true"] { background: var(--tl-soft); color: var(--mist); }
   @media (hover: hover) { & .chat-pool-btn:hover { background: var(--tl-soft); color: var(--mist); } }
   & .chat-pool-btn:focus-visible { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
-  & .chat-pool-meter { display: none; }
-  & .chat-pool-wins { display: inline-flex; align-items: center; gap: 0.7rem; }
-  & .chat-pool-win { --pool-tone: var(--mute); --pool-num: var(--mute); display: inline-flex; align-items: center; gap: 0.35rem; }
-  & .chat-pool-win[data-level="mid"] { --pool-tone: var(--mist); --pool-num: var(--mist); }
-  & .chat-pool-win[data-level="warn"] { --pool-tone: var(--status-live); --pool-num: var(--status-live); }
-  & .chat-pool-win[data-level="hot"] { --pool-tone: var(--diff-del); --pool-num: var(--diff-del); }
-  & .chat-pool-win em { color: var(--tl-dim); font-style: normal; opacity: 0.7; }
-  & .chat-pool-cells { display: inline-flex; gap: 2px; }
-  & .chat-pool-cells i { width: 4px; height: 0.6rem; border-radius: 1px; background: color-mix(in srgb, var(--mist) 16%, transparent); }
-  & .chat-pool-cells i.is-on { background: var(--pool-tone); }
-  & .chat-pool-win b { min-width: 3ch; color: var(--pool-num); font-weight: 400; text-align: right; }
-  & .chat-pool.is-hop .chat-pool-wins { animation: chat-pool-hop 480ms ease; }
+  & .chat-pool-row { --pool-num: currentColor; display: inline-flex; align-items: baseline; gap: 0.35rem; }
+  & .chat-pool-row[data-level="mid"] { --pool-num: var(--mist); }
+  & .chat-pool-row[data-level="warn"] { --pool-num: var(--status-live); }
+  & .chat-pool-row[data-level="hot"] { --pool-num: var(--diff-del); }
+  & .chat-pool-meter { display: inline-flex; gap: 0.8rem; }
+  & .chat-pool-meter em { font-style: normal; opacity: 0.65; }
+  & .chat-pool-meter b { color: var(--pool-num); font-weight: 400; }
+  & .chat-pool.is-hop .chat-pool-meter { animation: chat-pool-hop 480ms ease; }
   & .chat-pool-menu .chat-perms-group > p { gap: 0.45rem; }
   & .chat-pool-menu .chat-perms-count { margin-left: auto; }
   /* The account the chat is on: a framed block of its own over the account list. */
@@ -126,18 +122,18 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
 }
 /* A narrow dock stacks them too: a phone, or a column narrowed by the
    sidebar and the pane on a wide window. */
-@container composer (max-width: 40rem) {
+@container composer (max-width: 28rem) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     & .chat-pool-btn { padding: 0 0.55rem; }
-    & .chat-pool-wins { display: inline-grid; grid-template-columns: auto auto auto; align-items: center; gap: 2px 0.3rem; font-size: 0.5625rem; line-height: 0.5625rem; }
-    & .chat-pool-win { display: contents; }
-    & .chat-pool-cells i { width: 3px; height: 0.3rem; }
+    & .chat-pool-btn { font-size: 0.625rem; line-height: 1; }
+    & .chat-pool-meter { flex-direction: column; justify-content: center; gap: 1px; }
+    @media (pointer: coarse) { & .chat-pool-btn { font-size: 0.6875rem; } & .chat-pool-meter { gap: 0.2rem; } }
+    & .chat-pool-row { justify-content: space-between; }
   }
 }
 @keyframes chat-pool-hop {
   50% { opacity: 0.35; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-pool.is-hop .chat-pool-wins { animation: none; }
-  .chat-pool-fill { transition: none; }
+  .chat-pool.is-hop .chat-pool-meter { animation: none; }
 }

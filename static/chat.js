@@ -1578,16 +1578,7 @@ const [mic, voice, calls] = await Promise.all([
     document.addEventListener("click", (event) => {
       if (S.codeOpen && !event.target.closest("[data-tool-code], .chat-code-menu")) panels.setCodeOpen(false);
     });
-    window.addEventListener("resize", () => { if (S.codeOpen) panels.placeCodeMenu(); });
     S.pickerSheetQuery.addEventListener("change", () => panels.codeSheetChanged());
-  }
-
-    if (S.stashBtn) {
-    S.stashBtn.addEventListener("mousedown", (event) => event.preventDefault());
-    S.stashBtn.addEventListener("click", (event) => {
-      event.preventDefault();
-      composer.stashPrompt();
-    });
   }
 
     if (S.attachBtn && S.fileInput) {
@@ -2338,7 +2329,7 @@ const [mic, voice, calls] = await Promise.all([
 
     document.addEventListener("click", (event) => {
     const t = event.target;
-    if (t.closest && t.closest("[data-chat-send], .chat-send, [data-chat-stash]")) return;
+    if (t.closest && t.closest("[data-chat-send], .chat-send")) return;
     if (S.slashMenu && !S.slashMenu.hidden && !S.slashMenu.contains(t) && !t.closest?.("[data-chat-compose]") &&
         !(S.spellPop && S.spellPop.contains(t))) composer.closeSlash();
     if (S.rewindPanel && !S.rewindPanel.hidden && !S.rewindPanel.contains(event.target)) turns.closeRewind();
@@ -2469,14 +2460,12 @@ const [mic, voice, calls] = await Promise.all([
       // Open popovers sit on the composer's top edge; follow it as the text grows.
       if (S.pickerOpen) picker.placePicker();
       if (S.permsOpen) perms.placePermsMenu();
-      if (S.codeOpen) panels.placeCodeMenu();
       if (S.contextPop && !S.contextPop.hidden) composer.placeComposerPop(S.contextPop, S.contextBtn, 30 * 16);
       placePool();
       if (following && S.root.style.getPropertyValue("--dock-h") !== beforeDock) transcript.restoreThreadScroll(true, savedTop);
     });
     S.dockResizeObserver.observe(S.form);
-    // A control appearing in the row (stash on the first character, a longer
-    // model name) moves the popovers' containing blocks without resizing the dock.
+    // A control appearing in the row (a call's buttons, a longer model name) moves the popovers' containing blocks without resizing the dock.
     S.chatBox?.querySelectorAll("button").forEach((btn) => S.dockResizeObserver.observe(btn));
     // The dictation overlay may float over the composer without resizing it.
     const dictationLid = S.form.querySelector(".dictation");

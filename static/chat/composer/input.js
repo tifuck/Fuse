@@ -304,16 +304,6 @@ export function createInput(ctx) {
     S.sendBtn.setAttribute("aria-label", stop ? "Stop" : "Send");
     S.sendBtn.title = stop ? "Stop (Esc twice)" : "";
     if (!stop) S.sendBtn.classList.remove("is-armed");
-    if (S.stashBtn) {
-      const label = hasText ? "Stash prompt" : "Stashed prompts";
-      const hidden = !hasText && !S.stash.size;
-      // The button sets the box's min-height (Desktop), so its height is measured again.
-      const flipped = S.stashBtn.hidden !== hidden;
-      S.stashBtn.hidden = hidden;
-      if (flipped) resizeInput();
-      S.stashBtn.setAttribute("aria-label", label);
-      S.stashBtn.title = label + " (Ctrl+S)";
-    }
     S.newBtns.forEach((btn) => {
       btn.disabled = S.sending;
     });

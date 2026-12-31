@@ -81,8 +81,7 @@
   font-size: 0.75rem;
   padding: 0 0.65rem;
 }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-attach-btn,
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat-search-btn { width: var(--composer-ctl); height: var(--composer-ctl); }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat-attach-btn { width: var(--composer-ctl); height: var(--composer-ctl); }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat-send {
   width: var(--composer-ctl);
   height: var(--composer-ctl);
@@ -166,8 +165,7 @@
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-agent-meter { --composer-ctl: 44px; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-box-bar { padding-top: 0.4rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-picker-btn { min-height: var(--composer-ctl); height: var(--composer-ctl); font-size: 0.72rem; }
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-attach-btn,
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-search-btn { width: var(--composer-ctl); height: var(--composer-ctl); }
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat-attach-btn { width: var(--composer-ctl); height: var(--composer-ctl); }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-send { width: var(--composer-ctl); height: var(--composer-ctl); }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-context { width: var(--composer-ctl); height: var(--composer-ctl); }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-context svg { width: 1.3rem; height: 1.3rem; }

@@ -1,5 +1,4 @@
-{#- Desktop theme: the composer. One card: the message on top (stash at its
-    top-left), the controls row under it (+ and the permission mode on the
+{#- Desktop theme: the composer. One card: the message on top, the controls row under it (+ and the permission mode on the
     left; the machine stats in the middle; model and effort, the plan gauge, the context ring, mic and send/stop on the
     right). Popovers sit above the card. Every data-* hook
     but data-theme-* is a runtime contract (tests/chat_theme_markup.test.cjs). -#}
@@ -42,9 +41,6 @@
     <div class="chat-box dk-box" data-chat-box>
       <div class="chat-attach-list" data-chat-attach-list hidden></div>
       <div class="dk-row1">
-        <button type="button" class="dk-tb is-icon" data-chat-stash hidden aria-label="Stash prompt" title="Stash prompt (Ctrl+S)">
-          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.5 9.5v3.3h11V9.5M8 2.8v6.4M5.3 6.6L8 9.3l2.7-2.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
         <input id="chat-file" data-chat-file type="file" hidden multiple accept="image/jpeg,image/png,image/gif,image/webp,image/*,application/pdf,text/plain,text/markdown,text/csv,text/html,application/json,.md,.txt,.csv,.json,.py,.js,.ts,.css,.html">
         <label class="visually-hidden" for="chat-input">Message</label>
         <div class="chat-compose dk-compose" data-chat-compose>
@@ -59,14 +55,10 @@
             <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           </button>
           <div class="dk-perm" data-perm-host>
-            <button type="button" class="dk-tb is-lab" data-perm-chip aria-haspopup="dialog" aria-expanded="false" aria-label="Ask, permissions: prompts on" title="Ask: permission prompts on">
-              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 1.8l4.6 1.7v3.9c0 2.9-1.9 5.4-4.6 6.4-2.7-1-4.6-3.5-4.6-6.4V3.5L8 1.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
-              <span data-perm-chip-label>Ask</span>
+            <button type="button" class="dk-tb is-icon" data-perm-chip aria-haspopup="dialog" aria-expanded="false" aria-label="Ask, permissions: prompts on" title="Ask: permission prompts on">
+              {% include "themes/_perm_icon.html" %}
             </button>
           </div>
-          <button type="button" class="dk-tb is-lab" data-tool-code aria-haspopup="dialog" aria-expanded="false" aria-label="Code mode: Code only" title="Code mode: Code only" hidden>
-            <span data-code-chip-label>Code only</span>
-          </button>
         </div>
         <div class="chat-host-stats" data-host-stats data-host-stats-keep hidden role="group" aria-label="Machine usage">
           <button type="button" class="hs-toggle" data-hs-toggle aria-haspopup="dialog" aria-expanded="false" aria-controls="hs-pop">

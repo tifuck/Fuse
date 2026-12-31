@@ -250,8 +250,7 @@ html:where(.is-chat-root[data-chat-view="desktop"])[data-chat-font] .chat-code .
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat-status-shimmer .chat-dock-dots i { animation: none; opacity: 0.6; }
 }
 :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-send:disabled { background: var(--raise); color: var(--mute); }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat :is(.chat-attach-btn, .chat-search-btn, .chat-picker-btn) { border-radius: 5px; }
-:where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-search-btn.is-on { color: var(--brass); background: transparent; }
+:where(html.is-chat-root[data-chat-view="desktop"]) .chat :is(.chat-attach-btn, .chat-picker-btn) { border-radius: 5px; }
 :where(html.is-chat-root[data-chat-view="desktop"]) body.is-chat :is(.chat-pop, .chat-picker-menu, .chat-perms-menu, .chat-context-pop,
   .chat-slash, .chat-rewind, .chat-sheet, .chat-latest) {
   background: var(--panel);
@@ -472,7 +471,7 @@ html:where(.is-chat-root[data-chat-view="desktop"])[data-chat-theme="ivory"] .ch
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat.chat .chat-bar { height: auto; min-height: calc(var(--chat-bar-min-h) + var(--safe-top)); }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-bar-actions { gap: 0; flex: 1 1 0; flex-wrap: wrap; justify-content: flex-end; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-history-bar :is(.chat-new, .chat-history-iconbtn),
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat :is(.chat-history-collapse, .chat-send, .chat-attach-btn, .chat-search-btn, .chat-context),
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat :is(.chat-history-collapse, .chat-send, .chat-attach-btn, .chat-context),
   :where(html.is-chat-root[data-chat-view="desktop"]) .settings-shell .chat-history-toggle,
   :where(html.is-chat-root[data-chat-view="desktop"]) .settings-shell .chat-history-collapse { min-width: 44px; min-height: 44px; }
   /* The chat bar's own buttons hug the glyph. A 44px box around a 20px icon
@@ -487,8 +486,7 @@ html:where(.is-chat-root[data-chat-view="desktop"])[data-chat-theme="ivory"] .ch
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-box-bar { gap: 0.3rem; align-items: center; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-box-left { gap: 0.3rem; flex: 1; flex-wrap: nowrap; min-width: 0; justify-content: flex-start; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-box-right { gap: 0.2rem; padding-right: 0.1rem; }
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-attach-btn,
-  :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-search-btn { width: 44px; min-width: 44px; height: 44px; margin: 0; padding: 0; }
+  :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-attach-btn { width: 44px; min-width: 44px; height: 44px; margin: 0; padding: 0; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-model { flex: 0 1 auto; min-width: 0; max-width: min(12rem, 52%); }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-picker-btn { max-width: 100%; padding-inline: 0.55rem; }
   :where(html.is-chat-root[data-chat-view="desktop"]) .chat .chat-send { width: 44px; min-width: 44px; margin: 0; }

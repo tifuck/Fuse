@@ -2,16 +2,15 @@
 // of the subscription plan the chat's pool account has used, and a card with
 // every limit, every account of the pool, and the user's sharing settings for
 // it (saved through the Sources page's endpoint). Each theme places
-// [data-pool-badge] holding a [data-pool-toggle] button and styles the parts:
-// the meter (two windows, each a letter, a bar and its percent) or the same
-// windows as cells. The card is the permissions menu's frame, so it looks like the
-// theme's own menus: a popover above the composer, a sheet on phones.
+// [data-pool-badge] holding a [data-pool-toggle] button and styles the meter:
+// the plan's 5-hour and weekly windows, each a tag and its percent. The card is
+// the permissions menu's frame, so it looks like the theme's own menus: a
+// popover above the composer, a sheet on phones.
 import { S } from './state.js';
 import { escapeHtml } from './core.js';
 import { csrfToken } from './net.js';
 import { attachSheetSwipe, returnFocus } from './overlays.js';
 
-const CELLS = 5;
 const MANAGE = "/sources";
 const WHY = { limit: "it reached its usage limit", error: "it stopped answering" };
 const STATUS = { current: "in use", next: "next", ready: "ready", full: "full", paused: "paused", off: "off" };
@@ -65,8 +64,8 @@ function money(b) {
   return (amount < 0 ? "-" : "") + (sign ? sign + text : `${text} ${b.currency}`);
 }
 const moneyLevel = (b) => (Number(b?.amount) > 0 ? "ok" : "hot");
-// A window's one-letter tag: 5-hour H, Weekly W, Fable weekly F, Auto A.
-const letter = (w) => (String(w.label || "").replace(/^[\d\s-]+/, "")[0] || "·").toUpperCase();
+// A window's tag: 5h, wk, else the server's short name.
+const tag = (w) => (w.short === "7d" ? "wk" : w.short || "");
 const clamp = (n) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
 
 function windowsOf(list) {
@@ -177,11 +176,6 @@ export function acceptPool(pool) {
   renderPool(Boolean(before && S.pool && before.id !== S.pool.id));
 }
 
-function cells(pct) {
-  const on = Math.round((pct / 100) * CELLS);
-  return Array.from({ length: CELLS }, (_, i) => `<i${i < on ? ' class="is-on"' : ""}></i>`).join("");
-}
-
 // A subagent on screen that runs on another model than the chat: the picker
 // names the subagent's model (picker/sheet.js agentModel), and the chat's
 // meter would sit beside it.
@@ -204,29 +198,24 @@ export function renderPool(hopped = false) {
     if (!away) requestPreview();
     return;
   }
-  // Up to three rows: the plan's windows (5-hour, weekly), then model or
-  // product limits (Claude's Fable weekly, Cursor's Auto).
-  const shown = windowsOf(pool.windows).concat(windowsOf(pool.limits)).slice(0, 3);
+  // The meter shows the plan's own windows (5-hour, weekly); the label and the
+  // card also name model or product limits (Claude's Fable weekly).
+  const plan = windowsOf(pool.windows);
+  const limits = windowsOf(pool.limits);
+  const all = plan.concat(limits);
+  const shown = (plan.length ? plan : limits).slice(0, 2);
   const name = pool.prefs ? `${pool.pool}${pool.plan ? " " + pool.plan : ""} plan, ${pool.name}` : `${pool.pool}, ${pool.name}`;
   const cash = money(pool.balance);
-  const label = shown.length ? `${name}: ${shown.map((w) => `${w.label} ${w.percent}%`).join(", ")} used${cash ? `, ${cash} left` : ""}`
+  const label = all.length ? `${name}: ${all.map((w) => `${w.label} ${w.percent}%`).join(", ")} used${cash ? `, ${cash} left` : ""}`
     : cash ? `${name}: ${cash} left` : `${name}: no usage reported yet`;
   btn.setAttribute("aria-label", label);
   btn.title = label;
   const rows = shown.length ? shown : [{ percent: 0, empty: true }];
   // An account that reports only money left (a prepaid key) shows the amount.
-  if (!shown.length && cash) {
-    const lvl = moneyLevel(pool.balance);
-    btn.innerHTML =
-      `<span class="chat-pool-meter" aria-hidden="true"><span class="chat-pool-row is-balance" data-level="${lvl}"><b>${escapeHtml(cash)}</b></span></span>` +
-      `<span class="chat-pool-wins" aria-hidden="true"><span class="chat-pool-win is-balance" data-level="${lvl}"><b>${escapeHtml(cash)}</b></span></span>`;
-  } else btn.innerHTML =
-    `<span class="chat-pool-meter" aria-hidden="true">${rows.map((w) =>
-      `<span class="chat-pool-row" data-level="${level(w.percent)}"><em>${w.empty ? "" : letter(w)}</em>` +
-      `<span class="chat-pool-track"><i style="width: ${w.percent}%"></i></span><b>${w.empty ? "–" : w.percent + "%"}</b></span>`).join("")}</span>` +
-    `<span class="chat-pool-wins" aria-hidden="true">${shown.map((w) =>
-      `<span class="chat-pool-win" data-level="${level(w.percent)}"><em>${letter(w)}</em>` +
-      `<span class="chat-pool-cells">${cells(w.percent)}</span><b>${w.percent}%</b></span>`).join("")}</span>`;
+  const parts = !shown.length && cash
+    ? [`<span class="chat-pool-row" data-level="${moneyLevel(pool.balance)}"><b>${escapeHtml(cash)}</b></span>`]
+    : rows.map((w) => `<span class="chat-pool-row" data-level="${level(w.percent)}"><em>${escapeHtml(w.empty ? "" : tag(w))}</em><b>${w.empty ? "–" : w.percent + "%"}</b></span>`);
+  btn.innerHTML = `<span class="chat-pool-meter" aria-hidden="true">${parts.join("")}</span>`;
   if (menu && !menu.hidden) fillMenu(pool);
   if (hopped && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     host.classList.remove("is-hop");

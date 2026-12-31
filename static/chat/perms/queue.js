@@ -235,8 +235,6 @@ export function createQueue(ctx) {
 
     const permQueueList = S.root.querySelector("[data-perm-queue-list]");
 
-    const permChipLabel = S.root.querySelector("[data-perm-chip-label]");
-
     function acceptPermThread(data) {
     if (data && Object.prototype.hasOwnProperty.call(data, "bypass_permissions")) {
       S.threadBypass = Boolean(data.bypass_permissions);
@@ -264,8 +262,7 @@ export function createQueue(ctx) {
       : (mode === "auto" ? autoChipTitle(S.autoJudge) : "Ask: permission prompts on");
     S.permChip.setAttribute("title", title);
     const label = mode === "bypass" ? "Bypass" : (mode === "auto" ? "Auto" : "Ask");
-    if (permChipLabel) permChipLabel.textContent = label;
-    // The spoken name starts with the visible word so voice control can say it;
+    // The spoken name starts with the mode: the chip itself shows only an icon;
     // the button opens the menu, so it carries no pressed state.
     S.permChip.setAttribute("aria-label", `${label}, permissions: ${mode === "bypass" ? "asks only for chat history" : mode === "auto" ? "auto-approve" : "prompts on"}`);
     menu.paintPermsMode();

@@ -345,9 +345,6 @@
 }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perm-btn svg { display: block; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perm-btn:hover { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--brass) 55%, transparent)); }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-perm-btn.is-bypass { color: var(--mute); opacity: 0.55; }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-perm-btn.is-bypass:hover { opacity: 0.85; filter: none; }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-perm-btn-label { display: none; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-perms-menu {
   position: absolute;
   right: 0;

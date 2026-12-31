@@ -47,12 +47,12 @@
   :where(html.is-chat-root[data-chat-view="console"]) .chat-history-item:is(:hover, :focus-within, .is-menu) > button.open { padding-right: 0.625rem; }
 }
 /* Press feedback: every tap answers immediately. */
-:where(html.is-chat-root[data-chat-view="console"]) .chat :is(.chat-send, .chat-attach-btn, .chat-search-btn, .chat-bar-btn, .chat-history-toggle, .chat-history-collapse, .chat-new, .chat-history-iconbtn, .chat-menu-close) {
+:where(html.is-chat-root[data-chat-view="console"]) .chat :is(.chat-send, .chat-attach-btn, .chat-bar-btn, .chat-history-toggle, .chat-history-collapse, .chat-new, .chat-history-iconbtn, .chat-menu-close) {
   transition-property: background-color, color, opacity, filter, scale;
   transition-duration: var(--dur-hover), var(--dur-hover), var(--dur-hover), var(--dur-hover), var(--dur-1);
   transition-timing-function: var(--ease-snap);
 }
-:where(html.is-chat-root[data-chat-view="console"]) .chat :is(.chat-send, .chat-attach-btn, .chat-search-btn, .chat-bar-btn, .chat-history-toggle, .chat-history-collapse, .chat-new, .chat-history-iconbtn, .chat-menu-close):not(:disabled):active { scale: 0.92; transition-duration: 60ms; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat :is(.chat-send, .chat-attach-btn, .chat-bar-btn, .chat-history-toggle, .chat-history-collapse, .chat-new, .chat-history-iconbtn, .chat-menu-close):not(:disabled):active { scale: 0.92; transition-duration: 60ms; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-history-tab:not([aria-selected="true"]):active { background: color-mix(in srgb, var(--mist) 6%, transparent); scale: 0.97; transition-duration: 60ms; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-picker-row > [role="option"]:active { background: color-mix(in srgb, var(--mist) 10%, transparent); transition-duration: 0ms; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-history-foot:active,

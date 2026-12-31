@@ -8,35 +8,19 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] {
   /* Its own composer column after the model, the tools' rhythm apart from it. */
   & .chat-pool { position: relative; display: flex; align-items: center; height: var(--composer-row); margin-left: 0.75rem; }
   & .chat-pool[hidden] { display: none !important; }
-  /* The model's rule before the tools moves past the meter. */
-  & [data-chat-box] .chat-model:has(+ .chat-pool:not([hidden])) { padding-right: 0; margin-right: 0; border-right: 0; }
-  & [data-chat-box] .chat-pool { padding-right: 0.55rem; margin-right: 0.15rem; border-right: 1px solid var(--line); }
-  /* The button is a full-height control like its neighbours; the capsule
-     inside it stacks two windows, each a letter, a bar and the percent. */
-  & .chat-pool-btn { display: inline-flex; align-items: center; height: var(--composer-row); padding: 0; border: 0; background: none; color: var(--mute); cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  & .chat-pool-btn:focus-visible { outline: none; }
-  & .chat-pool-btn:focus-visible .chat-pool-meter { outline: 2px solid var(--steel); outline-offset: 1px; }
-  & .chat-pool-row { --pool-tone: var(--mute); --pool-num: var(--mute); display: contents; }
-  & .chat-pool-row[data-level="mid"] { --pool-tone: var(--mist); --pool-num: var(--mist); }
-  & .chat-pool-row[data-level="warn"] { --pool-tone: var(--status-live); --pool-num: var(--status-live); }
-  & .chat-pool-row[data-level="hot"] { --pool-tone: var(--diff-del); --pool-num: var(--diff-del); }
-  & .chat-pool-meter {
-    display: inline-grid; grid-template-columns: auto auto auto; align-items: center; align-content: center; gap: 2px 0.4rem; height: 1.375rem; padding: 0 0.45rem; box-sizing: border-box;
-    border: 1px solid color-mix(in srgb, var(--mist) 16%, var(--ink)); border-radius: 5px; background: none;
-    font: 0.5625rem/0.5625rem var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap;
-    transition: border-color var(--dur-hover, 120ms) ease, background-color var(--dur-hover, 120ms) ease;
-  }
-  & .chat-pool-btn[aria-expanded="true"] .chat-pool-meter { border-color: color-mix(in srgb, var(--mist) 32%, var(--ink)); background: var(--raise); }
-  @media (hover: hover) { & .chat-pool-btn:hover .chat-pool-meter { border-color: color-mix(in srgb, var(--mist) 32%, var(--ink)); background: var(--raise); } }
-  /* A third window (a model's own weekly cap): three tighter rows in the same capsule. */
-  & .chat-pool-meter:has(> :nth-child(3)) { row-gap: 1px; height: auto; padding-block: 3px; font-size: 0.5rem; line-height: 0.5rem; }
-  & .chat-pool-meter em { color: var(--mute); font-style: normal; opacity: 0.6; }
-  & .chat-pool-track { flex: none; width: 2rem; height: 5px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--mist) 14%, var(--ink)); }
-  & .chat-pool-track i { display: block; height: 100%; border-radius: inherit; background: var(--pool-tone); transition: width 220ms ease, background-color 220ms ease; }
-  & .chat-pool-meter b { min-width: 3ch; color: var(--pool-num); font-weight: 500; text-align: right; }
-  /* A prepaid key shows only the money left, across the capsule. */
-  & .chat-pool-row.is-balance b { grid-column: 1 / -1; font-size: 0.6875rem; line-height: 1; }
-  & .chat-pool-wins { display: none; }
+  & [data-chat-box] .chat-model { padding-right: 0; margin-right: 0; border-right: 0; }
+  /* Plain text: each window's tag and percent. */
+  & .chat-pool-btn { display: inline-flex; align-items: center; height: var(--composer-row); padding: 0 0.35rem; border: 0; background: none; color: var(--mute); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  & .chat-pool-btn:focus-visible { outline: 2px solid var(--steel); outline-offset: -2px; }
+  & .chat-pool-btn[aria-expanded="true"] { color: var(--mist); }
+  @media (hover: hover) { & .chat-pool-btn:hover { color: var(--mist); } }
+  & .chat-pool-row { --pool-num: currentColor; display: inline-flex; align-items: baseline; gap: 0.35rem; }
+  & .chat-pool-row[data-level="mid"] { --pool-num: var(--mist); }
+  & .chat-pool-row[data-level="warn"] { --pool-num: var(--status-live); }
+  & .chat-pool-row[data-level="hot"] { --pool-num: var(--diff-del); }
+  & .chat-pool-meter { display: inline-flex; gap: 0.75rem; font: 0.75rem/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  & .chat-pool-meter em { font-style: normal; opacity: 0.65; }
+  & .chat-pool-meter b { color: var(--pool-num); font-weight: 400; }
   /* A move to another account blinks the meter once. */
   & .chat-pool.is-hop .chat-pool-meter { animation: chat-pool-hop 480ms ease; }
   & .chat-pool-menu .chat-perms-group > p { gap: 0.45rem; }
@@ -128,9 +112,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] {
 @media (max-width: 800px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] {
     & .chat-pool { margin-left: 0.55rem; margin-top: 0.15rem; }
-    /* The model's name needs the row: shorter bars. */
-    & .chat-pool-meter { column-gap: 0.3rem; padding: 0 0.35rem; }
-    & .chat-pool-track { width: 1rem; }
+  }
+}
+/* A narrow dock stacks the two: the model's name needs the row. */
+@container composer (max-width: 32rem) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] {
+    & .chat-pool-meter { flex-direction: column; gap: 0.2rem; font-size: 0.6875rem; }
+    & .chat-pool-row { justify-content: space-between; }
   }
 }
 @keyframes chat-pool-hop {
@@ -138,5 +126,4 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] {
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-pool.is-hop .chat-pool-meter { animation: none; }
-  .chat-pool-fill { transition: none; }
 }

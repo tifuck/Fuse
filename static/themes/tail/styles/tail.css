@@ -15,7 +15,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
 
   /* One focus ring and one pressed wash for everything the view draws. */
   & :is(button, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--tl-ac); outline-offset: -2px; }
-  & :is(.tail-burst, .tail-change, .tail-pane-tabs > [data-tail-tab], .tail-pane-close, .chat-history-item .open, .chat-box-bar button:not(.chat-send, .chat-perm-btn.is-on)):active,
+  & :is(.tail-burst, .tail-change, .tail-pane-tabs > [data-tail-tab], .tail-pane-close, .chat-history-item .open, .chat-box-bar button:not(.chat-send)):active,
   & li.chat-step.is-console-call > .chat-step-main:has(> .chat-step-head > [data-step-toggle]):active { background: var(--tl-on) !important; }
 
   /* ---- the transcript column ---- */
@@ -343,34 +343,26 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
     order: 1; display: flex !important; align-items: stretch; min-height: calc(var(--tl-bar-row) + var(--safe-bottom)); margin: 0 !important; padding: 0 0 var(--safe-bottom) !important;
     border-top: 1px solid var(--line); background: var(--panel); color: var(--mute); font-size: var(--tl-fs-sm);
   }
-  /* Let tools break individually while the context, stash and mic stay together.
+  /* Let tools break individually while the context and mic stay together.
      Send remains anchored to the top of the bar, however many rows it takes. */
   & .chat-box-bar > .chat-box-left { display: contents; }
   & .chat-box-bar > .chat-box-right { display: flex; flex: none; align-items: stretch; margin: 0 0 0 auto; padding: 0; }
-  & .chat-box-bar .chat-model { flex: 0 1 auto !important; min-width: 0 !important; }
-  & .chat-box-bar .chat-picker-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-stash-btn, .chat-mic-btn, .chat-context, .chat-picker-btn) {
+  & .chat-box-bar .chat-model { flex: 0 1 auto !important; }
+  & .chat-box-bar :is(.chat-attach-btn, .chat-perm-btn, .chat-mic-btn, .chat-context, .chat-picker-btn) {
     height: auto !important; min-height: 0; margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: none; color: var(--mute); font-size: inherit !important;
   }
-  & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-stash-btn, .chat-mic-btn, .chat-context) { width: 2rem !important; }
+  & .chat-box-bar :is(.chat-attach-btn, .chat-perm-btn, .chat-mic-btn, .chat-context) { width: 2rem !important; }
   & .chat-box-bar > .chat-box-left > *, & .chat-box-bar > .chat-box-right { min-height: var(--tl-bar-row); }
-  & .chat-box-bar .chat-search-btn.is-on { color: var(--brass); }
-  & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-stash-btn, .chat-mic-btn, .chat-context, .chat-picker-btn):hover { background: var(--tl-soft); color: var(--mist); }
+  & .chat-box-bar :is(.chat-attach-btn, .chat-perm-btn, .chat-mic-btn, .chat-context, .chat-picker-btn):hover { background: var(--tl-soft); color: var(--mist); }
   & .chat-box-bar :is(.chat-perm-host, .chat-model, .chat-context-wrap) { display: flex; align-items: stretch; max-width: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; order: 0 !important; }
   & .chat-box-bar :is(.chat-box-left, .chat-box-right) > * { align-self: stretch !important; }
-  & .chat-box-bar .chat-perm-btn, & .chat-box-bar .chat-picker-btn { width: auto !important; }
+  & .chat-box-bar .chat-picker-btn { width: auto !important; }
   & .chat-box-bar :is(.chat-perm-btn, .chat-picker-btn, .chat-context) { align-self: stretch !important; }
   & .chat-box-bar .chat-box-left > * { order: 0 !important; border-right: 1px solid var(--line) !important; }
   & .chat-box-bar .chat-box-right > * { order: 0 !important; border-left: 1px solid var(--line) !important; }
   & .chat-box-bar .chat-perm-host { order: -1 !important; }
-  /* The mode word; the accent fills it only while prompts are off (auto, bypass). */
-  & .chat-box-bar .chat-perm-btn { display: flex; align-items: center; gap: 0.4rem; padding: 0 0.7rem !important; color: var(--mist); opacity: 1 !important; font-weight: 600; text-transform: lowercase; }
-  & .chat-box-bar .chat-perm-btn.is-on { background: var(--tl-ac); color: var(--tl-on-ac); }
-  & .chat-box-bar .chat-perm-btn.is-on:hover { background: color-mix(in srgb, var(--tl-ac) 86%, var(--mist)); color: var(--tl-on-ac); }
-  & .chat-box-bar .chat-perm-btn.is-on:focus-visible { outline-color: var(--mist); }
-  & .chat-box-bar .chat-perm-btn svg { display: none; }
-  & .chat-box-bar .chat-perm-btn-label { display: inline !important; position: static !important; width: auto !important; height: auto !important; clip: auto !important; clip-path: none !important; font-size: inherit !important; }
-  & .chat-box-bar .chat-picker-btn { padding: 0 0.7rem !important; min-width: 0 !important; max-width: 24rem; line-height: 1.5 !important; }
+  & .chat-box-bar .chat-perm-btn { display: grid; place-items: center; }
+  & .chat-box-bar .chat-picker-btn { padding: 0 0.7rem !important; max-width: 24rem; line-height: 1.5 !important; }
   & .chat-box-bar .chat-picker-btn small { opacity: 1 !important; color: var(--mute) !important; }
   & .chat-box-bar .chat-picker-btn { color: var(--mist) !important; }
   /* Choose a model first: no model is picked yet. */
@@ -382,9 +374,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-box > .chat-box-bar .chat-send:focus-visible { outline-offset: 2px; }
   & .chat-box > .chat-box-bar .chat-send:disabled { background: var(--tl-soft) !important; color: var(--tl-dim) !important; }
   & .chat-box > .chat-box-bar { position: relative; max-width: 100%; }
-  & .chat-box-bar > .tail-where:not([hidden]) { flex: 1 1 0; display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0 0.7rem; border-left: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  & .chat-box-bar > .tail-where:not([hidden]) { flex: 1 1 0; display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0 0.7rem; white-space: nowrap; overflow: hidden; }
   & .chat-box-bar > .tail-where .tail-machine-dot { margin-left: auto; }
-  & .chat-box-bar > .tail-where b { flex: none; font-weight: 400; color: var(--mist); }
+  & .chat-box-bar > .tail-where b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--mist); }
   & .chat-box-bar > .tail-where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   & .chat-box-bar > .chat-host-stats:not([hidden]) { flex: none; display: flex !important; align-items: center; gap: 0.9rem; margin: 0 !important; padding: 0 0.7rem !important; border: 0 !important; border-left: 1px solid var(--line) !important; background: none !important; color: var(--mute); font: inherit !important; white-space: nowrap; }
   & .chat-box-bar > .chat-host-stats b { font-weight: 400; color: var(--mist); font-variant-numeric: tabular-nums; }
@@ -480,6 +472,13 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"]:has([data-perm-
   /* The keyboard covers the home indicator. */
   html[data-chat-view="tail"] body.is-chat.is-keyboard .chat[data-view="tail"] .chat-box > .chat-box-bar { min-height: 2.75rem; padding-bottom: 0 !important; }
 }
+/* A narrow bar keeps its controls on one row; the machine is in the top bar's chip. */
+@container composer (max-width: 28rem) {
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar > .tail-where { display: none !important; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar .chat-model { flex: 1 1 0 !important; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar :is(.chat-attach-btn, .chat-perm-btn, .chat-mic-btn, .chat-context) { width: 2.25rem !important; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar :is(.chat-picker-btn, .chat-pool-btn) { padding-inline: 0.45rem !important; }
+}
 @media (max-width: 360px) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .tail-burst-calls { display: none; }
 }
@@ -492,7 +491,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"]:has([data-perm-
     & .tail-pane-tabs > [data-tail-tab] { height: 2.75rem; }
     & :is(.tail-pane-close, .tail-pane-wide) { width: 2.75rem; height: 2.75rem; }
     & .chat-box > .chat-box-bar { --tl-bar-row: 2.75rem; }
-    & .chat-box-bar :is(.chat-attach-btn, .chat-search-btn, .chat-stash-btn, .chat-mic-btn, .chat-context) { width: 2.75rem !important; }
+    & .chat-box-bar :is(.chat-attach-btn, .chat-perm-btn, .chat-mic-btn, .chat-context) { width: 2.75rem !important; }
     & .chat-box > .chat-compose { min-height: 2.75rem; padding-block: 0.6rem !important; padding-right: 3rem !important; }
     & .chat-box::before { height: 2.75rem; }
     & .chat-box > .chat-box-bar .chat-send { width: 2.75rem !important; height: 2.75rem !important; bottom: 100%; right: 0.125rem; }
