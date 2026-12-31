@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../../static/chat/core.js');
 const { isUntitledThread } = require('../../static/chat/sidebar/threads.js');
-const { createLive } = require('../../static/chat/agents/live.js');
+const { agentModelParts, createLive } = require('../../static/chat/agents/live.js');
 
 test('turn durations', () => {
   const cases = [[0, '0s'], [400, '0.4s'], [10_000, '10s'], [3_600_000, '1h'], [3_661_000, '1h 1m 1s']];
@@ -169,6 +169,7 @@ test('a subagent that reported stays running while its background commands run',
   assert.equal(live.agentStatusText({ id: 'a', status: 'completed' }), 'running');
   assert.equal(live.agentStatusText({ id: 'b', status: 'completed' }), 'completed');
   const panels = (await import('../../static/themes/desktop/work-panels.js')).create({
+    agentModelParts,
     agentLive: (status) => status === 'running', agentDurationSeconds: () => 30, ccAgentLastCall: () => '',
     agentStatusText: live.agentStatusText, jobsFor, escapeHtml: String, agentIsStalled: () => false,
     agentResumeAvailable: () => false, formatActivityClock: (secs) => `${secs}s`, agentsRows: [],
@@ -593,6 +594,7 @@ test('a Console tree row keeps an image body, which has no text to repeat its li
 
 test('desktop agents table: what a subagent did, in words; how a finished one ended', async () => {
   const panels = (await import('../../static/themes/desktop/work-panels.js')).create({
+    agentModelParts,
     agentLive: (status) => status === 'running', agentDurationSeconds: () => 30, ccAgentLastCall: () => '',
     agentStatusText: (row) => row.status, jobsFor: () => [], escapeHtml: String, agentIsStalled: () => false,
     agentResumeAvailable: () => false, formatActivityClock: (secs) => `${secs}s`, agentsRows: [],

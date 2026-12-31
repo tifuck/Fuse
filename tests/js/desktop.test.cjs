@@ -312,6 +312,7 @@ test('desktop: the Finished divider follows the family, not the row', async () =
     { id: 'f', status: 'completed' },
   ];
   const panels = (await import('../../static/themes/desktop/work-panels.js')).create({
+    agentModelParts: require('../../static/chat/agents/live.js').agentModelParts,
     agentsRows: rows,
     agentLive: (status) => status === 'running',
     mainRowCells: () => ({ ctx: '', time: '' }),
