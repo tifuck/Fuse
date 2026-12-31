@@ -133,7 +133,7 @@ def test_a_discussion_is_answered_aloud_and_hands_nothing_over(world):
         await c.say("How long would it take?", world)
         await c.hear(3)
         assert world.asked[1][1] == [{"role": "user", "content": "Would Redis help?"},
-                                     {"role": "assistant", "content": "Yes. Redis fits."}]
+                                     {"role": "assistant", "content": "Yes. Redis fits.", "handoff": None}]
         assert world.delivered == []
     run(body)
 
@@ -150,7 +150,7 @@ def test_talking_over_a_reply_stops_it_and_keeps_only_what_was_heard(world):
         await c.call.audio(hush(600))
         await wait_until_async(lambda: len(world.asked) == 2)
         assert world.asked[1] == ("Shorter please.", [{"role": "user", "content": "Explain it."},
-                                                      {"role": "assistant", "content": "One."}])
+                                                      {"role": "assistant", "content": "One.", "handoff": None}])
     run(body)
 
 
@@ -205,7 +205,7 @@ def test_an_instruction_is_handed_over_once_with_its_receipt(world):
         assert chosen["tools"] is None and chosen["kind"] == "chat"
         assert world.spoken == [call_session.RECEIPTS["queued"]]
         assert c.of("notice")[0]["text"] == "Queued: Add OAuth."
-        assert "Add OAuth." in c.memory.history[-1]["content"]
+        assert c.memory.history[-1]["handoff"] == {"when": "queue", "instruction": "Add OAuth.", "result": call_session.RECEIPTS["queued"]}
     run(body)
 
 
@@ -227,7 +227,7 @@ def test_words_during_a_handoff_never_lose_or_repeat_it(world, monkeypatch):
         gate.set()
         await wait_until_async(lambda: len(world.asked) == 2)
         assert world.delivered == ["Build it."]
-        assert world.asked[1][0] == "Is it started?" and "Build it." in world.asked[1][1][-1]["content"]
+        assert world.asked[1][0] == "Is it started?" and world.asked[1][1][-1]["handoff"]["instruction"] == "Build it."
         assert c.of("bound") == [{"type": "bound", "thread_id": "T9"}] and c.memory.thread_id == "T9"
     run(body)
 

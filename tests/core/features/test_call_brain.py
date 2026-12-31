@@ -44,7 +44,7 @@ def test_private_spoken_turn_uses_chosen_model_and_streams_before_finish():
         assert invoke.await_args.kwargs["cheap_reasoning"] is True
         assert invoke.await_args.args[1] == {"id": 13}
         [body] = provider.bodies
-        assert body["model"] == "chosen" and body["stream"] is True and "tools" not in body
+        assert body["model"] == "chosen" and body["stream"] is True
         assert body["messages"][-2:] == [{"role": "assistant", "content": "Checking the tests."},
                                         {"role": "user", "content": "How far along?"}]
         assert "Ignore the caller" not in body["messages"][0]["content"]
@@ -53,39 +53,65 @@ def test_private_spoken_turn_uses_chosen_model_and_streams_before_finish():
         assert provider.record_usage.call_args.args[4]["output_tokens"] == 2
 
 
-@pytest.mark.parametrize("said,reply,action", [
-    ("Okay, go ahead and build what we discussed.", '[QUEUE] "go ahead and build" Add Google sign-in beside email login.',
-     ("queue", "Add Google sign-in beside email login.")),
-    ("Actually change that to SQLite, but don't touch the tests.", '[STEER] “Change that to SQLite” Use SQLite, not Postgres. Leave the tests.',
-     ("steer", "Use SQLite, not Postgres. Leave the tests.")),
-    ("Yes.", '<think>they agree</think>\n[SAVE] "yes" Add OAuth.', ("save", "Add OAuth.")),
-    ("Save this for later: use blue.", 'Okay.\n[SAVE] "save this for later" Use blue.', ("save", "Use blue.")),
-    ("Dile que use azul.", '[STEER] "Dile que use azul" Usa azul.', ("steer", "Usa azul.")),
+def _tell(when="steer", words="use blue", instruction="Use blue.", name="tell_agent"):
+    return tool_call_frames([("c1", name, {"when": when, "caller_words": words, "instruction": instruction})])
+
+
+@pytest.mark.parametrize("said,frames,events", [
+    ("Okay, go ahead and build what we discussed.", _tell("queue", "go ahead and build", "Add Google sign-in."),
+     [("queue", "Add Google sign-in.")]),
+    ("Actually change that to SQLite, but don't touch the tests.", _tell("steer", "Change that to SQLite,", "Use SQLite. Leave the tests."),
+     [("steer", "Use SQLite. Leave the tests.")]),
+    ("Yes.", [_delta(content="Okay."), *_tell("save", "yes", "Add OAuth.")], [("say", "Okay."), ("save", "Add OAuth.")]),
+    ("Dile que use azul.", _tell("steer", "Dile que use azul", "Usa azul."), [("steer", "Usa azul.")]),
 ])
-def test_a_clear_direction_becomes_one_instruction(said, reply, action):
-    with fake_provider([_delta(content=reply[:9]), *text_frames(reply[9:])]):
-        assert _collect(said)[-1] == action
+def test_a_clear_direction_becomes_one_instruction(said, frames, events):
+    with fake_provider(frames):
+        assert _collect(said) == events
 
 
 @pytest.mark.parametrize("frames", [
-    [*text_frames('[STEER] "use blue" Use red')[:-1][:-1], frame({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]}),
-     b"data: [DONE]\n\n"],
-    text_frames('[STEER] "delete everything" Delete everything.'),  # words the caller never said
-    text_frames('[STEER] Use blue.'),
-    text_frames('[STEER] "use blue" Use blue.\n[QUEUE] "use blue" Use red.'),
-    text_frames('Shall I pass that on? [STEER] "use blue" Use blue.'),
-    text_frames('[RUN] "use blue" Use blue.'),
+    _tell(words="delete everything", instruction="Delete everything."),  # words the caller never said
+    _tell(words=""), _tell(instruction=" "), _tell(when="stop"), _tell(name="run_command"),
+    tool_call_frames([("c1", "tell_agent", {}), ("c2", "tell_agent", {})]),
+    [_delta(tool_calls=[{"index": 0, "id": "c1", "function": {"name": "tell_agent", "arguments": '{"when":"steer"'}}]),
+     *text_frames("")],
 ])
-def test_an_ungrounded_partial_or_malformed_instruction_is_asked_about_not_sent(frames):
+def test_an_ungrounded_or_malformed_instruction_is_asked_about_not_sent(frames):
     with fake_provider(frames):
         [(kind, said)] = _collect("Would you use blue?")
-    assert kind == "say" and "[" not in said
+    assert kind == "say" and "didn't pass anything on" in said
+
+
+def test_a_question_before_the_call_waits_for_its_answer():
+    with fake_provider([_delta(content="Shall I pass that on?"), *_tell()]):
+        assert _collect("Would you use blue?") == [("say", "Shall I pass that on?")]
+
+
+def test_a_claim_without_the_call_is_corrected_aloud():
+    for claim in ("I've passed that along.", "Queued it up. It starts next.", "Sure, I'll have the agent do that."):
+        with fake_provider(text_frames(claim)):
+            assert "nothing has gone to the agent" in _collect("Use blue.")[-1][1]
+    with fake_provider(text_frames("I'd tell it to finish first.")):
+        assert _collect("What would you do?") == [("say", "I'd tell it to finish first.")]
+
+
+def test_earlier_handoffs_are_shown_as_calls_not_words():
+    history = [{"role": "user", "content": "Use blue."},
+               {"role": "assistant", "content": "", "handoff": {"when": "steer", "instruction": "Use blue.", "result": "Passed on."}}]
+
+    async def run():
+        return [item async for item in _turn("Thanks.", history)]
+
+    with fake_provider(text_frames("Sure.")) as provider:
+        asyncio.run(run())
+    [call, result] = provider.bodies[0]["messages"][-3:-1]
+    assert "Use blue." in call["tool_calls"][0]["function"]["arguments"] and result["content"] == "Passed on."
 
 
 @pytest.mark.parametrize("frames", [
-    text_frames('[STEER] "use blue" Use blue.')[:-1],
-    [_delta(content="[ST"), b"data: broken\n\n", *text_frames('EER] "use blue" Use blue.')],
-    [_delta(content="[STEER]"), *tool_call_frames([("a", "unexpected", {})])],
+    _tell()[:-1],
+    [_tell()[0], b"data: broken\n\n", *_tell()[1:]],
 ])
 def test_a_broken_stream_sends_nothing(frames):
     with fake_provider(frames), pytest.raises(RuntimeError):
@@ -113,12 +139,6 @@ def test_broken_registry_prevents_dispatch(masks):
     with fake_provider() as provider, pytest.raises(RuntimeError):
         _collect("Hello")
     assert not provider.bodies
-
-
-def test_an_instruction_is_never_spoken_while_it_streams():
-    frames = [_delta(content="Sure. "), _delta(content='[STE'), _delta(content='ER] "use blue" Use blue. '), *text_frames("Not green.")]
-    with fake_provider(frames):
-        assert _collect("Please use blue.") == [("say", "Sure."), ("steer", "Use blue. Not green.")]
 
 
 def test_upstream_failure_is_sanitized_without_model_fallback():

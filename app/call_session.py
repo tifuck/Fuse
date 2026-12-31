@@ -207,9 +207,10 @@ class Memory:
     # Said, but neither answered nor acted on: it joins the next utterance.
     carry: str = ""
 
-    def add(self, said: str, answered: str) -> None:
-        self.history += [{"role": "user", "content": said}, {"role": "assistant", "content": answered}]
-        while len(self.history) > HISTORY_MESSAGES or sum(len(m["content"]) for m in self.history) > HISTORY_CHARS:
+    def add(self, said: str, answered: str, handoff: dict | None = None) -> None:
+        self.history += [{"role": "user", "content": said}, {"role": "assistant", "content": answered, "handoff": handoff}]
+        while len(self.history) > HISTORY_MESSAGES or sum(
+                len(m["content"]) + len((m.get("handoff") or {}).get("instruction", "")) for m in self.history) > HISTORY_CHARS:
             if len(self.history) <= 2:
                 break
             del self.history[:2]
@@ -254,7 +255,7 @@ class Reply:
         self.changed = asyncio.Event()
         self.tasks: list[asyncio.Task] = []
         self.delivery: asyncio.Task | None = None
-        self.record = ""  # what was handed over, for the conversation
+        self.handoff: dict | None = None  # {when, instruction, result}, for the conversation
 
     @property
     def playing(self) -> bool:
@@ -480,7 +481,7 @@ class Call:
         chosen.update(self.memory.binding)
         if mode == "steer" and now.get("waiting"):
             await self._send({"type": "notice", "text": "Not sent: the agent is waiting for your answer in the chat."})
-            reply.record = f"That was not sent, because the agent is waiting for an answer in the chat: {text}"
+            reply.handoff = {"when": mode, "instruction": text, "result": "Not sent: the agent is waiting for the caller's answer in the chat."}
             return "The agent is waiting for your answer in the chat. Do that first, then tell me again."
         delivery_id = f"call-{uuid4()}"
         try:
@@ -497,18 +498,18 @@ class Call:
                     await asyncio.sleep(0.3)
         except chats.ChatValidationError as exc:
             await self._send({"type": "notice", "text": f"Not sent: {str(exc.detail)[:300]}"})
-            reply.record = f"That was not sent to the agent: {text}"
+            reply.handoff = {"when": mode, "instruction": text, "result": f"Not sent: {str(exc.detail)[:300]}"}
             return "I couldn't send that. The reason is on screen."
         except Exception:
             logger.exception("Call handoff failed")
             await self._send({"type": "notice", "text": "Could not confirm the handoff. Check the chat."})
-            reply.record = f"I could not confirm whether the agent got this: {text}"
+            reply.handoff = {"when": mode, "instruction": text, "result": "Unknown: it could not be confirmed."}
             return "I couldn't confirm that went through. Check the chat before trying again."
         if self.memory.thread_id != out["thread_id"]:
             self.memory.thread_id = out["thread_id"]
             await self._send({"type": "bound", "thread_id": out["thread_id"]})
         await self._send({"type": "notice", "text": f"{_NOTICES[out['status']]}: {text}"})
-        reply.record = f"{RECEIPTS[out['status']]} The instruction was: {text}"
+        reply.handoff = {"when": mode, "instruction": text, "result": RECEIPTS[out["status"]]}
         return RECEIPTS[out["status"]]
 
     async def _speak(self, reply: Reply) -> None:
@@ -567,10 +568,8 @@ class Call:
 
     def _remember(self, reply: Reply) -> None:
         heard = " ".join(p.text for p in reply.phrases if p.heard)
-        if reply.record:
-            heard = f"{heard} {reply.record}".strip()
-        if reply.text and heard:
-            self.memory.add(reply.text, heard)
+        if reply.text and (heard or reply.handoff):
+            self.memory.add(reply.text, heard, reply.handoff)
         elif reply.text:
             self.memory.carry = reply.text
 
