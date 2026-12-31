@@ -154,10 +154,13 @@ export function createBlocks(ctx) {
 
   function paintLine(seg) {
     const text = composing === seg.el ? null : seg.el.value;
-    if (seg.painted === text) return;
+    if (seg.painted === text && seg.paintedIssues === seg.issues) return;
     seg.painted = text;
-    const { html, styled } = text === null ? { html: "", styled: false } : marksHtml(text);
-    patchHtml(seg.mirror, styled ? html + "\n" : "");
+    seg.paintedIssues = seg.issues;
+    const issues = seg.issues?.filter((i) => text?.slice(i.start, i.end) === i.word);
+    const { html, styled } = text === null ? { html: "", styled: false } : marksHtml(text, issues);
+    patchHtml(seg.mirror, styled || issues?.length ? html + "\n" : "");
+    seg.mirror.style.color = styled ? "" : "transparent";
     seg.el.style.webkitTextFillColor = styled ? "transparent" : "";
     if (styled && oblique === null) oblique = italicKeepsWidth(seg.el);
     seg.node.classList.toggle("is-oblique", styled && oblique);
@@ -333,7 +336,7 @@ export function createBlocks(ctx) {
     const text = el.value;
     const a = el.selectionStart;
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-    const palette = S.slashMenu && !S.slashMenu.hidden;
+    const palette = (S.slashMenu && !S.slashMenu.hidden) || window.FuseComposerSpell?.isOpen();
     if (plain && !palette && a === el.selectionEnd) {
       const lastIndex = segs.length - 1;
       // Code never wraps, so its first and last lines are visual lines too;
@@ -455,13 +458,13 @@ export function createBlocks(ctx) {
       set(next) {
         nativeValue.set.call(field, next);
         if (!writing) fromInput();
-        window.FuseComposerSpell?.paintNow?.();
+        window.FuseComposerSpell?.valueChanged();
       },
     });
     field.setRangeText = function (...args) {
       proto.setRangeText.apply(field, args);
       if (!writing) fromInput();
-      window.FuseComposerSpell?.paintNow?.();
+      window.FuseComposerSpell?.valueChanged();
     };
     field.setSelectionRange = function (...args) {
       proto.setSelectionRange.apply(field, args);
@@ -539,5 +542,9 @@ export function createBlocks(ctx) {
     fromInput();
   }
 
-  return { mountBlocks: mount };
+  return {
+    mountBlocks: mount,
+    proseFields: () => on ? segs.filter((seg) => seg.mirror) : null,
+    paintProse: paintLine,
+  };
 }

@@ -739,7 +739,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
       /* Reserve the action line before the first keystroke so showing Stash
          doesn't move the caret or change the wrapping width. */
       & .dk-row1:not(:has(.is-blocks)) { padding-bottom: 44px; }
-      & .dk-box .dk-row1 .dk-compose :is(textarea, .chat-compose-mirror) { min-height: 56px; padding: 10px 16px 0; }
+      & .dk-box .dk-row1 .dk-compose:not(.is-blocks) :is(textarea, .chat-compose-mirror) { min-height: 56px; padding: 10px 16px 0; }
       & .dk-row1:not(:has(.is-blocks)) [data-chat-stash] { inset: auto auto 8px 40px; }
       @media (max-width: 800px), (pointer: coarse) {
         & .dk-row1:not(:has(.is-blocks)) [data-chat-stash] { bottom: 6px; left: 48px; }

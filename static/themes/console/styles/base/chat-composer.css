@@ -84,57 +84,67 @@
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-box textarea:focus { outline: none; border-color: transparent; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-misspell {
-  background-image: linear-gradient(
-    135deg,
-    transparent 0 46%,
-    var(--spell, var(--fault)) 46% 58%,
-    transparent 58%
-  );
-  background-size: 7px 3px;
-  background-repeat: repeat-x;
-  background-position: 0 calc(100% - 1px);
+  text-decoration: underline wavy var(--spell, var(--fault)) 1px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 2px;
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-spell-pop {
   position: fixed;
   z-index: 20;
-  min-width: 11rem;
-  max-width: min(18rem, calc(100vw - 1.5rem));
-  padding: 0.3rem;
+  width: 14.5rem;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 0;
   box-shadow: var(--shadow-pop);
-}
-:where(html.is-chat-root[data-chat-view="console"]) .chat-spell-pop[hidden] { display: none !important; }
-:where(html.is-chat-root[data-chat-view="console"]) .chat-spell-pop button {
-  display: block;
-  width: 100%;
-  min-height: 2.15rem;
-  padding: 0.35rem 0.65rem;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
+  font: 0.8125rem/1.4 var(--sans);
   color: var(--mist);
-  text-align: left;
-  font: 0.9rem var(--sans);
-  cursor: pointer;
-}
-:where(html.is-chat-root[data-chat-view="console"]) .chat-spell-pop button:hover,
-:where(html.is-chat-root[data-chat-view="console"]) .chat-spell-pop button.is-active {
-  background: var(--raise);
-}
-:where(html.is-chat-root[data-chat-view="console"]) .chat-spell-pop-actions {
-  display: flex;
-  gap: 0.3rem;
-  margin-top: 0.25rem;
-  padding-top: 0.25rem;
-  border-top: 1px solid var(--line);
-}
-:where(html.is-chat-root[data-chat-view="console"]) .chat-spell-pop-actions button {
-  flex: 1;
-  min-height: 2.2rem;
-  color: var(--mute);
-  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+
+  &[hidden] { display: none; }
+  & .chat-spell-empty {
+    padding: 6px 10px 9px;
+    color: color-mix(in srgb, var(--mist) 40%, var(--mute));
+  }
+  & button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: 2.125rem;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  & [data-spell-replace] { font-size: 0.90625rem; font-weight: 550; }
+  & [data-spell-ignore], & [data-spell-add] { color: color-mix(in srgb, var(--mist) 78%, var(--mute)); }
+  & [data-spell-ignore] { position: relative; margin-top: 9px; }
+  & [data-spell-ignore]::before {
+    content: "";
+    position: absolute;
+    inset: -5px 6px auto;
+    border-top: 1px solid var(--line);
+  }
+  & button[aria-selected="true"] {
+    background: color-mix(in srgb, var(--steel) 13%, transparent);
+    color: var(--mist);
+  }
+  @media (pointer: fine) {
+    & button::after { content: "↵" / ""; visibility: hidden; color: var(--steel); font: 1rem var(--mono); }
+    & button[aria-selected="true"]::after { visibility: visible; }
+  }
+  @media (pointer: coarse) {
+    & button { min-height: 44px; font-size: 0.9375rem; }
+  }
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-box-bar {
   display: flex;

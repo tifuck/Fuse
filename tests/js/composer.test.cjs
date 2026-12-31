@@ -249,6 +249,27 @@ test('spell check: hyphens split, slash commands and fences skip, the current wo
   assert.deepEqual(issues('teh fox', 7), ['teh']);
 });
 
+test('spelling keeps punctuation and possessives outside fixes, skips identifiers and accented words', () => {
+  const text = "‘teh’ _wrold_ dont. meessage’s don’t café naïve fooo_bar abc.def `errror` https://teh.invalid";
+  const issues = spell.check(text, { ready: true, english: new Set() });
+  assert.deepEqual(Array.from(issues, (i) => text.slice(i.start, i.end)), ['teh', 'wrold', 'dont', 'meessage']);
+  for (const issue of issues) assert.equal(issue.word, text.slice(issue.start, issue.end));
+});
+
+test('spelling ranks close corrections from the shipped dictionary without a time cutoff', () => {
+  const data = require('node:zlib').gunzipSync(readFileSync(resolve(__dirname, '../../static/dict/en-US.bin.gz')));
+  const english = new Set(data.toString().trim().toLowerCase().split('\n'));
+  const examples = { teh: 'the', Helo: 'Hello', wrold: 'world', speling: 'spelling', becuase: 'because',
+    dont: "don't", recieve: 'receive', accomadate: 'accommodate', enviorment: 'environment', spelchek: 'spellcheck' };
+  for (const [typo, word] of Object.entries(examples)) {
+    const choices = spell.suggest(typo, english);
+    assert.equal(choices[0], word, typo);
+    assert.equal(new Set(choices).size, choices.length);
+  }
+  assert.deepEqual(Array.from(spell.suggest('teh', english)), ['the']);
+  assert.equal(spell.suggest('qzxxvzz', english).length, 0);
+});
+
 test('the spell dictionary loads when typing starts, not at mount, and then marks words', async () => {
   const words = Array.from({ length: 45000 }, (_, i) => 'w' + i).concat(['hello', 'fox']).join('\n');
   const fetched = [];
@@ -274,6 +295,13 @@ test('the spell dictionary loads when typing starts, not at mount, and then mark
   assert.equal(loaded.dictStatus(), 'ready');
   assert.equal(fetched.length, 1);
   assert.deepEqual(Array.from(loaded.check('helo fox w44999 ', { caret: -1 }), (i) => String(i.word)), ['helo']);
+  loaded.learnFromSent('helo helo');
+  assert.equal(loaded.check('helo').length, 1, 'one sent message does not teach a typo');
+  loaded.learnFromSent('helo fox');
+  assert.equal(loaded.check('helo').length, 0, 'repeated terms are learned for this conversation');
+  assert.deepEqual(Array.from(loaded.suggest('helllo')), ['hello']);
+  loaded.rebuildLearned([]);
+  assert.equal(loaded.check('helo').length, 1);
 });
 
 test('spell predicates', () => {

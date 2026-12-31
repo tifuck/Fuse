@@ -13,10 +13,6 @@ function dropAttachment(list, key, position) {
   });
 }
 
-function isComposerPrintable(event) {
-  return event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
-}
-
 const TEXT_EXTS = /\.(txt|md|markdown|csv|json|xml|html|htm|css|js|ts|py|rb|go|rs|java|c|h|cpp|sh|yml|yaml|toml|ini|log)$/i;
 
 function readAsDataUrl(file) {
@@ -204,8 +200,5 @@ export function createAttachments(ctx) {
     resizeImage,
     removeAttachment,
     renderAttachList,
-    isComposerPrintable,
   };
 }
-
-export { isComposerPrintable };
