@@ -486,7 +486,7 @@ html:where(.is-chat-root[data-chat-view="tail"])[data-chat-theme="ivory"] .chat 
   :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-box-bar { gap: 0.3rem; align-items: center; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-box-left { gap: 0.3rem; flex: 1; flex-wrap: nowrap; min-width: 0; justify-content: flex-start; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-box-right { gap: 0.2rem; padding-right: 0.1rem; }
-  :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-attach-btn,
+  :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-attach-btn { width: 44px; min-width: 44px; height: 44px; margin: 0; padding: 0; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-model { flex: 0 1 auto; min-width: 0; max-width: min(12rem, 52%); }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-picker-btn { max-width: 100%; padding-inline: 0.55rem; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat .chat-send { width: 44px; min-width: 44px; margin: 0; }

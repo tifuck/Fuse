@@ -380,9 +380,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-box > .chat-box-bar .chat-send:focus-visible { outline-offset: 2px; }
   & .chat-box > .chat-box-bar .chat-send:disabled { background: var(--tl-soft) !important; color: var(--tl-dim) !important; }
   & .chat-box > .chat-box-bar { position: relative; max-width: 100%; }
-  & .chat-box-bar > .tail-where:not([hidden]) { flex: 1 1 0; display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0 0.7rem; border-left: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+  & .chat-box-bar > .tail-where:not([hidden]) { flex: 1 1 0; display: flex; align-items: center; gap: 0.5rem; min-width: 0; padding: 0 0.7rem; white-space: nowrap; overflow: hidden; }
   & .chat-box-bar > .tail-where .tail-machine-dot { margin-left: auto; }
-  & .chat-box-bar > .tail-where b { flex: none; font-weight: 400; color: var(--mist); }
+  & .chat-box-bar > .tail-where b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--mist); }
   & .chat-box-bar > .tail-where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   & .chat-box-bar > .chat-host-stats:not([hidden]) { flex: none; display: flex !important; align-items: center; gap: 0.9rem; margin: 0 !important; padding: 0 0.7rem !important; border: 0 !important; border-left: 1px solid var(--line) !important; background: none !important; color: var(--mute); font: inherit !important; white-space: nowrap; }
   & .chat-box-bar > .chat-host-stats b { font-weight: 400; color: var(--mist); font-variant-numeric: tabular-nums; }
@@ -477,6 +477,10 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"]:has([data-perm-
   }
   /* The keyboard covers the home indicator. */
   html[data-chat-view="tail"] body.is-chat.is-keyboard .chat[data-view="tail"] .chat-box > .chat-box-bar { min-height: 2.75rem; padding-bottom: 0 !important; }
+}
+/* A narrow bar keeps its controls on one row; the machine is in the top bar's chip. */
+@container composer (max-width: 28rem) {
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar > .tail-where { display: none !important; }
 }
 @media (max-width: 360px) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .tail-burst-calls { display: none; }

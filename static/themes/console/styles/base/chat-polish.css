@@ -81,7 +81,7 @@
   font-size: 0.75rem;
   padding: 0 0.65rem;
 }
-:where(html.is-chat-root[data-chat-view="console"]) .chat-attach-btn,
+:where(html.is-chat-root[data-chat-view="console"]) .chat-attach-btn { width: var(--composer-ctl); height: var(--composer-ctl); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-send {
   width: var(--composer-ctl);
   height: var(--composer-ctl);
