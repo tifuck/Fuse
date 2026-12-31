@@ -14,10 +14,9 @@ audio and timer tests. Generated files are local; regenerating resets signing
 changes unless you put them in your local spec.
 
 Enter your Fuse HTTPS origin (optional port, no path), with a certificate
-trusted by iOS. Sign in normally. Only the server address persists across
-launches. Sign out to change server. The web chat provides the call controls;
-there are no speech services or provider keys in the app. WKWebView uses a
-nonpersistent store. The native socket uses only the dashboard session cookie.
+trusted by iOS. Sign in normally; the sign-in lasts as long as in a browser.
+Sign out to change server. The web chat provides the call controls;
+there are no speech services or provider keys in the app. The native socket uses only the dashboard session cookie.
 
 ## Real-device checks
 

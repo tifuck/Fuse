@@ -26,6 +26,7 @@ final class Call {
     private var phrases: [(Int, Data)] = []
     private var generation = 0
     private var capture = 0
+    private var recording = false
     private var paused: Bool { start["paused"] as? Bool == true }
     var thread: String? { start["thread_id"] as? String }
 
@@ -50,7 +51,7 @@ final class Call {
         guard !ended, socket == nil, JSONSerialization.isValidJSONObject(start) else {
             fail("Invalid call settings."); return
         }
-        if attempts == 0 && !paused { record() }
+        if !recording && !paused { record() }
         guard !ended else { return }
         let link = connect()
         socket = link
@@ -70,10 +71,10 @@ final class Call {
         socket?.close(ending: false)
         socket = nil
         flush()
-        guard !fatal, attempts < 3 else { fail("Call disconnected."); return }
+        guard !fatal, attempts < 8 else { fail("Call disconnected."); return }
         attempts += 1
         state("reconnecting")
-        later(1 << (attempts - 1)) { [weak self] in
+        later(min(8, 1 << (attempts - 1))) { [weak self] in
             guard let self, !ended else { return }
             begin()
         }
@@ -88,6 +89,7 @@ final class Call {
 
     private func record() {
         capture += 1
+        recording = true
         do {
             try audio.record { [weak self, capture] data in
                 guard let self, self.capture == capture, ready, !paused else { return }
@@ -100,6 +102,7 @@ final class Call {
         start["paused"] = true
         resuming = false
         capture += 1
+        recording = false
         flush()
         audio.stop()
         state("paused")
@@ -157,6 +160,11 @@ final class Call {
             case "ready":
                 guard !ready else { return }
                 ready = true
+                // Held for a while: a later drop gets every retry again.
+                later(15) { [weak self, weak link = self.socket] in
+                    guard let self, let link, socket === link, ready else { return }
+                    attempts = 0
+                }
                 emit(message)
                 state(paused ? "paused" : "listening")
             case "audio": if !paused { audioID = message["id"] as? Int }

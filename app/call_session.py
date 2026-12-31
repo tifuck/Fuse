@@ -48,8 +48,9 @@ PART_MS = 24_000
 HISTORY_MESSAGES = 24
 HISTORY_CHARS = 12_000
 WATCH_SECONDS = 5
-# A dropped connection may come back to its conversation for this long.
-KEEP_SECONDS = 120
+# A dropped connection may come back to its conversation for this long: a phone
+# suspends a paused call in the background.
+KEEP_SECONDS = 30 * 60
 KEEP_CALLS = 200
 
 _TRAILING = re.compile(

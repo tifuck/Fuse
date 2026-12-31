@@ -136,7 +136,10 @@ class CallTest {
     @Test fun retriesAreBoundedAndOnlyForTransientCloses() {
         for (code in listOf(4401, 4403, 4400, 4404, 4409, 4429, 1000)) assertFalse(retryableClose(code))
         for (code in listOf(1012, 1006, 1001, 1011)) assertTrue(retryableClose(code))
-        repeat(4) { assertNotNull(call.disconnected(true)) }
+        repeat(7) { assertNotNull(call.disconnected(true)) }
+        open()
+        call.stable() // the connection held: every retry is available again
+        repeat(8) { assertNotNull(call.disconnected(true)) }
         assertNull(call.disconnected(true))
         assertTrue(io.closed)
     }

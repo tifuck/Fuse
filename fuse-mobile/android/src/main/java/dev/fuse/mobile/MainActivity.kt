@@ -6,13 +6,17 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.WindowInsets
-import android.view.WindowManager
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -32,10 +36,10 @@ class MainActivity : Activity() {
     private var inForeground = false
     private var permissionPending = false
     private var resumeStart: (() -> Unit)? = null
+    private var files: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         root = FrameLayout(this)
         window.setDecorFitsSystemWindows(false)
         root.setOnApplyWindowInsetsListener { view, insets ->
@@ -125,6 +129,24 @@ class MainActivity : Activity() {
                 return true
             }
         }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, chosen: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                files?.onReceiveValue(null)
+                files = chosen
+                return runCatching { startActivityForResult(params.createIntent(), FILES) }.onFailure { files = null }.isSuccess
+            }
+
+            // Dictation: the page may use the microphone once the app itself may.
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val audio = arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                if (origin(request.origin.toString()) != server || !request.resources.contentEquals(audio)) request.deny()
+                else if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) request.grant(audio)
+                else {
+                    request.deny()
+                    requestPermissions(arrayOf(RECORD_AUDIO), DICTATION)
+                }
+            }
+        }
         val allowed = setOf(server)
         WebViewCompat.addWebMessageListener(web, "FuseVoicePort", allowed) { view, message, source, mainFrame, reply ->
             if (view === page && committed && trustedChat(server, source.toString(), mainFrame, view.url) &&
@@ -174,6 +196,14 @@ class MainActivity : Activity() {
         }
     }
 
+    @Deprecated("Used by the file chooser")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        super.onActivityResult(code, result, data)
+        if (code != FILES) return
+        files?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data))
+        files = null
+    }
+
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 1) {
@@ -197,6 +227,11 @@ class MainActivity : Activity() {
     override fun onPause() {
         inForeground = false
         super.onPause()
+    }
+
+    private companion object {
+        const val FILES = 2
+        const val DICTATION = 3
     }
 
     @Deprecated("Handles WebView history")

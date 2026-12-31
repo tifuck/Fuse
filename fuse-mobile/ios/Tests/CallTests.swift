@@ -48,12 +48,15 @@ final class CallTests: XCTestCase {
     private var channels: [FakeChannel] = []
     private var events: [Message] = []
     private var retries: [() -> Void] = []
+    private var stable: (() -> Void)?
     private var socket: FakeChannel { channels.last! }
     private lazy var call = Call(start: ["thread_id": NSNull(), "model": "selected", "call_id": "ignored"],
                                   audio: sound, connect: { [unowned self] in
         channels.append(FakeChannel())
         return socket
-    }, later: { [unowned self] _, work in retries.append(work) }, emit: { [unowned self] in events.append($0) })
+    }, later: { [unowned self] delay, work in
+        if delay < 15 { retries.append(work) } else { stable = work }
+    }, emit: { [unowned self] in events.append($0) })
 
     override func setUp() {
         super.setUp()
@@ -153,7 +156,13 @@ final class CallTests: XCTestCase {
     }
 
     func testBoundedRetries() {
-        for _ in 0..<3 {
+        for _ in 0..<7 {
+            socket.lost?(false)
+            retries.removeFirst()()
+        }
+        socket.receive?(.string(#"{"type":"ready"}"#))
+        stable?() // the connection held: every retry is available again
+        for _ in 0..<8 {
             socket.lost?(false)
             XCTAssertEqual(retries.count, 1)
             retries.removeFirst()()

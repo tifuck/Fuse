@@ -114,7 +114,7 @@ internal class CallService : Service(), CallIO {
         val request = Request.Builder().url(endpoint).header("Cookie", cookie).header("Origin", start.server).build()
         val ws = client.newWebSocket(request, Listener())
         socket = ws
-        main.postDelayed({ if (socket === ws && !call.ready) disconnect(true) }, 20000)
+        main.postDelayed({ if (socket === ws) { if (call.ready) call.stable() else disconnect(true) } }, 20000)
     }
 
     private inner class Listener : WebSocketListener() {

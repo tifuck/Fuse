@@ -19,7 +19,8 @@ the existing dashboard. The certificate must be trusted by Android. To
 change servers, sign out, then press Back at the root of WebView history.
 Only the selected main `/chat` page can request calls. The service reads the
 session cookie natively for the same-origin `/chat/call` upgrade. No external
-speech service, on-disk voice queue, caption log or WebView microphone grant.
+speech service, on-disk voice queue or caption log. The page itself may use the
+microphone only for dictation, on the selected origin.
 
 ## Real-device checks
 

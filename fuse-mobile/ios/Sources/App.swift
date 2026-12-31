@@ -52,7 +52,6 @@ struct Dashboard: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
         let bridge = context.coordinator
         let controller = config.userContentController
         controller.add(bridge, contentWorld: Bridge.world, name: "fuseVoice")

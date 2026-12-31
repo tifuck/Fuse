@@ -161,14 +161,19 @@ internal class Call(start: JSONObject, private val io: CallIO) {
         opened = false
         ready = false
         if (ended) return null
-        if (!retryable || retries >= 4) {
+        if (!retryable || retries >= 8) {
             end("Voice connection closed. Check your sign-in and try again.")
             return null
         }
         flush()
         io.stopRecording()
         state(if (paused) "paused" else "reconnecting")
-        return 1000L shl retries++
+        return minOf(8000L, 1000L shl retries++)
+    }
+
+    /** The connection held for a while: a later drop gets every retry again. */
+    fun stable() {
+        if (ready) retries = 0
     }
 
     fun end(error: String? = null) {
