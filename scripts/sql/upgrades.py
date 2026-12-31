@@ -210,8 +210,8 @@ def _owner_orphans(ctx):
 # a maintenance window (FUSE_ALLOW_BLOCKING_DDL=1).
 _CHAT_COLUMNS = {
     "chat_threads": {"messages": "NOT NULL DEFAULT '[]'", "retained_history": "NOT NULL DEFAULT '{}'"},
-    "chat_runs": {"request": "NOT NULL", "message": "NOT NULL", "provider_base": "DEFAULT NULL INVISIBLE",
-                  "display_legs": "DEFAULT NULL"},
+    "chat_runs": {"request": "NOT NULL DEFAULT ''", "message": "NOT NULL DEFAULT ''",
+                  "provider_base": "DEFAULT NULL INVISIBLE", "display_legs": "DEFAULT NULL"},
 }
 
 
