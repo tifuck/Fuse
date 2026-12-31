@@ -4,7 +4,7 @@
 html[data-chat-view] body.is-chat .chat[data-view] .chat-dock {
   & :is(.chat-call, .chat-call > *, .chat-call-caption)[hidden] { display: none !important; }
   & .chat-call { display: inline-flex; align-items: stretch; }
-  & .chat-call > button { margin: 0 !important; cursor: pointer; touch-action: manipulation; }
+  & .chat-call > button { align-self: stretch !important; margin: 0 !important; cursor: pointer; touch-action: manipulation; }
   & .chat-call-wave, & .chat-call[data-state] [data-chat-call] > svg { display: none; }
   & .chat-call[data-state] {
     & .chat-call-wave { display: flex; gap: 2px; align-items: center; justify-content: center; height: 18px; }
@@ -67,7 +67,9 @@ html[data-chat-view] body.is-chat .chat[data-view] .chat-voice-menu {
   &:not([hidden]) { display: flex; flex-direction: column; }
   & .chat-voice-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   & .chat-voice-group { margin: 0; padding: 0.5rem 0.6rem 0.15rem; color: var(--mute); font-size: 0.72rem; }
-  & .chat-mode-opt { min-height: 0; padding-block: 0.3rem; align-items: center; }
+  & .chat-voice-list { grid-auto-rows: max-content; gap: 0; }
+  & .chat-mode-opt { grid-template-areas: "mark name"; grid-template-rows: auto; align-items: center; min-height: 1.9rem; padding-block: 0; }
+  & .chat-mode-mark { align-self: center; margin-block: 0; }
   & .chat-voice-name { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; }
   & .chat-voice-about { overflow: hidden; color: var(--mute); font-weight: 400; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
   &.is-sheet .chat-mode-opt { min-height: 2.75rem; }

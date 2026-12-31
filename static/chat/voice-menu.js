@@ -122,7 +122,7 @@ export function createVoiceMenu({ anchor, net, picker, composer, overlays, capti
     };
     cc.addEventListener('click', () => { captions.toggle(); paint(); });
     paint();
-    foot.append(make('p', 'chat-perms-hint', 'Read aloud uses it too.'), cc);
+    foot.append(make('p', 'chat-perms-hint', 'For Read aloud too.'), cc);
     menu.append(head, list, foot);
     menu.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
