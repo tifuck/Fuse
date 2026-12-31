@@ -88,12 +88,36 @@ def test_a_question_before_the_call_waits_for_its_answer():
         assert _collect("Would you use blue?") == [("say", "Shall I pass that on?")]
 
 
+def test_a_confirmation_that_ends_in_a_question_still_sends():
+    with fake_provider([_delta(content="Sure, I'll pass that on. Anything else?"), *_tell()]):
+        assert _collect("Use blue.")[-1] == ("steer", "Use blue.")
+
+
+def test_a_request_cut_off_before_its_call_can_still_be_quoted():
+    history = [{"role": "user", "content": "Please use blue."}, {"role": "assistant", "content": "Sure.", "handoff": None, "cut": True}]
+
+    async def run():
+        return [item async for item in _turn("Great, thanks.", history)]
+
+    with fake_provider(_tell()):
+        assert asyncio.run(run()) == [("steer", "Use blue.")]
+    history[-1]["cut"] = False
+    with fake_provider(_tell()):
+        assert asyncio.run(run())[0][0] == "say"
+
+
+def test_a_line_break_before_the_call_does_not_lose_it():
+    with fake_provider([_delta(content="On it.\n"), *_tell()]):
+        assert _collect("Use blue.") == [("say", "On it."), ("steer", "Use blue.")]
+
+
 def test_a_claim_without_the_call_is_corrected_aloud():
     for claim in ("I've passed that along.", "Queued it up. It starts next.", "Sure, I'll have the agent do that."):
         with fake_provider(text_frames(claim)):
             assert "nothing has gone to the agent" in _collect("Use blue.")[-1][1]
-    with fake_provider(text_frames("I'd tell it to finish first.")):
-        assert _collect("What would you do?") == [("say", "I'd tell it to finish first.")]
+    for plain in ("I'd tell it to finish first.", "I'll tell you what I see."):
+        with fake_provider(text_frames(plain)):
+            assert _collect("What would you do?") == [("say", plain)]
 
 
 def test_earlier_handoffs_are_shown_as_calls_not_words():

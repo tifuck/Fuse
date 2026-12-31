@@ -51,8 +51,11 @@ _TOOL = {"type": "function", "function": {
 _END = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])")
 # A reply that says it handed something over, without the call that does.
 _CLAIM = re.compile(
-    r"\bI(?:(?:['’]ve| have| just)+ (?:sent|queued|passed|saved|told|added)|(?:['’]ll| will) (?:send|queue|pass|save|tell|have the agent|let the agent))\b"
+    r"\bI(?:(?:['’]ve| have| just)+ (?:sent|queued|passed|saved|added|told (?:it|them|the agent))"
+    r"|(?:['’]ll| will) (?:send|queue|pass|save|tell (?:it|them|the agent)|have the agent|let the agent))\b"
     r"|^(?:sent|queued|passed|saved)\b", re.I | re.M)
+# A reply that asks leave to hand something over: the call beside it is early.
+_ASKS = re.compile(r"\b(?:want me to|should I|shall I|do you want|would you like)\b[^?]*\?\s*$", re.I)
 INSTRUCTION_MAX = 2000
 
 
@@ -112,7 +115,7 @@ def _prepare(user_id, context, history, text):
                               {"id": f"call_{n}", "type": "function", "function": {"name": "tell_agent", "arguments": args}}]},
                          {"role": "tool", "tool_call_id": f"call_{n}", "content": sent["result"]}]
         if row["content"]:
-            messages.append({"role": row["role"], "content": _mask(masks, row["content"])[:1500]})
+            messages.append({"role": row["role"], "content": _mask(masks, row["content"])[:1500] + (" …" if row.get("cut") else "")})
     messages.append({"role": "user", "content": text})
     return messages, masks
 
@@ -177,8 +180,12 @@ async def respond(user: dict, model: str, context: dict, history: list[dict], te
     "queue" | "steer", instruction), last, after a complete, successful turn."""
     try:
         messages, masks = await asyncio.to_thread(_prepare, user["id"], context, history, text)
-        if not model.strip() or not messages[-1]["content"]:
+        asked = messages[-1]["content"]
+        if not model.strip() or not asked:
             raise ValueError
+        if history and history[-1].get("cut"):
+            # They spoke over the answer: what they asked before it still stands.
+            asked = f"{history[-2]['content']} {asked}"
         request = chat_runs.internal_request(user["id"])
         request.scope["fuse_deadline"] = time.monotonic() + 90
         body = {"model": model, "messages": messages, "stream": True, "max_tokens": 1024,
@@ -211,15 +218,14 @@ async def respond(user: dict, model: str, context: dict, history: list[dict], te
                         sent = end
         reply = _spoken(raw)
         said, _, found, finish = _finalize_assistant_payload(reply, "", [calls[i] for i in sorted(calls)], finish)
-        if not said.startswith(reply[:sent]):
-            raise ValueError
-        for event in _say(_mask(masks, said[sent:])):
+        # Finalizing trims the text; what is already spoken stays spoken.
+        rest = said[sent:] if said.startswith(reply[:sent]) else ""
+        for event in _say(_mask(masks, rest)):
             yield event
         if found:
-            # Words that end in a question ask first: nothing is agreed yet.
-            if said.rstrip().endswith(("?", "？")):
+            if _ASKS.search(said) and not _CLAIM.search(said):
                 return
-            action = _action(found, messages[-1]["content"]) if finish in ("tool_calls", "stop") else None
+            action = _action(found, asked) if finish in ("tool_calls", "stop") else None
             if action:
                 yield action[0], _mask(masks, action[1])
             else:

@@ -129,6 +129,13 @@ final class Call {
         }
     }
 
+    /// The page made this chat from the blank one the call began in.
+    func bind(_ id: String) {
+        guard !ended, thread == nil else { return }
+        start["thread_id"] = id
+        send(["type": "bind", "thread_id": id])
+    }
+
     private func finish(local: Bool) {
         ended = true
         ready = false
@@ -202,7 +209,8 @@ final class Call {
         do {
             try audio.play(bytes) { [weak self, generation] success in
                 guard let self, self.generation == generation else { return }
-                if success { send(["type": "heard", "id": id]) }
+                guard success else { fail("Could not play call audio."); return }
+                send(["type": "heard", "id": id])
                 phrases.removeFirst()
                 playNext()
             }

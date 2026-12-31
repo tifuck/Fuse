@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private var inForeground = false
     private var permissionPending = false
     private var resumeStart: (() -> Unit)? = null
+    private var waitingStart: JSONObject? = null
     private var files: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -175,6 +176,11 @@ class MainActivity : Activity() {
             if (resumeStart != null) emit(event("ended"))
             resumeStart = null
             CallService.control(command)
+        } else if (command == "bind") {
+            data.optString("thread_id").takeIf { it.isNotEmpty() }?.let {
+                if (resumeStart != null) waitingStart?.put("thread_id", it)
+                CallService.bind(it)
+            }
         } else if (command == "pause" || command == "interrupt" || (command == "resume" && inForeground)) {
             CallService.control(command)
         } else if (command == "start" && inForeground && !CallService.active && !permissionPending) {
@@ -183,6 +189,7 @@ class MainActivity : Activity() {
             fun permitted() = required.all { checkSelfPermission(it) == PERMISSION_GRANTED }
             if (permitted()) CallService.start(this, server, data, ::emit)
             else {
+                waitingStart = data
                 resumeStart = {
                     if (permitted()) CallService.start(this, server, data, ::emit)
                     else {
@@ -244,7 +251,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        destroyPage()
+        // Android may reclaim the page behind a call; the service carries on,
+        // with its notification, until the app is opened again.
+        if (isFinishing || !CallService.active) destroyPage()
+        else page?.let { page = null; root.removeView(it); it.destroy() }
         super.onDestroy()
     }
 }

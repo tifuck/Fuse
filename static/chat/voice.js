@@ -8,7 +8,7 @@ const LABELS = {
 // A call owns neither the composer nor the foreground run. Its only change
 // of target is the server creating a chat for the first explicit handoff.
 export function createCall({ createVoiceSession, picker, panels, sidebar, sync, dictation, render }) {
-  let session = null, target, origin, state = '', paused = false, captions = false, caption = '';
+  let session = null, target, origin, made, state = '', paused = false, captions = false, caption = '';
   const draw = () => render({ state: paused ? 'paused' : state, captions, caption });
   const refresh = () => sync.reconcileThread().catch(sync.syncFailure);
 
@@ -45,6 +45,8 @@ export function createCall({ createVoiceSession, picker, panels, sidebar, sync, 
         break;
       case 'notice':
         picker.setHint(event.text);
+        // The voice failed: the words are all there is.
+        if (event.captions && !captions) { captions = true; draw(); }
         if (target) refresh();
         return;
       case 'bound': {
@@ -79,6 +81,7 @@ export function createCall({ createVoiceSession, picker, panels, sidebar, sync, 
     const project = sidebar.sessionProject();
     target = S.currentId;
     origin = draftKey();
+    made = S.createdFrom;
     let current;
     try {
       current = session = createVoiceSession({ onEvent(message) {
@@ -116,7 +119,17 @@ export function createCall({ createVoiceSession, picker, panels, sidebar, sync, 
   return {
     start, end, pause, togglePause,
     get active() { return Boolean(session); },
-    threadChanged(id) { if (!id || id !== target) end(); },
+    threadChanged(id) {
+      if (!session || (id && id === target)) return;
+      // A message typed in the blank chat the call began in made this one.
+      if (!target && id && S.createdFrom !== made && S.createdFrom?.id === id && S.createdFrom.key === origin) {
+        target = id;
+        session.bind(id);
+        return;
+      }
+      picker.setHint('Call ended: you left its chat.');
+      end();
+    },
     interrupt() {
       if (!paused && (state === 'speaking' || state === 'thinking')) session.interrupt();
       else pause();

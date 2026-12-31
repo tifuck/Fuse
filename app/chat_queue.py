@@ -19,6 +19,9 @@ from .chat_schema import (CONTENT_MAX, ChatValidationError, _text, clip_context,
                           parse_reasoning_effort, parse_thread_tools)
 
 CALL_PREFIX = "voice-call-"
+# Kept for later on a call: held, but no Stop did it, so Resume leaves it alone
+# (static/chat/turns/queue.js knows it by this id).
+SAVED_PREFIX = CALL_PREFIX + "saved-"
 ID_MAX = 100
 PER_THREAD = 50
 PER_THREAD_BYTES = 32 * 1024 * 1024  # Stored JSON, including attachments and held messages.

@@ -17,7 +17,7 @@ function setup(overrides = {}) {
       sessions.push(onEvent);
       return {
         start: payload => log.push(payload), pause: () => log.push('pause'), resume: () => log.push('resume'),
-        end: () => log.push('end'), interrupt: () => log.push('interrupt'),
+        end: () => log.push('end'), interrupt: () => log.push('interrupt'), bind: id => log.push({ bind: id }),
       };
     },
     render: data => { view = data; }, dictation,
@@ -75,6 +75,32 @@ test('first handoff binds the blank project once and carries the unsent draft an
   sessions[0]({ type: 'bound', thread_id: 'other' });
   assert.equal(S.currentId, 'created');
   assert.equal(call.active, false);
+});
+
+test('a message typed in the blank chat keeps the call, another chat ends it and says so', async () => {
+  const { call, log } = setup({ currentId: null, createdFrom: { key: null, id: 'older' } });
+  await call.start();
+  S.createdFrom = { key: null, id: 'typed' };
+  call.threadChanged('typed');
+  assert.equal(call.active, true);
+  assert.deepEqual(log.at(-1), { bind: 'typed' });
+  call.threadChanged('older');
+  assert.equal(call.active, false);
+  assert.match(log.at(-2), /^Call ended/);
+  S.createdFrom = { key: null, id: 'older' };
+  S.currentId = null;
+  await call.start();
+  call.threadChanged('older');
+  assert.equal(call.active, false);
+});
+
+test('a dead voice shows its captions', async () => {
+  const { call, sessions, view } = setup();
+  await call.start();
+  sessions[0]({ type: 'notice', text: 'The voice is not answering.', captions: true });
+  sessions[0]({ type: 'caption', role: 'assistant', text: 'Hi.' });
+  assert.equal(view().caption, 'Fuse: Hi.');
+  call.end();
 });
 
 test('switching chats ends the call and late events cannot retarget its replacement', async () => {

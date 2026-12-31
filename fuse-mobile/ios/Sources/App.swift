@@ -171,6 +171,9 @@ final class Bridge: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUI
         } else if pending != nil {
             if type == "end" { cancelStart() }
             if type == "pause" || type == "resume" { pending?["paused"] = type == "pause" }
+            if type == "bind", let id = body["thread_id"] as? String { pending?["thread_id"] = id }
+        } else if type == "bind" {
+            if let id = body["thread_id"] as? String { call?.bind(id) }
         } else { call?.command(type) }
     }
 
@@ -215,6 +218,6 @@ final class Bridge: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUI
             if (location.origin === origin && location.pathname === '/chat')
               window.dispatchEvent(new CustomEvent('fuse-voice', {detail: message}));
             """, arguments: ["origin": server.origin.absoluteString, "message": message],
-            in: nil, contentWorld: .page, completionHandler: nil)
+            in: nil, in: .page, completionHandler: nil)
     }
 }

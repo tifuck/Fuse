@@ -44,6 +44,7 @@ def test_concurrent_save_creates_one_chat_and_one_held_item(fresh_db):
     pk = chats.resolve_thread_pk(uid, thread["id"])
     item, = chat_queue.items(uid, pk)
     assert item["held"] and item["text"] == "direction" and not chat_queue.pending_threads()
+    assert item["id"].startswith(chat_queue.SAVED_PREFIX)  # Resume leaves it alone
     with pytest.raises(chats.ChatValidationError):
         run_async(_send(uid, blank, "queue"))
     with pytest.raises(chats.ChatValidationError):

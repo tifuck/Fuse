@@ -31,7 +31,7 @@ export function createVoiceSession({ onEvent }) {
     emit({ type: "state", state: "connecting" });
     return call?.start(msg);
   }
-  return { start, pause: () => call?.pause(), resume: () => call?.resume(), interrupt: () => call?.interrupt(), end };
+  return { start, pause: () => call?.pause(), resume: () => call?.resume(), interrupt: () => call?.interrupt(), bind: id => call?.bind(id), end };
 }
 
 function nativeCall(post, emit) {
@@ -57,6 +57,7 @@ function nativeCall(post, emit) {
     pause() { send({ type: "pause" }); },
     resume() { send({ type: "resume" }); },
     interrupt() { send({ type: "interrupt" }); },
+    bind(id) { send({ type: "bind", thread_id: id }); },
     end() { send({ type: "end" }); finish(); },
   };
 }
@@ -256,7 +257,8 @@ function browserCall(emit) {
     if (ctx.state !== "running") {
       try { await ctx.resume(); }
       catch (_) { return finish("Could not resume call audio."); }
-      if (ended || !paused || ctx.state !== "running") return;
+      if (ended || !paused) return;
+      if (ctx.state !== "running") { shown = ""; return update(); } // another app still holds the audio
     }
     paused = false;
     resuming = socket?.readyState === 1;
@@ -290,6 +292,9 @@ function browserCall(emit) {
       capture.onprocessorerror = micLost;
       ctx.createMediaStreamSource(stream).connect(capture);
       capture.connect(ctx.destination);
+      // The permission prompt may have suspended it.
+      if (ctx.state !== "running") await Promise.race([ctx.resume(), new Promise(done => window.setTimeout(done, 1000))]);
+      if (ended) return;
       ctx.onstatechange = () => {
         if (ctx.state === "closed") finish("Call audio closed unexpectedly.");
         else if (ctx.state !== "running") pause();
@@ -301,5 +306,6 @@ function browserCall(emit) {
     }
   }
 
-  return { start, pause, resume, interrupt() { flush(); send({ type: "interrupt" }); update(); }, end: () => finish() };
+  return { start, pause, resume, interrupt() { flush(); send({ type: "interrupt" }); update(); },
+    bind(id) { settings.thread_id = id; send({ type: "bind", thread_id: id }); }, end: () => finish() };
 }

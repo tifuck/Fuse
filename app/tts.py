@@ -127,9 +127,11 @@ async def _post(cfg: dict, key: str, text: str) -> tuple[bytes, str]:
     return audio, kind
 
 
-async def synthesize(text: str) -> tuple[bytes, str]:
-    """(audio bytes, content type) for text, cleaned for listening."""
-    cfg = await asyncio.to_thread(backend)
+async def synthesize(text: str, cfg: dict | None = None) -> tuple[bytes, str]:
+    """(audio bytes, content type) for text, cleaned for listening. cfg: a
+    backend() a call already checked."""
+    if cfg is None:
+        cfg = await asyncio.to_thread(backend)
     if cfg is None:
         raise SpeechError("text to speech is off")
     said = spoken(text)

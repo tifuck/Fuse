@@ -27,6 +27,11 @@ def hush(ms):
     return bytes(32 * ms)
 
 
+def talk(ms):
+    """Speech without a pause: loud, with the dips between words."""
+    return b"".join(tone(200) + tone(100, 0.005) for _ in range(ms // 300))
+
+
 @pytest.fixture
 def world(monkeypatch):
     """What the call reaches: scripted words, answers, handoffs and chat state."""
@@ -36,7 +41,7 @@ def world(monkeypatch):
     async def transcribe(audio, cfg=None):
         return w.words.pop(0)
 
-    async def synthesize(text):
+    async def synthesize(text, cfg=None):
         w.spoken.append(text)
         return b"mp3:" + text.encode(), "audio/mpeg"
 
@@ -114,12 +119,20 @@ def test_the_ear_finds_utterances_and_ignores_clicks_and_echo():
     assert ear.push(hush(1400)) == ["pause", "end"]
     assert len(ear.audio()) >= 32 * 2000
     ear.reset()
-    assert ear.push(tone(25_000))[0] == "start"
-    assert ear.push(tone(20)) == ["part"]
+    assert ear.push(talk(25_200))[0] == "start" and len(ear.take()) == 32 * 25_200
     # What echo cancelling leaves of the companion's own voice is not the caller.
     quiet = call_session.Ear()
     assert quiet.push(tone(600, 0.02), over_playback=True) == []
     assert quiet.push(tone(600, 0.2), over_playback=True) == ["start"]
+
+
+def test_steady_noise_neither_hides_a_pause_nor_counts_as_speech():
+    ear = call_session.Ear()
+    ear.push(tone(3000, 0.04))  # a car, from the start of the call
+    ear.reset()
+    assert ear.push(tone(3000, 0.04)) == []
+    assert ear.push(talk(900)) == ["start"]
+    assert ear.push(tone(600, 0.04)) == ["pause"]
 
 
 def test_a_discussion_is_answered_aloud_and_hands_nothing_over(world):
@@ -133,7 +146,7 @@ def test_a_discussion_is_answered_aloud_and_hands_nothing_over(world):
         await c.say("How long would it take?", world)
         await c.hear(3)
         assert world.asked[1][1] == [{"role": "user", "content": "Would Redis help?"},
-                                     {"role": "assistant", "content": "Yes. Redis fits.", "handoff": None}]
+                                     {"role": "assistant", "content": "Yes. Redis fits.", "handoff": None, "cut": False}]
         assert world.delivered == []
     run(body)
 
@@ -150,7 +163,7 @@ def test_talking_over_a_reply_stops_it_and_keeps_only_what_was_heard(world):
         await c.call.audio(hush(600))
         await wait_until_async(lambda: len(world.asked) == 2)
         assert world.asked[1] == ("Shorter please.", [{"role": "user", "content": "Explain it."},
-                                                      {"role": "assistant", "content": "One.", "handoff": None}])
+                                                      {"role": "assistant", "content": "One.", "handoff": None, "cut": False}])
     run(body)
 
 
@@ -270,6 +283,79 @@ def test_pause_stops_listening_and_speaking_until_resume(world):
         await c.hear(2)
         assert world.spoken[-1] == "Back."
     run(body)
+
+
+def test_a_long_reply_is_sent_a_few_phrases_at_a_time(world):
+    async def body(c):
+        world.script += [[("say", f"Number {n}.") for n in range(40)]]
+        await c.say("Count to forty.", world)
+        await wait_until_async(lambda: len(world.spoken) == 40)
+        assert len(c.of("audio")) == call_session.AHEAD_PHRASES
+        for n in range(40):
+            await wait_until_async(lambda: len(c.of("audio")) > n)
+            await c.call.control({"type": "heard", "id": c.of("audio")[n]["id"]})
+        await c.idle()
+        assert len(c.of("audio")) == 40
+    run(body)
+
+
+def test_speaking_over_an_unfinished_answer_keeps_the_request_open(world):
+    async def body(c):
+        world.script += [[("say", "Sure."), asyncio.Event()], [("say", "Yes.")]]
+        await c.say("Tell it to add tests.", world)
+        await c.hear(1)
+        await c.say("Great, thanks.", world)
+        await wait_until_async(lambda: len(world.asked) == 2)
+        assert world.asked[1][1][-1]["cut"] is True and world.asked[1][1][0]["content"] == "Tell it to add tests."
+    run(body)
+
+
+def test_a_dead_voice_turns_captions_on_before_the_words(world, monkeypatch):
+    async def broken(text, cfg=None):
+        raise tts.SpeechError("down")
+
+    async def body(c):
+        monkeypatch.setattr(tts, "synthesize", broken)
+        world.script += [[("say", "One."), ("say", "Two.")]]
+        await c.say("Explain it.", world)
+        await wait_until_async(lambda: world.asked)
+        await c.idle()
+        shown = [m for m in c.got if m["type"] in ("notice", "caption")][1:]
+        assert shown[0]["captions"] is True and [m["text"] for m in shown[1:]] == ["One.", "Two."]
+    run(body)
+
+
+def test_pausing_during_a_handoff_answers_nothing_more_and_remembers_it(world, monkeypatch):
+    async def body(c):
+        gate = asyncio.Event()
+
+        async def slow(*args):
+            world.delivered.append(args)
+            await gate.wait()
+            return {"thread_id": "T1", "status": "queued"}
+
+        monkeypatch.setattr(call_session.call_delivery, "deliver", slow)
+        world.script += [[("queue", "Build it.")]]
+        await c.say("Go ahead and build it.", world)
+        await wait_until_async(lambda: world.delivered)
+        await c.say("And another thing.", world)
+        await wait_until_async(lambda: not world.words and c.call.reply is None)
+        await c.call.control({"type": "pause"})
+        gate.set()
+        await wait_until_async(lambda: c.memory.history)
+        assert c.memory.history[-1]["handoff"]["instruction"] == "Build it." and len(world.asked) == 1
+    run(body)
+
+
+def test_a_chat_made_from_the_calls_blank_one_becomes_its_chat(world):
+    async def body():
+        c = Client(thread_id=None)
+        await c.call.open()
+        await c.call.control({"type": "bind", "thread_id": "T7"})
+        await c.call.control({"type": "bind", "thread_id": "T8"})
+        assert c.memory.thread_id == "T7"
+        await c.call.close()
+    asyncio.run(body())
 
 
 def test_hang_up_by_voice_ends_the_call_without_asking_the_model(world):

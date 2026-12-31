@@ -171,6 +171,13 @@ internal class Call(start: JSONObject, private val io: CallIO) {
         return minOf(8000L, 1000L shl retries++)
     }
 
+    /** The page made this chat from the blank one the call began in. */
+    fun bind(thread: String) {
+        if (ended || !settings.isNull("thread_id")) return
+        settings.put("thread_id", thread)
+        if (opened) io.send(event("bind").put("thread_id", thread))
+    }
+
     /** The connection held for a while: a later drop gets every retry again. */
     fun stable() {
         if (ready) retries = 0

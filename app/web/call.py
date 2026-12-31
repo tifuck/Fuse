@@ -164,6 +164,10 @@ async def _run(line: Line, call: call_session.Call) -> None:
         await line.send({"type": "error", "text": str(exc.detail)[:300]})
         line.end(4404)
         return
+    except Exception:
+        logger.exception("Call could not start")
+        line.end(1011)
+        return
     tasks = [asyncio.create_task(_reader(line, call)), asyncio.create_task(call.watch()),
              asyncio.create_task(call.ended.wait()), asyncio.create_task(line.gone.wait())]
     try:
@@ -180,14 +184,15 @@ async def _run(line: Line, call: call_session.Call) -> None:
     finally:
         for task in tasks:
             task.cancel()
-        for result in await asyncio.gather(*tasks, return_exceptions=True):
-            if isinstance(result, Exception):
-                logger.error("Call ended by an error", exc_info=result)
-                line.end(1011)
+        with anyio.move_on_after(SEND_TIMEOUT, shield=True):
+            for result in await asyncio.gather(*tasks, return_exceptions=True):
+                if isinstance(result, Exception):
+                    logger.error("Call ended by an error", exc_info=result)
+                    line.end(1011)
 
 
 async def _reader(line: Line, call: call_session.Call) -> None:
-    began, received = time.monotonic(), 0
+    seen, credit = time.monotonic(), float(AHEAD_SECONDS)
     while True:
         try:
             message = await line.ws.receive()
@@ -197,8 +202,10 @@ async def _reader(line: Line, call: call_session.Call) -> None:
             return line.end(1000)
         data = message.get("bytes")
         if data is not None:
-            received += len(data)
-            if len(data) > FRAME_BYTES or received / (call_session.RATE * 2) > time.monotonic() - began + AHEAD_SECONDS:
+            now = time.monotonic()
+            credit = min(AHEAD_SECONDS, credit + now - seen) - len(data) / (call_session.RATE * 2)
+            seen = now
+            if len(data) > FRAME_BYTES or credit < 0:
                 return line.end(4400)
             await call.audio(data)
             continue

@@ -58,7 +58,8 @@ def _stage(user_id, snapshot, settings, mode, text, ident):
         # Behind a live run its open permission is no obstacle: admission
         # (chat_queue.eligible) looks again when the turn would start.
         hold = mode == "save" or (not root and (snapshot.get("waiting") or chat_queue.waiting(conn, user_id, pk)))
-        raw = {"id": ident, "text": text, "created": time.time_ns() // 1_000_000, **options}
+        item = chat_queue.SAVED_PREFIX + ident.removeprefix(chat_queue.CALL_PREFIX) if mode == "save" else ident
+        raw = {"id": item, "text": text, "created": time.time_ns() // 1_000_000, **options}
         held = chat_queue.put(user_id, pk, raw, _conn=conn, _binding=binding, _hold=hold)
         if held is None:
             raise chats.ChatValidationError("call message already settled", 409)

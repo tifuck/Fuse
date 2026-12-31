@@ -46,6 +46,10 @@ internal class CallService : Service(), CallIO {
             }
         }
 
+        fun bind(thread: String) {
+            pending?.settings?.put("thread_id", thread) ?: running?.call?.bind(thread)
+        }
+
         fun control(command: String) {
             val waiting = pending
             if (waiting != null) {
@@ -87,7 +91,18 @@ internal class CallService : Service(), CallIO {
             }
         } else if (running === this && action != null) {
             control(action)
-        } else stopSelf(startId)
+        } else {
+            if (action == "start" && running == null) {
+                // Ended before it began: Android still requires the notification it was promised.
+                notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Voice calls", NotificationManager.IMPORTANCE_LOW))
+                runCatching {
+                    startForeground(ID, Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                        .setContentTitle("Fuse voice").build())
+                }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
+            stopSelf(startId)
+        }
         return START_NOT_STICKY
     }
 

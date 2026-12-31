@@ -513,6 +513,19 @@ test('a queued item stays in flight when another tab reloads the queue; a refuse
   assert.equal(S.queuedTurns.length, 1);
 });
 
+test('Resume releases what a Stop held, never what a call saved for later', async () => {
+  localStorage.clear();
+  baseState({ currentId: 'q', queuedTurns: [{ id: 'typed', text: 'typed' }, { id: 'voice-call-saved-1', text: 'later' }] });
+  const released = [];
+  const queue = createQueue(deps({ net: stub({ api: async (_url, opts) => { if (opts?.body) released.push(JSON.parse(opts.body).id); return {}; } }),
+    sync: stub(), send: stub({ completeTurn: async () => true }) }));
+  queue.holdQueued('typed');
+  queue.holdQueued('voice-call-saved-1');
+  await queue.resumeQueue();
+  assert.ok(released.includes('typed') && !released.includes('voice-call-saved-1'));
+  assert.equal(queue.queueHeld(), true, 'the saved one is still held');
+});
+
 test('a queued send that fails after its chat was replaced stays with its own chat', async () => {
   localStorage.clear();
   baseState({ currentId: 'a' });

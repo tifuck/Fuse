@@ -39,7 +39,7 @@ struct Server {
         parts.scheme = "wss"
         parts.path = "/chat/call"
         guard let url = parts.url else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 12)
+        var request = URLRequest(url: url, timeoutInterval: 45) // over the 15 s ping: a silent call is not a dead one
         request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: [session])
         request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
         return request
