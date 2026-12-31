@@ -481,6 +481,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"]:has([data-perm-
 /* A narrow bar keeps its controls on one row; the machine is in the top bar's chip. */
 @container composer (max-width: 28rem) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar > .tail-where { display: none !important; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar .chat-model { flex: 1 1 0 !important; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar :is(.chat-attach-btn, .chat-mic-btn, .chat-context) { width: 2.25rem !important; }
+  html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-box-bar :is(.chat-perm-btn, .chat-picker-btn, .chat-pool-btn) { padding-inline: 0.45rem !important; }
 }
 @media (max-width: 360px) {
   html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .tail-burst-calls { display: none; }

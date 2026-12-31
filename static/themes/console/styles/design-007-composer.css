@@ -297,7 +297,10 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
 
 /* A narrow phone with the plan usage: the model keeps its name, not its mark. */
 @container composer (max-width: 25rem) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box .chat-pool { margin-left: 0.3rem; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box .chat-pool { margin-left: 0; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box .chat-pool-btn { padding: 0 0.2rem; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box .chat-model { margin-left: 0; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box .chat-picker-btn { gap: 0.2rem; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box:has(.chat-pool:not([hidden])) .chat-picker-btn .provider-logo { display: none; }
 }
 

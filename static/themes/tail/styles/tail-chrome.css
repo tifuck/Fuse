@@ -568,12 +568,12 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-head-more { position: relative; display: flex; flex: none; align-items: center; margin-left: 0.375rem; }
   & .chat-bar .chat-head-more-btn { border-radius: 0 !important; }
   & .chat-bar > .tail-pane-toggle { margin-left: 0.375rem; }
-  & .chat-head-menu { position: absolute; top: calc(100% + 0.35rem); right: 0; z-index: 40; display: flex; flex-direction: column; min-width: 12.5rem; max-height: calc(100dvh - 4rem); overflow-y: auto; box-shadow: var(--tl-shadow); }
+  & .chat-head-menu { position: absolute; top: calc(100% + 0.35rem); right: 0; z-index: 40; display: flex; flex-direction: column; width: max-content; min-width: 12.5rem; max-height: calc(100dvh - 4rem); overflow-y: auto; box-shadow: var(--tl-shadow); }
   & .chat-head-menu[hidden] { display: none; }
   & .chat-head-mi { gap: 0.6rem; }
   & :is(.chat-head-mi[hidden], .chat-head-menu [data-head-proxy]) { display: none; }
   & .chat-head-mi > svg { flex: none; color: var(--mute); }
-  & .chat-head-mi > span { flex: 1; min-width: 0; }
+  & .chat-head-mi > span { flex: 1; min-width: 0; white-space: nowrap; }
   & .chat-head-mi > .chat-head-val { flex: none; color: var(--mute); }
   & .chat-head-mi[aria-expanded="true"] { background: var(--tl-on) !important; }
   & .chat-head-mi[aria-checked="true"] > svg { color: var(--tl-ac); }
