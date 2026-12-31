@@ -8,7 +8,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] {
   /* Its own composer column after the model, the tools' rhythm apart from it. */
   & .chat-pool { position: relative; display: flex; align-items: center; height: var(--composer-row); margin-left: 0.75rem; }
   & .chat-pool[hidden] { display: none !important; }
-  & [data-chat-box] .chat-model:has(+ .chat-pool:not([hidden])) { padding-right: 0; margin-right: 0; border-right: 0; }
+  & [data-chat-box] .chat-model { padding-right: 0; margin-right: 0; border-right: 0; }
   /* Plain text: each window's tag and percent. */
   & .chat-pool-btn { display: inline-flex; align-items: center; height: var(--composer-row); padding: 0 0.35rem; border: 0; background: none; color: var(--mute); cursor: pointer; -webkit-tap-highlight-color: transparent; }
   & .chat-pool-btn:focus-visible { outline: 2px solid var(--steel); outline-offset: -2px; }
