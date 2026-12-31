@@ -55,6 +55,9 @@ WATCH_SECONDS = 5
 # suspends a paused call in the background.
 KEEP_SECONDS = 30 * 60
 KEEP_CALLS = 200
+# Speaches unloads a model idle for 5 minutes, and loading both takes seconds:
+# past this long unused they are woken before the caller needs them.
+WARM_SECONDS = 240
 # Phrases the client holds unplayed: it caps its queue, and an interruption
 # wastes what was sent.
 AHEAD_PHRASES = 4
@@ -296,6 +299,8 @@ class Call:
         self._hearing: asyncio.Task | None = None
         self._listening: set[asyncio.Task] = set()
         self._dropping: set[asyncio.Task] = set()
+        self._warming: asyncio.Task | None = None
+        self._speech_used = -math.inf
         self._closed = False
         self._audio_id = 0
         self._tts = asyncio.Semaphore(2)
@@ -312,9 +317,26 @@ class Call:
         if self.memory.thread_id and self.memory.thread_id != self.start.get("thread_id"):
             await self._send({"type": "bound", "thread_id": self.memory.thread_id})
         await self._state("paused" if self.paused else "listening")
+        if not self.paused:
+            self._warm()
+
+    def _warm(self) -> None:
+        if time.monotonic() - self._speech_used < WARM_SECONDS or (self._warming and not self._warming.done()):
+            return
+        self._speech_used = time.monotonic()
+
+        async def wake():
+            found = await asyncio.to_thread(backends)
+            if found is not None:  # a failure shows when the words come
+                await asyncio.gather(speech.transcribe(speech.silence_wav(), found[0]), tts.synthesize("Ready.", found[1]),
+                                     return_exceptions=True)
+
+        self._warming = asyncio.create_task(wake())
 
     async def close(self) -> None:
         self._closed = True
+        if self._warming is not None:
+            self._warming.cancel()
         self._stale()
         await self._drop()
 
@@ -343,6 +365,7 @@ class Call:
             self.paused = False
             self.last_voice = time.monotonic()
             await self._state("listening")
+            self._warm()
         elif kind == "end":
             self.ended.set()
 
@@ -363,6 +386,7 @@ class Call:
         for event in self.ear.push(data, over_playback=bool(self.reply and self.reply.playing)):
             if event == "start":
                 self.last_voice = time.monotonic()
+                self._warm()
                 await self._hold()
             elif event == "part":
                 pcm = self.ear.take()
@@ -403,6 +427,7 @@ class Call:
         found = await asyncio.to_thread(backends)
         if found is None:
             raise speech.SpeechError("speech is off")
+        self._speech_used = time.monotonic()
         async with self._stt:
             return await speech.transcribe(wav(pcm), found[0])
 

@@ -35,14 +35,18 @@ def talk(ms):
 @pytest.fixture
 def world(monkeypatch):
     """What the call reaches: scripted words, answers, handoffs and chat state."""
-    w = SimpleNamespace(words=[], script=[], delivered=[], asked=[], spoken=[], out={"thread_id": "T1", "status": "queued"},
+    w = SimpleNamespace(warmed=0, words=[], script=[], delivered=[], asked=[], spoken=[], out={"thread_id": "T1", "status": "queued"},
                         now={"pk": 1, "thread_id": "T1", "root_id": "r1", "waiting": False, "model": "m", "context": {}})
 
     async def transcribe(audio, cfg=None):
+        if audio == speech.silence_wav():
+            w.warmed += 1
+            return ""
         return w.words.pop(0)
 
     async def synthesize(text, cfg=None):
-        w.spoken.append(text)
+        if text != "Ready.":
+            w.spoken.append(text)
         return b"mp3:" + text.encode(), "audio/mpeg"
 
     async def respond(user, model, context, history, text):
@@ -385,6 +389,18 @@ def test_sound_that_never_pauses_is_answered_in_the_end(world):
             await c.call.audio(talk(3000))
         await wait_until_async(lambda: world.asked)
         assert world.asked[0][0] == "one two three"
+    run(body)
+
+
+def test_idle_speech_models_are_woken_before_they_are_needed(world, monkeypatch):
+    async def body(c):
+        await wait_until_async(lambda: world.warmed == 1)  # as the call opens
+        await c.call.control({"type": "pause"})
+        await c.call.control({"type": "resume"})
+        assert world.warmed == 1  # used just now
+        c.call._speech_used -= call_session.WARM_SECONDS
+        await c.call.audio(tone(600))
+        await wait_until_async(lambda: world.warmed == 2)  # as the caller starts to speak
     run(body)
 
 
