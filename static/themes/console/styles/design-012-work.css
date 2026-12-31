@@ -21,11 +21,10 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   --work-pad-r: 0.5rem;
 }
 /* A subgrid row hands its right padding to the last track's item as margin,
-   so that track carries it. The state column fits "wedged — force stop" and
-   the clock "59m 59s": a row changing state or a ticking clock moves no
-   other column. */
+   so that track carries it. Leave room for activity even on a phone and
+   keep the clock wide enough for "59m 59s". */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents {
-  grid-template-columns: auto minmax(19ch, auto) minmax(0, 1fr) auto minmax(7ch, auto) calc(var(--work-act) + var(--work-pad-r));
+  grid-template-columns: fit-content(40%) minmax(0, 1fr) minmax(7ch, auto) calc(var(--work-act) + var(--work-pad-r));
   max-height: calc(var(--work-main) + 9 * var(--work-row));
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-jobs { max-height: calc(5 * var(--work-row)); }
@@ -96,7 +95,11 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-age
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)):hover {
   box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--mist) 5%, transparent);
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-cmd, .chat-jobs-meta, .chat-agents-name, .chat-agents-activity, .chat-agents-model, .chat-agents-time),
+/* Tint the shared shimmer through the activity text, not the whole row. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row.is-running:not(.is-stopping, .is-stalled) .chat-agents-activity { color: color-mix(in srgb, var(--ink) 12%, transparent); }
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-cmd, .chat-jobs-meta, .chat-agents-name, .chat-agents-model, .chat-agents-time),
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):not([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer {
   color: transparent;
@@ -117,7 +120,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-cmd, .chat-agents-name) {
     color: color-mix(in srgb, var(--mist) 86%, var(--ink));
   }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-meta, .chat-agents-activity, .chat-agents-model, .chat-agents-time),
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-jobs-row.is-running:not(.is-cancelling), .chat-agents-row.is-running:not(.is-stopping, .is-stalled)) :is(.chat-jobs-meta, .chat-agents-model, .chat-agents-time),
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-row.is-running:not(.is-cancelling) .chat-jobs-cmd::before,
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-live-dock, .chat-agent-live-dock):not([data-phase="asking"], [data-phase="stalled"]) .chat-status-shimmer {
     color: var(--mute);
@@ -155,9 +158,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   font-size: 0.95rem;
 }
 
-/* Use the space up to the model without sizing the task column. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-activity { grid-column: 2 / 4; }
-
 @media (max-width: 800px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-work-agents, .chat-work-jobs) {
     --work-gap: 0.4rem;
@@ -166,19 +166,14 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-age
     --work-pad-r: 0.25rem;
   }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-agents {
-    grid-template-columns: minmax(0, auto) auto minmax(0, 1fr) auto minmax(7ch, auto) calc(var(--work-act) + var(--work-pad-r));
     max-height: calc(var(--work-main) + 5 * var(--work-row));
   }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-work-jobs { max-height: calc(3 * var(--work-row)); }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main) .chat-agents-meta { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row:not(.is-main) .chat-agents-name { max-width: none; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-model { max-width: 16ch; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-provider { display: none; }
 }
 @media (max-width: 520px) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-jobs-meta,
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-noun { display: none; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-model { max-width: 10ch; }
   /* Main's dot carries idle/working, like a subagent's here; the count keeps the room. */
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-agents-row.is-main .chat-agents-state { display: none; }
 }
