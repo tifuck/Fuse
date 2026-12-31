@@ -340,7 +340,8 @@ def test_pausing_during_a_handoff_answers_nothing_more_and_remembers_it(world, m
         await wait_until_async(lambda: world.delivered)
         await c.say("And another thing.", world)
         await wait_until_async(lambda: not world.words and c.call.reply is None)
-        await c.call.control({"type": "pause"})
+        await asyncio.wait_for(c.call.control({"type": "pause"}), 5)  # at once, not after the handoff
+        assert c.of("state")[-1]["state"] == "paused"
         gate.set()
         await wait_until_async(lambda: c.memory.history)
         assert c.memory.history[-1]["handoff"]["instruction"] == "Build it." and len(world.asked) == 1
@@ -356,6 +357,35 @@ def test_a_chat_made_from_the_calls_blank_one_becomes_its_chat(world):
         assert c.memory.thread_id == "T7"
         await c.call.close()
     asyncio.run(body())
+
+
+def test_a_chat_typed_into_being_while_the_model_thinks_gets_the_instruction(world, monkeypatch):
+    async def body():
+        blank = {**world.now, "pk": None, "thread_id": None, "root_id": None}
+        monkeypatch.setattr(call_session.call_context, "snapshot", lambda uid, thread, binding: dict(world.now if thread else blank))
+        gate = asyncio.Event()
+        world.script += [[gate, ("queue", "Add tests.")]]
+        c = Client(thread_id=None)
+        await c.call.open()
+        await c.say("Tell it to add tests.", world)
+        await wait_until_async(lambda: world.asked)
+        await c.call.control({"type": "bind", "thread_id": "T1"})
+        gate.set()
+        await wait_until_async(lambda: world.delivered)
+        assert world.delivered[0][3] == "r1"  # the chat's own run, not a second chat
+        await c.call.close()
+    asyncio.run(body())
+
+
+def test_sound_that_never_pauses_is_answered_in_the_end(world):
+    async def body(c):
+        world.words += ["one", "two", "three"]
+        world.script += [[("say", "Okay.")]]
+        for _ in range(26):
+            await c.call.audio(talk(3000))
+        await wait_until_async(lambda: world.asked)
+        assert world.asked[0][0] == "one two three"
+    run(body)
 
 
 def test_hang_up_by_voice_ends_the_call_without_asking_the_model(world):
@@ -457,6 +487,9 @@ def test_a_dropped_call_comes_back_to_its_conversation_and_an_ended_one_does_not
     with web.websocket_connect(SOCKET, headers=ORIGIN) as ws:
         assert _start(ws)[1]["type"] == "state"
         assert routes._live[uid].memory.history == []
+    with web.websocket_connect(SOCKET, headers=ORIGIN) as ws:
+        _start(ws, thread_id="T6")  # the page made its chat while the line was down
+        assert routes._live[uid].memory.thread_id == "T6"
 
 
 def test_the_newest_window_takes_the_call_and_logout_ends_it(fresh_db, web):

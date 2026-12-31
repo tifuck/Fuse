@@ -45,6 +45,9 @@ SOFT_PAUSE_MS = 480
 HARD_PAUSE_MS = 1300
 # One request's audio, under speech.MAX_SECONDS: longer speech goes in parts.
 PART_MS = 24_000
+# Sound that never pauses for this many parts is music or a crowd: answer what
+# was said instead of listening for ever.
+PARTS_MAX = 3
 HISTORY_MESSAGES = 24
 HISTORY_CHARS = 12_000
 WATCH_SECONDS = 5
@@ -258,6 +261,7 @@ class Reply:
         self.text = text
         self.phrases: list[Phrase] = []
         self.done = False
+        self.dismissed = False  # told to be quiet: its question is not asked again
         self.changed = asyncio.Event()
         self.tasks: list[asyncio.Task] = []
         self.delivery: asyncio.Task | None = None
@@ -291,6 +295,7 @@ class Call:
         self._parts: list[asyncio.Task] = []
         self._hearing: asyncio.Task | None = None
         self._listening: set[asyncio.Task] = set()
+        self._dropping: set[asyncio.Task] = set()
         self._closed = False
         self._audio_id = 0
         self._tts = asyncio.Semaphore(2)
@@ -363,12 +368,12 @@ class Call:
                 pcm = self.ear.take()
                 if pcm:
                     self._parts.append(asyncio.create_task(self._transcribe(pcm)))
+                if len(self._parts) >= PARTS_MAX:
+                    self._hard.set()
+                    self._hear(b"")
             elif event == "pause":
-                self._turn += 1
                 self._hard.clear()
-                self._hearing = asyncio.create_task(self._listen(self._turn, self.ear.audio()))
-                self._listening.add(self._hearing)
-                self._hearing.add_done_callback(self._listening.discard)
+                self._hear(self.ear.audio())
             elif event == "resume":
                 self._turn += 1
                 if self._hearing is not None:
@@ -386,7 +391,15 @@ class Call:
                 task.cancel()
         self._hearing, self._parts = None, []
 
+    def _hear(self, pcm: bytes) -> None:
+        self._turn += 1
+        self._hearing = asyncio.create_task(self._listen(self._turn, pcm))
+        self._listening.add(self._hearing)
+        self._hearing.add_done_callback(self._listening.discard)
+
     async def _transcribe(self, pcm: bytes) -> str:
+        if not pcm:
+            return ""
         found = await asyncio.to_thread(backends)
         if found is None:
             raise speech.SpeechError("speech is off")
@@ -411,8 +424,10 @@ class Call:
             raise
         except (speech.SpeechError, httpx.HTTPError) as exc:
             logger.warning("Call transcription failed: %s", type(exc).__name__)
-            if turn == self._turn:
-                self._stale()
+            if turn == self._turn:  # these words only: an earlier turn may still be at work
+                self._turn += 1
+                self._parts = []
+                self.ear.reset()
             await self._release()
             await self._send({"type": "notice", "text": "Could not hear that. Say it again."})
         except Exception:
@@ -484,6 +499,9 @@ class Call:
                     kind = "queue"  # nothing is running: it starts now
                 # The caller may be adding to it: wait until they are not.
                 await self._free.wait()
+                if now.get("pk") is None and self.memory.thread_id is not None:
+                    now = await self._snapshot()  # typing made the chat meanwhile
+                    kind = "queue" if kind == "steer" and not now.get("root_id") else kind
                 reply.delivery = asyncio.create_task(self._deliver(reply, now, kind, value))
                 _deliveries.add(reply.delivery)
                 reply.delivery.add_done_callback(_deliveries.discard)
@@ -607,7 +625,7 @@ class Call:
         heard = " ".join(p.text for p in reply.phrases if p.heard)
         if reply.text and (heard or reply.handoff):
             self.memory.add(reply.text, heard, reply.handoff, cut and reply.handoff is None)
-        elif reply.text:
+        elif reply.text and not reply.dismissed:
             self.memory.carry = reply.text
 
     # -- being talked over --
@@ -633,14 +651,22 @@ class Call:
         elif not self.paused:
             await self._state("listening")
 
-    async def _drop(self) -> None:
+    def _let_go(self) -> None:
         """Give up the current reply. A handoff already on its way is kept."""
         reply, self.reply = self.reply, None
         if reply is not None:
-            # Shielded: a pause meanwhile must not forget what was handed over.
-            await asyncio.shield(asyncio.create_task(self._put_down(reply)))
+            # A task of its own: a pause meanwhile must not forget what was handed over.
+            task = asyncio.create_task(self._put_down(reply))
+            self._dropping.add(task)
+            task.add_done_callback(self._dropping.discard)
         if not self.ear.active:  # else they are speaking again already
             self._free.set()
+
+    async def _drop(self) -> None:
+        """Let go, and wait until what was said and handed over is remembered."""
+        self._let_go()
+        if self._dropping:
+            await asyncio.shield(asyncio.gather(*self._dropping, return_exceptions=True))
 
     async def _put_down(self, reply: Reply) -> None:
         cut = not reply.done
@@ -653,10 +679,13 @@ class Call:
         self._remember(reply, cut)
 
     async def _silence(self) -> None:
-        playing = self.reply is not None
-        await self._drop()
+        """Stop talking now: nothing here waits for a handoff to finish."""
+        reply = self.reply
+        if reply is not None:
+            reply.dismissed = True
+        self._let_go()
         self.memory.carry = ""
-        if playing:
+        if reply is not None:
             await self._send({"type": "interrupt"})
             if not self.paused:
                 await self._state("listening")

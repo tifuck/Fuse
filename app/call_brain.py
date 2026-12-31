@@ -55,7 +55,7 @@ _CLAIM = re.compile(
     r"|(?:['’]ll| will) (?:send|queue|pass|save|tell (?:it|them|the agent)|have the agent|let the agent))\b"
     r"|^(?:sent|queued|passed|saved)\b", re.I | re.M)
 # A reply that asks leave to hand something over: the call beside it is early.
-_ASKS = re.compile(r"\b(?:want me to|should I|shall I|do you want|would you like)\b[^?]*\?\s*$", re.I)
+_ASKS = re.compile(r"\b(?!.*anything else)(?:want me to|should I|shall I|do you want|would you like)\b[^?]*\?\s*$", re.I)
 INSTRUCTION_MAX = 2000
 
 
@@ -224,6 +224,7 @@ async def respond(user: dict, model: str, context: dict, history: list[dict], te
             yield event
         if found:
             if _ASKS.search(said) and not _CLAIM.search(said):
+                yield "say", "I haven't passed it on yet."
                 return
             action = _action(found, asked) if finish in ("tool_calls", "stop") else None
             if action:

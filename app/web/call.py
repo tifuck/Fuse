@@ -121,6 +121,8 @@ async def call_socket(ws: WebSocket):
         call_session.keep(uid, old.call_id, old.memory)
     memory = call_session.recall(uid, call_id) or call_session.Memory(
         start["thread_id"], {k: start[k] for k in ("kind", "host_id", "project_id")})
+    if memory.thread_id is None:
+        memory.thread_id = start["thread_id"]  # the page made its chat while the line was down
     line.call_id, line.memory = call_id, memory
     call = call_session.Call(dict(user), start, memory, line.send,
                              allow=lambda: limiter.allow(f"call:{uid}", 40, 60))

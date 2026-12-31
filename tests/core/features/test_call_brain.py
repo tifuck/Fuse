@@ -85,7 +85,9 @@ def test_an_ungrounded_or_malformed_instruction_is_asked_about_not_sent(frames):
 
 def test_a_question_before_the_call_waits_for_its_answer():
     with fake_provider([_delta(content="Shall I pass that on?"), *_tell()]):
-        assert _collect("Would you use blue?") == [("say", "Shall I pass that on?")]
+        assert _collect("Would you use blue?") == [("say", "Shall I pass that on?"), ("say", "I haven't passed it on yet.")]
+    with fake_provider([_delta(content="Got it. Would you like anything else?"), *_tell()]):
+        assert _collect("Use blue.")[-1] == ("steer", "Use blue.")
 
 
 def test_a_confirmation_that_ends_in_a_question_still_sends():
