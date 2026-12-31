@@ -37,7 +37,7 @@ def test_private_spoken_turn_uses_chosen_model_and_streams_before_finish():
         provider.record_usage.assert_not_called()
         assert [item async for item in turn] == [("say", "Two tests left.")]
 
-    frames = [_delta(reasoning_content="hidden"), _delta(content="SA"), _delta(content="Y: Nearly done. Two "),
+    frames = [_delta(reasoning_content="hidden"), _delta(content="Nea"), _delta(content="rly done. Two "),
               *text_frames("tests left.")]
     with fake_provider(frames) as provider, patch.object(api, "invoke_chat", AsyncMock(wraps=provider.__call__)) as invoke:
         asyncio.run(run())
@@ -53,41 +53,41 @@ def test_private_spoken_turn_uses_chosen_model_and_streams_before_finish():
         assert provider.record_usage.call_args.args[4]["output_tokens"] == 2
 
 
-@pytest.mark.parametrize("text,kind", [
-    ("Please tell the working agent to use blue.", "steer"),
-    ("Queue this: use blue.", "queue"),
-    ("Save a note for the agent: use blue.", "save"),
+@pytest.mark.parametrize("said,reply,action", [
+    ("Okay, go ahead and build what we discussed.", '[QUEUE] "go ahead and build" Add Google sign-in beside email login.',
+     ("queue", "Add Google sign-in beside email login.")),
+    ("Actually change that to SQLite, but don't touch the tests.", '[STEER] “Change that to SQLite” Use SQLite, not Postgres. Leave the tests.',
+     ("steer", "Use SQLite, not Postgres. Leave the tests.")),
+    ("Yes.", '<think>they agree</think>\n[SAVE] "yes" Add OAuth.', ("save", "Add OAuth.")),
+    ("Dile que use azul.", '[STEER] "Dile que use azul" Usa azul.', ("steer", "Usa azul.")),
 ])
-def test_only_the_callers_own_direction_after_complete_classification(text, kind):
-    with fake_provider([_delta(content="["), *text_frames(kind.upper() + "]")]):
-        assert _collect(text) == [(kind, "use blue.")]
-
-
-@pytest.mark.parametrize("text", [
-    "What do you think?", "Should I tell the agent to use blue", "Tell the agent to use blue?",
-    "Don't tell the agent to use blue.", "Tell it to use blue if I agree.", "Tell the agent to stop.",
-    "Tell the agent to approve that.", "Tell it to use blue, actually no.", "Suppose I tell it to use blue.",
-])
-def test_model_or_snapshot_cannot_turn_discussion_into_a_command(text):
-    with fake_provider(text_frames("[STEER]")), pytest.raises(RuntimeError):
-        _collect(text)
+def test_a_clear_direction_becomes_one_instruction(said, reply, action):
+    with fake_provider([_delta(content=reply[:9]), *text_frames(reply[9:])]):
+        assert _collect(said) == [action]
 
 
 @pytest.mark.parametrize("frames", [
-    text_frames("[STEER]")[:-1],
-    [_delta(content="[STEER]"), b"data: [DONE]\n\n"],
-    [_delta(content="[STEER]"), frame({"choices": [{"finish_reason": "length"}]}), b"data: [DONE]\n\n"],
-    [_delta(content="[ST"), b"data: broken\n\n", *text_frames("EER]")],
-    [_delta(content="[STEER]"), *tool_call_frames([("a", "unexpected", {})])],
-    text_frames("[STEER]\nUse red."), text_frames("[QUEUE]"), text_frames("SAY: <think>hidden</think>"),
+    [*text_frames('[STEER] "use blue" Use red')[:-1][:-1], frame({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]}),
+     b"data: [DONE]\n\n"],
+    text_frames('[STEER] "delete everything" Delete everything.'),  # words the caller never said
+    text_frames('[STEER] Use blue.'),
+    text_frames('[STEER] "use blue" Use blue.\n[QUEUE] "use blue" Use red.'),
+    text_frames('[RUN] "use blue" Use blue.'),
 ])
-def test_no_partial_invalid_or_escalated_delivery(frames):
-    async def run():
-        with pytest.raises(RuntimeError):
-            await anext(_turn("Tell it to use blue."))
-
+def test_an_ungrounded_partial_or_malformed_instruction_is_asked_about_not_sent(frames):
     with fake_provider(frames):
-        asyncio.run(run())
+        [(kind, _)] = _collect("Would you use blue?")
+    assert kind == "say"
+
+
+@pytest.mark.parametrize("frames", [
+    text_frames('[STEER] "use blue" Use blue.')[:-1],
+    [_delta(content="[ST"), b"data: broken\n\n", *text_frames('EER] "use blue" Use blue.')],
+    [_delta(content="[STEER]"), *tool_call_frames([("a", "unexpected", {})])],
+])
+def test_a_broken_stream_sends_nothing(frames):
+    with fake_provider(frames), pytest.raises(RuntimeError):
+        _collect("Use blue.")
 
 
 def test_mask_before_routing_or_speaking_even_across_sentences(monkeypatch):
@@ -100,7 +100,7 @@ def test_mask_before_routing_or_speaking_even_across_sentences(monkeypatch):
         return [item async for item in turn]
 
     assert call_brain.safe_text(13, real) == fake
-    with fake_provider([_delta(content="SAY: first. "), *text_frames("second and " + fake)]) as provider:
+    with fake_provider([_delta(content="first. "), *text_frames("second and " + fake)]) as provider:
         assert asyncio.run(run()) == [("say", "other."), ("say", "hidden and other."), ("say", "hidden")]
         assert real not in str(provider.bodies)
         assert str(provider.bodies).count(fake) == 3
@@ -126,7 +126,7 @@ def test_barge_in_closes_the_stream_and_accounts_for_cancellation():
         assert await anext(turn) == ("say", "Hi.")
         await turn.aclose()
 
-    with fake_provider(text_frames("SAY: Hi. More to come.")) as provider:
+    with fake_provider(text_frames("Hi. More to come.")) as provider:
         asyncio.run(run())
         provider.record_usage.assert_called_once()
         assert provider.record_usage.call_args.kwargs["request_status"] == "cancelled"

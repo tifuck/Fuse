@@ -176,10 +176,10 @@ test('reconnect preserves bound chat and pause, never carries over input or play
 
 test('repeated brief connections exhaust retries and release the microphone', async t => {
   const { sockets, runTimer, timers, events, track } = await setup(t);
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 9; i++) {
     sockets[i].ready();
-    sockets[i].onclose({ code: [1012, 1006, 1001, 1011][i] });
-    if (i < 3) runTimer();
+    sockets[i].onclose({ code: [1012, 1006, 1001, 1011][i % 4] });
+    if (i < 8) runTimer();
   }
   assert.equal(timers.size, 0);
   assert.equal(track.stopped, true);

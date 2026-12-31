@@ -442,6 +442,8 @@ class Call:
                 if kind == "say":
                     self._say(reply, value)
                     continue
+                if kind == "steer" and not now.get("root_id"):
+                    kind = "queue"  # nothing is running: it starts now
                 # The caller may be adding to it: wait until they are not.
                 await self._free.wait()
                 reply.delivery = asyncio.create_task(self._deliver(reply, now, kind, value))

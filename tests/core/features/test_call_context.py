@@ -68,7 +68,7 @@ def test_history_is_bounded_masked_and_omits_private_fields(fresh_db):
     db.execute("UPDATE chat_threads SET messages=?,unread=1 WHERE id=?", (json.dumps(messages), pk))
     state = call_context.snapshot(uid, public, {})
     history = state["context"]["history"]
-    assert len(history) == 6 and max(len(m["text"]) for m in history) <= 480
+    assert len(history) == 8 and max(len(m["text"]) for m in history) <= 1210
     assert "Review" in history[-2]["text"] and history[-1] == {"role": "assistant", "text": "Done"}
     assert phrase not in json.dumps(state) and "hidden" not in json.dumps(state)
     assert db.fetchone("SELECT unread FROM chat_threads WHERE id=?", (pk,))["unread"]

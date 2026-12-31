@@ -129,11 +129,11 @@ function browserCall(emit) {
     if (ended) return;
     disconnect();
     if (code === 1000) return finish();
-    if (code >= 4000 || [1002, 1003, 1007, 1008, 1009, 1010].includes(code) || retries >= 3) {
+    if (code >= 4000 || [1002, 1003, 1007, 1008, 1009, 1010].includes(code) || retries >= 8) {
       return finish("Could not keep the voice call connected.");
     }
     state = "reconnecting";
-    timer = window.setTimeout(connect, 500 * 2 ** retries++);
+    timer = window.setTimeout(connect, Math.min(4000, 500 * 2 ** retries++));
     update();
   }
 

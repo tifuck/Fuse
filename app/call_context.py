@@ -24,6 +24,11 @@ def _project(conn, user_id, binding):
     return project
 
 
+def _clip(text, limit):
+    """The start of a message and its end: an answer leads with one or closes on it."""
+    return text if len(text) <= limit else text[:limit * 2 // 3] + " […] " + text[-(limit // 3):]
+
+
 def _history(conn, user_id, row, masks):
     # Reuse recall's display projection, not its search index (a miss writes it).
     end = row["message_count"]
@@ -31,7 +36,7 @@ def _history(conn, user_id, row, masks):
         raise ChatValidationError(chat_schema.UNREADABLE_TRANSCRIPT, 409)
     if not end:
         return []
-    start = max(0, end - 10)
+    start = max(0, end - 12)
     _, messages = chat_recall._projected_window(conn, user_id, row["id"], start, end, end - 1, "both",
                                                positions=range(start, end))
     history = []
@@ -39,8 +44,8 @@ def _history(conn, user_id, row, masks):
         visible = chat_recall.project_message(message, "both", masks, row["message_id"])
         if visible:
             role, text = visible
-            history.append({"role": role, "text": text[-480:]})
-    return history[-6:]
+            history.append({"role": role, "text": _clip(text, 1200)})
+    return history[-8:]
 
 
 def _worker(row, masks):
@@ -56,7 +61,7 @@ def _worker(row, masks):
         current = "working"
     worker = {"status": "stopping" if row["cancel_requested"] else row["status"],
               "activity": chat_recall.safe(masks, current)[:64],
-              "latest_text": chat_recall.safe(masks, message.get("content"))[-480:]}
+              "latest_text": _clip(chat_recall.safe(masks, message.get("content")), 1200)}
     # Mask full labels before clipping. Never forward arguments, outputs or reasoning.
     for trace in reversed(message.get("tools") or []):
         if not isinstance(trace, dict) or trace.get("kind") == "not_run":
