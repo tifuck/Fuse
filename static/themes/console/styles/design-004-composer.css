@@ -16,12 +16,6 @@ html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-btn {
   color: var(--brass);
 }
 
-html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-btn.is-bypass { color: var(--mute); }
-
-html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-btn.is-bypass:hover { color: var(--mist); }
-
-html[data-chat-console="true"] .chat[data-view="console"] .chat-perm-btn .chat-perm-btn-label { display: none; }
-
 html[data-chat-console="true"] .chat[data-view="console"] .chat-context-wrap { order: 4; }
 
 html[data-chat-console="true"] .chat[data-view="console"] .chat-context {

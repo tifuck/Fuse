@@ -113,8 +113,8 @@ and the answer is the last bright text.
 
 - The prompt line: accent `›`, the input, send (stop while running) at the
   right. Its top hairline takes the accent on focus.
-- Under it the status bar (26px, 36px on phones): the permission mode (ask,
-  auto or bypass; an accent chip while prompts are off), attach, the model, its plan usage; on the right the project's
+- Under it the status bar (26px, 36px on phones): the permission mode
+  as its icon (a check, bolt or slash on the shield: ask, auto, bypass), attach, the model, its plan usage; on the right the project's
   machine and path, the machine's cpu and ram while it reports them, then
   context use. Menus open over their own control.
 - A permission ask sits above the prompt line, inside the column's gutters.

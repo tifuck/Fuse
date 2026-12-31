@@ -23,6 +23,18 @@ html[data-chat-view] body.is-chat .chat[data-view] {
     }
   }
 
+  /* The permission mode is its icon (templates/themes/_perm_icon.html): quiet
+     while calls ask, the accent on auto, amber on bypass. */
+  & [data-perm-chip] {
+    color: var(--mute);
+    opacity: 1;
+    &:is(:hover, [aria-expanded="true"]) { color: var(--mist); }
+    &.is-auto { color: var(--brass); }
+    &.is-bypass { color: var(--status-live); }
+    & svg { display: block; }
+    &.is-on .perm-ask, &:not(.is-auto) .perm-auto, &:not(.is-bypass) .perm-bypass { display: none; }
+  }
+
   /* The code mode card opens where its row in the header's menu was. */
   & .chat-code-menu:not(.is-sheet) { top: calc(100% + 0.35rem); right: 0; bottom: auto; left: auto; z-index: 40; max-height: calc(100dvh - 4rem); }
 

@@ -109,12 +109,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
   min-height: 0;
 }
 
-/* The permission mode by name, where the row has the room. */
-@container composer (min-width: 32.01rem) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-perm-btn { display: inline-flex; align-items: center; gap: 0.3rem; width: auto; padding: 0 0.35rem; font: 0.75rem/1 var(--mono); }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-perm-btn .chat-perm-btn-label { display: inline; }
-}
-
 /* One stroke for the whole tool row, and no glow on the on-states. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-perm-btn, .chat-mic-btn, .chat-send) svg :is(path, circle, ellipse, rect) { stroke-width: 1.4; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-perm-btn, .chat-perm-btn:hover) { filter: none; }

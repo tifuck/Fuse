@@ -69,7 +69,7 @@ A native coding-app window: quiet chrome, a centred transcript, a floating compo
 
 - One floating card: radius 20 (24 at ≤800, a pill at one line), 1px `--dk-comp-line`, `--dk-comp` fill, shadow, width = column, 16px side padding (8px at ≤480). Rows inside the card: attachments (optional), the textarea at full width, the controls row.
 - Above the card at card width: the chips row (host, project, branch; 24px chips), queue, permission cards, slash and `/theme` panels.
-- Controls row (32px; 36px at ≤480): left `+`, permission mode as muted text; right model · effort (`--dk-mute`), 16px context ring, mic, send/stop (28px round, 32px at ≤480). Nothing sits outside the card on the wallpaper.
+- Controls row (32px; 36px at ≤480): left `+`, permission mode as its icon (shield with a check, bolt or slash: ask, auto, bypass); right model · effort (`--dk-mute`), 16px context ring, mic, send/stop (28px round, 32px at ≤480). Nothing sits outside the card on the wallpaper.
 - Textarea: 24px line box, 14.5px (16px at ≤800 so iOS does not zoom), grows to `min(40dvh, 18rem)` before a thin themed scrollbar appears. Placeholder "Type / for commands" in `--dk-mute`.
 - The spell mirror always shares every metric with the textarea and is `color: transparent`; only misspelling marks paint.
 - Popovers open upward from the card top and stay inside the column and viewport; at ≤800 they are sheets.
