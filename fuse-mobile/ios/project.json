@@ -24,7 +24,7 @@
     "FuseTests": {
       "platform": "iOS",
       "type": "bundle.unit-test",
-      "sources": ["Tests", {"path": "Sources", "excludes": ["App.swift"]}],
+      "sources": [{"path": "Tests", "optional": true}, {"path": "Sources", "excludes": ["App.swift"]}],
       "settings": {"base": {"PRODUCT_BUNDLE_IDENTIFIER": "org.example.FuseTests", "GENERATE_INFOPLIST_FILE": "YES"}}
     }
   },
