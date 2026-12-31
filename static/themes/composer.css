@@ -29,4 +29,5 @@ html[data-chat-view] body.is-chat .chat[data-view] {
   /* A call's three buttons stand where the context ring, the mic and the call
      button were, so starting one moves nothing. */
   &:not([data-view="desktop"]) .chat-box:has(.chat-call[data-state]) .chat-context-wrap { display: none !important; }
+  @media (min-width: 801px) { &[data-view="console"] .chat-call[data-state] { gap: 0.1rem; } }
 }
