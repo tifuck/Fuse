@@ -44,7 +44,7 @@ async function setup(t, options = {}) {
     navigator: { mediaDevices },
     crypto: { randomUUID: () => require('node:crypto').randomUUID() },
     WebSocket: Socket,
-    AudioContext: class { constructor() { return audio; } },
+    AudioContext: class { constructor() { audio.made = true; return audio; } },
     AudioWorkletNode: class { port = port; connect() {} disconnect() {} },
     setTimeout(fn) { timers.add(fn); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
@@ -243,7 +243,10 @@ test('fatal response closes once, stops playback, and never reconnects', async t
 test('leaving while permission is pending releases even a late microphone grant', async t => {
   let grant;
   const mic = new Promise(resolve => { grant = resolve; });
-  const { host, sockets, events } = await setup(t, { mic });
+  const { host, session, sockets, events, audio } = await setup(t, { mic });
+  session.pause();
+  await session.resume();
+  assert.equal(audio.made, undefined); // Android: output opened before the microphone is not the call's
   host.dispatchEvent(new Event('pagehide'));
   let stopped = false;
   grant({ getTracks: () => [{ stop() { stopped = true; } }] });
