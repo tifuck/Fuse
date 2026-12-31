@@ -266,10 +266,10 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-aut
 
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-auto-steps.is-delivery .chat-timeline { padding: 0; }
 
-/* How background work ended: one white line. An agent's ends in Open, with its
+/* How background work ended: one line in a tool call's ink (ledger.css). An agent's ends in Open, with its
    tally under it; a command's opens to the box an opened call has. */
 html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-step.is-completion-row {
-  --dk-done-ink: #fff;
+  --dk-done-ink: color-mix(in srgb, var(--dk-text, var(--mist)) var(--dk-call-val, 82%), var(--dk-mute, var(--mute)));
   & { display: block; width: 100%; min-width: 0; }
   & > .chat-step-main { display: block; min-width: 0; }
   & > .chat-step-main > .chat-step-head { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: var(--dk-hit); }
@@ -319,7 +319,5 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] .chat-ste
   & .chat-step-reveal .dk-call-box { margin: 4px 0 8px; }
   @media (prefers-reduced-motion: reduce) { & .chat-completion-chev { transition: none; } }
 }
-/* White is the canvas there: the line takes the scheme's full text colour. */
-html[data-chat-view="desktop"][data-chat-scheme="light"] body.is-chat .chat[data-view="desktop"] .chat-step.is-completion-row { --dk-done-ink: var(--dk-text, var(--mist)); }
 /* The light failure red misses AA as text on the warmer canvases (Sand). */
 html[data-chat-view="desktop"][data-chat-scheme="light"] body.is-chat .chat[data-view="desktop"] .chat-step.is-completion-row .chat-completion-state.is-failed { color: color-mix(in srgb, var(--call-fail) 85%, var(--mist)); }

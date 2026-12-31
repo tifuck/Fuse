@@ -173,21 +173,21 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-turn.is-auto-steps > .chat-auto-steps { margin: 0 !important; }
   & .chat-auto-steps > .chat-timeline { display: block !important; margin: 0 !important; padding: 0 !important; gap: 0 !important; }
 
-  /* ---- how background work ended: one white line, then an agent's tally or a command's output ---- */
-  & li.chat-step.is-completion-row { --tl-done: #fff; display: block !important; margin: 0 !important; padding: 0 !important; background: none !important; }
+  /* ---- how background work ended: one line in a call's ink, then an agent's tally or a command's output ---- */
+  & li.chat-step.is-completion-row { display: block !important; margin: 0 !important; padding: 0 !important; background: none !important; }
   & li.chat-step.is-completion-row::before { content: none !important; }
   & li.chat-step.is-completion-row > .chat-step-main { display: block !important; min-width: 0; margin: 0 !important; padding: 0 !important; }
   & li.chat-step.is-completion-row > .chat-step-main > .chat-step-head { display: flex !important; align-items: center; gap: 1.5ch !important; min-width: 0; min-height: var(--tl-row) !important; margin: 0 !important; padding: 0 0.5rem 0 var(--tl-g) !important; }
   & li.is-completion-row .chat-completion-line {
     flex: 0 1 auto; display: flex !important; align-items: center; gap: 1ch !important; box-sizing: border-box; width: auto !important; max-width: 100%; min-width: 0; height: auto !important; min-height: var(--tl-row); margin: 0 !important; padding: 0 !important;
-    border: 0 !important; border-radius: var(--tl-r); background: none !important; color: var(--tl-done) !important; font: inherit !important; text-align: left; white-space: nowrap; overflow: hidden;
+    border: 0 !important; border-radius: var(--tl-r); background: none !important; color: var(--mist) !important; font: inherit !important; text-align: left; white-space: nowrap; overflow: hidden;
   }
   & li.is-completion-row button.chat-completion-line { cursor: pointer; }
   & li.is-completion-row > .chat-step-main > .chat-step-head:has(> button.chat-completion-line:hover) { border-radius: var(--tl-r); background: var(--tl-soft); }
   & li.is-completion-row :is(.chat-completion-kind, .chat-completion-state, .chat-completion-chev) { flex: none; }
   & li.is-completion-row .chat-completion-quote { flex: 0 1 auto; display: inline-flex; min-width: 0; }
   & li.is-completion-row .chat-completion-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  & li.is-completion-row .chat-completion-state { color: var(--tl-done); font-style: normal; }
+  & li.is-completion-row .chat-completion-state { font-style: normal; }
   & li.is-completion-row .chat-completion-state.is-failed { color: var(--fault); }
   & li.is-completion-row .chat-completion-state.is-stopped { color: var(--status-live); }
   & li.is-completion-row .chat-completion-chev { display: inline-block; transition: transform var(--dur-1) var(--ease-snap); }
@@ -506,9 +506,9 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-recap::before { content: none !important; }
   & .chat-turn.chat-deferred-message { display: block !important; min-height: 0 !important; margin: 0.4rem 0 !important; padding: 0 0 0 var(--tl-g) !important; text-align: left !important; }
 }
-/* White does not read on a light palette: its own text colour does. The accent and the red are darkened to stay over 4.5:1 there. */
+/* The accent and the red are darkened to stay over 4.5:1 on a light palette. */
 html[data-chat-view="tail"][data-chat-scheme="light"] body.is-chat .chat[data-view="tail"] li.chat-step.is-completion-row {
-  --tl-done: var(--mist); --tl-ac: color-mix(in srgb, var(--brass) 80%, var(--mist));
+  --tl-ac: color-mix(in srgb, var(--brass) 80%, var(--mist));
   & .chat-completion-state.is-failed { color: color-mix(in srgb, var(--fault) 80%, var(--mist)); }
 }
 @media (max-width: 800px) {
