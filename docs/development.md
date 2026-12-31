@@ -459,6 +459,12 @@ A call is a private conversation beside a chat, never a turn in it.
   of its own. It never restores secret stand-ins, since its text is spoken.
 - Coughs, "um", stray letters and the like never reach the model (`is_noise`); it
   only drops what is clearly nothing, and a "yes" after a question counts.
+- The controls sit in the Call button's own place (`templates/themes/_voice.html`),
+  so a call moves nothing. The live meter opens the voice menu
+  (`static/chat/voice-menu.js`); captions float over the transcript.
+- A user's voice is `users.voice`, for calls and Read aloud (`tts.voice_for`). The list
+  is the speech server's `/v1/audio/voices`; a voice it no longer has falls back to
+  the site's.
 - `{type: "level", value}` (0 to 1) drives the bars. It is made on the device, from
   the microphone or, in the browser, the voice being played.
 - Anything that needs work goes to the agent without asking first. When the agent
