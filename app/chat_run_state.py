@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import db, chat_admission, chat_images, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots, memory, run_inbox
+from . import db, chat_admission, chat_images, chat_queue, chat_schema, chat_tx, chat_views, chat_checkpoint, chat_snapshots, memory, run_inbox
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +99,7 @@ def _agent_wake_state(agent, status, stopped_at: str = "", cancel_requested=0):
     return "retrying"
 
 
-def steer_turn(user_id, thread_id, text, command_id, attachments=None):
+def steer_turn(user_id, thread_id, text, command_id, attachments=None, *, expected_root=None, binding=None):
     """Atomically accept, display, and stage an idempotent mid-run user message."""
     from . import chats
 
@@ -112,6 +112,8 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None):
         if pk is None:
             raise chats.ChatValidationError("chat not found", 404)
         identity = ["steer", pk, text]
+        if binding is not None:
+            identity.extend([expected_root, binding])
         if attachments:
             identity.append([{k: a[k] for k in ("name", "mime", "kind", "data")} for a in attachments])
         fingerprint, previous = chat_tx.command(conn, user_id, command_id, identity)
@@ -124,6 +126,12 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None):
         row = chat_tx.lock_thread(conn, pk, user_id)
         if row is None:
             raise chats.ChatValidationError("chat not found", 404)
+        if binding is not None:
+            if run["id"] != expected_root:
+                raise chats.ChatValidationError("active run changed; reload the chat", 409)
+            chat_queue.check_binding(conn, user_id, row, binding)
+            if chat_queue.waiting(conn, user_id, pk):
+                raise chats.ChatValidationError("chat is waiting for your response", 409)
         request = json.loads(run["request"] or "{}")
         agent = request.get("agent") if isinstance(request.get("agent"), dict) else {}
         request["agent"] = agent
@@ -163,8 +171,9 @@ def steer_turn(user_id, thread_id, text, command_id, attachments=None):
         chat_tx.remember(conn, user_id, command_id, fingerprint,
                          {"thread_id": pk, "run_id": run["id"], "message_id": user_message.get("id")})
         result = {"idempotent": False, "thread": chat_views.publish_thread_view(conn, user_id, pk, transcript_changed=True)}
-    # Committed: a wait the run is blocked in returns so the steer lands now.
-    run_inbox.arrived(run["id"], f"steer:{command_id}")
+    # Call directions wait for the next boundary without cutting a wait short.
+    if binding is None:
+        run_inbox.arrived(run["id"], f"steer:{command_id}")
     return result
 
 
@@ -294,10 +303,10 @@ def _start_turn(user_id, thread_id, text, expected_revision, command_id, model=N
         row = chat_tx.lock_thread(conn, thread_id, user_id)
         if row is None:
             raise chats.ChatValidationError("chat not found", 404)
+        if queued_id is None and isinstance(command_id, str) and command_id.startswith(chat_queue.CALL_PREFIX):
+            raise chats.ChatValidationError("call messages must be sent from the queue", 409)
         if queued_id is not None:
-            from . import chat_queue
-
-            if not chat_queue.eligible(conn, user_id, thread_id, queued_id):
+            if not chat_queue.eligible(conn, user_id, thread_id, queued_id, row):
                 return {"thread": None, "run": None, "skipped": True}
         from . import chat_questions
 
