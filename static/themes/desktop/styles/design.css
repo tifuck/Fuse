@@ -32,3 +32,4 @@
 @import url("../../../assistant/avatar/avatar.css");
 /* Last of all: the calmer phone chrome and the rounder composer. */
 @import url("phone.css");
+@import url("../../composer.css");

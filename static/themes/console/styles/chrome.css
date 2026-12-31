@@ -182,6 +182,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-hea
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi[hidden], html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-menu [data-head-proxy] { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi > svg { flex: none; color: var(--chat-secondary); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi > span { flex: 1; min-width: 0; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi > .chat-head-val { flex: none; color: var(--mute); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi:is([aria-expanded="true"]) { background: var(--con-hover); }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi:focus-visible { outline: 2px solid var(--brass); outline-offset: -2px; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-head-mi[aria-checked="true"] > svg { color: var(--brass); }

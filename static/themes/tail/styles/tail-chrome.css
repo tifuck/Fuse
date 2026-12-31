@@ -574,6 +574,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & :is(.chat-head-mi[hidden], .chat-head-menu [data-head-proxy]) { display: none; }
   & .chat-head-mi > svg { flex: none; color: var(--mute); }
   & .chat-head-mi > span { flex: 1; min-width: 0; }
+  & .chat-head-mi > .chat-head-val { flex: none; color: var(--mute); }
   & .chat-head-mi[aria-expanded="true"] { background: var(--tl-on) !important; }
   & .chat-head-mi[aria-checked="true"] > svg { color: var(--tl-ac); }
   & .chat-head-mi[aria-checked="true"]::after { float: none; padding-left: 0; color: var(--mute); }

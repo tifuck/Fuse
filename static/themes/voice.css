@@ -20,10 +20,6 @@ html[data-chat-view] body.is-chat .chat[data-view] .chat-dock {
   }
   & .chat-call:not([data-state="paused"]) [data-call-pause] path:last-child { display: none; }
   & .chat-box:has(.chat-call[data-state]) [data-chat-mic] { display: none; }
-  /* A narrow phone has room for the model's mark or a piece of its name. */
-  @container composer (max-width: 25rem) {
-    .chat[data-view="console"] & .chat-box:has(.chat-call[data-state]) .chat-picker-btn:has(> .provider-logo) > span { display: none; }
-  }
 
   & .chat-call-wave i { width: 2px; height: 5px; border-radius: 2px; background: currentColor; }
   & .chat-call-wave i:nth-child(even) { height: 10px; }

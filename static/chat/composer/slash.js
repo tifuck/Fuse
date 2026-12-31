@@ -344,7 +344,7 @@ export function createSlash(ctx) {
     input.syncComposer();
   }
 
-    // Ctrl+S or the stash button: a typed prompt goes onto the stash and the
+    // Ctrl+S: a typed prompt goes onto the stash and the
   // box clears; on an empty box it lists the stash, and restoring one takes
   // it off. The box clears only once the server has the prompt.
   async function stashPrompt() {

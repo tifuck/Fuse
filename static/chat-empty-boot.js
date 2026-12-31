@@ -38,9 +38,6 @@
   function fill(draft) {
     input.value = draft.text;
     if (root.classList.contains("is-empty")) root.classList.add("is-composing");
-    // syncComposer: text shows the stash button (on Desktop it sets the box's min-height).
-    const stash = form.querySelector("[data-chat-stash]");
-    if (stash) stash.hidden = false;
     const style = window.getComputedStyle(input);
     const min = parseFloat(style.minHeight) || 0;
     const max = parseFloat(style.maxHeight) || 192;

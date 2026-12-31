@@ -250,7 +250,7 @@ html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-picker-efforts-s
 
 html[data-chat-view="desktop"] .chat[data-view="desktop"] .chat-picker-kbd { border-radius: 0; }
 
-html[data-chat-view="desktop"] .chat[data-view="desktop"] :is(.chat-model, .chat-search-btn, .chat-perm-host, .chat-perm-btn, .chat-context-wrap, .chat-send) {
+html[data-chat-view="desktop"] .chat[data-view="desktop"] :is(.chat-model, .chat-perm-host, .chat-perm-btn, .chat-context-wrap, .chat-send) {
   align-self: flex-end;
 }
 

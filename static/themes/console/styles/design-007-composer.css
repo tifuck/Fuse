@@ -12,7 +12,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box
 
 /* Composer: one grid for every state.
      +  >  [attachments …]
-     +  >  text …            model  web  code  perms  context  mic  send
+     +  >  text …            model  usage  perms  context  mic  call  send
    The +/> gutter sits on the first text line and the tools on the last, so
    typing never moves either. Once the text wraps, it takes the full width
    and + and the tools drop to their own row under it, as on a phone. The
@@ -23,7 +23,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box
   /* The text row; two-row layouts make it shorter than the tools row. */
   --composer-input-row: var(--composer-row);
   display: grid;
-  grid-template-columns: var(--composer-row) auto minmax(10rem, 1fr) minmax(0, max-content) auto repeat(8, auto);
+  grid-template-columns: var(--composer-row) auto minmax(10rem, 1fr) minmax(min-content, max-content) auto repeat(5, auto);
   align-items: start;
   gap: 0;
   margin: 0;
@@ -65,65 +65,44 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box > .chat-attach-list { grid-area: 1 / 3 / 2 / -1; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-attach-btn { grid-area: 2 / 1; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-compose { grid-area: 2 / 3; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { grid-area: 2 / 4; min-width: 0; max-width: 18rem; margin-left: 0.75rem; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { grid-area: 2 / 4; max-width: 24rem; margin-left: 0.75rem; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-pool { grid-area: 2 / 5; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-search-btn { grid-area: 2 / 6; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-code-btn { grid-area: 2 / 7; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-perm-host { grid-area: 2 / 8; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-context-wrap { grid-area: 2 / 9; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-stash-btn { grid-area: 2 / 10; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-mic-btn { grid-area: 2 / 11; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-call { grid-area: 2 / 12; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-send { grid-area: 2 / 13; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-perm-host { grid-area: 2 / 6; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-context-wrap { grid-area: 2 / 7; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-mic-btn { grid-area: 2 / 8; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-call { grid-area: 2 / 9; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-send { grid-area: 2 / 10; }
 
-/* Stash: on while the box has text (stash it) or the stash has prompts (list them). */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-stash-btn {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--mute);
-  line-height: 0;
-  cursor: pointer;
-  transition: color var(--dur-hover) ease, scale var(--dur-1) var(--ease-snap);
-}
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-stash-btn[hidden] { display: none; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-stash-btn:hover { color: var(--mist); }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-stash-btn:active { scale: 0.92; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-model, .chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-call, .chat-send) { align-self: end; }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-call, .chat-send) { align-self: end; }
-
-html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] .chat-box { --composer-input-row: calc(var(--composer-row) - 0.4rem); padding-bottom: 0.3rem; grid-template-columns: auto auto minmax(0, 1fr) minmax(0, max-content) auto repeat(8, auto); }
+html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] .chat-box { --composer-input-row: calc(var(--composer-row) - 0.4rem); padding-bottom: 0.3rem; grid-template-columns: auto auto minmax(0, 1fr) minmax(min-content, max-content) auto repeat(5, auto); }
 html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] .chat-compose { grid-column: 3 / -1; }
 html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] .chat-attach-btn { grid-area: 3 / 1 / 4 / 4; justify-self: start; }
-html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] :is(.chat-attach-btn, .chat-pool, .chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-call, .chat-send) {
+html[data-chat-console="true"] body.is-chat .chat.is-composer-expanded[data-view="console"] :is(.chat-attach-btn, .chat-pool, .chat-model, .chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-call, .chat-send) {
   grid-row: 3;
   margin-top: 0.15rem;
 }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-call, .chat-send) { margin-left: 0.1rem; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-call, .chat-send) { margin-left: 0.1rem; }
 
-/* One row needs ~40rem (10rem of text, the plan meter, the model chip and
-   six tools). A column narrowed by the artifact pane or the sidebar on a wide
+/* One row needs ~46rem (a usable text field, the model's name, the plan usage
+   and five tools). A column narrowed by the artifact pane or the sidebar on a wide
    window misses the 800px phone query, so the dock's own width picks the
    two-row layout. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-dock { container: composer / inline-size; }
-@container composer (max-width: 40rem) {
-  /* + left; the model, by its short name, then the meter against its rule and
+@container composer (max-width: 46rem) {
+  /* + left; the model, then the usage and
      the tools at the right, as in one row. (A phone centres the model instead.) */
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box { --composer-input-row: calc(var(--composer-row) - 0.4rem); padding-bottom: 0.3rem; grid-template-columns: auto auto auto minmax(0, 1fr) auto repeat(8, auto); }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { justify-self: end; min-width: 0; max-width: 100%; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span[data-short] { font-size: 0; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span[data-short]::before { content: attr(data-short); content: attr(data-short) / ""; font-size: 0.75rem; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box { --composer-input-row: calc(var(--composer-row) - 0.4rem); padding-bottom: 0.3rem; grid-template-columns: auto auto auto 1fr auto repeat(5, auto); }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { justify-self: end; max-width: 100%; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-compose { grid-column: 3 / -1; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-attach-btn { grid-area: 3 / 1 / 4 / 4; justify-self: start; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-pool, .chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-call, .chat-send) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-pool, .chat-model, .chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-call, .chat-send) {
     grid-row: 3;
     margin-top: 0.15rem;
   }
 }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-context, .chat-stash-btn, .chat-mic-btn, .chat-send) {
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-perm-btn, .chat-context, .chat-mic-btn, .chat-send) {
   width: var(--composer-row);
   height: var(--composer-row);
   min-width: 0;
@@ -131,8 +110,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat
 }
 
 /* One stroke for the whole tool row, and no glow on the on-states. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-stash-btn, .chat-mic-btn, .chat-send) svg :is(path, circle, ellipse, rect) { stroke-width: 1.4; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-search-btn, .chat-perm-btn, .chat-search-btn:hover, .chat-perm-btn:hover) { filter: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-perm-btn, .chat-mic-btn, .chat-send) svg :is(path, circle, ellipse, rect) { stroke-width: 1.4; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-perm-btn, .chat-perm-btn:hover) { filter: none; }
 
 /* An empty meter reads as a closed ring, not a spinner's tick. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-context svg { width: 1.1rem; height: 1.1rem; }
@@ -276,7 +255,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
     --composer-line: 1.4rem;
     --composer-input-row: calc(var(--composer-row) - 0.4rem);
     padding-bottom: 0.3rem;
-    grid-template-columns: auto auto auto minmax(0, 1fr) auto repeat(8, auto);
+    grid-template-columns: auto auto auto 1fr auto repeat(5, auto);
   }
 
   /* A phone always keeps two rows: the text runs from the left edge and
@@ -284,7 +263,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
      column 1 empty, so it collapses and the > moves to the edge. */
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-compose { grid-column: 3 / -1; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-attach-btn { grid-area: 3 / 1 / 4 / 4; justify-self: start; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-pool, .chat-model, .chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-call, .chat-send) {
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-pool, .chat-model, .chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-call, .chat-send) {
     grid-row: 3;
     margin-top: 0.15rem;
   }
@@ -293,24 +272,13 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
   /* Its 0.45rem left margin balances the tool's padding past the model's rule,
      so the free space falls evenly on both sides of the centred model. */
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { max-width: none; margin-left: 0.45rem; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-call, .chat-send) { margin-left: 0; }
-  /* Narrower tools than the row is tall leave the model its full short name.
-     The stash goes: a phone has no Ctrl+S, and its button crowded the row. */
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-search-btn, .chat-perm-btn, .chat-context, .chat-mic-btn, .chat-send) { width: 2rem; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-stash-btn { display: none; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-call, .chat-send) { margin-left: 0; }
+  /* Narrower tools than the row is tall leave the model its full short name. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-attach-btn, .chat-perm-btn, .chat-context, .chat-mic-btn, .chat-send) { width: 2rem; }
 
-  /* The model: its provider mark and its short name (the picker's data-short;
-     the full name stays the label), centred in the space it has. Too little
-     room drops whole words: the name wraps at spaces and only its first line
-     shows. */
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { justify-self: center; min-width: 0; max-width: 100%; }
+  /* The model: its provider mark and its name, centred in the space it has. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-model { justify-self: center; max-width: 100%; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > small { display: none; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span { display: block; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; line-height: 1.2; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span[data-short] { font-size: 0; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn > span[data-short]::before {
-    content: attr(data-short); content: attr(data-short) / "";
-    display: block; height: 1.2em; overflow: hidden; font-size: 0.75rem; line-height: 1.2; text-align: right; white-space: normal;
-  }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-picker-btn .provider-logo { display: block; flex: none; width: 1rem; height: 1rem; opacity: 0.7; }
 }
 
@@ -321,18 +289,14 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
   }
 }
 
-/* A narrow phone with the plan meter: the meter keeps each window's letter
-   and percent, not its bar, and the model its name, so the name is not cut
-   to a few letters. */
+/* A narrow phone with the plan usage: the model keeps its name, not its mark. */
 @container composer (max-width: 25rem) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box .chat-pool { margin-left: 0.3rem; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box .chat-pool-meter { grid-template-columns: auto auto; column-gap: 0.25rem; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box .chat-pool-row:not(.is-balance) > .chat-pool-track { display: none; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box:has(.chat-pool:not([hidden])) .chat-picker-btn .provider-logo { display: none; }
 }
 
-/* A narrow tablet column can have eight 2.5rem controls, a 7rem meter
-   and a 5rem picker. Phones have smaller controls and no stash. */
+/* A narrow tablet column can have six 2.5rem controls beside the model and
+   its usage. Phones have smaller controls. */
 @container composer (max-width: 32rem) {
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-box-bar {
     grid-area: 3 / 1 / 4 / -1;
@@ -343,7 +307,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-foo
     gap: 0;
     & :is(.chat-attach-btn, .chat-model, .chat-pool) { order: -1; }
     & .chat-model { flex: 1 1 0; justify-content: center; }
-    & :is(.chat-search-btn, .chat-perm-host, .chat-context-wrap, .chat-stash-btn, .chat-mic-btn, .chat-call, .chat-send) { order: 1; }
+    & :is(.chat-perm-host, .chat-context-wrap, .chat-mic-btn, .chat-call, .chat-send) { order: 1; }
     /* Break between the picker group and the tools before the picker vanishes. */
     &::after { content: ""; flex-basis: 100%; }
     @media (max-width: 800px) {

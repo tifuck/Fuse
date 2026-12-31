@@ -1,19 +1,5 @@
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-attach-btn:hover { border: 0; background: none; color: var(--mist); }
 
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-search-btn {
-  order: 2;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--mute);
-}
-
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-search-btn:hover { color: var(--mist); }
-
-html[data-chat-view="tail"] .chat[data-view="tail"] .chat-search-btn.is-on { color: var(--brass); background: none; }
-
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-perm-host { order: 2; }
 
 html[data-chat-view="tail"] .chat[data-view="tail"] .chat-perm-btn {

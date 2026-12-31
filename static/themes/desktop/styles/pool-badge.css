@@ -8,32 +8,18 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   /* After the model chip, its height: the meter, beside the context ring. */
   & .chat-pool { position: static; display: flex; flex: none; align-items: center; }
   & .chat-pool[hidden] { display: none !important; }
-  /* The button is a full-height control like its neighbours; the capsule
-     inside it stacks two windows, each a letter, a bar and the percent. */
-  & .chat-pool-btn { display: inline-flex; align-items: center; height: 28px; padding: 0; border: 0; background: none; color: var(--dk-mute); cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  & .chat-pool-btn:focus-visible { outline: none; }
-  & .chat-pool-btn:focus-visible .chat-pool-meter { outline: 2px solid var(--dk-link); outline-offset: 1px; }
-  & .chat-pool-row { --pool-tone: var(--dk-mute); --pool-num: var(--dk-mute); display: contents; }
-  & .chat-pool-row[data-level="mid"] { --pool-tone: var(--dk-text); --pool-num: var(--dk-text); }
-  & .chat-pool-row[data-level="warn"] { --pool-tone: var(--status-live); --pool-num: var(--status-live); }
-  & .chat-pool-row[data-level="hot"] { --pool-tone: var(--diff-del); --pool-num: var(--diff-del); }
-  & .chat-pool-meter {
-    display: inline-grid; grid-template-columns: auto auto auto; align-items: center; align-content: center; gap: 2px 6px; height: 22px; padding: 0 7px; box-sizing: border-box;
-    border: 1px solid color-mix(in srgb, var(--dk-mute) 28%, transparent); border-radius: var(--dk-row-r); background: none;
-    font: 600 0.5625rem/0.5625rem var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap;
-    transition: border-color var(--dur-hover, 120ms) ease, background-color var(--dur-hover, 120ms) ease;
-  }
-  & .chat-pool-btn[aria-expanded="true"] .chat-pool-meter { border-color: color-mix(in srgb, var(--dk-mute) 50%, transparent); background: var(--dk-hover); }
-  @media (hover: hover) { & .chat-pool-btn:hover .chat-pool-meter { border-color: color-mix(in srgb, var(--dk-mute) 50%, transparent); background: var(--dk-hover); } }
-  /* A third window (a model's own weekly cap): three tighter rows in the same capsule. */
-  & .chat-pool-meter:has(> :nth-child(3)) { row-gap: 1px; height: auto; padding-block: 2px; font-size: 0.5rem; line-height: 0.4375rem; }
-  & .chat-pool-meter em { color: var(--dk-mute); font-style: normal; font-weight: 400; opacity: 0.6; }
-  & .chat-pool-track { flex: none; width: 32px; height: 5px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--dk-mute) 28%, transparent); }
-  & .chat-pool-track i { display: block; height: 100%; border-radius: inherit; background: var(--pool-tone); transition: width 220ms ease, background-color 220ms ease; }
-  & .chat-pool-meter b { min-width: 3ch; color: var(--pool-num); text-align: right; }
-  /* A prepaid key shows only the money left, across the capsule. */
-  & .chat-pool-row.is-balance b { grid-column: 1 / -1; font-size: 0.6875rem; line-height: 1; }
-  & .chat-pool-wins { display: none; }
+  /* Plain text: each window's tag and percent. */
+  & .chat-pool-btn { display: inline-flex; align-items: center; height: 28px; padding: 0 8px; border: 0; border-radius: var(--dk-row-r); background: none; color: var(--dk-mute); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  & .chat-pool-btn:focus-visible { outline: 2px solid var(--dk-link); outline-offset: -2px; }
+  & .chat-pool-btn[aria-expanded="true"] { background: var(--dk-hover); color: var(--dk-text); }
+  @media (hover: hover) { & .chat-pool-btn:hover { background: var(--dk-hover); color: var(--dk-text); } }
+  & .chat-pool-row { --pool-num: currentColor; display: inline-flex; align-items: baseline; gap: 0.35rem; }
+  & .chat-pool-row[data-level="mid"] { --pool-num: var(--dk-text); }
+  & .chat-pool-row[data-level="warn"] { --pool-num: var(--status-live); }
+  & .chat-pool-row[data-level="hot"] { --pool-num: var(--diff-del); }
+  & .chat-pool-meter { display: inline-flex; gap: 10px; font: 500 0.75rem/1 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  & .chat-pool-meter em { font-style: normal; font-weight: 400; opacity: 0.7; }
+  & .chat-pool-meter b { color: var(--pool-num); font-weight: 500; }
   /* A move to another account blinks the meter once. */
   & .chat-pool.is-hop .chat-pool-meter { animation: chat-pool-hop 480ms ease; }
   & .chat-pool-menu .chat-perms-group > p { gap: 0.45rem; }
@@ -125,15 +111,10 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   @media (hover: none), (pointer: coarse) {
     & .chat-pool-btn { height: 36px; }
   }
-  /* The row drops its gaps and the model chip's padding here. */
-  @media (max-width: 480px) {
-    & .chat-pool { margin-right: 10px; }
-  }
 }
 @keyframes chat-pool-hop {
   50% { opacity: 0.35; }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-pool.is-hop .chat-pool-meter { animation: none; }
-  .chat-pool-fill { transition: none; }
 }

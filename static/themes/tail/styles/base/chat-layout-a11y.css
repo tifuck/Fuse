@@ -14,8 +14,7 @@
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-model { position: relative; min-width: 0; max-width: 100%; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-picker-btn { max-width: min(22rem, 100%); }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-picker-btn { min-height: 2.2rem; font-size: 0.8rem; }
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-attach-btn,
-:where(html.is-chat-root[data-chat-view="tail"]) .chat-search-btn { width: 2.2rem; height: 2.2rem; }
+:where(html.is-chat-root[data-chat-view="tail"]) .chat-attach-btn { width: 2.2rem; height: 2.2rem; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-send { width: 2.6rem; height: 2.6rem; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-context { width: 2.4rem; height: 2.4rem; }
 :where(html.is-chat-root[data-chat-view="tail"]) .chat-context svg { width: 1.55rem; height: 1.55rem; }
@@ -57,7 +56,6 @@
   :where(html.is-chat-root[data-chat-view="tail"]) .chat-rewind-item { min-height: 2.5rem; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat-compose textarea { min-height: 3.5rem; font-size: 16px; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat-picker-btn { min-height: 2.5rem; font-size: 0.8rem; }
-  :where(html.is-chat-root[data-chat-view="tail"]) .chat-search-btn { width: 2.5rem; height: 2.5rem; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat-picker-btn { max-width: 12rem; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat-send { width: 2.75rem; height: 2.75rem; }
   :where(html.is-chat-root[data-chat-view="tail"]) .chat-context { width: 2.5rem; height: 2.5rem; }

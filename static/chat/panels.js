@@ -108,9 +108,9 @@ export function createPanels(ctx) {
       next.click();
     });
     overlays.attachSheetSwipe(menu, ".chat-picker-head", () => menu.classList.contains("is-sheet"), () => setCodeOpen(false));
-    // Phones get the full-width sheet, portaled to the chat root (composer ancestors would contain it).
+    // Its row is in the header's menu, which closes: the card hangs from the menu's button.
     if (S.pickerSheetQuery.matches) S.root.appendChild(menu);
-    else S.codeChip.parentElement.appendChild(menu);
+    else S.codeChip.closest("[data-head-menu]").parentElement.appendChild(menu);
     codeMenuEl = menu;
     paintCodeMenu();
   }
@@ -132,10 +132,6 @@ export function createPanels(ctx) {
     codeMenuEl.querySelector("[data-code-default]").hidden = now === S.codeDefault;
   }
 
-    function placeCodeMenu() {
-    composer.placeComposerPop(codeMenuEl, S.codeChip, 30 * 16, true);
-  }
-
     function setCodeOpen(open) {
     const next = Boolean(open);
     if (!S.codeChip || next === Boolean(S.codeOpen)) return;
@@ -148,7 +144,6 @@ export function createPanels(ctx) {
       else codeMenuEl.classList.toggle("is-sheet", S.pickerSheetQuery.matches);
       codeMenuEl.hidden = false;
       paintCodeMenu();
-      placeCodeMenu();
       (codeMenuEl.querySelector("[data-code-mode].is-on") || codeMenuEl).focus({ preventScroll: true });
     } else {
       overlays.armOverlayGhost(codeMenuEl?.querySelector("[data-code-close]"));
@@ -168,7 +163,6 @@ export function createPanels(ctx) {
     if (!S.codeOpen) return;
     renderCodeMenu();
     codeMenuEl.hidden = false;
-    placeCodeMenu();
   }
 
     function setCodeMode(mode) {
@@ -690,7 +684,6 @@ export function createPanels(ctx) {
     codeModeOf,
     codeSheetChanged,
     enabledTools,
-    placeCodeMenu,
     setCodeOpen,
     get codeMenuEl() { return codeMenuEl; },
     openLightbox,
