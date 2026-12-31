@@ -332,7 +332,7 @@ const [mic, voice, calls] = await Promise.all([
     net,
     overlays,
     perms: { setPermsOpen: (...args) => perms.setPermsOpen(...args) },
-    sidebar: { providerLogo: (...args) => sidebar.providerLogo(...args) },
+    sidebar: { providerLogo: (...args) => sidebar.providerLogo(...args), refreshMeter: (...args) => sidebar.refreshMeter(...args) },
   });
 
   const panels = createPanels({

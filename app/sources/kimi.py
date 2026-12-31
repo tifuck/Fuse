@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from ..providers import creds
-from .. import accounts, db, provider_errors
+from .. import accounts, context_meter, db, provider_errors
 from ..async_work import durable_call
 from ..config import settings
 from ..crypto import encrypt
@@ -97,12 +97,9 @@ def model_label(model: str) -> str:
 
 
 def model_window(model: str) -> int | None:
-    raw = _meta_for(model).get("window")
-    try:
-        value = int(raw or 0)
-    except (TypeError, ValueError):
-        return None
-    return value if value > 0 else None
+    slug = (model or "").strip()
+    return context_meter.pool_window("kimi", slug, _catalog_meta.get(slug, {}).get("window"),
+                                     KIMI_MODEL_META.get(slug, {}).get("window"))
 
 
 def efforts_for(model: str | None = None) -> tuple[str, ...]:
@@ -159,7 +156,7 @@ def parse_catalog_payload(data: dict) -> list[dict]:
             {
                 "id": mid,
                 "name": name,
-                "window": window or int(seeded.get("window") or 0),
+                "window": window,
                 "efforts": efforts if efforts or mid == "kimi-for-coding-highspeed" else tuple(seeded.get("efforts") or ()),
                 "default_effort": default or str(seeded.get("default_effort") or ""),
                 "image": bool(item["supports_image_in"]) if "supports_image_in" in item else None,
@@ -949,8 +946,8 @@ def _remember_catalog(rows: list[dict]) -> list[str]:
         return list(_models_cache[1])
     if not names:
         names = list(KIMI_MODELS)
-        rows = [{"id": mid, **KIMI_MODEL_META[mid]} for mid in names if mid in KIMI_MODEL_META]
     else:
+        context_meter.store_windows("kimi", {row["id"]: row.get("window") for row in rows if row.get("id")})
         prior = dict(_catalog_meta)
         for mid in list(_models_cache[1] if _models_cache and _models_cache[1] else []) + list(KIMI_MODELS):
             if mid not in names:
@@ -958,8 +955,6 @@ def _remember_catalog(rows: list[dict]) -> list[str]:
                 if mid in prior:
                     rows.append(prior[mid])
     _catalog_meta = {row["id"]: row for row in rows if row.get("id")}
-    for mid, seeded in KIMI_MODEL_META.items():
-        _catalog_meta.setdefault(mid, {"id": mid, **seeded})
     _models_cache = (now, names)
     return names
 

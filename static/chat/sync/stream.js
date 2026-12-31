@@ -675,6 +675,7 @@ export function createStream(ctx) {
             S.cursor = Math.max(S.cursor, data.cursor);
             await apply.reconcileThread(true);
             if (epoch !== S.syncEpoch) return;
+            if (S.reconnectAttempt) sidebar.refreshMeter();
             S.reconnectAttempt = 0;
             S.syncState = "live";
             S.syncLabel = "Live sync";

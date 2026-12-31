@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 import httpx
 
 from ..providers import creds
-from .. import accounts, db, file_images, provider_errors
+from .. import accounts, context_meter, db, file_images, provider_errors
 from ..async_work import durable_call
 from ..config import settings
 from ..crypto import encrypt
@@ -786,6 +786,7 @@ def _remember_catalog(rows: list[dict]) -> list[str]:
     prior = list(_models_cache[1]) if _models_cache else list(CURSOR_MODELS)
     if not rows:
         return prior
+    context_meter.store_windows("cursor", {row["id"]: row.get("window") for row in rows if row.get("id")})
     for row in rows:
         _catalog[row["id"]] = row
         _labels[row["id"]] = row["name"][:80]
@@ -841,7 +842,8 @@ def default_effort(model: str | None) -> str:
 
 
 def model_window(model: str) -> int | None:
-    return int((_catalog.get(model) or {}).get("window") or 0) or None
+    mid = _fid(upstream_id(model))
+    return context_meter.pool_window("cursor", mid, _catalog.get(mid, {}).get("window"))
 
 
 def resolve(model: str, effort: str | None) -> dict:
