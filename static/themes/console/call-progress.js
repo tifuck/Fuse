@@ -343,7 +343,8 @@ function consoleAutoStepsHtml(results, msg) {
     }).join("");
   }
 
-// Every call has its own line, in call order: its action, or why it started nothing.
+// Every call has one line, in call order: its name and its action. Why one
+// started nothing is only its line's title.
 function ccAgentsGroupHtml(agents, live) {
     const rows = agents.map(({ entry }) => ({ trace: entry.trace, presentation: deps.toolPresentation(entry.trace, live) }));
     const states = rows.map((row) => deps.consoleCallState(row.trace, row.presentation));
@@ -364,8 +365,7 @@ function ccAgentsGroupHtml(agents, live) {
       const lead = `<span class="chat-console-branch" aria-hidden="true">${index === rows.length - 1 ? "└" : "├"}</span>` +
         `<span class="chat-console-agent-name"><b class="chat-console-agent-label">${deps.escapeHtml(nameOf(trace))}</b></span>`;
       if (refused(row)) {
-        return `<li class="chat-console-agent">${lead}<span class="chat-console-agent-stats is-reason">${deps.escapeHtml(whyOf(trace))}</span>` +
-          `<span class="chat-console-agent-clock"><span class="chat-console-agent-outcome is-error">${deps.consoleStatusHtml("failed")}</span></span></li>`;
+        return `<li class="chat-console-agent" title="${deps.escapeHtml(whyOf(trace))}">${lead}<span class="chat-console-agent-type"><span class="chat-console-agent-outcome is-error">${deps.consoleStatusHtml("failed")}</span></span></li>`;
       }
       const id = deps.escapeHtml(trace.child_id || "");
       return `<li class="chat-console-agent${id ? " is-openable" : ""}"${id ? ` data-open-agent="${id}" role="button" tabindex="0" title="Open subagent"` : ""}>${lead}` +

@@ -75,13 +75,12 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-notice.is-green > .chat-step-node::after { background: var(--call-done); }
 
-/* One line per child; name, type, counts and clock line up in columns
-   across the lines, the clock right-aligned, the block only as wide as it
-   needs. Skills loaded together print the same tree: name, then what it is
+/* One line per child; name and action line up in columns across the lines,
+   the block only as wide as it needs. Skills loaded together print the same tree: name, then what it is
    for, cut at the edge. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree {
   display: grid;
-  grid-template-columns: auto minmax(0, max-content) minmax(0, max-content) minmax(auto, 1fr) auto;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, max-content);
   column-gap: 0;
   width: fit-content;
   max-width: 100%;
@@ -100,13 +99,9 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   min-width: 0;
 }
 
-/* Every cell keeps its own column, so a cell hidden on a phone leaves its
-   column empty instead of shifting the clock into it. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-branch { grid-column: 1; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-name { grid-column: 2; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-type { grid-column: 3; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-stats { grid-column: 3 / 5; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent > .chat-console-agent-clock { grid-column: 5; }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable { cursor: pointer; }
 
@@ -141,19 +136,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree.is-skills .chat-console-agent.is-error .chat-console-agent-type { color: var(--fault); }
 
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats { max-width: 48ch; overflow: hidden; text-overflow: ellipsis; }
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(:empty) { padding-left: 2ch; }
-
-/* Why a call started nothing, whole: it wraps in its own column. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason { min-width: 10ch; white-space: normal; overflow-wrap: anywhere; }
-
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-clock {
-  padding-left: 2ch;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-outcome.is-error { color: var(--fault); }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-outcome.is-stopped { color: var(--status-live); }
@@ -161,11 +143,8 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent.is-openable:hover .chat-console-agent-label { text-decoration: underline; text-underline-offset: 2px; }
 
 @media (max-width: 600px) {
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats:not(.is-reason) { display: none; }
-  /* The task keeps the room; the model gives way first, and a failure's
-     reason goes under it, adding no width to the tree. */
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree:not(.is-skills) { grid-template-columns: auto minmax(min(20ch, 50vw), max-content) minmax(0, max-content) minmax(auto, 1fr) auto; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-stats.is-reason { grid-area: 2 / 2 / auto / -1; contain: inline-size; max-width: none; padding-left: 0; }
+  /* The task keeps the room. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-agent-tree:not(.is-skills) { grid-template-columns: auto minmax(min(20ch, 50vw), max-content) minmax(0, max-content); }
 }
 
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-turn {

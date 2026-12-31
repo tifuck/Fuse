@@ -260,7 +260,7 @@ test('skills loaded together are one row; a skill file load stays apart', async 
   assert.deepEqual(tailRows.map((row) => row.key), ['skills-tool-a', 'tool-a', 'tool-b', 'tool-c']);
 });
 
-test('console: every spawn has its own line, one that started nothing with its reason', async () => {
+test('console: every spawn has one line, one that started nothing reads failed', async () => {
   const deps = {
     toolPresentation: (trace) => ({ running: false, failed: trace.status === 'error', interrupted: false, state: trace.status }),
     toolBackground: () => false,
@@ -292,7 +292,8 @@ test('console: every spawn has its own line, one that started nothing with its r
   assert.ok(steer.includes('>1 steered<') && steer.includes('>steered<'));
   assert.doesNotMatch(steer, /resumed|zai|glm/i);
   assert.equal((html.match(/<li class="chat-console-agent[ "]/g) || []).length, 3);
-  assert.equal((html.match(/>prompt is required</g) || []).length, 2);
+  assert.equal((html.match(/>failed</g) || []).length, 2);
+  assert.doesNotMatch(html, />[^<]*prompt is required/);
   assert.doesNotMatch(html, /\d calls|×/);
   assert.ok(ccAgentsGroupHtml(agents.slice(1), false, {}).includes('>2 could not start<'));
   // The larger count comes first; a tie reads started first.
