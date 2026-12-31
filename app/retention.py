@@ -482,6 +482,7 @@ _CLEAR_BATCH = 50
 # Work per sweep: a backlog (the first sweep on a large instance) drains over
 # several sweeps instead of one that runs for minutes.
 _CLEAR_MAX = 1000
+_REQUEST_SCAN_PAGE = 512
 _PURGE_MAX = 50
 _MEDIA_RUN_PAGE = 100
 _partial_media = None
@@ -498,18 +499,47 @@ def _clear_transcripts(ids, cutoff, split) -> int:
     return total
 
 
-def _strip_request_history(ids, agent, root, split):
+def _transcript_cutoffs(now):
+    now = now or datetime.now(timezone.utc)
+    agent_days, run_days = _days("chat_agent_transcript_days"), _days("chat_run_transcript_days")
+    agent = _iso(now - timedelta(days=agent_days)) if agent_days else ""
+    root = _iso(now - timedelta(days=run_days)) if run_days else ""
+    return agent, root
+
+
+def _missing_transcript(split):
+    return "provider_base IS NULL AND provider_tail IS NULL" if split else "provider_messages IS NULL"
+
+
+def _strip_request_history(ids, agent, root, split) -> int:
     # Only inspect request blobs for this batch, after clearing any newly expired transcripts.
-    empty = "provider_base IS NULL AND provider_tail IS NULL" if split else "provider_messages IS NULL"
+    total = 0
+    empty = _missing_transcript(split)
     paths = "'$.prompt_snapshot','$.history_input_hashes','$.history_cutoffs'"
     for start in range(0, len(ids), _CLEAR_BATCH):
         batch = ids[start:start + _CLEAR_BATCH]
         with db.tx() as conn:
-            conn.native(f"""UPDATE chat_runs FORCE INDEX (PRIMARY) SET request=JSON_REMOVE(request,{paths})
+            cur = conn.native(f"""UPDATE chat_runs FORCE INDEX (PRIMARY) SET request=JSON_REMOVE(request,{paths})
                 WHERE id IN ({','.join(['%s'] * len(batch))}) AND status IN {_TERMINAL} AND {empty}
                   AND updated_at < IF(parent_run_id IS NULL,%s,%s)
                   AND IF(JSON_VALID(request),JSON_CONTAINS_PATH(request,'one',{paths}),0)""",
-                        (*batch, root, agent))
+                              (*batch, root, agent))
+        total += int(cur.rowcount or 0)
+    return total
+
+
+def prune_request_history(*, now: datetime | None = None) -> dict:
+    """Revisit previously cleared runs without consuming the transcript sweep's budget."""
+    agent, root = _transcript_cutoffs(now)
+    if not agent and not root:
+        return {"requests": 0}
+    split = db.provider_split()
+    page = _page("request_history", f"""SELECT id, (status IN {_TERMINAL} AND {_missing_transcript(split)}
+        AND updated_at < CASE WHEN parent_run_id IS NULL THEN ? ELSE ? END) AS expired
+        FROM chat_runs WHERE id>? ORDER BY id LIMIT ?""", (root, agent), start="",
+                 limit=min(_REQUEST_SCAN_PAGE, _CLEAR_MAX))
+    ids = [row["id"] for row in page if row["expired"]]
+    return {"requests": _strip_request_history(ids, agent, root, split)}
 
 
 def prune_transcripts(*, now: datetime | None = None) -> dict:
@@ -523,39 +553,32 @@ def prune_transcripts(*, now: datetime | None = None) -> dict:
     task_id fails) and the rare replay that misses retained_history (it falls
     back to the chat's tool traces). A subagent keeps its transcript until its
     whole chat has been idle past chat_agent_transcript_days."""
-    now = now or datetime.now(timezone.utc)
     counts = {"agent_runs": 0, "replaced_runs": 0}
-    agent_days, run_days = _days("chat_agent_transcript_days"), _days("chat_run_transcript_days")
-    if not agent_days and not run_days:
+    agent, root = _transcript_cutoffs(now)
+    if not agent and not root:
         return counts
-    agent = _iso(now - timedelta(days=agent_days)) if agent_days else ""
-    root = _iso(now - timedelta(days=run_days)) if run_days else ""
     split = db.provider_split()
     held = "(r.provider_base IS NOT NULL OR r.provider_tail IS NOT NULL)" if split else "r.provider_messages IS NOT NULL"
     # While anything in the chat is live or recent, the main agent may
     # still steer or continue its subagents. Check both policies in one pass.
     page = _page("transcripts", f"""SELECT r.id, CASE
-        WHEN r.status NOT IN {_TERMINAL} OR r.updated_at >= CASE WHEN r.parent_run_id IS NULL THEN ? ELSE ? END THEN NULL
-        WHEN NOT {held} THEN 'request'
-        WHEN r.parent_run_id IS NOT NULL
+        WHEN r.status NOT IN {_TERMINAL} OR NOT {held} THEN NULL
+        WHEN r.parent_run_id IS NOT NULL AND r.updated_at < ?
           AND NOT EXISTS (SELECT 1 FROM chat_runs t WHERE t.thread_id=r.thread_id
                           AND (t.status NOT IN {_TERMINAL} OR t.updated_at >= ?)) THEN 'agent_runs'
-        WHEN r.parent_run_id IS NULL
+        WHEN r.parent_run_id IS NULL AND r.updated_at < ?
           AND EXISTS (SELECT 1 FROM chat_runs n WHERE n.thread_id=r.thread_id AND n.parent_run_id IS NULL
                       AND n.created_at > r.created_at) THEN 'replaced_runs'
-        END AS policy FROM chat_runs r WHERE r.id>? ORDER BY r.id LIMIT ?""", (root, agent, agent), start="")
+        END AS policy FROM chat_runs r WHERE r.id>? ORDER BY r.id LIMIT ?""", (agent, agent, root), start="")
     ids = {key: [] for key in counts}
-    requests = []
     for row in page:
         if row["policy"]:
-            if row["policy"] != "request":
-                ids[row["policy"]].append(row["id"])
-            requests.append(row["id"])
-            if len(requests) >= _CLEAR_MAX:
+            ids[row["policy"]].append(row["id"])
+            if len(ids[row["policy"]]) >= _CLEAR_MAX:
                 break
     counts["agent_runs"] = _clear_transcripts(ids["agent_runs"], agent, split)
     counts["replaced_runs"] = _clear_transcripts(ids["replaced_runs"], root, split)
-    _strip_request_history(requests, agent, root, split)
+    _strip_request_history(ids["agent_runs"] + ids["replaced_runs"], agent, root, split)
     return counts
 
 
@@ -749,7 +772,8 @@ def purge_idle_media(*, now: datetime | None = None) -> dict:
 
 def sweep(*, now: datetime | None = None) -> dict:
     limits = _limits()
-    for name, step in (("history", prune_history), ("transcripts", prune_transcripts), ("media", purge_idle_media)):
+    for name, step in (("history", prune_history), ("transcripts", prune_transcripts),
+                       ("request_history", prune_request_history), ("media", purge_idle_media)):
         try:
             done = step(now=now)
         except Exception:

@@ -234,8 +234,27 @@ def test_request_history_expires_only_after_transcript_and_run_cutoff(fresh_db, 
         else:
             expected = keep if row["id"] in {"legacy", "expired", "child"} else full
             assert json.loads(row["request"]) == expected
-    retention.prune_transcripts()
+    retention.sweep()
     assert [dict(row) for row in db.fetchall(query)] == rows
+
+
+def test_clean_requests_do_not_consume_transcript_budget(fresh_db, monkeypatch):
+    monkeypatch.setattr(retention, "_CLEAR_MAX", 2)
+    monkeypatch.setattr(retention, "_after", {})
+    uid = make_user()
+    tid = pk(uid, chats.create_thread(uid, model="offline")["id"])
+    for ident, parent in (("a", None), ("b", None), ("c", None), ("root", None), ("sub", "root"), ("turn", None)):
+        db.execute("""INSERT INTO chat_runs(id,thread_id,user_id,parent_run_id,status,request,message_id,message,
+                      created_at,updated_at) VALUES(?,?,?,?,'completed','{}','msg','{}',?,?)""",
+                   (ident, tid, uid, parent, _iso(5), _iso(5)))
+    for ident in ("root", "sub", "turn"):
+        _set(ident, days=3, created=3 if ident == "turn" else 4)
+        db.execute("UPDATE chat_runs SET request=? WHERE id=?", (json.dumps({"prompt_snapshot": "old"}), ident))
+
+    assert retention.prune_transcripts() == {"agent_runs": 1, "replaced_runs": 1}
+    assert not _kept("root") and not _kept("sub") and _kept("turn")
+    for ident in ("root", "sub"):
+        assert json.loads(db.fetchone("SELECT request FROM chat_runs WHERE id=?", (ident,))["request"]) == {}
 
 
 def test_subagent_transcripts_stay_while_anything_in_their_chat_is_live_or_recent(fresh_db):
