@@ -4,7 +4,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-dock .dk-box::before { border-radius: var(--dk-comp-r); }
   & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])):not(:has(> .chat-queue:not([hidden]))) > .dk-box::before { border-radius: var(--dk-comp-r); }
   /* What sits on the card (slash menu, asks, queue) takes its corners. */
-  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-queue),
+  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-call-bar, .chat-queue),
   & .chat-dock > .chat-perm-queue .chat-ask { border-top-left-radius: var(--dk-comp-r); border-top-right-radius: var(--dk-comp-r); }
   & .chat-dock > .chat-perm-queue .chat-ask-track { left: var(--dk-comp-r); right: var(--dk-comp-r); }
   & .chat-turn.is-user:not(.is-auto-steps),
