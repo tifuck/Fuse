@@ -284,16 +284,18 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .tail-pane .chat-agents-dot { flex: none; width: 6px !important; height: 6px !important; margin: 0 !important; border-radius: 50% !important; }
   & .tail-pane .chat-agents-dot::before { border-radius: 50% !important; }
   & .tail-pane :is(.chat-agents-name, .chat-jobs-cmd) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mist); font-weight: 500; }
-  & .tail-pane :is(.chat-agents-meta, .chat-agents-model) { flex: none !important; display: flex !important; gap: 0.75rem; min-width: 0; height: auto !important; margin: 0 !important; padding: 0 0 0 calc(6px + 0.5rem) !important; overflow: hidden; white-space: nowrap; color: var(--mute); font-size: var(--tl-fs-sm); line-height: 1.5 !important; }
+  & .tail-pane .chat-agents-meta { flex: none !important; display: flex !important; gap: 0.75rem; min-width: 0; height: auto !important; margin: 0 !important; padding: 0 0 0 calc(6px + 0.5rem) !important; overflow: hidden; white-space: nowrap; color: var(--mute); font-size: var(--tl-fs-sm); line-height: 1.5 !important; }
   & .tail-pane .chat-agents-meta > * { height: auto !important; line-height: inherit !important; }
-  & .tail-pane .chat-agents-row:not(.is-main) :is(.chat-agents-meta, .chat-agents-model) { padding-left: calc(6px + 1.1rem) !important; }
-  /* The pane has room the phone work strip does not: state, what it does, the provider and the whole model stay. */
+  & .tail-pane .chat-agents-row:not(.is-main) .chat-agents-meta { min-height: 1lh; padding-left: calc(6px + 1.1rem) !important; }
   & .tail-pane :is(.chat-agents-noun, .chat-agents-provider) { display: inline; }
   & .tail-pane .chat-agents-row.is-main .chat-agents-state { display: block; }
   & .tail-pane .chat-agents-row:not(.is-main) :is(.chat-agents-doing, .chat-agents-sum) { display: block; }
   & .tail-pane .chat-jobs-meta { display: block; flex: 1 1 100%; padding-left: calc(6px + 0.5rem); color: var(--mute); font-size: var(--tl-fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   & .tail-pane :is(.chat-agents-doing, .chat-agents-sum) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  & .tail-pane .chat-agents-model { max-width: none; color: var(--tl-dim); }
+  & .tail-pane .chat-agents-activity { flex: 1; color: var(--tl-dim); }
+  & .tail-pane .chat-agents-model { display: none; max-width: none; color: var(--mute); }
+  & .tail-pane .chat-agents-row:has(:focus-visible) .chat-agents-model { display: block; }
+  @media (hover: hover) { & .tail-pane .chat-work-agents:not(:has(:focus-visible)) .chat-agents-row:hover .chat-agents-model { display: block; } }
   & .tail-pane .chat-agents-time { grid-column: 2 !important; grid-row: 1 !important; padding-top: 0.1rem; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
   & .tail-pane :is(.chat-agents-act, .chat-jobs-kill, .chat-agents-fold) {
     grid-column: 3 !important; grid-row: 1 !important; min-width: 1.5rem; height: 1.5rem; display: inline-flex !important; align-items: center; justify-content: center; gap: 0.3rem; margin: 0 !important; padding: 0 0.3rem !important; border: 0 !important; border-radius: var(--tl-r);

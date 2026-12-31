@@ -3,7 +3,7 @@
 /* Agents and background commands: the work strip under the header, and a
    subagent's transcript shown in place of the main one. Rows share one grid
    (pick | clock | action) so agent and command clocks line up; the agents list
-   is one grid that its rows subgrid, so task, state, detail and clock are columns.
+   is one grid that its rows subgrid, so task, activity and clock are columns.
    The console theme sets the type and density
    (themes/console/styles/design-012-work.css). */
 :where(html.is-chat-root[data-chat-view="console"]) .chat-work[hidden],
@@ -30,9 +30,7 @@
 :where(html.is-chat-root[data-chat-view="console"]) .chat-work-agents {
   --work-gap: 0.5rem;
   display: grid;
-  /* The state column fits "waiting on model", so a row changing state does
-     not move every row's detail. */
-  grid-template-columns: auto minmax(16ch, auto) minmax(0, 1fr) auto minmax(6ch, auto) 1.4rem;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr) minmax(6ch, auto) 1.4rem;
   align-content: start;
   column-gap: var(--work-gap);
 }
@@ -77,7 +75,7 @@
    under the square of a row k levels deep. */
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row { --tree-gap: 0.5rem; --tree-line: color-mix(in srgb, var(--mist) 40%, var(--ink)); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row > .chat-agents-pick {
-  grid-column: 1 / 5;
+  grid-column: 1 / 3;
   display: grid;
   grid-template-columns: subgrid;
   column-gap: var(--work-gap);
@@ -89,10 +87,11 @@
   min-width: 0;
   overflow: hidden;
 }
-:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row .chat-agents-meta { display: contents; }
 /* Main's state and count follow its name, not the subagent columns, so they
    stay put when the tree unfolds. */
-:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main > .chat-agents-pick { display: flex; grid-column: 1 / 4; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main { display: flex; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main > .chat-agents-pick { display: flex; flex: 1; }
+:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main .chat-agents-meta { display: contents; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main .chat-agents-doing::before { content: "/ "; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row.is-main .chat-agents-head { flex: none; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-tree {
@@ -131,18 +130,19 @@
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-jobs-meta { flex: 0 1 auto; margin-left: auto; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-state { flex: 0 1 auto; min-width: 0; }
-/* Keep the latest call on one line, leaving the model and time in place. */
-:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-activity { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--mist) 58%, var(--ink)); }
+/* Only this row's activity gives way to its model, not the shared columns. */
+:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-activity { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--mute) 88%, var(--ink)); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-doing,
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* The model column: provider slug and model name, clipped so a long one
-   never pushes the clock. */
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-model {
-  grid-column: 4;
-  max-width: 30ch;
+  display: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+:where(html.is-chat-root[data-chat-view="console"]) .chat-agents-row:has(:focus-visible) .chat-agents-model { display: block; }
+@media (hover: hover) {
+  :where(html.is-chat-root[data-chat-view="console"]) .chat-work-agents:not(:has(:focus-visible)) .chat-agents-row:hover .chat-agents-model { display: block; }
 }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-provider { opacity: 0.6; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-provider::after { content: "/"; }
@@ -171,8 +171,6 @@
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-act.is-resume:hover { color: var(--brass); }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-jobs-kill:disabled { opacity: 0.5; cursor: default; }
 :where(html.is-chat-root[data-chat-view="console"]) .chat-agents-fold {
-  grid-column: 4 / -1;
-  justify-self: end;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
