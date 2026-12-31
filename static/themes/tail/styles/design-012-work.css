@@ -236,15 +236,13 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-c
   white-space: nowrap;
 }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codecall > .chat-step-main > .chat-step-head > button.chat-step-toggle { cursor: pointer; }
-/* One line per call: the call is cut with an ellipsis; how it ended, its
+/* One line per call, folded or opened: the call is cut with an ellipsis; how it ended, its
    clock and the branch keep their width. */
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > * { flex: 0 0 auto; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-call { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-call * { white-space: nowrap; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle:not([aria-expanded="true"]) > .chat-console-call wbr { display: none; }
 html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codemeta { flex: 0 1 auto; min-width: 5ch; overflow: hidden; text-overflow: ellipsis; }
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-call,
-html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] .chat-console-codecall:not([data-tool="run_terminal_command"]) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] > .chat-console-call * { white-space: normal; overflow-wrap: anywhere; }
 /* The tree is typed, like every other branch: ├ on a row, └ on its level's
    last, in the branch's grey. A row that is not the last continues the
    tree with │ down the lines it wraps or opens to, so the next ├ always

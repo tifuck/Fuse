@@ -35,7 +35,7 @@ function toolImageInfo(trace) {
 function toolImageHtml(trace) {
     const image = toolImage(trace);
     if (!image) return '<span class="chat-tool-truncated">Image preview unavailable.</span>';
-    return `<figure class="chat-tool-image">${deps.imagePreviewButton({ data: image.preview_url || `data:${image.mime};base64,${image.data}`, name: trace.path || "Image preview" })}</figure>`;
+    return `<figure class="chat-tool-image">${deps.imagePreviewButton({ data: image.preview_url || `data:${image.mime};base64,${image.data}`, name: trace.path || "Image preview", width: image.width, height: image.height })}</figure>`;
   }
 
 function toolDetailHtml(trace, failed, running) {

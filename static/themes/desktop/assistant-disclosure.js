@@ -214,9 +214,10 @@ function renderAssistant(msg, live) {
 
 // An opened command's output box starts at its newest line, once per box: a
 // repaint patches the same node (or restores its offset), so scrolling up to
-// read stays put. Listings and file bodies keep reading from the top.
+// read stays put. A failed one ends with its error and exit code. Listings and
+// file bodies keep reading from the top.
 function tailConsoleOutput(root) {
-    root.querySelectorAll(':is([data-tool="run_terminal_command"], [data-tool="get_command_output"], .is-event) .chat-console-hang.is-expanded pre.chat-console-out.is-stdout, .is-command-completion .chat-step-reveal.is-open pre.chat-console-out.is-stdout').forEach((box) => {
+    root.querySelectorAll(':is([data-tool="run_terminal_command"], [data-tool="get_command_output"], .is-event) .chat-console-hang.is-expanded :is(pre.chat-console-out.is-stdout, .chat-console-lines.is-error), .is-command-completion .chat-step-reveal.is-open pre.chat-console-out.is-stdout').forEach((box) => {
       // A folded summary line draws none of its rows: asking such a box for its
       // height on every repaint forced a layout to learn that.
       if (box._tailed || box.closest(".chat-step.is-console-group:not(.is-console-expanded) > .chat-step-main > .chat-console-bundle") || !box.clientHeight) return;

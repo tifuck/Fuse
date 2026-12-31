@@ -16,9 +16,12 @@ function renderAutoSteps(msg, steps) {
       const reveal = li?.querySelector(":scope > .chat-step-main > .chat-step-reveal");
       if (!reveal) return;
       event.preventDefault();
-      const open = !reveal.classList.contains("is-open");
-      reveal.classList.toggle("is-open", open);
+      // A fold still moving is reversed, as in a reply.
+      const open = li._ccFold ? !li._ccFold.open : !reveal.classList.contains("is-open");
+      deps.disclosureFollow(li, open);
       if (li.classList.contains("is-completion-row")) li.classList.toggle("is-open", open);
+      deps.foldInPlace(li, reveal, open, () => { if (open) reveal.classList.add("is-open"); },
+        () => { if (!open) reveal.classList.remove("is-open"); });
       li.querySelectorAll(":scope > .chat-step-main > .chat-step-head [data-step-toggle]").forEach((el) => el.setAttribute("aria-expanded", String(open)));
       msg.stepOpen ||= {};
       msg.stepOpen[li.dataset.step] = open;

@@ -268,7 +268,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
   white-space: nowrap;
 }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) + .is-open-only { display: none; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-folding) .chat-console-hang.is-expanded .is-folded-only > .chat-console-codeend { opacity: 0; display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree .chat-console-lines.is-errsrc .chat-console-nline.is-errnote:not(.is-quiet) .chat-console-nbody,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codetree :is(.chat-console-lines, .chat-console-out).is-error { font-style: italic; }
 

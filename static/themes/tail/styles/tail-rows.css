@@ -200,6 +200,8 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-report-counts { display: flex; gap: 1ch; padding: 0 0.5rem 0.3rem var(--tl-g); color: var(--mute); overflow-wrap: anywhere; }
   & .chat-report-counts:has(> :empty) { display: none; }
   & .chat-report-counts > :first-child { flex: none; color: var(--tl-dim); user-select: none; }
+  /* The body's margins count in the height a fold animates. */
+  & li.is-completion-row > .chat-step-main > .chat-step-reveal.is-open { display: flow-root; }
   & li.is-completion-row > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner {
     display: block !important; box-sizing: border-box; min-width: 0; max-width: 100ch; margin: 0.15rem 0.5rem 0.5rem var(--tl-g) !important; padding: 0.4rem 0.7rem !important; overflow: hidden;
     border: 1px solid var(--line) !important; border-radius: var(--tl-r); background: var(--panel) !important; color: var(--mute);
@@ -237,7 +239,7 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-console-codecall.is-running > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--tl-ac) !important; }
   & .chat-console-codecall:is([data-tool="search_replace"], [data-tool="write_file"], [data-tool="copy_file"]):not(.is-error) > .chat-step-main > .chat-step-head .chat-tool-action { color: var(--tl-ac) !important; }
   /* Opened, a failed call's error is the red text under it, not the cut copy on its line too. */
-  & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { opacity: 0; display: none; }
+  & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { max-width: 0 !important; padding: 0 !important; opacity: 0; visibility: hidden; }
   /* A failed script's source: numbered, the lines its trace passed through tinted, what was thrown in red under the line that threw it. */
   & .chat-console-codecall .chat-console-lines.is-errsrc { display: block; overflow: visible; }
   & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline { background: none; width: auto; min-width: 0; }
@@ -260,12 +262,11 @@ html[data-chat-view="tail"] body.is-chat .chat[data-view="tail"] {
   & .chat-console-codecall .chat-console-lines.is-errsrc .chat-console-nline.is-errnote:not(.is-quiet) .chat-console-nbody { font-style: italic; }
   @media (prefers-reduced-motion: no-preference) {
     & .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta {
-      transition: opacity 140ms ease, display 140ms allow-discrete;
-      @starting-style { opacity: 0; }
+      transition: opacity 140ms ease, visibility 140ms, max-width 160ms cubic-bezier(0.2, 0, 0, 1), padding 160ms cubic-bezier(0.2, 0, 0, 1);
     }
   }
   & .chat-console-codecall > .chat-step-main > .chat-step-reveal:not(.is-open) { display: none; }
-  & .chat-console-codecall > .chat-step-main > .chat-step-reveal.is-open { display: block; overflow: visible; }
+  & .chat-console-codecall > .chat-step-main > .chat-step-reveal.is-open { display: flow-root; overflow: visible; }
   & .chat-console-codecall > .chat-step-main > .chat-step-reveal > .chat-step-reveal-inner {
     display: block !important; min-width: 0; margin: 0.15rem 0 0.5rem 0.4rem !important; padding: 0 0 0 0.75rem !important; border: 0 !important; border-left: 1px solid var(--line) !important; background: none !important;
   }

@@ -146,6 +146,20 @@ test('a row opened while following holds the view; folded again, the transcript 
   assert.equal(S.stickToBottom, true);
 });
 
+test('folding a row inside an open one keeps the view; the last open row folding follows again', () => {
+  mainThread();
+  const f = createFollow({ ui: {}, agents: {} });
+  const inner = { closest: () => null };
+  const outer = { closest: () => null, contains: (row) => row === inner };
+  f.disclosureFollow(outer, true);
+  f.disclosureFollow(inner, true);
+  f.disclosureFollow(inner, false);
+  assert.equal(S.stickToBottom, false, 'the outer row is still open');
+  f.disclosureFollow(inner, true);
+  f.disclosureFollow(outer, false);
+  assert.equal(S.stickToBottom, true, 'the outer row took the inner one with it');
+});
+
 test('a reader who scrolled after opening a row is not followed when it folds', () => {
   mainThread();
   const f = createFollow({ ui: {}, agents: {} });

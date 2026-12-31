@@ -169,13 +169,15 @@ function renderAssistant(msg, live) {
       // back; anything else grows from nothing. A folding part keeps its
       // content drawn until it has shrunk.
       if (isConsoleCall && hang) {
+        let settleLine = open ? deps.fadeFoldedLine(hang, true) : null;
         deps.foldInPlace(li, hang, open, () => {
           if (open) hang.classList.add("is-expanded");
           li.classList.toggle("is-console-expanded", open);
-        }, () => { if (!open) hang.classList.remove("is-expanded"); }, (size) => {
+        }, () => { if (!open) { hang.classList.remove("is-expanded"); settleLine?.(); } }, (size) => {
           hang.classList.remove("is-expanded");
           li.classList.remove("is-console-expanded");
           const folded = size();
+          settleLine = deps.fadeFoldedLine(hang, false);
           hang.classList.add("is-expanded");
           li.classList.add("is-console-expanded");
           return folded;
