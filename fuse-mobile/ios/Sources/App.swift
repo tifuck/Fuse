@@ -213,6 +213,8 @@ final class Bridge: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUI
 
     private func emit(_ message: Message) {
         if message["type"] as? String == "ended" { call = nil }
+        // The meter is only worth waking the page for while it can be seen.
+        if message["type"] as? String == "level", UIApplication.shared.applicationState != .active { return }
         guard trusted, server.contains(web?.url), web?.url?.path == "/chat" else { return }
         web?.callAsyncJavaScript("""
             if (location.origin === origin && location.pathname === '/chat')

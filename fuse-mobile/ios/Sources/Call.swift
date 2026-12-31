@@ -10,6 +10,18 @@ protocol CallAudio: AnyObject {
     func stop()
 }
 
+/// Loudness (RMS, 0 to 1) of signed little-endian Int16 samples.
+func loudness(_ pcm: Data) -> Double {
+    guard pcm.count > 1 else { return 0 }
+    let sum = pcm.withUnsafeBytes { raw in
+        stride(from: 0, to: raw.count - 1, by: 2).reduce(0.0) { sum, i in
+            let sample = Double(raw.loadUnaligned(fromByteOffset: i, as: Int16.self))
+            return sum + sample * sample
+        }
+    }
+    return (sum / Double(pcm.count / 2)).squareRoot() / 32768
+}
+
 // All events, including audio completions and socket failures, serialize on the main queue.
 final class Call {
     private let audio: CallAudio
@@ -94,6 +106,7 @@ final class Call {
             try audio.record { [weak self, capture] data in
                 guard let self, self.capture == capture, ready, !paused else { return }
                 socket?.send(.data(data))
+                if phrases.isEmpty { emit(["type": "level", "value": loudness(data)]) }
             }
         } catch { fail("Could not start microphone. Check the audio route and microphone permission.") }
     }

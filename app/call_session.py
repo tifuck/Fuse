@@ -64,20 +64,38 @@ AHEAD_PHRASES = 4
 
 _TRAILING = re.compile(
     r"(?:\b(?:and|but|or|so|because|the|a|an|to|of|with|for|if|then|um+|uh+|like|that|also)[.,…]*|,|…|\.\.\.|-)$", re.I)
-# Sounds of listening, not a turn. "Yes" and "okay" may answer a question.
-_BACKCHANNEL = re.compile(r"^(?:(?:mm+|hm+|mhm+|uh|um|uh[ -]?huh|mm+[ -]?hm+)[\s.,!?…-]*)+$", re.I)
+# Sounds, not words: never a turn of their own.
+_FILLER = re.compile(r"^(?:(?:u+h+m*|u+m+|e+r+m*|a+h+|e+h+|h+m+|m+)[\s.,!?…-]*)+$", re.I)
+# Agreement without words: a turn only as the answer to a question.
+_BACKCHANNEL = re.compile(r"^(?:(?:mhm+|uh[ -]?huh|mm+[ -]?hm+)[\s.,!?…-]*)+$", re.I)
+_LETTERS = re.compile(r"^[a-z]\b(?:[\s.,!?…-]+[a-z]\b)?[\s.,!?…-]*$", re.I)
+# A word this short is a cough or a click the transcriber made a word of.
+BLIP_MS = 200
 _HANG_UP = re.compile(r"^(?:okay |ok |please )?(?:hang up|end (?:the |this )?call)(?: now| please)?[\s.!]*$", re.I)
 _QUIET = re.compile(r"^(?:okay |ok |please )?(?:stop talking|be quiet|shush)(?: now| please)?[\s.!]*$", re.I)
 
 RECEIPTS = {
-    "saved": "Saved for later. It won't start on its own.",
-    "queued": "Queued. The agent gets to it after what it's doing now.",
-    "sent": "Sent. The agent is starting on it.",
-    "steered": "Passed that on. The agent picks it up at its next step.",
-    "held": "It's in the queue, on hold. You can send it from the chat.",
+    "saved": "Saved for later.",
+    "queued": "Queued.",
+    "sent": "On it.",
+    "steered": "Passed on.",
+    "held": "It's on hold in the queue.",
 }
 _NOTICES = {"saved": "Saved for later", "queued": "Queued", "sent": "Sent to the agent",
             "steered": "Passed to the agent", "held": "On hold in the queue"}
+
+
+def is_noise(text: str, voiced_ms: int = 1000, asked: bool = False) -> bool:
+    """Whether a transcript is a stray sound and not something said. asked: the
+    companion just asked something, so "b" or "mm-hm" may be the answer."""
+    words = re.findall(r"\w+", text)
+    if not words:
+        return True
+    if _BACKCHANNEL.match(text):
+        return not asked
+    if _FILLER.match(text):
+        return True
+    return not asked and bool(_LETTERS.match(text) or (len(words) == 1 and voiced_ms < BLIP_MS))
 
 
 # --- availability ---------------------------------------------------------
@@ -136,7 +154,7 @@ class Ear:
         self._windows: deque[bytes] = deque()
         self._onset: deque[bool] = deque()
         self.active = False
-        self.quiet_ms = 0
+        self.quiet_ms = self.voiced_ms = 0
         self._paused = self._ended = False
 
     def audio(self) -> bytes:
@@ -174,8 +192,10 @@ class Ear:
             if sum(self._onset) * WINDOW_MS < need:
                 return []
             self.active, self.quiet_ms = True, 0
+            self.voiced_ms = sum(self._onset) * WINDOW_MS
             return ["start"]
         self.quiet_ms = 0 if voiced else self.quiet_ms + WINDOW_MS
+        self.voiced_ms += WINDOW_MS if voiced else 0
         out = []
         if voiced and self._paused:
             self._paused = self._ended = False
@@ -262,6 +282,7 @@ class Reply:
 
     def __init__(self, text: str):
         self.text = text
+        self.news = ""  # what happened, when it answers no words of the caller's
         self.phrases: list[Phrase] = []
         self.done = False
         self.dismissed = False  # told to be quiet: its question is not asked again
@@ -305,14 +326,15 @@ class Call:
         self._audio_id = 0
         self._tts = asyncio.Semaphore(2)
         self._stt = asyncio.Semaphore(2)
-        self._watched: dict | None = None
+        self._waiting = False  # what was last seen of the agent
+        self._working = False  # its result has not been told yet
         self._saying = asyncio.Lock()
 
     # -- lifecycle --
 
     async def open(self) -> None:
         """Raises chats.ChatValidationError when the chat cannot be called."""
-        self._watched = await self._snapshot()
+        self._noted(await self._snapshot())
         await self._send({"type": "ready"})
         if self.memory.thread_id and self.memory.thread_id != self.start.get("thread_id"):
             await self._send({"type": "bound", "thread_id": self.memory.thread_id})
@@ -346,6 +368,15 @@ class Call:
     async def _snapshot(self) -> dict:
         return await asyncio.to_thread(call_context.snapshot, self.user["id"], self.memory.thread_id, self.memory.binding)
 
+    def _noted(self, now: dict) -> None:
+        self._waiting = bool(now.get("waiting"))
+        self._working = self._working or bool(now.get("root_id"))
+
+    def _model(self, now: dict) -> str:
+        # A blank chat's model is the one picked, not its project's default.
+        picked = self.start.get("model") or ""
+        return (now.get("model") or picked) if now.get("pk") is not None else (picked or now.get("model") or "")
+
     # -- what the client sends --
 
     async def control(self, message: dict) -> None:
@@ -378,7 +409,8 @@ class Call:
             self.ended.set()
             return
         if self.memory.thread_id is None:
-            self.memory.thread_id, self._watched = thread_id, now
+            self.memory.thread_id = thread_id
+            self._noted(now)
 
     async def audio(self, data: bytes) -> None:
         if self.paused:
@@ -417,7 +449,7 @@ class Call:
 
     def _hear(self, pcm: bytes) -> None:
         self._turn += 1
-        self._hearing = asyncio.create_task(self._listen(self._turn, pcm))
+        self._hearing = asyncio.create_task(self._listen(self._turn, pcm, self.ear.voiced_ms))
         self._listening.add(self._hearing)
         self._hearing.add_done_callback(self._listening.discard)
 
@@ -431,7 +463,7 @@ class Call:
         async with self._stt:
             return await speech.transcribe(wav(pcm), found[0])
 
-    async def _listen(self, turn: int, pcm: bytes) -> None:
+    async def _listen(self, turn: int, pcm: bytes, voiced_ms: int) -> None:
         try:
             # Shielded: going on after a pause drops this try, not the parts.
             words = [await asyncio.shield(part) for part in list(self._parts)] + [await self._transcribe(pcm)]
@@ -444,7 +476,7 @@ class Call:
             self._turn += 1
             self._parts = []
             self.ear.reset()
-            await self._said(text)
+            await self._said(text, voiced_ms)
         except asyncio.CancelledError:
             raise
         except (speech.SpeechError, httpx.HTTPError) as exc:
@@ -459,15 +491,23 @@ class Call:
             logger.exception("Call turn failed")
             await self._release()
 
-    async def _said(self, text: str) -> None:
+    async def _said(self, text: str, voiced_ms: int) -> None:
         async with self._saying:
             if not (self.paused or self._closed):
-                await self._respond(text)
+                await self._respond(text, voiced_ms)
 
-    async def _respond(self, text: str) -> None:
+    def _asked(self) -> bool:
+        """Whether the companion's last words were a question."""
+        if self.reply is not None:
+            last = self.reply.phrases[-1].text if self.reply.done and self.reply.phrases else ""
+        else:
+            last = self.memory.history[-1]["content"] if self.memory.history else ""
+        return last.rstrip().endswith(("?", "？"))
+
+    async def _respond(self, text: str, voiced_ms: int) -> None:
         text = await asyncio.to_thread(call_brain.safe_text, self.user["id"], text)
-        if not text or (self.reply is not None and _BACKCHANNEL.match(text)):
-            await self._release()  # a noise or an "mm-hm": go on talking
+        if is_noise(text, voiced_ms, self._asked()):
+            await self._release()  # go on talking, or listening
             return
         self.last_voice = time.monotonic()
         await self._send({"type": "caption", "role": "user", "text": text})
@@ -512,11 +552,8 @@ class Call:
     async def _think(self, reply: Reply) -> None:
         try:
             now = await self._snapshot()
-            self._watched = now
-            # A blank chat's model is the one picked, not its project's default.
-            picked = self.start.get("model") or ""
-            model = (now.get("model") or picked) if now.get("pk") is not None else (picked or now.get("model") or "")
-            async for kind, value in call_brain.respond(self.user, model, now["context"], self.memory.history, reply.text):
+            self._noted(now)
+            async for kind, value in call_brain.respond(self.user, self._model(now), now["context"], self.memory.history, reply.text):
                 if kind == "say":
                     self._say(reply, value)
                     continue
@@ -539,7 +576,7 @@ class Call:
             self._say(reply, "I can't reach this chat right now.")
         except call_brain.Refused as exc:
             await self._send({"type": "notice", "text": str(exc)})
-            self._say(reply, "The model refused that. The reason is on screen.")
+            self._say(reply, "The model refused that. See the screen.")
         except Exception as exc:
             logger.warning("Call reply failed: %s", type(exc).__name__)
             self._say(reply, "The model didn't answer. Try again.")
@@ -559,7 +596,7 @@ class Call:
         if mode == "steer" and now.get("waiting"):
             await self._send({"type": "notice", "text": "Not sent: the agent is waiting for your answer in the chat."})
             reply.handoff = {"when": mode, "instruction": text, "result": "Not sent: the agent is waiting for the caller's answer in the chat."}
-            return "The agent is waiting for your answer in the chat. Do that first, then tell me again."
+            return "It's waiting for your answer in the chat first."
         delivery_id = f"call-{uuid4()}"
         try:
             for attempt in (1, 2):
@@ -576,15 +613,17 @@ class Call:
         except chats.ChatValidationError as exc:
             await self._send({"type": "notice", "text": f"Not sent: {str(exc.detail)[:300]}"})
             reply.handoff = {"when": mode, "instruction": text, "result": f"Not sent: {str(exc.detail)[:300]}"}
-            return "I couldn't send that. The reason is on screen."
+            return "I couldn't send that. See the screen."
         except Exception:
             logger.exception("Call handoff failed")
             await self._send({"type": "notice", "text": "Could not confirm the handoff. Check the chat."})
             reply.handoff = {"when": mode, "instruction": text, "result": "Unknown: it could not be confirmed."}
-            return "I couldn't confirm that went through. Check the chat before trying again."
+            return "I'm not sure that went through. Check the chat."
         if self.memory.thread_id != out["thread_id"]:
             self.memory.thread_id = out["thread_id"]
             await self._send({"type": "bound", "thread_id": out["thread_id"]})
+        if out["status"] in ("queued", "sent", "steered"):
+            self._working = True
         await self._send({"type": "notice", "text": f"{_NOTICES[out['status']]}: {text}"})
         reply.handoff = {"when": mode, "instruction": text, "result": RECEIPTS[out["status"]]}
         return RECEIPTS[out["status"]]
@@ -648,7 +687,9 @@ class Call:
 
     def _remember(self, reply: Reply, cut: bool = False) -> None:
         heard = " ".join(p.text for p in reply.phrases if p.heard)
-        if reply.text and (heard or reply.handoff):
+        if reply.news and heard:
+            self.memory.add(reply.news, heard)
+        elif reply.text and (heard or reply.handoff):
             self.memory.add(reply.text, heard, reply.handoff, cut and reply.handoff is None)
         elif reply.text and not reply.dismissed:
             self.memory.carry = reply.text
@@ -718,13 +759,12 @@ class Call:
     # -- the agent's news --
 
     async def watch(self) -> None:
-        """Say when the agent finishes or needs an answer; nothing else is
-        volunteered."""
+        """Tell how the agent's work came out, or that it needs an answer;
+        nothing else is volunteered."""
         while True:
-            await asyncio.sleep(WATCH_SECONDS)
+            await asyncio.sleep(min(WATCH_SECONDS, 2) if self._working else WATCH_SECONDS)
             if self.paused or self.memory.thread_id is None:
                 continue
-            before = self._watched or {}
             try:
                 now = await self._snapshot()
             except chats.ChatValidationError as exc:
@@ -736,17 +776,30 @@ class Call:
                 continue
             async with self._saying:
                 if self.reply is not None or self.ear.active or self.paused or self._closed:
-                    continue  # told on a later look: _watched stays as it was
-                self._watched = now
-                if now.get("waiting") and not before.get("waiting"):
-                    news = "The agent needs your answer in the chat."
-                elif before.get("root_id") and not now.get("root_id"):
-                    news = "The agent has stopped working. Ask me how it went."
-                else:
+                    continue  # told on a later look: nothing is noted yet
+                asks = now.get("waiting") and not self._waiting
+                finished = self._working and not now.get("root_id")
+                self._noted(now)
+                if not asks and not finished:
                     continue
+                reply = Reply("")
+                reply.news = "[The agent needs an answer in the chat.]" if asks else "[The agent finished its work.]"
+                self._working = self._working and not finished
+                self._answer(reply, lambda reply, asks=asks, now=now: self._tell(reply, asks, now))
 
-                async def tell(reply, news=news):
-                    self._say(reply, news)
-                    reply.done = True
-
-                self._answer(Reply(""), tell)
+    async def _tell(self, reply: Reply, asks: bool, now: dict) -> None:
+        try:
+            if asks:
+                self._say(reply, "The agent needs your answer in the chat.")
+                return
+            async for kind, value in call_brain.respond(self.user, self._model(now), now["context"], self.memory.history, "", report=True):
+                if kind == "say":
+                    self._say(reply, value)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Call report failed: %s", type(exc).__name__)
+            self._say(reply, "The agent is done.")
+        finally:
+            reply.done = True
+            reply.changed.set()

@@ -162,7 +162,7 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-md 
    of the palette's ink (84%, light 80%). Text is left-aligned, so the veil
    is heaviest over the left fifth (a tenth over, 92%) and eases off toward
    the right edge, down to two thirds of its strength: long lines reach it. */
-html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) {
+html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock, .chat-call-bar) {
   --a: 84%;
   --v: var(--ink);
   background: linear-gradient(90deg,
@@ -172,12 +172,12 @@ html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none
     color-mix(in srgb, var(--v) calc(var(--a) * 0.79), transparent) 78%,
     color-mix(in srgb, var(--v) calc(var(--a) * 0.66), transparent));
 }
-html[data-chat-console="true"][data-chat-scheme="light"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { --a: 80%; }
+html[data-chat-console="true"][data-chat-scheme="light"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock, .chat-call-bar) { --a: 80%; }
 /* On a phone the veil is heavier at the left edge (97%, light 93%), where every
    line starts, and eases off slowly across the whole width to nothing at
    the right edge. */
 @media (max-width: 800px) {
-  html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) {
+  html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock, .chat-call-bar) {
     background: linear-gradient(90deg,
       color-mix(in srgb, var(--v) calc(var(--a) * 1.16), transparent),
       color-mix(in srgb, var(--v) calc(var(--a) * 1.14), transparent) 22%,
@@ -200,7 +200,7 @@ html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="tru
   --dock-veil: color-mix(in srgb, var(--ink) 88%, transparent);
 }
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-box, .chat-host-stats),
-html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:not(:has(> .dictation:not([hidden]))) {
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:not(:has(> :is(.dictation, .chat-call-bar):not([hidden]))) {
   background: var(--dock-veil);
 }
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock :is(.chat-box, .chat-queue, .chat-host-stats) {
@@ -217,8 +217,15 @@ html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="tru
 html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:has(> .dictation:not([hidden])) > :is(.chat-box, .chat-queue, .chat-host-stats) {
   background: var(--dock-veil);
 }
+/* A call's strip is as tall as its caption, so it wears that gradient itself,
+   edge to edge, and the dock none. */
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"]:not(.is-empty) .chat-dock:has(> .chat-call-bar:not([hidden])) {
+  background: none;
+  & > :is(.chat-box, .chat-queue, .chat-host-stats) { background: var(--dock-veil); }
+}
+html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"].is-empty .chat-call-bar { background: none; }
 @media (prefers-reduced-transparency: reduce) {
-  html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock) { background: var(--ink); }
+  html[data-chat-console="true"][data-chat-backdrop]:not([data-chat-backdrop="none"]) body.is-chat .chat[data-view="console"] :is(.chat-thread, .chat-dock, .chat-call-bar) { background: var(--ink); }
   html[data-chat-backdrop]:not([data-chat-backdrop="none"])[data-chat-console="true"] body.is-chat .chat[data-view="console"] :is(.chat-box, .chat-host-stats) {
     background: var(--ink);
   }

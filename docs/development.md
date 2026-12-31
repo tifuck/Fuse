@@ -457,8 +457,14 @@ A call is a private conversation beside a chat, never a turn in it.
 - `app/call_context.py` is all the companion sees of the chat: masked, bounded and
   read only. `app/call_brain.py` asks the chat's model for the reply, in a request
   of its own. It never restores secret stand-ins, since its text is spoken.
-- An instruction counts only if the model returns the exact action line quoting the
-  caller's own words. `app/call_delivery.py` then puts it in the chat's queue or
+- Coughs, "um", stray letters and the like never reach the model (`is_noise`); it
+  only drops what is clearly nothing, and a "yes" after a question counts.
+- `{type: "level", value}` (0 to 1) drives the bars. It is made on the device, from
+  the microphone or, in the browser, the voice being played.
+- Anything that needs work goes to the agent without asking first. When the agent
+  is done the call says the result (`watch`, `respond(report=True)`).
+- An instruction counts only if the model's `tell_agent` call quotes the caller's
+  own words. `app/call_delivery.py` then puts it in the chat's queue or
   steers the run the call saw, never a later one. One delivery id, one message.
 - Calls need `CALL_ENABLED` and both speech servers (/admin/sources) on private
   addresses. Audio, transcripts and call memory are never stored or logged.

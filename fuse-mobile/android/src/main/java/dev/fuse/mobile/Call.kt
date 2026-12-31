@@ -1,8 +1,10 @@
 package dev.fuse.mobile
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okio.ByteString
 import org.json.JSONObject
 import java.util.UUID
+import kotlin.math.sqrt
 
 internal fun origin(url: String?): String? {
     if (url == null) return null
@@ -18,6 +20,16 @@ internal fun trustedChat(server: String, source: String, mainFrame: Boolean, url
 internal fun retryableClose(code: Int) = code in setOf(1001, 1006, 1011, 1012, 1013)
 
 internal fun event(type: String) = JSONObject().put("type", type)
+
+/** Loudness (RMS, 0 to 1) of little-endian PCM16. */
+internal fun loudness(pcm: ByteString): Double {
+    var sum = 0.0
+    for (i in 0 until pcm.size - 1 step 2) {
+        val sample = ((pcm[i].toInt() and 255) or (pcm[i + 1].toInt() shl 8)).toDouble()
+        sum += sample * sample
+    }
+    return sqrt(sum / maxOf(1, pcm.size / 2)) / 32768
+}
 
 internal interface CallIO {
     fun send(message: JSONObject)
@@ -47,6 +59,8 @@ internal class Call(start: JSONObject, private val io: CallIO) {
         private set
     var ended = false
         private set
+
+    val speaking get() = queue.isNotEmpty()
 
     fun open() {
         opened = true
