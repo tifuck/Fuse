@@ -29,7 +29,11 @@ import { marksHtml, italicKeepsWidth, patchHtml } from './chat/composer/marks.js
 
 // When enabled, bind the mic before the first press: both the button and the
 // keyboard shortcut distinguish a tap from a hold starting on the down event.
-const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
+const [mic, voice, calls] = await Promise.all([
+  S.config?.speech && import('./chat/dictation.js'),
+  S.config?.call && import('./chat/voice.js'),
+  S.config?.call && import('./chat/voice-session.js'),
+]);
 
 // Composition root. Everything that remains here is irreducible orchestration:
 // the theme seam (createTheme destructuring with its fixture anchor),
@@ -322,6 +326,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
   });
 
   const picker = createPicker({
+    pollAgentView: () => agents.pollAgentView(),
     composer: { persist: (...args) => composer.persist(...args), placeComposerPop: (...args) => composer.placeComposerPop(...args), syncComposer: (...args) => composer.syncComposer(...args) },
     context,
     net,
@@ -406,6 +411,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
   });
 
   const sync = createSync({
+    onThreadChange: id => call?.threadChanged(id),
     agents: { compactionMarkerText: (...args) => agents.compactionMarkerText(...args), pollAgentView: (...args) => agents.pollAgentView(...args), refreshAgents: (...args) => agents.refreshAgents(...args), renderAgentsList: (...args) => agents.renderAgentsList(...args), scheduleAgentView: (...args) => agents.scheduleAgentView(...args) },
     artifacts,
     avatar,
@@ -521,7 +527,8 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     transcript,
   });
 
-  const dictation = mic?.createDictation({ picker });
+  const dictation = mic ? mic.createDictation({ picker }) : null;
+  const call = voice ? voice.createVoice({ createVoiceSession: calls.createVoiceSession, picker, panels, sidebar, sync, dictation }) : null;
   // Read aloud, for every view: Desktop's reply action calls it, Console and
   // Tail draw a [data-speak] button in the reply's foot.
   if (S.config.tts) {
@@ -532,7 +539,11 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
       return speak;
     });
     window.FuseChatSpeak = {
-      toggle: async (...args) => (await loadSpeak())?.toggle(...args),
+      async toggle(...args) {
+        const reader = await loadSpeak();
+        if (call?.active) return picker.setHint('End the call before reading aloud.', 'warn');
+        return reader?.toggle(...args);
+      },
       playing: (id) => speak?.playing(id) || false,
       stop: () => speak?.stop(),
     };
@@ -693,7 +704,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
     // An automatic reload (app.js buildWatch) also spares what a manual one
     // may drop: attached files, an unsaved AGENTS.md and a recording in
     // progress live only in this page.
-    window.fuseUnsaved = () => unsaved() || Boolean(panels.hasAgentsDrafts() || dictation?.active) || S.pendingAttachments.length > 0 ||
+    window.fuseUnsaved = () => unsaved() || Boolean(panels.hasAgentsDrafts() || dictation?.active || call?.active) || S.pendingAttachments.length > 0 ||
       [...S.draftFiles.values()].some((files) => files.length > 0);
 
     window.fuseSpinDebug = {
@@ -1792,7 +1803,7 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
       picker.releaseHint("esc-stop");
     };
     window.addEventListener("keydown", (event) => {
-      escFree = event.key === "Escape" && !event.isComposing && !event.repeat && S.sendBtn.classList.contains("is-stop") && !escClaimed(event);
+      escFree = event.key === "Escape" && !event.isComposing && !event.repeat && (call?.active || S.sendBtn.classList.contains("is-stop")) && !escClaimed(event);
     }, true);
     window.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
@@ -1801,6 +1812,11 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
         return;
       }
       event.preventDefault();
+      if (call?.active) {
+        disarmEscStop();
+        call.interrupt();
+        return;
+      }
       if (escArmed) {
         disarmEscStop();
         turns.requestStop().catch((error) => sync.showFailure("Could not stop", error));
@@ -1999,7 +2015,10 @@ const mic = S.config?.speech ? await import('./chat/dictation.js') : null;
   });
 
     // app.js closes history directly when opening global navigation.
-  new MutationObserver(sidebar.syncHistory).observe(S.root, { attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(() => {
+    if (call?.active && S.historyMobile.matches && S.root.classList.contains('is-history')) call.pause();
+    sidebar.syncHistory();
+  }).observe(S.root, { attributes: true, attributeFilter: ["class"] });
 
     S.historyMobile.addEventListener("change", () => {
     sidebar.setHistoryOpen(S.historyMobile.matches && !S.currentId && !S.messages.length, { home: true });

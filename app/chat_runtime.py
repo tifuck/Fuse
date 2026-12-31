@@ -1140,11 +1140,11 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
     meter_saves: dict = {"snap": None, "task": None}
 
     async def gen():
-        nonlocal completion_limit, candidate_schemas, candidate_system, prompt_context, schemas
+        nonlocal completion_limit, candidate_schemas, candidate_system, prompt_context, schemas, model
         allowed_urls: set[str] = set(agent.get("allowed_urls") or []) | _user_public_urls(messages)
         total_usage: dict = _add_usage({}, agent.get("usage_before"))
-        # The model refused tools: every round of this turn stays text-only,
-        # in a later leg too (its frozen prompt then holds an empty tool list).
+        # Keep a model’s text-only fallback across rounds and recovery,
+        # but try the frozen tools again if the user changes models.
         tools_off = bool(not fresh_leg and candidate_schemas and not schemas)
         dropped_tools = tools_off
         current = dict(payload)
@@ -1315,12 +1315,17 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
             stored_state = {}
         if not stored_meter:
             stored_meter = stored_state.get("meter")
-        src_type_guess = context_meter.source_type_for_model(model, stored_meter)
-        resolved_window = int((stored_meter or {}).get("limit") or 0) if (stored_meter or {}).get("model") == model else None
-        if src_type_guess == "explabs":
-            from .sources.explabs import cached_catalog
 
-            resolved_window = context_meter.window_for(model, "explabs", catalog=await asyncio.to_thread(cached_catalog, user["id"]))
+        async def initial_window(meter=None):
+            if src_type_guess == "explabs":
+                from .sources.explabs import cached_catalog
+
+                return context_meter.window_for(model, "explabs", catalog=await asyncio.to_thread(cached_catalog, user["id"]))
+            if meter and meter.get("model") == model:
+                return int(meter.get("limit") or 0)
+
+        src_type_guess = context_meter.source_type_for_model(model, stored_meter)
+        resolved_window = await initial_window(stored_meter)
         calibration = (stored_meter or {}).get("calibration")
         if calibration and calibration.get("model") != model:
             calibration = None
@@ -1595,15 +1600,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 yield _sse(context_meter.context_event(boot, phase="update"))
             _persist_meter(boot)
         await persist_jobs()
-        if (
-            schemas
-            and start_i == 0
-            and not tools_ran
-            and _cap_get(f"user:{user['id']}", model.strip()) == "no_tools"
-        ):
-            # This model refused tools lately: skip the request that would fail.
-            async for frame in drop_unsupported_tools():
-                yield frame
+        first_on_model = start_i == 0 and not tools_ran
         completion_i = start_i
         # Trace ids are ts_<round>_<call> within one message. A same-message
         # continuation (late steer) restarts the round counter, so it offsets
@@ -1645,6 +1642,29 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     store, run_id=str(run_id), is_child=is_child, user_id=user["id"],
                     thread_id=thread_id, transcript=current_messages, delivered_local=delivered_local,
                 )
+                if box.model:
+                    # A new route, not a new run. Keep the original transcript, frozen
+                    # tool permissions, usage and budgets; reproject before preflight.
+                    model = box.model
+                    current["model"] = model
+                    current.pop("reasoning_effort", None)
+                    src_type = calibration = window_override = None
+                    src_type_guess = context_meter.source_type_for_model(model)
+                    resolved_window = await initial_window()
+                    prior_used = 0
+                    last_round_usage = {}
+                    anchor.update(prompt=0, sent=None)
+                    measured_last.clear()
+                    compact_skip.clear()
+                    first_on_model = True
+                    if tools_off:
+                        schemas = schemas or candidate_schemas
+                        prompt_snapshot["tools"] = copy.deepcopy(schemas)
+                        current["tools"] = schemas
+                        tools_off = dropped_tools = False
+                        await persist_jobs()
+                    if current.get("tools"):
+                        current.update(tool_choice="auto", parallel_tool_calls=True)
                 command_delivery_ids.extend(box.command_ids)
                 if box.results:
                     # Delivery receipts commit with the retained transcript.
@@ -1694,6 +1714,9 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         # The worker marks where in the live leg these landed, so
                         # the panel shows them there instead of above the whole leg.
                         yield _sse({"fuse": {"event": "followup.delivered", "ids": list(dict.fromkeys(delivered))}})
+            if first_on_model and schemas and not dropped_tools and _cap_get(f"user:{user['id']}", model.strip()) == "no_tools":
+                async for frame in drop_unsupported_tools():
+                    yield frame
             # Coding parents are never force-stopped for "last round". Search chats
             # wrap up at MAX_COMPLETIONS; extra_wrap is one text-only round after
             # last-round tools actually ran. dropped_tools always forces text.
@@ -1741,7 +1764,6 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     await persist_jobs()
                 send = dict(current)
                 send["messages"] = current_messages
-                send["model"] = model.strip()
                 if force:
                     if send.get("tools") and src_type != "ollama" and not retried_none:
                         send["tool_choice"] = "none"
@@ -1834,6 +1856,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                         )
                         async for frame in _heartbeat_sleep(delay):
                             yield frame
+                        if is_child:
+                            break  # Recheck the child's inbox before retrying.
                         continue
                     yield _sse(
                         _exhausted_provider_error(
@@ -1900,12 +1924,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     current.pop("tool_choice", None)
                     retried_none = True
                     continue
-                first_tools_request = (
-                    completion_i == 0
-                    and not dropped_tools
-                    and not tools_ran
-                    and schemas
-                )
+                first_tools_request = first_on_model and not dropped_tools and schemas
                 if first_tools_request and _TOOLS_UNSUPPORTED.search(msg or ""):
                     await asyncio.to_thread(
                         api._safe_record_usage,
@@ -1941,6 +1960,8 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                     return
                 break
 
+            if result is None:
+                continue
             if result.status != 200:
                 await asyncio.to_thread(
                     api._safe_record_usage,
@@ -1980,6 +2001,7 @@ async def stream_dashboard_chat(request: Request, user, raw: dict, *, frozen_con
                 _snap = await asyncio.to_thread(_live_meter); yield _sse(context_meter.context_event(_snap, phase="end")); await _final_meter(_snap)
                 yield b"data: [DONE]\n\n"
                 return
+            first_on_model = False
             diag = {
                 "run_id": str(run_id or ""),
                 "model": model.strip(),

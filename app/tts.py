@@ -86,12 +86,12 @@ def spoken(text: str) -> str:
     return out[:MAX_CHARS]
 
 
-def _config() -> dict | None:
+def backend() -> dict | None:
     return site_services.live(TYPE, tested=True)
 
 
 def available() -> bool:
-    return _config() is not None
+    return backend() is not None
 
 
 def ensure_source() -> int:
@@ -127,9 +127,11 @@ async def _post(cfg: dict, key: str, text: str) -> tuple[bytes, str]:
     return audio, kind
 
 
-async def synthesize(text: str) -> tuple[bytes, str]:
-    """(audio bytes, content type) for text, cleaned for listening."""
-    cfg = await asyncio.to_thread(_config)
+async def synthesize(text: str, cfg: dict | None = None) -> tuple[bytes, str]:
+    """(audio bytes, content type) for text, cleaned for listening. cfg: a
+    backend() a call already checked."""
+    if cfg is None:
+        cfg = await asyncio.to_thread(backend)
     if cfg is None:
         raise SpeechError("text to speech is off")
     said = spoken(text)

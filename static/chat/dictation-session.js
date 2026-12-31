@@ -209,7 +209,7 @@ export function mountDictation({ button, input, form, box, anchor, markup, draft
   }
 
   async function start() {
-    if (run || input.disabled || input.readOnly || !button.getClientRects().length) return;
+    if (run || button.disabled || input.disabled || input.readOnly || !button.getClientRects().length) return;
     if (!navigator.mediaDevices || !window.AudioWorkletNode) {
       notify("Dictation needs a browser with microphone access over HTTPS.");
       return;

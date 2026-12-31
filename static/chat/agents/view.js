@@ -449,6 +449,9 @@ export function createView(ctx) {
       // queue are current: a message queued or delivered mid-stream shows now.
       if (!run.queue || run.message_id !== S.agentRun.message_id) return false;
       Object.assign(S.agentRun, { messages: run.messages, live_start: run.live_start, queue: run.queue, waiting: run.waiting, _waitingSig: null });
+      if (run.delivery_generation === S.agentRun.delivery_generation) {
+        Object.assign(S.agentRun, { model: run.model, next_model: run.next_model, reasoning_effort: run.reasoning_effort });
+      }
       turns.renderQueue();
       return true;
     }

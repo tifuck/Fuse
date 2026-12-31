@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # Dictation in the chat composer (app/speech.py). Off by default: an
     # instance without a speech-to-text server shows no mic and allows none.
     speech_enabled: bool = False
+    # Voice calls beside a chat (app/call_session.py). Need both speech servers
+    # set up on /admin/sources, each on a private address.
+    call_enabled: bool = False
     # Site switch for artifacts (app/artifacts.py). Off removes the artifact
     # tools from every chat; existing pages and links stay served.
     artifacts_enabled: bool = True

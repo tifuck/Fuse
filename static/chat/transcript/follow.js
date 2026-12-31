@@ -8,8 +8,8 @@ let threadFollowFrame = 0;
 let threadFollowThread = null;
 
 // The transcript a row was opened in while it followed its end, and so
-// stopped following (see disclosureFollow): which ("main" or "agent") and
-// the chat or subagent it showed.
+// stopped following (see disclosureFollow): which ("main" or "agent"), the
+// chat or subagent it showed, and the rows open since.
 let held = null;
 
 // Within this many pixels of its end, a transcript is at its end.
@@ -251,20 +251,29 @@ export function createFollow(ctx) {
   }
 
     // A row opened in a transcript that follows its end holds the view where
-    // it is, so the row does not scroll away under new output. Folded again
-    // before the reader scrolled, the transcript follows its end again.
+    // it is, so the row does not scroll away under new output. Once every row
+    // opened since is folded again, and the reader has not scrolled, the
+    // transcript follows its end again: folding a call inside an open one does
+    // not take the view away from the rest.
     function disclosureFollow(el, open) {
     const which = el?.closest?.("[data-agent-log]") ? "agent" : "main";
     const following = which === "agent" ? S.agentStick : S.stickToBottom;
     const view = which === "agent" ? S.agentViewId : S.currentId;
     if (open) {
-      if (!following) return;
+      if (!following) {
+        if (held?.which === which && held.view === view) held.rows.add(el);
+        return;
+      }
       if (which === "agent") pauseAgentFollow();
       else pauseThreadFollow();
       (which === "agent" ? S.agentLogEl : S.thread)?._followCalm?.();
-      held = { which, view };
+      held = { which, view, rows: new Set([el]) };
     } else if (held?.which === which) {
       const same = held.view === view;
+      held.rows.forEach((row) => {
+        if (row === el || row.isConnected === false || el.contains?.(row)) held.rows.delete(row);
+      });
+      if (same && held.rows.size) return;
       held = null;
       if (following || !same) return;
       if (which === "agent") agents.restoreAgentScroll(true, 0);

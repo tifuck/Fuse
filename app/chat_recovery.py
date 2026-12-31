@@ -189,6 +189,8 @@ def _force_terminal(run_id, status, message, *, expected_stop=None):
             request = {}
         if child and isinstance(request, dict):
             _apply_parent_stop(request, stored)
+            if isinstance(request.get("agent"), dict):
+                request["agent"].pop("next_model", None)
         if not child and isinstance(request, dict):
             request.pop("messages", None)
             try:

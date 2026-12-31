@@ -18,6 +18,12 @@
   object-fit: contain;
 }
 
+/* Laid out at its own size before it loads, as an attached image is
+   (base/chat-composer.css), so a row opens to its full height at once. */
+@supports (contain-intrinsic-size: 1px) {
+  :is( html[data-chat-view="tail"] .chat[data-view="tail"]) .chat-tool-image img[width][height] { contain: size; }
+}
+
 /* The dock replaces the last reply's finish line while compacting. */
 .chat-log:has(~ [data-live-dock][data-phase="compacting"][aria-hidden="false"]) > .chat-turn:last-child [data-recap-home] > :is([data-foot], [data-recap], [data-recap-next]) {
   display: none !important;

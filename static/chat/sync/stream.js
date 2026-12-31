@@ -318,9 +318,9 @@ export function createStream(ctx) {
       }
       if (S.agentsOpen && S.agentViewId && cid === S.agentViewId && event.type !== "agent.progress") {
         if (S.agentRun && event.id > (S.agentRun.event_cursor || 0)) {
-          // Follow-ups change the history split, not the cumulative message.
+          // Follow-ups and model picks do not change the cumulative message.
           // Its durable cursor can lag this notification; accept that refetch.
-          if (event.type !== "agent.followup") S.agentRun.event_cursor = event.id;
+          if (event.type !== "agent.followup" && event.type !== "agent.model") S.agentRun.event_cursor = event.id;
           // A new leg starts an empty reply under the same id: its patches
           // wait for the snapshot that moves the old reply into the history.
           if (event.type === "agent.resumed" || event.type === "agent.started") S.agentRun.restarted = event.id;

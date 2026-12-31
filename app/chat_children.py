@@ -293,36 +293,88 @@ def message_child(user_id: int, run_id: str, text, attachments=None) -> str:
     return "continued"
 
 
+def _save_child_model(conn, row, req):
+    conn.execute("UPDATE chat_runs SET request=? WHERE id=?", (chat_tx.dumps(req), row["id"]))
+    chat_tx.event(conn, row["user_id"], "agent.model", row["thread_id"],
+                  {"run_id": row["id"], "child_id": row["id"]})
+
+
+def queue_child_model(user_id, run_id, model, *, expected, generation, available):
+    """A user selection belongs to one live leg, never to the parent or a later resume."""
+    with chat_tx.transaction() as conn:
+        row = conn.execute(
+            "SELECT id,user_id,thread_id,status,cancel_requested,request FROM chat_runs "
+            "WHERE id=? AND user_id=? AND parent_run_id IS NOT NULL" + db.for_update(conn), (run_id, user_id),
+        ).fetchone()
+        if not row:
+            raise chat_schema.ChatValidationError("Subagent not found", 404)
+        req = _stored_request(row["request"])
+        agent = (req or {}).get("agent")
+        if row["status"] not in chat_tx.ACTIVE or row["cancel_requested"]:
+            raise chat_schema.ChatValidationError("This subagent is no longer running.", 409)
+        if not isinstance(agent, dict) or generation != agent.get("delivery_generation", ""):
+            raise chat_schema.ChatValidationError("This subagent restarted. Choose the model again.", 409)
+        selected = agent.get("next_model") or req.get("model")
+        if selected == model:
+            return
+        if selected != expected:
+            raise chat_schema.ChatValidationError("The subagent model changed. Choose again.", 409)
+        if model == req.get("model"):
+            agent.pop("next_model", None)
+        elif model in available:
+            agent["next_model"] = model
+        else:
+            raise chat_schema.ChatValidationError("This model is unavailable. Choose another model.", 422)
+        _save_child_model(conn, row, req)
+
+
+def _apply_child_model(run_id):
+    # Re-read under lock: the user may have replaced or withdrawn the pick.
+    with chat_tx.transaction() as conn:
+        row = conn.execute(
+            "SELECT id,user_id,thread_id,status,cancel_requested,request FROM chat_runs "
+            "WHERE id=? AND parent_run_id IS NOT NULL" + db.for_update(conn), (run_id,),
+        ).fetchone()
+        if (not row or row["status"] not in chat_tx.ACTIVE or row["cancel_requested"]
+                or chat_checkpoint._leg_disowned(run_id)):
+            return None
+        req = _stored_request(row["request"])
+        agent = (req or {}).get("agent") or {}
+        model = agent.pop("next_model", None)
+        if model:
+            req["model"] = model
+            req.pop("reasoning_effort", None)
+            agent.pop("meter", None)
+            _save_child_model(conn, row, req)
+        return model
+
+
 def take_followups(run_id: str) -> list[str]:
-    """take_followup_items as the texts the child sees."""
-    return [chat_views.followup_text(item) for item in take_followup_items(run_id)]
+    items, _ = child_inbox(run_id)
+    return [chat_views.followup_text(item) for item in items]
 
 
-def take_followup_items(run_id: str) -> list:
+def child_inbox(run_id: str, *, starting_round=False) -> tuple[list, str | None]:
     """Peek queued follow-ups. Delivery is acknowledged by save_turn_progress
     once the follow-up text is durable in provider_messages — same crash
     contract as take_child_results. Terminal queues remain durable until the
     continuation or unconsumed report commits."""
     if not run_id:
-        return []
+        return [], None
     row = db.fetchone(f"SELECT id,status,{chat_checkpoint.request_column()} FROM chat_runs WHERE id=?", (run_id,))
-    if row is None:
-        return []
-    try:
-        req = json.loads(chat_checkpoint.request_text(None, run_id, row) or "{}")
-    except (json.JSONDecodeError, TypeError):
-        return []
-    if not isinstance(req, dict):
-        return []
-    agent = req.get("agent") if isinstance(req.get("agent"), dict) else {}
+    req = _stored_request(chat_checkpoint.request_text(None, run_id, row)) if row else None
+    agent = (req or {}).get("agent")
+    if not isinstance(agent, dict):
+        return [], None
+    model = _apply_child_model(run_id) if starting_round and agent.get("next_model") else None
     pending = agent.get("pending_followups")
     if not isinstance(pending, list) or not pending:
-        return []
+        return [], model
     transcript = _provider_text(run_id)
     leftover = [item for item in pending if chat_views.followup_text(item) and not chat_views._followup_delivered(item, transcript)]
     if any(isinstance(item, dict) and item.get("user") and not item.get("taken") for item in leftover):
         leftover = _claim_followups(run_id, transcript)
-    return leftover
+    return leftover, model
 
 
 def _claim_followups(run_id: str, transcript: str) -> list:

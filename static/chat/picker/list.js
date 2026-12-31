@@ -138,7 +138,8 @@ export function createList(ctx) {
       }
       return;
     }
-    renderPickerThinking();
+    const agent = S.agentsOpen && S.agentViewId;
+    if (!agent) renderPickerThinking();
     const items = filteredModels();
     if (S.pickerIndex >= 0 && S.pickerIndex >= items.length) S.pickerIndex = Math.max(0, items.length - 1);
     if (!items.length) {
@@ -167,7 +168,7 @@ export function createList(ctx) {
           // under the model name.
           `<div class="chat-picker-group${group.fav ? " is-favorites" : ""}" role="group" aria-labelledby="chat-pg-${at}"><p id="chat-pg-${at}">${group.fav ? starIcon(true) : sidebar.providerLogo(group.type)}<span>${escapeHtml(group.title)}</span></p>${group.items
             .map(({ model, index }) => {
-              const selected = model.id === S.modelId;
+              const selected = model.id === (agent ? S.pickerPinId : S.modelId);
               const ctx = model.contextWindow ? formatTokens(model.contextWindow) : "";
               const row =
                 `<button type="button" role="option" id="chat-pm-${index}" tabindex="-1" data-id="${escapeHtml(model.id)}" aria-selected="${

@@ -8,12 +8,12 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from .. import artifacts, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, permissions as permissions_mod, skills, vault, context_meter, zai_start
+from .. import artifacts, call_session, changelog, code_mode, jev, speech, tts, chat_drafts, notices, model_favorites, chat_events, chat_images, chat_queue, chat_runtime, chat_runs, chat_recaps, chat_store, chat_titles, chat_tools, chats, context_compact as ctxmod, db, hosts, permissions as permissions_mod, skills, vault, context_meter, zai_start
 from .. import chat_recall, chat_scrollback
 from ..config import settings
 from ..search import egress
 from ..security import limiter
-from ..sources import pool_badge
+from ..sources import models_union, pool_badge
 from .deps import (
     _chat_auth,
     _chat_validation_error,
@@ -66,6 +66,7 @@ async def chat_page(request: Request):
                 "auto_judge": jev.active_judge(user["id"]),
                 "speech": speech.available(),
                 "tts": tts.available(),
+                "call": call_session.available(),
                 "web": web,
                 # Until web search is set up, its card asks a while after the
                 # page opens, worded by whether there is a machine to pick.
@@ -473,6 +474,8 @@ def _chat_run_reply(user, run_id):
             ),
             "model": req.get("model") or "",
             "reasoning_effort": req.get("reasoning_effort") or "",
+            "next_model": agent.get("next_model") or "",
+            "delivery_generation": agent.get("delivery_generation") or "",
             "description": str(agent.get("description") or "")[:200],
             "subagent_type": str(agent.get("subagent_type") or ""),
             "activity": agent.get("activity"),
@@ -540,6 +543,26 @@ async def chat_run_resume(request: Request, run_id: str):
             logger.exception("Resume start failed for %s", run_id)
         run = await asyncio.to_thread(chat_store.get_run, user["id"], run_id, transcript=False) or run
     return JSONResponse({"ok": True, "run": await asyncio.to_thread(_chat_public_run, run)}, headers={"Cache-Control": "no-store"})
+
+
+@router.put("/chat/runs/{run_id}/model")
+async def chat_run_model(request: Request, run_id: str):
+    user, err = await asyncio.to_thread(_chat_auth, request)
+    if err:
+        return err
+    if not limiter.allow(f"api-user:{user['id']}", settings.api_rate_per_minute, 60):
+        raise HTTPException(429, "Too many requests")
+    raw = await _json_object(request)
+    if (set(raw) != {"model", "expected", "generation"}
+            or not all(isinstance(value, str) and len(value) <= 200 for value in raw.values())
+            or not raw["model"].strip()):
+        raise HTTPException(422, "Invalid subagent model selection")
+    available = await models_union(user_id=user["id"])
+    try:
+        await asyncio.to_thread(chat_store.queue_child_model, user["id"], run_id, available=available, **raw)
+    except chats.ChatValidationError as exc:
+        raise _chat_validation_error(exc) from None
+    return Response(status_code=204)
 
 
 @router.post("/chat/runs/{run_id}/message")

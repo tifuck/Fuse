@@ -56,9 +56,9 @@ function agentRowHtml(row, opts = {}) {
       (glyphs.length ? `<span class="chat-agents-tree" aria-hidden="true">${glyphs.map((kind) => `<i class="is-${kind}">${TREE_GLYPHS[kind] || ""}</i>`).join("")}</span>` : "") +
       '<span class="chat-agents-dot" aria-hidden="true"></span>' +
       `<span class="chat-agents-name">${deps.escapeHtml(row.description || "Subagent")}</span></span>` +
-      `<span class="chat-agents-meta"><span class="chat-agents-activity">${deps.escapeHtml(doing)}</span></span>` +
+      `<span class="chat-agents-meta"><span class="chat-agents-activity">${deps.escapeHtml(doing)}</span>` +
       (model ? `<span class="chat-agents-model">${model.provider ? `<span class="chat-agents-provider">${deps.escapeHtml(model.provider)}</span>` : ""}${deps.escapeHtml(model.name)}</span>` : "") +
-      "</button>" +
+      "</span></button>" +
       `<span class="chat-agents-time">${dur != null ? deps.formatActivityClock(dur) : ""}</span>` +
       action +
       "</div>"

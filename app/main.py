@@ -23,6 +23,7 @@ from . import cron, stats, worker_lease, usage_recovery
 from . import accounts, changelog, db, chat_store, chat_runs, chat_events, chat_recaps, chat_titles, host_events, retention, sources as sources_module
 from .api import http_errors, router as api_router
 from .web import router as web_router
+from .web import call as call_routes
 from .web.terminal import ws_router as terminal_ws_router
 from .agent_http import router as agent_http_router
 from .sources import bootstrap, refresh_due_catalogs, start_pools, warm_catalogs
@@ -488,6 +489,7 @@ async def lifespan(app: FastAPI):
             faulthandler.unregister(signal.SIGUSR1)
         await chat_events.stop()
         await host_events.stop()
+        await call_routes.stop()
         if "title_task" in locals():
             title_task.cancel()
             await asyncio.gather(title_task, return_exceptions=True)
@@ -759,6 +761,7 @@ app.include_router(web_router)
 app.include_router(chat_events.router)
 app.include_router(host_events.router)
 app.include_router(terminal_ws_router)
+app.include_router(call_routes.router)
 app.include_router(agent_http_router)
 
 app.add_exception_handler(StarletteHTTPException, http_errors)

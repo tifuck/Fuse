@@ -192,7 +192,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-call-box .chat-console-nline:is(.is-add, .is-del) .chat-console-nbody { color: var(--dk-text, var(--mist)); }
   & .dk-call-box > :is(.chat-console-more, .chat-tool-truncated, .chat-console-result-text, .chat-tool-note) { display: block; margin: 0; padding: 0 12px 7px; color: var(--dk-mute, var(--mute)); font-family: var(--sans); font-size: 0.95em; }
   /* Move the reason into its box, leaving the call and duration in place. */
-  & .chat-step.is-console-call:has(> .chat-step-main > .chat-step-reveal .dk-call-box > .chat-console-lines.is-error):not(.is-dk-script) > .chat-step-main > .chat-step-head > [aria-expanded="true"] .chat-console-result-text { opacity: 0; display: none; }
+  & .chat-step.is-console-call:has(> .chat-step-main > .chat-step-reveal .dk-call-box > .chat-console-lines.is-error):not(.is-dk-script) > .chat-step-main > .chat-step-head > [aria-expanded="true"] .chat-console-result-text { opacity: 0; visibility: hidden; }
   & .dk-call-box .chat-tool-image { margin: 0; padding: 8px 12px 10px; }
   /* Prose bodies (skills, reports): reading type, headings no bigger than the row. */
   & .dk-call-box .chat-tool-md { padding: 4px 0; font-family: var(--sans); font-size: 1.1em; line-height: 1.5; }
@@ -255,17 +255,27 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .chat-console-bundle .chat-step.is-dk-script .dk-script-end { color: var(--call-fail); font-style: italic; padding-inline-end: 0.2em; }
   & .chat-console-bundle .chat-step.is-dk-script.is-interrupted .dk-script-end { color: var(--dk-warn); }
   & .chat-console-bundle .dk-script-end:not(:first-child) { margin-left: 0.6em; }
-  & .chat-console-bundle .is-dk-coderow:not(.is-console-expanded) .chat-console-result-text:has(.dk-script-end) > :first-child { display: none; }
-  & .chat-console-bundle .chat-step:not(.has-failed-step) > .chat-step-main > .chat-step-head > [aria-expanded="true"] .dk-script-end { opacity: 0; display: none; }
+  /* The source row says the error folded and the line count opened, both in one place. */
+  & .chat-console-bundle .chat-step.is-console-call.is-dk-coderow .chat-step-label > .chat-console-result-text:has(.dk-script-end) { display: grid; }
+  & .chat-console-bundle .is-dk-coderow .chat-console-result-text:has(.dk-script-end) > * { grid-area: 1 / 1; min-width: 0; margin-left: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; }
+  & .chat-console-bundle .is-dk-coderow:is(:not(.is-console-expanded), .is-folding) .chat-console-result-text:has(.dk-script-end) > :first-child { opacity: 0; visibility: hidden; }
+  & .chat-console-bundle .chat-step:not(.has-failed-step) > .chat-step-main > .chat-step-head > [aria-expanded="true"] .dk-script-end { opacity: 0; visibility: hidden; }
   @media (prefers-reduced-motion: no-preference) {
     & .chat-console-bundle .dk-script-end,
+    & .chat-console-bundle :is(.is-dk-coderow, .is-dk-script.is-error) > .chat-step-main > .chat-step-head .chat-console-result-text:has(.dk-script-end) > :first-child,
     & .chat-console-bundle .chat-step.is-console-call.is-error:not(.is-dk-script) > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text {
-      transition: color var(--dur-hover) ease, opacity 140ms ease, display 140ms allow-discrete;
-      @starting-style { opacity: 0; }
+      transition: color var(--dur-hover) ease, opacity 140ms ease, visibility 140ms;
     }
+    /* Two that share a place take turns: one goes, then the other comes. */
+    & .chat-console-bundle .is-dk-coderow .chat-console-result-text:has(.dk-script-end) > * { transition: opacity 70ms ease 70ms, visibility 70ms 70ms; }
+    & .chat-console-bundle .is-dk-coderow:is(:not(.is-console-expanded), .is-folding) .chat-console-result-text:has(.dk-script-end) > :first-child,
+    & .chat-console-bundle .is-dk-coderow > .chat-step-main > .chat-step-head > [aria-expanded="true"] .chat-console-result-text > .dk-script-end { transition-delay: 0ms; }
   }
   @media (max-width: 480px) {
-    & .is-dk-script.is-error:not(.is-console-expanded) > .chat-step-main > .chat-step-head .chat-console-result-text:has(.dk-script-end) > :first-child:not(.dk-script-end) { display: none; }
+    /* A failed script's row has room for one: the error folded, the step count opened. */
+    & .chat-console-bundle .chat-step.is-console-call.is-dk-script.is-error > .chat-step-main > .chat-step-head .chat-step-label > .chat-console-result-text:has(.dk-script-end) { display: grid; }
+    & .chat-console-bundle .is-dk-script.is-error > .chat-step-main > .chat-step-head .chat-console-result-text:has(.dk-script-end) > * { grid-area: 1 / 1; min-width: 0; margin-left: 0; overflow: hidden; text-overflow: ellipsis; }
+    & .chat-console-bundle .is-dk-script.is-error:is(:not(.is-console-expanded), .is-folding) > .chat-step-main > .chat-step-head .chat-console-result-text:has(.dk-script-end) > :first-child:not(.dk-script-end) { opacity: 0; visibility: hidden; }
   }
   /* The sentence takes the free space, so the result and chevron keep the
      right edge. */

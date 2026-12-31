@@ -63,6 +63,8 @@ export function createConsoleTheme(runtime) {
     get stickToBottom() { return runtime.stickToBottom; },
   }));
   Object.assign(theme, createUserTurn({
+    get disclosureFollow() { return runtime.disclosureFollow; },
+    get foldInPlace() { return theme.foldInPlace; },
     get agentRun() { return runtime.agentRun; },
     get autoEventLabel() { return runtime.autoEventLabel; },
     get consoleAutoStepsHtml() { return theme.consoleAutoStepsHtml; },
@@ -301,6 +303,7 @@ export function createConsoleTheme(runtime) {
   Object.assign(theme, createAssistantDisclosure({
     get ccToolClass() { return theme.ccToolClass; },
     get disclosureFollow() { return runtime.disclosureFollow; },
+    get fadeFoldedLine() { return theme.fadeFoldedLine; },
     get foldInPlace() { return theme.foldInPlace; },
     get followThinking() { return theme.followThinking; },
     get restoreDisclosures() { return runtime.restoreDisclosures; },

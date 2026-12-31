@@ -415,7 +415,13 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   & .dk-sub-of { margin-right: 5px; color: var(--dk-mute); font-weight: 400; }
   & .dk-ar .chat-agents-meta { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 1px; overflow: hidden; color: var(--dk-mute); font: 0.75rem/1rem var(--sans); white-space: nowrap; }
   & .dk-ar .chat-agents-meta > :not(.dk-kind) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  & .dk-ar :is(.chat-agents-doing, .chat-agents-sum) { flex: 1; }
+  & .dk-ar .chat-agents-doing { color: var(--dk-dim); }
   & .dk-ar .chat-agents-sum { color: var(--dk-del); }
+  & .dk-ar .chat-agents-model { display: none; max-width: none; color: var(--dk-mute); }
+  & .dk-ar .chat-agents-provider { display: inline; }
+  & .dk-ar:has(:focus-visible) .chat-agents-model { display: block; }
+  @media (hover: hover) { & .dk-agents:not(:has(:focus-visible)) .dk-ar:hover .chat-agents-model { display: block; } }
   & .dk-kind { flex: none; padding: 0 5px; border-radius: 4px; background: var(--dk-raise); color: color-mix(in srgb, var(--dk-text) 78%, var(--dk-mute)); font: 500 0.6875rem/1rem var(--sans); }
   & .dk-ar-ctx { display: flex; grid-column: 3; flex-direction: column; align-items: flex-end; gap: 6px; }
   & .dk-ar-ctx b { color: var(--dk-text); font: 400 0.75rem/1.125rem var(--sans); font-variant-numeric: tabular-nums; }

@@ -47,27 +47,39 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
    failure reads red there too. */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall.is-error > .chat-step-main > .chat-step-head .chat-console-codemeta { color: var(--fault); font-style: italic; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head .chat-console-codemeta { padding-inline-end: 0.2em; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { opacity: 0; display: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head > button[aria-expanded="true"] .chat-console-codemeta { opacity: 0; visibility: hidden; }
+/* What only the folded row says (how the call ended, a running call's newest line) fades where it stands as
+   the row opens, and is back in its place as it folds. Opened, it takes no
+   room, so nothing under it moves when it goes. A script's outcome sits behind
+   its call count, which stays and may wrap: a copy of the folded line fades over
+   it instead (fold-motion.js fadeFoldedLine). */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body { position: relative; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-console-hang.is-expanded > .chat-console-hang-body > :is(.chat-console-result-text.is-folded-only:not(:has(> .chat-console-codeend)), .chat-console-preview) {
+  display: block;
+  position: absolute;
+  inset: 0 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-folding) .chat-console-hang.is-expanded > .chat-console-hang-body > :is(.chat-console-result-text.is-folded-only:not(:has(> .chat-console-codeend)), .chat-console-preview) { opacity: 0; visibility: hidden; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang-body > .is-folded-copy { position: absolute; inset: 0 0 auto; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  /* A script with no calls swaps the entire line for its source. */
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang-body:has(> .is-folded-only > .chat-console-codeerr) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    & > :is(.is-folded-only, .chat-console-full) { grid-area: 1 / 1; }
-    & > .chat-console-full {
-      transition: opacity 100ms ease 70ms;
-      @starting-style { opacity: 0; }
-    }
-  }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-folding .chat-console-hang-body:has(> .is-folded-only > .chat-console-codeerr) > .chat-console-full { opacity: 0; transition: opacity 70ms ease; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body:has(> .is-folded-only > .chat-console-codeerr) > .is-folded-only { opacity: 0; transition-duration: 70ms; }
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang-body:has(> .is-folded-only > .chat-console-codeerr) > .is-folded-only,
-  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codeend,
+  /* Two that share a place take turns: one goes, then the other comes. */
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang-body > :is(.chat-console-result-text.is-folded-only:not(:has(> .chat-console-codeend)), .chat-console-preview) { transition: opacity 70ms ease 70ms, visibility 70ms 70ms; }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call:not(.is-folding) .chat-console-hang.is-expanded > .chat-console-hang-body > :is(.chat-console-result-text.is-folded-only:not(:has(> .chat-console-codeend)), .chat-console-preview) { transition-delay: 0ms; }
   html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:is(.is-error, .is-source > .chat-console-codecall) > .chat-step-main > .chat-step-head .chat-console-codemeta {
-    transition: opacity 140ms ease, display 140ms allow-discrete;
+    transition: opacity 140ms ease, visibility 140ms;
+  }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang-body:is(:has(> .chat-console-preview), :has(> .is-folded-only):not(:has(> .is-folded-only > .chat-console-codeend))) > :is(.chat-console-full, .is-open-only) {
+    transition: opacity 90ms ease 60ms;
     @starting-style { opacity: 0; }
   }
+  html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-folding .chat-console-hang-body:is(:has(> .chat-console-preview), :has(> .is-folded-only):not(:has(> .is-folded-only > .chat-console-codeend))) > :is(.chat-console-full, .is-open-only) { opacity: 0; transition: opacity 70ms ease; }
 }
+/* A fold measures its folded height with nothing in motion (fold-motion.js). */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-measuring,
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-measuring * { transition: none !important; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] [data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text.is-open-only { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* A folded expandable error is one line, cut short; the open prints it whole. */
@@ -80,7 +92,6 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-con
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall .chat-console-took { white-space: nowrap; }
 
 /* An opened command reads top to bottom: how it ended comes under its output. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded .chat-console-result-text.is-folded-only,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang:not(.is-expanded) .chat-console-result-text.is-open-only { display: none; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-result-text.is-open-only { display: block; }
 
@@ -226,8 +237,12 @@ html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-ste
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall:not([data-tool="run_terminal_command"], [data-tool="get_command_output"]) > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta { flex: 0 0 auto; min-width: 0; max-width: 60%; }
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-console-stat b { font-weight: 700; }
 /* An opened script's count line wraps, with its failed count flowing at the end. */
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codeend) { display: block; }
-html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text > :is(.chat-console-codesum, .chat-console-codeend) { display: inline; white-space: normal; overflow: visible; max-width: none; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call[data-tool="run_code"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-copy):has(> .chat-console-codeend) { display: block; }
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-copy) > :is(.chat-console-codesum, .chat-console-codeend) { display: inline; white-space: normal; overflow: visible; max-width: none; }
+/* In running text a space stands before it too: the gap stays as folded. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text:not(.is-folded-copy) > .chat-console-codeend { margin-inline-start: 0.5ch; }
+/* A failed run says how it ended in the calls under it. */
+html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-hang.is-expanded > .chat-console-hang-body > .chat-console-result-text.is-folded-only > .chat-console-codeend { display: none; }
 /* Never slice the slant off italic endings ("started", "stopped", "finished"). */
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-console-codecall > .chat-step-main > .chat-step-head > .chat-step-toggle > .chat-console-codeline > .chat-console-codemeta,
 html[data-chat-console="true"] body.is-chat .chat[data-view="console"] .chat-step.is-console-call .chat-step-label > .chat-console-stat { padding-inline-end: 0.25em; }

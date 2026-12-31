@@ -62,6 +62,15 @@ function foldInPlace(li, part, open, apply, settle, closed) {
     // it has shrunk: folded at once, its text vanished and the folded line
     // rode the shrinking box.
     if (open) apply();
+    // Measured before the fold's own styles start, and with transitions off:
+    // the content leaves the page for it, and would fade in again on return.
+    let folded = null;
+    if (!open && closed && !deps.reduceMotion?.matches) {
+      li.classList.add("is-measuring");
+      folded = closed(() => measure(part));
+      part.getBoundingClientRect();
+      li.classList.remove("is-measuring");
+    }
     // Its open band goes with the motion (design-010-summaries.css).
     li.classList.toggle("is-folding", !open);
     let motion = null;
@@ -75,12 +84,13 @@ function foldInPlace(li, part, open, apply, settle, closed) {
       // Measured before the part clips: clipped, it holds its rows' margins
       // and would end taller than it settles.
       const to = open ? { ...measure(part), opacity: "1" }
-        : closed ? { ...closed(() => measure(part)), opacity: from.opacity }
+        : folded ? { ...folded, opacity: from.opacity }
         : { height: 0, top: "0px", bottom: "0px", opacity: "0" };
       if (open) run.full = to.height;
       else run.full ||= from.height;
       const frac = run.full ? Math.min(1, Math.abs(to.height - from.height) / run.full) : 1;
-      if (Math.abs(to.height - from.height) >= 0.5) {
+      // One line for another still takes its time, to fade.
+      if (closed || Math.abs(to.height - from.height) >= 0.5) {
         part.style.setProperty("overflow", "hidden");
         motion = part.animate([
           { height: `${from.height}px`, marginTop: from.top, marginBottom: from.bottom, opacity: from.opacity },
@@ -127,5 +137,37 @@ function foldInPlace(li, part, open, apply, settle, closed) {
     motion.onfinish = () => done(true);
   }
 
-  return { foldInPlace };
+// A script's count line is cut to one line with how it ended behind it, and
+// wraps whole once opened. A copy of the folded line fades over it both ways,
+// so neither the cut nor the ending jumps. Called while the folded line is
+// drawn; returns what puts the real line back once a fold has settled.
+function fadeFoldedLine(hang, open) {
+    const line = hang.querySelector(":scope > .chat-console-hang-body > .chat-console-result-text:has(> .chat-console-codesum):not(.is-folded-copy)");
+    if (!line || deps.reduceMotion?.matches) return null;
+    let copy = line.parentElement.querySelector(":scope > .is-folded-copy");
+    const cut = copy ? copy._cut : [line, ...line.children].some((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === "hidden");
+    if (!cut && !copy && !line.classList.contains("is-folded-only")) return null;
+    // One caught midway turns back from how it is drawn now.
+    const was = copy ? [getComputedStyle(copy).opacity, getComputedStyle(line).opacity] : open ? ["1", "0"] : ["0", "1"];
+    if (!copy) {
+      copy = line.cloneNode(true);
+      copy._cut = cut;
+      copy.classList.remove("is-folded-only");
+      copy.classList.add("is-folded-copy");
+      copy.setAttribute("aria-hidden", "true");
+      line.after(copy);
+    }
+    const run = (el, from, to) => {
+      el.getAnimations().forEach((motion) => { if (motion.id === "folded-line") { motion.onfinish = null; motion.cancel(); } });
+      const motion = el.animate([{ opacity: from }, { opacity: to }], { duration: open ? 140 : 80, easing: "ease", fill: "both" });
+      motion.id = "folded-line";
+      return motion;
+    };
+    const motions = [run(copy, was[0], open ? "0" : "1"), ...(cut ? [run(line, was[1], open ? "1" : "0")] : [])];
+    const end = () => { motions.forEach((motion) => motion.cancel()); copy.remove(); };
+    if (open) motions[0].onfinish = end;
+    return end;
+  }
+
+  return { foldInPlace, fadeFoldedLine };
 }

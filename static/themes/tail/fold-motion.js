@@ -15,7 +15,20 @@ function scrollerOf(el) {
     return null;
   }
 
-// part: what appears and goes. apply: sets the open or folded state (at
+const FOLDED = { height: 0, top: "0px", bottom: "0px", padTop: "0px", padBottom: "0px", opacity: "0" };
+
+function measure(el) {
+    if (!el.getClientRects().length) return FOLDED;
+    const style = getComputedStyle(el);
+    return { height: el.getBoundingClientRect().height, top: style.marginTop, bottom: style.marginBottom,
+      padTop: style.paddingTop, padBottom: style.paddingBottom, opacity: style.opacity };
+  }
+
+const keyframe = (size) => ({ height: `${size.height}px`, marginTop: size.top, marginBottom: size.bottom,
+    paddingTop: size.padTop, paddingBottom: size.padBottom, opacity: size.opacity });
+
+// part: what appears and goes; a list of rows when others between them stay
+// (a folded burst keeps its failed calls). apply: sets the open or folded state (at
 // once when opening, once shrunk when folding); settle:
 // what waits until a fold has stopped moving. A folding part stays drawn
 // until its motion ends, then settle hides it.
@@ -23,9 +36,8 @@ function foldInPlace(li, part, open, apply, settle) {
     const box = scrollerOf(li);
     const owner = li.closest(".chat-turn");
     const prev = li._tlFold;
-    const height = part?.getClientRects().length ? part.getBoundingClientRect().height : 0;
-    const now = height ? getComputedStyle(part) : null;
-    const from = { height, top: now?.marginTop || "0px", bottom: now?.marginBottom || "0px", opacity: now?.opacity ?? "0" };
+    const parts = [part].flat().filter(Boolean);
+    const from = parts.map(measure);
     // Register first: the fold it interrupts must not flush a held repaint in between.
     if (owner) deps.toolMotions.set(owner, (deps.toolMotions.get(owner) || 0) + 1);
     prev?.cancel();
@@ -48,36 +60,34 @@ function foldInPlace(li, part, open, apply, settle) {
     // it has shrunk: folded at once, its text vanished and the folded line
     // rode the shrinking box.
     if (open) apply();
-    let motion = null;
-    if (part && !deps.reduceMotion?.matches) {
+    // What only the folded state changes (a chevron, a kept row's verb) goes with the motion.
+    li.classList.toggle("is-folding", !open);
+    let motions = [];
+    if (parts.length && !deps.reduceMotion?.matches) {
       // Rows folded away are skipped by content-visibility and would measure
       // at their placeholder height: draw them for real while it opens.
       if (open) {
-        run.drawn = [...part.querySelectorAll(".chat-step")];
+        run.drawn = parts.flatMap((el) => [...(el === part ? [] : [el]), ...el.querySelectorAll(".chat-step")]);
         run.drawn.forEach((row) => row.style.setProperty("content-visibility", "visible"));
       }
-      part.style.setProperty("display", "block", "important");
-      const end = getComputedStyle(part);
-      const to = open ? { height: part.getBoundingClientRect().height, top: end.marginTop, bottom: end.marginBottom, opacity: "1" }
-        : { height: 0, top: "0px", bottom: "0px", opacity: "0" };
-      run.full = open ? to.height : run.full || from.height;
-      const share = run.full ? Math.min(1, Math.abs(to.height - from.height) / run.full) : 1;
-      part.style.setProperty("overflow", "hidden");
+      const to = parts.map((el) => open ? { ...measure(el), opacity: "1" } : FOLDED);
+      const sum = (sizes) => sizes.reduce((total, size) => total + size.height, 0);
+      run.full = open ? sum(to) : run.full || sum(from);
+      const share = run.full ? Math.min(1, Math.abs(sum(to) - sum(from)) / run.full) : 1;
+      parts.forEach((el) => el.style.setProperty("overflow", "hidden"));
       if (share > 0.02) {
-        motion = part.animate([
-          { height: `${from.height}px`, marginTop: from.top, marginBottom: from.bottom, opacity: from.opacity },
-          { height: `${to.height}px`, marginTop: to.top, marginBottom: to.bottom, opacity: to.opacity },
-        ], { duration: Math.max(60, DURATION * share), easing: EASING });
+        const timing = { duration: Math.max(60, DURATION * share), easing: EASING };
+        motions = parts.map((el, i) => el.animate([keyframe(from[i]), keyframe(to[i])], timing));
       }
     }
     const done = (finished) => {
       run.sizes?.disconnect();
       box?.removeEventListener("wheel", release);
       box?.removeEventListener("touchstart", release);
-      part?.style.removeProperty("overflow");
-      part?.style.removeProperty("display");
+      parts.forEach((el) => el.style.removeProperty("overflow"));
       run.drawn?.forEach((row) => row.style.removeProperty("content-visibility"));
       if (finished) { if (!open) apply(); settle?.(); }
+      li.classList.remove("is-folding");
       if (li._tlFold === run) li._tlFold = null;
       pin();
       if (!owner) return;
@@ -97,15 +107,15 @@ function foldInPlace(li, part, open, apply, settle) {
       }
     };
     run.cancel = () => {
-      if (motion) { motion.onfinish = null; motion.cancel(); }
+      motions.forEach((motion) => { motion.onfinish = null; motion.cancel(); });
       done(false);
     };
     pin();
-    if (!motion) { done(true); return; }
+    if (!motions.length) { done(true); return; }
     // Pinned as the part changes size: after the frame's layout, before paint.
     run.sizes = new ResizeObserver(pin);
-    run.sizes.observe(part);
-    motion.onfinish = () => done(true);
+    parts.forEach((el) => run.sizes.observe(el));
+    motions[0].onfinish = () => done(true);
   }
 
   return { foldInPlace };

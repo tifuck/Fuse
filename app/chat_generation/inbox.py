@@ -47,6 +47,7 @@ _START = re.compile(r'<(task|command_result|monitor_event|monitor_result) id="([
 
 @dataclass
 class Drain:
+    model: str | None = None
     results: list[str] = field(default_factory=list)
     command_ids: list[str] = field(default_factory=list)
     steers: list[dict] = field(default_factory=list)
@@ -64,8 +65,8 @@ def _command_result_ids(envelopes: list[str]) -> list[str]:
 
 
 def drain(store, *, run_id: str, is_child: bool, user_id: int, thread_id, transcript, delivered_local: set[str]) -> Drain:
-    """Peek everything waiting for this run. Non-destructive: delivered_local
-    dedupes within the turn until save_turn_progress acknowledges."""
+    """Apply any child model pick and peek waiting messages. delivered_local
+    dedupes messages within the turn until save_turn_progress acknowledges."""
     out = Drain()
     # Children drain results too: a nested parent must see its own
     # grandchildren's results, not just the root.
@@ -105,7 +106,8 @@ def drain(store, *, run_id: str, is_child: bool, user_id: int, thread_id, transc
     else:
         from ..chat_views import followup_files, followup_text
 
-        items = [item for item in store.take_followup_items(run_id) if followup_text(item) not in delivered_local]
+        pending, out.model = store.child_inbox(run_id, starting_round=True)
+        items = [item for item in pending if followup_text(item) not in delivered_local]
         out.followups = [followup_text(item) for item in items]
         out.followup_files = followup_files(items)
         delivered_local.update(out.followups)

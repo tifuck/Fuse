@@ -44,16 +44,22 @@ function foldInPlace(li, part, open, apply, settle) {
     // under it cannot creep however fast it is clicked.
     const anchor = prev?.anchor?.isConnected ? prev.anchor : box && nextBelow(li, box);
     const run = { anchor, y: prev?.anchor === anchor && anchor ? prev.y : anchor?.getBoundingClientRect().top,
-      gap: prev && !anchor ? prev.gap : box ? box.scrollHeight - box.scrollTop : 0, open, sizes: null, held: true };
+      gap: prev && !anchor ? prev.gap : box ? box.scrollHeight - box.scrollTop : 0, full: prev?.full || 0, open, sizes: null, held: true };
     li._dkFold = run;
     const head = li.querySelector(":scope > .chat-step-main > .chat-step-head") || li;
+    // What is under the row, from where this fold found it.
+    const under = () => run.anchor ? run.anchor.getBoundingClientRect().top - run.y : box.scrollHeight - run.gap - box.scrollTop;
+    // An open that ran out of room above pushed the rest down (pin): its fold
+    // brings that back up as it shrinks, so the line returns to where it was.
+    const drop = !open && !prev && li._dkDrop && Math.abs(li._dkDrop.at - box?.scrollTop) < 1 ? li._dkDrop.px : 0;
+    li._dkDrop = null;
     // Following the bottom already keeps the end where it is; pinning too
     // would fight the follow as new output arrives.
     // A turn gone from the page (another chat opened mid-fold) holds no place.
     const pin = () => {
       if (!box || !run.held || (owner && !owner.isConnected) || (box === deps.thread && deps.stickToBottom)) return;
       if (run.anchor && !run.anchor.isConnected) return;
-      let target = run.anchor ? box.scrollTop + run.anchor.getBoundingClientRect().top - run.y : box.scrollHeight - run.gap;
+      let target = box.scrollTop + under() + (drop ? drop * (1 - part.getBoundingClientRect().height / (from.height || 1)) : 0);
       // The line itself never leaves the top of the view: on a short screen a
       // tall part grows downward once its line reaches the edge.
       if (target > box.scrollTop) {
@@ -70,6 +76,8 @@ function foldInPlace(li, part, open, apply, settle) {
     // it has shrunk: folded at once, its text vanished and the folded line
     // rode the shrinking box.
     if (open) apply();
+    // What only the folded state changes (a chevron, a label) goes with the motion.
+    li.classList.toggle("is-folding", !open);
     let motion = null;
     if (part && !deps.reduceMotion?.matches) {
       // Rows that were folded away are skipped by content-visibility and
@@ -83,12 +91,13 @@ function foldInPlace(li, part, open, apply, settle) {
       const end = getComputedStyle(part);
       const to = open ? { height: part.getBoundingClientRect().height, top: end.marginTop, bottom: end.marginBottom, opacity: "1" }
         : { height: 0, top: "0px", bottom: "0px", opacity: "0" };
+      run.full ||= Math.max(to.height, from.height);
       part.style.setProperty("overflow", "hidden");
       // A folding part stays drawn until it has shrunk away.
       motion = part.animate([
         { height: `${from.height}px`, marginTop: from.top, marginBottom: from.bottom, opacity: from.opacity },
         { height: `${to.height}px`, marginTop: to.top, marginBottom: to.bottom, opacity: to.opacity },
-      ], { duration: prev ? Math.max(80, DURATION * Math.abs(to.height - from.height) / (Math.max(to.height, from.height) || 1)) : DURATION, easing: EASING });
+      ], { duration: prev ? Math.max(80, DURATION * Math.min(1, Math.abs(to.height - from.height) / (run.full || 1))) : DURATION, easing: EASING });
     }
     const done = (finished) => {
       run.sizes?.disconnect();
@@ -97,8 +106,10 @@ function foldInPlace(li, part, open, apply, settle) {
       part?.style.removeProperty("overflow");
       run.drawn?.forEach((row) => row.style.removeProperty("content-visibility"));
       if (finished) { if (!open) apply(); settle?.(); }
+      li.classList.remove("is-folding");
       if (li._dkFold === run) li._dkFold = null;
       pin();
+      if (finished && open && box && run.held && under() > 1) li._dkDrop = { px: under(), at: box.scrollTop };
       if (!owner) return;
       const n = (deps.toolMotions.get(owner) || 1) - 1;
       if (n) { deps.toolMotions.set(owner, n); return; }

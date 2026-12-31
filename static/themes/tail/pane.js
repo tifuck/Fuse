@@ -184,7 +184,8 @@ export function create(deps) {
     if (view !== "terminal" && terminalOpen()) setTerminal(false);
   }
 
-  function hide() {
+  // closed: the call whose own row closed it; its body slides away with the pane too.
+  function hide(closed = null) {
     const view = shown();
     if (!view) return;
     delete root.dataset.tailPane;
@@ -194,6 +195,10 @@ export function create(deps) {
     if (terminalOpen()) setTerminal(false);
     // An open call's body stays over the pane until it has slid away.
     const calls = paneCalls();
+    if (closed) {
+      closed.querySelector(":scope > .chat-step-main .chat-console-hang")?.classList.add("is-expanded");
+      calls.push(closed);
+    }
     const ms = view === "output" && calls.length ? paneMs() : 0;
     if (!ms) { calls.forEach(closeCall); return; }
     root.dataset.tailClosing = view;
@@ -297,7 +302,7 @@ export function create(deps) {
       current = li.dataset.step;
       keepOne();
       if (shown() !== "output") show("output", !shown());
-    } else if (shown() === "output" && byCall && !shownCalls().length) hide();
+    } else if (shown() === "output" && byCall && !shownCalls().length) hide(li);
   });
 
   document.addEventListener("keydown", (event) => {

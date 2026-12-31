@@ -492,6 +492,9 @@ async def admin_users_delete(request: Request, user_id: int):
         await terminal.close_where(user_id, "account_deleted")
     except Exception:
         logger.exception("terminal close on account delete failed")
+    from . import call
+
+    await call.close_user(user_id)
     try:
         from .. import agent_hub
 

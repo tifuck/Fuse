@@ -59,7 +59,7 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
     transition: transform var(--dur-2) var(--ease-snap);
   }
   & .chat-step.is-console-group > .chat-step-main > .chat-step-head .chat-step-label > .dk-row-chev svg { width: 12px; height: 12px; }
-  & .chat-step.is-console-group.is-console-expanded > .chat-step-main > .chat-step-head .dk-row-chev { transform: rotate(90deg); }
+  & .chat-step.is-console-group.is-console-expanded:not(.is-folding) > .chat-step-main > .chat-step-head .dk-row-chev { transform: rotate(90deg); }
   & .dk-steps { overflow: hidden; text-overflow: ellipsis; }
   & .chat-step.is-console-group :is(.dk-diffstat, .dk-tallies) { margin-left: 0; padding-left: 0; }
   @media (prefers-reduced-motion: reduce) { & .chat-step.is-console-group .dk-row-chev { transition: none; } }
@@ -132,8 +132,8 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   --dk-tray-bg: color-mix(in srgb, var(--dk-comp) var(--dk-card-a), var(--dk-canvas));
   --dk-tray-line: var(--dk-comp-line);
   & .chat-dock { --ask-r: 12px; --ask-bg: var(--dk-tray-bg); --ask-edge: var(--dk-tray-line); }
-  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-queue) { box-sizing: border-box; align-self: stretch; width: auto; max-width: none; margin: 0 calc(-1 * var(--dk-card-out, 0px)); }
-  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-queue),
+  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-call-bar, .chat-queue) { box-sizing: border-box; align-self: stretch; width: auto; max-width: none; margin: 0 calc(-1 * var(--dk-card-out, 0px)); }
+  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-call-bar, .chat-queue),
   & .chat-dock > .chat-perm-queue .chat-ask {
     border: 1px solid var(--dk-tray-line);
     border-bottom: 0;
@@ -145,26 +145,27 @@ html[data-chat-view="desktop"] body.is-chat .chat[data-view="desktop"] {
   }
   /* A tray under another is its next section; the composer under any of
      them is the card's foot. */
-  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-queue):not([hidden]) ~ :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-queue),
-  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-queue):not([hidden]) ~ .chat-perm-queue .chat-ask,
-  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-queue):not([hidden]) ~ .dk-box::before { border-top-left-radius: 0; border-top-right-radius: 0; }
+  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-call-bar, .chat-queue):not([hidden]) ~ :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-call-bar, .chat-queue),
+  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-call-bar, .chat-queue):not([hidden]) ~ .chat-perm-queue .chat-ask,
+  & .chat-dock > :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-call-bar, .chat-queue):not([hidden]) ~ .dk-box::before { border-top-left-radius: 0; border-top-right-radius: 0; }
   /* The machine's stats strip sits between them and the composer: then what
      is above it stands on its own. */
-  & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])) > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation),
+  & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])) > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-call-bar),
   & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])) > .chat-perm-queue .chat-ask { border-bottom: 1px solid var(--dk-tray-line); border-radius: 12px; }
   & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])):not(:has(> .chat-queue:not([hidden]))) > .dk-box::before { border-radius: 12px; }
 
   /* Dictation is a tray row (dictation.css lays it out). */
   & .chat-dock > .dictation { height: 40px; animation: none; }
+  & .chat-dock > .chat-call-bar { font: 500 0.8125rem/1.4 var(--sans); padding: 2px 4px; }
   /* A phone: a tray takes the stats strip's place while it is open, so it
      stays the composer's card continued upward instead of a second bar (and
      no gap opens between them while the chat is read back). */
   @media (max-width: 800px) {
     & .chat-dock > .dictation { height: 44px; }
-    & .chat-dock:has(> :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation):not([hidden])) > .dk-stats-strip { display: none; }
-    & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])) > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation):not([hidden]),
+    & .chat-dock:has(> :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-call-bar):not([hidden])) > .dk-stats-strip { display: none; }
+    & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])) > :is(.chat-slash, .chat-rewind, .chat-context-alert, .dk-wallpicker, .dictation, .chat-call-bar):not([hidden]),
     & .chat-dock:has(> .dk-stats-strip > .chat-host-stats:not([hidden])) > .chat-perm-queue:not([hidden]) .chat-ask { border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-    & .chat-dock:has(> :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation):not([hidden])):has(> .dk-stats-strip > .chat-host-stats:not([hidden])) > .dk-box::before { border-top-left-radius: 0; border-top-right-radius: 0; }
+    & .chat-dock:has(> :is(.chat-slash, .chat-rewind, .chat-context-alert, .chat-perm-queue, .dk-wallpicker, .dictation, .chat-call-bar):not([hidden])):has(> .dk-stats-strip > .chat-host-stats:not([hidden])) > .dk-box::before { border-top-left-radius: 0; border-top-right-radius: 0; }
   }
 
   /* One primary button: the send button's own ink on light. */

@@ -1,0 +1,68 @@
+/* Call controls stay in the dock. The waveform takes only a normal tool
+   slot, including while the adjacent Send button is Stop. */
+html[data-chat-view] body.is-chat .chat[data-view] .chat-dock {
+  & :is([data-chat-call], [data-call-bar], [data-call-caption])[hidden] { display: none !important; }
+  & [data-chat-call] { cursor: pointer; touch-action: manipulation; }
+  & [data-chat-call].is-calling { color: var(--brass); }
+  & [data-chat-mic]:disabled { opacity: 0.35; cursor: default; }
+  & .chat-call-bar {
+    position: relative;
+    z-index: 6;
+    align-self: flex-end;
+    max-width: 100%;
+    margin: 0 0 5px auto;
+    width: fit-content;
+    color: var(--dk-soft, var(--mute));
+    background: var(--ink);
+    font: 500 0.75rem/1.4 var(--mono);
+  }
+  & [data-call-caption] {
+    max-width: min(100%, 48rem);
+    padding: 6px 10px 0;
+    font: 0.8125rem/1.4 var(--sans);
+    overflow-wrap: anywhere;
+    color: var(--dk-text, var(--mist));
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  & .chat-call-row { display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; }
+  & [data-call-status] { margin: 0 auto 0 5px; padding-right: 10px; }
+  & .chat-call-row button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--dk-ctl-r, 4px);
+    color: inherit;
+    background: none;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  & .chat-call-row button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+  & .chat-call-row [data-call-cc][aria-pressed="true"] { color: var(--brass); }
+  & .chat-call-row [data-call-end] { color: var(--fault); background: color-mix(in srgb, currentColor 10%, transparent); }
+  & .chat-call-row [data-call-end]:hover { background: color-mix(in srgb, currentColor 20%, transparent); }
+  & [data-state="paused"] [data-call-pause] path:first-child,
+  & [data-call-bar]:not([data-state="paused"]) [data-call-pause] path:last-child { display: none; }
+  & .chat-call-wave { display: flex; gap: 2px; align-items: center; color: var(--brass); }
+  & .chat-call-wave i { width: 2px; height: 5px; border-radius: 2px; background: currentColor; }
+  & .chat-call-wave i:nth-child(even) { height: 10px; }
+  & .chat-call-wave i:nth-child(3) { height: 14px; }
+  & [data-state="paused"] .chat-call-wave { color: inherit; opacity: 0.6; }
+  @media (prefers-reduced-motion: no-preference) {
+    & [data-state="listening"] .chat-call-wave { animation: call-breathe 2s ease-in-out infinite alternate; }
+    & [data-state="speaking"] .chat-call-wave i { animation: call-wave 400ms ease-in-out infinite alternate; }
+    & [data-state="speaking"] .chat-call-wave i:nth-child(even) { animation-delay: -250ms; }
+    & [data-state="speaking"] .chat-call-wave i:nth-child(3) { animation-delay: -100ms; }
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    & .chat-call-row button { width: 40px; height: 40px; }
+    & .chat-call-row { gap: 2px; }
+  }
+}
+@keyframes call-breathe { to { opacity: 0.55; } }
+@keyframes call-wave { to { transform: scaleY(0.35); } }

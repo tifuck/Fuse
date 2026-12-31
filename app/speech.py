@@ -1,7 +1,8 @@
 """Site-wide speech to text: one OpenAI-compatible /v1/audio/transcriptions
 server (Speaches, whisper.cpp's server, OpenAI, ...) shared by every user.
 
-Nothing here runs unless SPEECH_ENABLED is set. The admin then points it at
+Dictation needs SPEECH_ENABLED, call mode (app/call_session.py) CALL_ENABLED;
+nothing here runs with both off. The admin then points it at
 the server on /admin/sources#speech; that row is a `sources` row of type
 "speech", which the model router ignores, and its key is an encrypted
 `credentials` row like llama's. Audio is forwarded and never stored."""
@@ -39,11 +40,14 @@ def ensure_source() -> int:
     return site_services.ensure(TYPE, NAME)
 
 
-def _config() -> dict | None:
-    """The live backend, or None while speech is off or not set up."""
-    if not settings.speech_enabled:
-        return None
+def backend() -> dict | None:
+    """The live backend, or None while it is off or not set up."""
     return site_services.live(TYPE, tested=False)
+
+
+def _config() -> dict | None:
+    """The backend for dictation, which has a site switch of its own."""
+    return backend() if settings.speech_enabled else None
 
 
 def available() -> bool:
@@ -107,8 +111,10 @@ async def _post(cfg: dict, key: str, audio: bytes) -> str:
         raise SpeechError("speech server returned no JSON text") from None
 
 
-async def transcribe(audio: bytes) -> str:
-    cfg = await asyncio.to_thread(_config)
+async def transcribe(audio: bytes, cfg: dict | None = None) -> str:
+    """cfg: a backend() a call already holds; dictation's by default."""
+    if cfg is None:
+        cfg = await asyncio.to_thread(_config)
     if cfg is None:
         raise SpeechError("speech to text is off")
     return await _post(cfg, cfg["key"], audio)

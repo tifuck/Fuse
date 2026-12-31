@@ -43,7 +43,11 @@ function renderAssistant(msg, live) {
       if (activityEl.classList.contains("is-waiting") || activityEl.classList.contains("is-bare")) return;
       const open = activityEl._tlFold ? !activityEl._tlFold.open : !activityEl.classList.contains("is-open");
       deps.disclosureFollow(activityEl, open);
-      deps.foldInPlace(activityEl, activityEl.querySelector(":scope > .chat-activity-panel"), open, () => activityEl.classList.toggle("is-open", open));
+      // A settled burst folds around its failed calls, whose rows stay (tail.css).
+      const panel = activityEl.querySelector(":scope > .chat-activity-panel");
+      const rows = activityEl.classList.contains("tail-live") ? [] : [...panel.querySelectorAll(":scope > .chat-activity-panel-inner > .chat-timeline > li")];
+      const folds = rows.filter((row) => !row.matches(".is-console-call.is-error:not(.is-not-run)"));
+      deps.foldInPlace(activityEl, folds.length < rows.length ? folds : panel, open, () => activityEl.classList.toggle("is-open", open));
       summaryBtn.setAttribute("aria-expanded", String(open));
       (msg.stepOpen ||= {})[activityEl.dataset.burst] = open;
       deps.saveDisclosures(msg);
@@ -173,7 +177,7 @@ function renderAssistant(msg, live) {
         : isThink
         ? ((li.dataset.thinkMode !== "expanded"))
         : isConsoleCall
-          ? !hang?.classList.contains("is-expanded")
+          ? !li.classList.contains("is-console-expanded")
           : isConsoleGroup
             ? !li.classList.contains("is-console-expanded")
             : !reveal.classList.contains("is-open");

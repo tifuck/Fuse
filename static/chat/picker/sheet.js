@@ -3,6 +3,7 @@ import { S } from '../state.js';
 import { sep } from '../core.js';
 import { renderPool } from '../poolbadge.js';
 import { shortModelName } from './list.js';
+import { agentLive } from '../agents/live.js';
 
 const PICKER_CHEV =
   '<svg class="chat-picker-chev" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -15,7 +16,7 @@ const HINT_MIN_HELD_MS = 500;
 const toneOf = (fault) => (fault === "warn" ? "warn" : fault ? "err" : "idle");
 
 export function createSheet(ctx) {
-  const { composer, context, list, overlays, perms, sidebar } = ctx;
+  const { composer, context, list, net, overlays, perms, sidebar } = ctx;
   // Chat notices are the site's toasts (fuseUI.toast in app.js), keyed
   // "chat:<key>". key -> { ctrl, text, mode: "hint" | "hold" | "pin", at }.
   const toasts = new Map();
@@ -131,17 +132,47 @@ export function createSheet(ctx) {
     }
   }
 
-    // While a subagent is on screen the button names the model that subagent
-    // runs on, read-only: a child's model is fixed when it is spawned.
+    // Never fall through to the chat picker while the child snapshot is loading.
     function agentModel() {
     if (!S.agentsOpen || !S.agentViewId) return null;
     const row = S.agentRun || S.agentsRows.find((item) => String(item.id) === S.agentViewId);
-    const id = String(row?.model || "");
-    if (!id) return null;
-    return { model: S.modelsById.get(id) || { id, name: id, type: "" }, effort: String(row.reasoning_effort || "") };
+    const current = row?.model || "";
+    const pending = row?.next_model || "";
+    const id = pending || current;
+    return {
+      run: S.agentViewId, generation: row?.delivery_generation || "", current, pending,
+      model: S.modelsById.get(id) || { id, name: id || "Loading…", type: "" },
+      effort: pending ? "" : row?.reasoning_effort || "",
+      editable: Boolean(current && agentLive(row.status) && !row.cancel_requested && !row.restarted),
+    };
   }
 
-    const agentPickerKey = (agent) => agent ? agent.model.id + "\n" + agent.effort : "";
+    const agentPickerKey = (a) => a ? JSON.stringify([a.run, a.generation, a.current, a.pending, a.effort, a.editable]) : "";
+    const saving = new Set();
+
+    async function chooseModel(id, dismiss = false) {
+    const agent = agentModel();
+    if (!S.pickerOpen || agentPickerKey(agent) !== S.pickerHost.dataset.agentModel) return;
+    if (!agent) return list.selectModel(id, dismiss || id === S.modelId);
+    if (!agent.editable || saving.has(agent.run) || (id !== agent.current && !S.modelsById.has(id))) return;
+    closePicker();
+    const btn = S.pickerHost.querySelector(".chat-picker-btn");
+    btn?.focus({ preventScroll: true });
+    if (id === agent.model.id) return;
+    saving.add(agent.run);
+    btn?.setAttribute("aria-busy", "true");
+    try {
+      await net.api("/chat/runs/" + encodeURIComponent(agent.run) + "/model", {
+        method: "PUT", body: JSON.stringify({ model: id, expected: agent.model.id, generation: agent.generation }),
+      });
+    } catch (error) {
+      setHint(error.message || "Could not change the subagent model.", true);
+    } finally {
+      saving.delete(agent.run);
+      btn?.removeAttribute("aria-busy");
+      if (S.agentViewId === agent.run) ctx.pollAgentView();
+    }
+  }
 
     // A subagent snapshot can bring a model or effort the button lacks.
     function syncAgentPicker() {
@@ -151,21 +182,14 @@ export function createSheet(ctx) {
     function openPicker() {
     if (!S.allModels.length) return;
     const agent = agentModel();
-    if (agent) {
-      setHint(`This subagent runs on ${agent.model.name}, set when it was spawned. Go back to the main agent to change the chat's model.`);
-      return;
-    }
+    if (agent && (!agent.editable || saving.has(agent.run))) return;
     perms.setPermsOpen(false);
     S.pickerOpen = true;
     overlays.overlayPush("picker");
     S.pickerFilter = "";
-    S.pickerPinId = S.modelId;
-    const items = list.filteredModels();
+    S.pickerPinId = agent ? agent.model.id : S.modelId;
     // With no model chosen nothing is highlighted, so a second Enter picks nothing.
-    S.pickerIndex = S.modelId ? Math.max(
-      0,
-      items.findIndex((model) => model.id === S.modelId)
-    ) : -1;
+    S.pickerIndex = list.filteredModels().findIndex((model) => model.id === S.pickerPinId);
     const btn = S.pickerHost.querySelector(".chat-picker-btn");
     const search = S.pickerMenuEl && S.pickerMenuEl.querySelector(".chat-picker-search");
     if (S.pickerMenuEl) S.pickerMenuEl.hidden = false;
@@ -205,9 +229,10 @@ export function createSheet(ctx) {
     function renderPickerButton() {
     renderPool();
     const agent = agentModel();
-    if (S.pickerOpen && (agent || !S.allModels.length)) closePicker();
+    if (S.pickerOpen && (agentPickerKey(agent) !== S.pickerHost.dataset.agentModel || !S.allModels.length)) closePicker();
     const model = agent ? agent.model : context.currentModel();
     S.pickerHost.dataset.agentModel = agentPickerKey(agent);
+    const refocus = agent && S.pickerHost.querySelector(".chat-picker-btn") === document.activeElement;
     const focused = S.pickerMenuEl?.contains(document.activeElement) ? document.activeElement : null;
     S.pickerHost.innerHTML = "";
     // On mobile the sheet lives on the chat root, outside pickerHost; drop it
@@ -228,9 +253,11 @@ export function createSheet(ctx) {
     if (model) {
       const effort = agent ? agent.effort : list.currentEffort();
       const think = agent && !effort ? "" : list.effortLabel(effort, model);
-      btn.innerHTML = `${sidebar.providerLogo(model.type)}<span></span><small></small>${agent ? "" : PICKER_CHEV}`;
-      btn.querySelector("span").textContent = model.name;
-      btn.querySelector("span").dataset.short = shortModelName(model.name);
+      btn.disabled = Boolean(agent && (!agent.editable || !S.allModels.length));
+      const prefix = agent?.pending ? "Next: " : "";
+      btn.innerHTML = `${sidebar.providerLogo(model.type)}<span></span><small></small>${btn.disabled ? "" : PICKER_CHEV}`;
+      btn.querySelector("span").textContent = prefix + model.name;
+      btn.querySelector("span").dataset.short = prefix + shortModelName(model.name);
       btn.querySelector("small").textContent = think;
       list.paintEffort(btn.querySelector("small"), effort, model);
       btn.title = (agent ? "Subagent model: " : "") + (think ? model.id + sep() + think : model.id);
@@ -240,7 +267,9 @@ export function createSheet(ctx) {
       btn.innerHTML = `<span data-short="Choose model">Choose model</span>${PICKER_CHEV}`;
       btn.title = "Choose a model before sending";
     }
-    if (agent) btn.setAttribute("aria-haspopup", "false");
+    if (agent?.pending) btn.title = `Running on ${agent.current}. Next step: ${model.id}`;
+    if (agent) btn.setAttribute("aria-label", btn.title);
+    if (btn.disabled) btn.setAttribute("aria-haspopup", "false");
     btn.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -248,7 +277,8 @@ export function createSheet(ctx) {
       else openPicker();
     });
     S.pickerHost.appendChild(btn);
-    S.pickerMenuEl = renderPickerSheet();
+    if (refocus) btn.focus({ preventScroll: true });
+    S.pickerMenuEl = renderPickerSheet(agent);
     if (S.pickerSheetQuery.matches) {
       // A fixed sheet cannot live here: transformed/backdrop-filtered composer
       // ancestors (glass dock) would turn it into a contained, clipped box.
@@ -267,17 +297,30 @@ export function createSheet(ctx) {
     }
   }
 
-    function renderPickerSheet() {
+    function renderPickerSheet(agent) {
     const menu = document.createElement("div");
     menu.className = "chat-picker-menu" + (S.pickerSheetQuery.matches ? " is-sheet" : "");
     menu.setAttribute("role", "dialog");
-    menu.setAttribute("aria-label", "Model picker");
+    menu.setAttribute("aria-label", agent ? "Subagent model" : "Model picker");
     menu.tabIndex = -1;
     menu.innerHTML =
-      '<div class="chat-picker-head"><p>' + (S.modelId ? "Model" : "Choose a model") + '</p><button type="button" class="chat-menu-close chat-picker-done" data-picker-close aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>' +
+      '<div class="chat-picker-head"><p>' + (agent ? "Subagent model" : S.modelId ? "Model" : "Choose a model") + '</p><button type="button" class="chat-menu-close chat-picker-done" data-picker-close aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>' +
       '<div class="chat-picker-searchrow"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.4 10.4L13.8 13.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input type="search" class="chat-picker-search" placeholder="Search models" aria-label="Search models" aria-controls="chat-picker-list" aria-autocomplete="list"><kbd class="chat-picker-kbd" aria-hidden="true">esc</kbd></div>' +
       '<div class="chat-picker-list" id="chat-picker-list" role="listbox" aria-label="Models"></div>' +
       '<div class="chat-picker-thinking-host"></div>';
+    if (agent) {
+      const footer = menu.querySelector(".chat-picker-thinking-host");
+      if (agent.pending) {
+        const keep = document.createElement("button");
+        keep.type = "button";
+        keep.className = "chat-picker-empty";
+        keep.textContent = "Cancel switch · Keep " + (S.modelsById.get(agent.current)?.name || agent.current);
+        keep.addEventListener("click", () => chooseModel(agent.current));
+        footer.appendChild(keep);
+      } else {
+        footer.innerHTML = '<p class="chat-picker-empty">Switches at this subagent’s next step.</p>';
+      }
+    }
     overlays.attachSheetSwipe(menu, ".chat-picker-head", () => menu.classList.contains("is-sheet"), closePicker);
     const search = menu.querySelector(".chat-picker-search");
     search.addEventListener("input", () => {
@@ -297,7 +340,7 @@ export function createSheet(ctx) {
         list.renderPickerList({ activeOnly: true });
       } else if (event.key === "Enter") {
         event.preventDefault();
-        if (items[S.pickerIndex]) list.selectModel(items[S.pickerIndex].id, true);
+        if (items[S.pickerIndex]) chooseModel(items[S.pickerIndex].id, true);
       } else if (event.key === "Escape") {
         event.preventDefault();
         closePicker();
@@ -327,7 +370,7 @@ export function createSheet(ctx) {
       const target = event.target.closest("button[data-id]");
       if (target) {
         const id = target.getAttribute("data-id");
-        list.selectModel(id, id === S.modelId);
+        chooseModel(id);
       }
     });
     menu.addEventListener("input", (event) => {

@@ -177,6 +177,7 @@ export function createPersist(ctx) {
   }
 
     function setThreadUrl(id, { stay = false } = {}) {
+    ctx.onThreadChange?.(id);
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("t", String(id));
     else url.searchParams.delete("t");

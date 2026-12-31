@@ -712,7 +712,7 @@ def save_child_meter(run_id, meter):
             return
         agent = req.get("agent") if isinstance(req.get("agent"), dict) else {}
         generation = str(agent.get("delivery_generation") or "")
-        if meter.get("generation", "") != generation:
+        if meter.get("generation", "") != generation or meter.get("model") != req.get("model"):
             return
         agent["meter"] = {
             "generation": generation,

@@ -91,6 +91,7 @@ export function create(deps) {
       : row.status === "completed" ? firstLine(row.summary) || done || "Done"
         : row.status === "failed" ? "Failed" : done ? `Stopped · ${done}` : "Stopped";
     const kind = KINDS[row.subagent_type] || (row.subagent_type ? row.subagent_type[0].toUpperCase() + row.subagent_type.slice(1) : "General");
+    const model = deps.agentModelParts(row);
     const depth = opts.tree ? opts.tree.ancestors.length : 0;
     const title = [
       row.description || "Subagent",
@@ -129,7 +130,9 @@ export function create(deps) {
       `<button type="button" class="chat-agents-pick" data-agent-id="${id}" title="${deps.escapeHtml(title)}">` +
       `<span class="dk-ar-st"><span class="chat-agents-dot" aria-hidden="true">${mark}</span></span>` +
       `<span class="dk-ar-main"><span class="chat-agents-name">${depth ? '<span class="dk-sub-of" aria-hidden="true">↳</span>' : ""}${deps.escapeHtml(row.description || "Subagent")}</span>` +
-      `<span class="chat-agents-meta"><span class="dk-kind">${deps.escapeHtml(kind)}</span>${sub}</span></span>` +
+      `<span class="chat-agents-meta"><span class="dk-kind">${deps.escapeHtml(kind)}</span>${sub}` +
+      (model ? `<span class="chat-agents-model">${model.provider ? `<span class="chat-agents-provider">${deps.escapeHtml(model.provider)}</span>` : ""}${deps.escapeHtml(model.name)}</span>` : "") +
+      "</span></span>" +
       `<span class="dk-ar-ctx">${ratio != null ? `<b>${ratio}%</b><i class="dk-meter${ratio >= 70 ? " is-high" : ""}"><i style="width:${ratio}%"></i></i>` : "<b>—</b>"}</span>` +
       `<span class="chat-agents-time">${dur != null ? deps.formatActivityClock(dur) : "—"}</span>` +
       "</button>" +
