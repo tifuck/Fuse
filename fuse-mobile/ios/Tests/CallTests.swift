@@ -80,6 +80,15 @@ final class CallTests: XCTestCase {
         XCTAssertEqual(events.last?["state"] as? String, "listening")
     }
 
+    func testMicrophoneLevelStopsWhileSpeaking() {
+        let half = Data([0, 64, 0, 192]) // 16384, -16384
+        sound.frame?(half)
+        XCTAssertEqual(events.last?["value"] as? Double, 0.5)
+        socket.phrase(1)
+        sound.frame?(half)
+        XCTAssertEqual(events.last?["state"] as? String, "speaking")
+    }
+
     func testInterruptDropsQueueAndLateCompletion() {
         socket.phrase(1)
         socket.phrase(2)

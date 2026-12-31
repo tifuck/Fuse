@@ -80,14 +80,23 @@ def test_a_clear_direction_becomes_one_instruction(said, frames, events):
 def test_an_ungrounded_or_malformed_instruction_is_asked_about_not_sent(frames):
     with fake_provider(frames):
         [(kind, said)] = _collect("Would you use blue?")
-    assert kind == "say" and "didn't pass anything on" in said
+    assert kind == "say" and "What should I tell" in said
 
 
-def test_a_question_before_the_call_waits_for_its_answer():
+def test_an_offer_beside_the_call_still_sends():
     with fake_provider([_delta(content="Shall I pass that on?"), *_tell()]):
-        assert _collect("Would you use blue?") == [("say", "Shall I pass that on?"), ("say", "I haven't passed it on yet.")]
-    with fake_provider([_delta(content="Got it. Would you like anything else?"), *_tell()]):
         assert _collect("Use blue.")[-1] == ("steer", "Use blue.")
+
+
+def test_a_report_speaks_the_result_and_can_hand_nothing_over():
+    async def run():
+        return [item async for item in call_brain.respond({"id": 13}, "chosen", {}, [], "", report=True)]
+
+    with fake_provider(text_frames("I've added it. All tests pass.")) as provider:
+        assert asyncio.run(run()) == [("say", "I've added it."), ("say", "All tests pass.")]
+        assert "tools" not in provider.bodies[0]
+    with fake_provider([_delta(content="Done."), *_tell()]):
+        assert asyncio.run(run()) == [("say", "Done.")]
 
 
 def test_a_confirmation_that_ends_in_a_question_still_sends():
@@ -116,7 +125,7 @@ def test_a_line_break_before_the_call_does_not_lose_it():
 def test_a_claim_without_the_call_is_corrected_aloud():
     for claim in ("I've passed that along.", "Queued it up. It starts next.", "Sure, I'll have the agent do that."):
         with fake_provider(text_frames(claim)):
-            assert "nothing has gone to the agent" in _collect("Use blue.")[-1][1]
+            assert "hasn't gone to the agent" in _collect("Use blue.")[-1][1]
     for plain in ("I'd tell it to finish first.", "I'll tell you what I see."):
         with fake_provider(text_frames(plain)):
             assert _collect("What would you do?") == [("say", plain)]

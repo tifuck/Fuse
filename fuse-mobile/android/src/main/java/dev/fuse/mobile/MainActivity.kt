@@ -170,7 +170,11 @@ class MainActivity : Activity() {
     }
 
     private fun handle(server: String, data: JSONObject, reply: JavaScriptReplyProxy) {
-        fun emit(message: JSONObject) { runCatching { reply.postMessage(message.toString()) } }
+        fun emit(message: JSONObject) {
+            // The meter is only worth waking the page for while it can be seen.
+            if (message.optString("type") == "level" && !inForeground) return
+            runCatching { reply.postMessage(message.toString()) }
+        }
         val command = data.optString("type")
         if (command == "end") {
             if (resumeStart != null) emit(event("ended"))

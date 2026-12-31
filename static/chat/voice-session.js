@@ -46,7 +46,7 @@ function nativeCall(post, emit) {
   function receive({ detail }) {
     if (detail?.type === "ended") finish();
     else if (detail?.type === "error") finish(detail);
-    else if (["state", "caption", "notice", "ready", "bound"].includes(detail?.type)) emit(detail);
+    else if (["state", "caption", "notice", "ready", "bound", "level"].includes(detail?.type)) emit(detail);
   }
   function send(msg) {
     try { post(msg); }
@@ -63,7 +63,7 @@ function nativeCall(post, emit) {
 }
 
 function browserCall(emit) {
-  let settings, ctx, stream, capture, socket;
+  let settings, ctx, stream, capture, socket, output;
   let ended = false, ready = false, paused = false, resuming = false;
   let state = "connecting", shown = "connecting";
   let timer = 0, retries = 0, blocked = 0;
@@ -144,7 +144,24 @@ function browserCall(emit) {
     catch (_) { lost(); }
   }
 
+  // How loud the one talking is, 0 to 1: the call itself while it speaks, else
+  // the microphone. Microphone frames are the clock (every 20 ms).
+  let odd = false;
+  function meter(pcm) {
+    odd = !odd;
+    if (odd) return;
+    let samples = pcm, scale = 32768;
+    if (playing) {
+      output.getFloatTimeDomainData(samples = output.buffer);
+      scale = 1;
+    }
+    let sum = 0;
+    for (const sample of samples) sum += sample * sample;
+    emit({ type: "level", value: Math.sqrt(sum / samples.length) / scale });
+  }
+
   function frame({ data }) {
+    if (ready && !paused) meter(data);
     if (!ready || paused || socket?.readyState !== 1 || ctx.state !== "running") return;
     // Drop, never queue or replay, if half a second of PCM is already waiting.
     if (socket.bufferedAmount > 16000) {
@@ -166,7 +183,7 @@ function browserCall(emit) {
       if (queue[0] !== item) return;
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(ctx.destination);
+      source.connect(output);
       source.onended = () => {
         if (queue[0] !== item) return;
         source.disconnect();
@@ -277,6 +294,10 @@ function browserCall(emit) {
       settings = { ...msg, call_id: window.crypto.randomUUID() };
       // Unlock output in the tap, before the microphone permission prompt.
       ctx = new window.AudioContext();
+      output = ctx.createAnalyser();
+      output.fftSize = 1024;
+      output.buffer = new Float32Array(1024);
+      output.connect(ctx.destination);
       if (ctx.state !== "running") ctx.resume().catch(() => finish("Could not start call audio."));
       stream = await media.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },

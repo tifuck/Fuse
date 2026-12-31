@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { S } = require('../../static/chat/state.js');
-const { createCall } = require('../../static/chat/voice.js');
+const { barHeight, createCall } = require('../../static/chat/voice.js');
 
 function setup(overrides = {}) {
   Object.assign(S, {
@@ -92,6 +92,12 @@ test('a message typed in the blank chat keeps the call, another chat ends it and
   await call.start();
   call.threadChanged('older');
   assert.equal(call.active, false);
+});
+
+test('a bar is flat in silence, moves with quiet speech and never outgrows its slot', () => {
+  assert.equal(barHeight(0), 0);
+  assert.ok(barHeight(0.02) > 0.3 && barHeight(0.02) < barHeight(0.1));
+  assert.equal(barHeight(1), 1);
 });
 
 test('a dead voice shows its captions', async () => {

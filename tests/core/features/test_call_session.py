@@ -49,8 +49,8 @@ def world(monkeypatch):
             w.spoken.append(text)
         return b"mp3:" + text.encode(), "audio/mpeg"
 
-    async def respond(user, model, context, history, text):
-        w.asked.append((text, [dict(m) for m in history]))
+    async def respond(user, model, context, history, text, *, report=False):
+        w.asked.append(("REPORT" if report else text, [dict(m) for m in history]))
         for step in w.script.pop(0):
             if isinstance(step, asyncio.Event):
                 await step.wait()
@@ -412,10 +412,11 @@ def test_hang_up_by_voice_ends_the_call_without_asking_the_model(world):
     run(body)
 
 
-def test_the_agent_finishing_is_said_once(world, monkeypatch):
+def test_the_agents_result_is_told_once_when_it_finishes(world, monkeypatch):
     monkeypatch.setattr(call_session, "WATCH_SECONDS", 0.001)
 
     async def body(c):
+        world.script += [[("say", "Forty gigs free.")]]
         watching = asyncio.create_task(c.call.watch())
         world.now["root_id"] = None
         await c.hear(1)
@@ -423,7 +424,48 @@ def test_the_agent_finishing_is_said_once(world, monkeypatch):
         for _ in range(20):
             await asyncio.sleep(0.001)
         watching.cancel()
-        assert len(world.spoken) == 1 and c.memory.history == []
+        assert world.spoken == ["Forty gigs free."] and [a[0] for a in world.asked] == ["REPORT"]
+        assert c.memory.history[-1]["content"] == "Forty gigs free."
+    run(body)
+
+
+def test_work_handed_over_and_done_between_two_looks_is_still_told(world, monkeypatch):
+    monkeypatch.setattr(call_session, "WATCH_SECONDS", 0.001)
+
+    async def body(c):
+        world.now["root_id"] = None
+        c.call._working = False
+        world.out = {"thread_id": "T1", "status": "sent"}
+        world.script += [[("queue", "Check the disks.")], [RuntimeError("down")]]
+        await c.say("How much disk is free?", world)
+        await c.hear(1)
+        await c.idle()
+        watching = asyncio.create_task(c.call.watch())
+        await c.hear(2)
+        await c.idle()
+        watching.cancel()
+        assert world.spoken == [call_session.RECEIPTS["sent"], "The agent is done."]
+    run(body)
+
+
+@pytest.mark.parametrize("text,voiced,asked,noise", [
+    ("", 900, False, True), ("...", 900, False, True), ("Um.", 900, False, True), ("Uh, um...", 900, True, True), ("Hmm.", 900, True, True),
+    ("F.", 900, False, True), ("a b", 900, False, True), ("Yeah.", 160, False, True), ("Mm-hmm.", 900, False, True),
+    ("Mm-hmm.", 900, True, False), ("B.", 900, True, False), ("Yeah.", 160, True, False),  # an answer to a question
+    ("Ok.", 400, False, False), ("No.", 400, False, False), ("Hi", 400, False, False), ("Stop.", 300, False, False),
+    ("Um, what is it doing?", 900, False, False), ("Use C.", 400, False, False), ("是", 400, False, False),
+])
+def test_stray_sounds_are_not_taken_for_words(text, voiced, asked, noise):
+    assert call_session.is_noise(text, voiced, asked) is noise
+
+
+def test_a_stray_sound_while_listening_reaches_nobody(world):
+    async def body(c):
+        for sound in ("Um.", "F."):
+            await c.say(sound, world)
+            await c.call.audio(hush(1000))  # "um" may go on
+            await wait_until_async(lambda: not world.words and c.of("state")[-1]["state"] == "listening" and not c.call._listening)
+        assert world.asked == [] and c.of("caption") == []
     run(body)
 
 

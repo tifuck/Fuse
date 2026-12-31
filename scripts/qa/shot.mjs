@@ -80,7 +80,8 @@
 //                                  starts one. --eval "__qaCall.hear('…')" is the
 //                                  caller's words, __qaCall.say('…') the reply
 //                                  (it plays for 30 s), __qaCall.push({type:
-//                                  'notice', text: '…'}) any server message
+//                                  'notice', text: '…'}) any server message,
+//                                  __qaCall.mic(0.2) sound at that loudness
 //                         pool     the chat was served by shared Claude pool
 //                                  account "Claude plan 2" (5-hour 42%, weekly
 //                                  18%, Fable weekly 61%, moved from plan 1 at

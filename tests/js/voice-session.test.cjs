@@ -20,6 +20,7 @@ async function setup(t, options = {}) {
     async resume() { this.state = 'running'; },
     async close() { this.state = 'closed'; },
     createMediaStreamSource() { return { connect() {} }; },
+    createAnalyser() { return { connect() {}, getFloatTimeDomainData: samples => samples.fill(0.5) }; },
     async decodeAudioData(data) { return new Uint8Array(data)[0]; },
     createBufferSource() {
       return { connect() {}, disconnect() {}, start() { sources.push(this); }, stop() { this.stopped = true; } };
@@ -108,6 +109,22 @@ test('speaking outlasts generation; heard follows each actual playback end in or
   sources[1].onended();
   assert.deepEqual(ws.sent.at(-1), { type: 'heard', id: 42 });
   assert.equal(state(), 'listening');
+});
+
+test('level is the microphone, or the call itself while it speaks, and stops with a pause', async t => {
+  const { ws, port, session, events } = await setup(t);
+  const mic = () => { for (let i = 0; i < 2; i++) port.onmessage({ data: new Int16Array(320).fill(-8192) }); };
+  const levels = () => events.filter(e => e.type === 'level').map(e => e.value);
+  mic();
+  assert.deepEqual(levels(), []);
+  ws.ready();
+  mic();
+  ws.phrase(1, 1);
+  await tick();
+  mic();
+  session.pause();
+  mic();
+  assert.deepEqual(levels(), [0.25, 0.5]);
 });
 
 test('interrupt invalidates in-flight decoding, current output and queued phrases, never acknowledging them', async t => {

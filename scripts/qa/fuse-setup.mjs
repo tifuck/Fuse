@@ -322,7 +322,17 @@ const CALL_FAKE = `(${(() => {
     const config = document.getElementById('chat-config');
     if (config) config.textContent = JSON.stringify({ ...JSON.parse(config.textContent), call: true });
   }, { once: true });
-  if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+  if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => {
+    const ctx = new AudioContext();
+    const out = ctx.createMediaStreamDestination();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    osc.connect(gain).connect(out);
+    osc.start();
+    q.mic = (level) => { gain.gain.value = level; };
+    return out.stream;
+  };
   const tone = () => {
     const samples = 16000 * 30;
     const view = new DataView(new ArrayBuffer(44 + samples * 2));

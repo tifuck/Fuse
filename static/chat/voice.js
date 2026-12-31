@@ -7,7 +7,7 @@ const LABELS = {
 
 // A call owns neither the composer nor the foreground run. Its only change
 // of target is the server creating a chat for the first explicit handoff.
-export function createCall({ createVoiceSession, picker, panels, sidebar, sync, dictation, render }) {
+export function createCall({ createVoiceSession, picker, panels, sidebar, sync, dictation, render, meter = () => {} }) {
   let session = null, target, origin, made, state = '', paused = false, captions = false, caption = '';
   const draw = () => render({ state: paused ? 'paused' : state, captions, caption });
   const refresh = () => sync.reconcileThread().catch(sync.syncFailure);
@@ -28,6 +28,9 @@ export function createCall({ createVoiceSession, picker, panels, sidebar, sync, 
 
   function receive(event) {
     switch (event.type) {
+      case 'level':
+        if (!paused) meter(event.value);
+        return;
       case 'ready':
         if (state === 'connecting' || state === 'reconnecting') state = 'listening';
         break;
@@ -138,6 +141,11 @@ export function createCall({ createVoiceSession, picker, panels, sidebar, sync, 
   };
 }
 
+// Loudness (RMS, 0 to 1) as a bar's height: -50 dB is silence, -15 dB full.
+export function barHeight(rms) {
+  return Math.max(0, Math.min(1, (20 * Math.log10(rms || 1e-6) + 50) / 35));
+}
+
 export function createVoice(deps) {
   const find = selector => S.form.querySelector(selector);
   const button = find('[data-chat-call]');
@@ -148,10 +156,21 @@ export function createVoice(deps) {
   const pause = find('[data-call-pause]');
   const cc = find('[data-call-cc]');
   const line = find('[data-call-caption]');
-  const call = createCall({ ...deps, render({ state, captions, caption }) {
+  const wave = [...bar.querySelectorAll('.chat-call-wave i')];
+  // The newest loudness stands in the middle and travels outward.
+  let levels = [0, 0, 0];
+  function meter(rms) {
+    levels = [Math.max(barHeight(rms), levels[0] * 0.75), levels[0], levels[1]];
+    bar.classList.add('is-live');
+    wave.forEach((el, i) => el.style.setProperty('--level', levels[Math.abs(i - 2)].toFixed(2)));
+  }
+  const call = createCall({ ...deps, meter, render({ state, captions, caption }) {
     const active = Boolean(state);
     if (mic) mic.disabled = active;
     bar.hidden = !active;
+    // Until a level comes for the new state (some phones send none of the
+    // call's own voice) its plain animation runs.
+    if (bar.dataset.state !== state) bar.classList.remove('is-live');
     bar.dataset.state = state;
     const label = LABELS[state] || '';
     if (status.textContent !== label) status.textContent = label;

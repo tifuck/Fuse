@@ -1,5 +1,6 @@
 package dev.fuse.mobile
 
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -43,6 +44,11 @@ class CallTest {
     private fun phrase(id: Int) {
         call.receive(event("audio").put("id", id))
         call.audio(byteArrayOf(id.toByte()))
+    }
+
+    @Test fun loudnessReadsSignedLittleEndianSamples() {
+        assertEquals(0.5, loudness(byteArrayOf(0, 64, 0, -64).toByteString()), 0.0)
+        assertEquals(0.0, loudness(ByteArray(4).toByteString()), 0.0)
     }
 
     @Test fun playbackOverridesEarlyListeningAndAcknowledgesOnlyCompletion() {

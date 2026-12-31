@@ -175,6 +175,7 @@ internal class CallService : Service(), CallIO {
             audio.start { bytes ->
                 val ws = socket
                 if (ws != null && ws.queueSize() < 16000) ws.send(bytes)
+                if (!call.speaking) emit(event("level").put("value", loudness(bytes)))
             }
         }.onFailure { audioError() }
     }
