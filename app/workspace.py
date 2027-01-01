@@ -4002,7 +4002,7 @@ async def project_marker_root(user_id, host_id, path: str, cwd: str, windows: bo
     """An optional probe after a successful write. Never hold a DB lock across it."""
     folder = project_roots.remote(path, windows).parent
     dirs = project_roots.candidates(folder, cwd, windows)[:16]
-    if len(dirs) < 2:
+    if not dirs:
         return ""
     try:
         command = project_roots.marker_command(dirs, windows)

@@ -69,9 +69,9 @@ _HOST = {
 _PROJECT_ROOT = {
     "type": "string", "minLength": 1, "maxLength": 400,
     "description": (
-        "First edit in a regular chat: the project folder containing path, not a subfolder like src. "
+        "First project edit in a regular chat: the project folder containing path, not a subfolder like src. "
         "Resolve both from the same host working directory (path='repo/src/main.py', project_root='repo'). "
-        "This hint never redirects the write or changes permissions. Omit in a bound project."
+        "This hint never redirects the write or changes permissions. Omit for one-off edits and in a bound project."
     ),
 }
 

@@ -1857,7 +1857,7 @@ def promote_working_session(user_id: int, thread_id, *, host_id=None, cwd: str =
         else:
             if existing_only:
                 return None
-            root = project_roots.choose(folder, cwd, windows, project_root)
+            root = project_roots.choose(folder, cwd, windows, project_root, directory_only=not path)
             if not root:
                 return None
             name = _unique_project_name(conn, user_id, hid, root.rsplit("/", 1)[-1])

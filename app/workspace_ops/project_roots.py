@@ -12,8 +12,8 @@ from .transport import _ps_path_expr
 WRITE_TOOLS = frozenset({"write_file", "search_replace"})
 _MANIFESTS = ("package.json", "pyproject.toml", "Cargo.toml", "go.mod", "pom.xml", "composer.json",
               "Gemfile", "build.gradle", "build.gradle.kts", "CMakeLists.txt", "mix.exs", "pubspec.yaml")
-_LAYOUT = {"src", "lib", "include", "internal", "cmd", "pkg", "test", "tests", "spec", "docs", "scripts",
-           "public", "static", "assets", "templates", ".github"}
+# Common folders like lib, docs and scripts also occur outside projects.
+_LAYOUT = {"src", "tests", ".github"}
 _COLLECTIONS = {"projects", "repos", "repositories", "workspace", "workspaces"}
 
 
@@ -72,25 +72,23 @@ def _collection(folder: PurePath) -> bool:
             {"~/documents", "~/downloads", "~/desktop", "/srv", "/opt", "/home", "/users"})
 
 
-def choose(folder: PurePath, cwd: str, windows: bool, suggested: str) -> str:
+def choose(folder: PurePath, cwd: str, windows: bool, suggested: str, *, directory_only: bool = False) -> str:
     dirs = candidates(folder, cwd, windows)
     if suggested:
-        root = remote(suggested, windows)
-        return root.as_posix() if root in dirs else ""
-    if not dirs:
-        return ""
-    # An explicit working folder is stronger evidence than an unmarked layout.
-    if cwd and dirs[-1] == remote(cwd, windows) and not _collection(dirs[-1]):
-        return dirs[-1].as_posix()
-    # Prefer the outer layout boundary (repo/src/parser/tests). Don't climb from
-    # a real project called src to the directory holding all the user's projects.
-    root = folder
+        hint = remote(suggested, windows)
+        return hint.as_posix() if hint in dirs else ""
+    # Without a filename the caller named the target folder itself.
+    if directory_only:
+        return folder.as_posix() if folder in dirs and not _collection(folder) else ""
+    # Prefer the outer layout boundary (repo/src/parser/tests). Neither the
+    # file's parent nor the host's working directory proves a project exists.
+    root = ""
     for child, parent in zip(dirs, dirs[1:]):
         if _collection(parent):
             break
         if child.name.lower() in _LAYOUT:
-            root = parent
-    return "" if _collection(root) or len(root.as_posix()) > 400 else root.as_posix()
+            root = parent.as_posix()
+    return root
 
 
 def marker_command(dirs: list[PurePath], windows: bool) -> str:
