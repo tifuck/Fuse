@@ -65,6 +65,41 @@ test('a row signs the same while only its age text moves on: the age clock redra
   assert.notEqual(sig(aged('2026-11-29T10:00:00Z', '1m')), sig(aged('2026-11-29T10:05:00Z', '1m')));
 });
 
+test('the filter menu offers each live project once, by name then machine, and a pick narrows the sessions', async () => {
+  const { createProjects } = await import('../../static/chat/sidebar/projects.js');
+  const { S } = await import('../../static/chat/state.js');
+  const session = (id, project_id, project_name) => ({ id, kind: 'project', project_id, project_name, host_id: 1, host_alias: 'web' });
+  Object.assign(S, {
+    projectSort: 'recent', projectFilter: '',
+    projects: [
+      { id: 1, host_id: 1, host_alias: 'web', name: 'shop' },
+      { id: 2, host_id: 2, host_alias: 'lab', name: 'shop' },
+      { id: 3, host_id: 1, host_alias: 'web', name: 'old', archived: true },
+    ],
+    // The list of projects has not caught up with api yet.
+    threads: [session('a', 1, 'shop'), session('b', 4, 'api'), { id: 'c', kind: 'chat' }],
+  });
+  let sort;
+  let list;
+  global.window = {};
+  try {
+    const projects = createProjects({
+      overlays: { showPop: (_anchor, groups) => { [sort, list] = groups.map((group) => group.items); } },
+      render: { historyIcons: () => ({ folder: '<svg></svg>' }), renderHistory() {}, runningFirst: () => 0 },
+    });
+    const rows = () => { projects.projectFilterMenu(null); return list.map((item) => [item.label, item.note, item.checked]); };
+    assert.deepEqual(rows(), [['All projects', undefined, true], ['api', 'web', false], ['shop', 'lab', false], ['shop', 'web', false]]);
+    list[3].run();
+    assert.deepEqual(projects.projectSessionList().map((item) => item.id), ['a']);
+    assert.deepEqual(rows().map(([, , on]) => on), [false, false, false, true]);
+    sort[1].run();
+    assert.deepEqual([S.projectSort, S.projectFilter], ['project', '1:1'], 'a new order keeps the filter');
+  } finally {
+    delete global.window;
+    Object.assign(S, { projectSort: 'recent', projectFilter: '', projects: [], threads: [] });
+  }
+});
+
 test('a search read still on the way when the search closes does not fill the lists again', async () => {
   const { createRender } = await import('../../static/chat/sidebar/render.js');
   const { S } = await import('../../static/chat/state.js');

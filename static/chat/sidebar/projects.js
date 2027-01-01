@@ -1,6 +1,5 @@
 // Projects: rows, pickers, menus, move-to-project.
 import { S } from '../state.js';
-import { escapeHtml, sep } from '../core.js';
 import { newSession } from '../state.js';
 import { ensureArchive } from '../sync/stream.js';
 
@@ -80,28 +79,23 @@ export function createProjects(ctx) {
     return shown.map((item) => projectBlock(item, state));
   }
 
-    // Every project the filter can narrow to, as [key, label], by label.
+    // Every project the filter can narrow to, by name, then machine. `look` is
+  // the row (a project's or a session's) that holds its color and logo.
   function projectFilterOptions() {
     const seen = new Map();
-    S.projects.forEach((item) => {
-      if (item.archived) return;
-      const key = projectKey(item.host_id, item.id);
-      seen.set(key, item.host_alias ? `${item.name || "Project"}${sep()}${item.host_alias}` : (item.name || "Project"));
-    });
-    S.threads.forEach((item) => {
-      if (item.kind !== "project" || item.project_id == null) return;
-      const key = projectKey(item.host_id, item.project_id);
-      if (!seen.has(key)) {
-        seen.set(key, item.host_alias ? `${item.project_name || "Project"}${sep()}${item.host_alias}` : (item.project_name || "Project"));
-      }
-    });
-    return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    const add = (look, id, name) => {
+      const key = projectKey(look.host_id, id);
+      if (!seen.has(key)) seen.set(key, { key, name: name || "Project", host: look.host_alias || "", look });
+    };
+    S.projects.forEach((item) => { if (!item.archived) add(item, item.id, item.name); });
+    S.threads.forEach((item) => { if (item.kind === "project" && item.project_id != null) add(item, item.project_id, item.project_name); });
+    return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name) || a.host.localeCompare(b.host));
   }
 
     // A filter for a project that is gone falls back to all projects. The
   // filter button stands out while the list is not the default one.
   function syncProjectFilter() {
-    if (S.projectFilter && !projectFilterOptions().some(([key]) => key === S.projectFilter)) S.projectFilter = "";
+    if (S.projectFilter && !projectFilterOptions().some(({ key }) => key === S.projectFilter)) S.projectFilter = "";
     const btn = S.root.querySelector("[data-project-filter-toggle]");
     if (btn) btn.classList.toggle("is-filtered", Boolean(S.projectFilter) || S.projectSort === "project");
   }
@@ -118,11 +112,15 @@ export function createProjects(ctx) {
       render.renderHistory();
     };
     overlays.showPop(anchor, [
-      { label: "Most recent", checked: S.projectSort !== "project", run: () => set("recent", S.projectFilter) },
-      { label: "Group by project", checked: S.projectSort === "project", run: () => set("project", S.projectFilter) },
-      { sep: true },
-      { label: "All projects", checked: !S.projectFilter, run: () => set(S.projectSort, "") },
-      ...projectFilterOptions().map(([key, label]) => ({ label, checked: S.projectFilter === key, run: () => set(S.projectSort, key) })),
+      { label: "Sort", items: [
+        { label: "Most recent", checked: S.projectSort !== "project", run: () => set("recent", S.projectFilter) },
+        { label: "By project", checked: S.projectSort === "project", run: () => set("project", S.projectFilter) },
+      ] },
+      { label: "Projects", list: true, items: [
+        { label: "All projects", icon: render.historyIcons().folder, checked: !S.projectFilter, run: () => set(S.projectSort, "") },
+        ...projectFilterOptions().map(({ key, name, host, look }) => (
+          { label: name, note: host, icon: projectIcon(look, 14), checked: S.projectFilter === key, run: () => set(S.projectSort, key) })),
+      ] },
     ]);
   }
 

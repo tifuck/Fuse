@@ -24,6 +24,8 @@
 @import url("base/desktop.css");
 @import url("dictation.css");
 @import url("wallpaper-picker.css");
+/* The sidebar's sort and filter menu. */
+@import url("../../filter-menu.css");
 /* Spinner faces, formerly the shared spinner-next/future.css linked after this file. */
 @import url("base/spinner-next.css");
 @import url("base/spinner-future.css");
