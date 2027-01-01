@@ -412,6 +412,7 @@ def test_a_saved_windows_project_matches_by_component_case_and_separator(uid):
     assert write(r"c:\DEV\api\src\main.cs")["project_id"] == saved["id"]
     assert write(r"C:\Dev\ApiClient\src\main.cs")["remote_path"] == "C:/Dev/ApiClient"
     assert write(r"C:\file.txt") is None
+    assert write(r"C:\Users\Dev\AppData\Roaming\editor\settings.json") is None
     assert write(r"\\server\share\file.txt") is None
     assert write(r"%USERPROFILE%\AppData\Local\Temp\scratch\file.txt") is None
     assert write(r"\\server\share\Acme\src\main.cs")["remote_path"] == "//server/share/Acme"
@@ -423,6 +424,7 @@ def test_only_writes_outside_temp_folders_create_a_project(uid):
     chat = chats.create_thread(uid, model="offline")
     assert chats.promote_working_session(uid, chat["id"], host_id=host, cwd="/srv/new", tool="read_file") is None
     assert chats.promote_working_session(uid, chat["id"], host_id=host, cwd="/tmp/scratch", tool="write_file") is None
+    assert chats.promote_working_session(uid, chat["id"], host_id=host, cwd="~/Documents", tool="write_file") is None
     assert chats.promote_working_session(uid, chat["id"], host_id=host, path="/srv/new/main.py", tool="write_file",
                                          existing_only=True) is None
     joined = chats.promote_working_session(uid, chat["id"], host_id=host, path="/srv/api/app/main.py",

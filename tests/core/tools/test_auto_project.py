@@ -141,6 +141,41 @@ def test_failed_write_and_files_outside_project_folders_leave_chat_alone(home):
     assert not chats.list_sidebar_projects(h.uid)
 
 
+@pytest.mark.parametrize("path", ["~/.local/share/applications/brave.desktop", "~/.config/editor/settings.json",
+                                  "~/notes/personal/today.txt", "~/.local/lib/python/site.py"])
+def test_one_off_writes_do_not_create_projects(home, path):
+    result, thread = write(home, path)
+    assert result["status"] == "done" and home.fs.text(home.home + path[1:]) == "hi"
+    assert thread["kind"] == "chat" and not chats.list_sidebar_projects(home.uid)
+
+
+def test_one_off_edit_leaves_the_chat_free_to_bind_later(home):
+    hosts.set_settings(home.uid, agent_coding=True)
+    home.fs.write(home.home + "/.config/editor/settings.json", "{}")
+    edit = ("config", "search_replace", dict(host=home.alias, path="~/.config/editor/settings.json",
+                                             old_string="{}", new_string='{"wrap": true}'))
+    create = ("source", "write_file", dict(host=home.alias, path="~/work/demo/src/main.py", content="first"))
+    with fake_provider(tool_call_frames([edit]), tool_call_frames([create]), text_frames("done")):
+        tid, run = run_async(run_turn(home.uid, "Set up the editor and create the demo project"))
+    assert run["status"] == "completed"
+    assert home.fs.text(home.home + "/.config/editor/settings.json") == '{"wrap": true}'
+    project, = chats.list_sidebar_projects(home.uid)
+    assert project["remote_path"] == "~/work/demo"
+    assert chats.get_thread(home.uid, tid)["project_id"] == project["id"]
+
+
+def test_host_default_is_not_evidence_of_a_project(ssh_host):
+    result, thread = write(ssh_host, "notes.txt")
+    assert result["status"] == "done" and thread["kind"] == "chat"
+    assert not chats.list_sidebar_projects(ssh_host.uid)
+
+
+def test_marker_in_the_only_candidate_directory_still_binds(home):
+    home.shell.on(lambda cmd: '"$d/.git"' in cmd and 'package.json' in cmd, out='0\n')
+    result, thread = write(home, "~/demo/README.md")
+    assert result["status"] == "done" and thread["project_name"] == "demo"
+
+
 def test_verified_home_matches_a_saved_absolute_project(home):
     h = home
     saved = hosts.add_project(h.uid, h.host_id, {"name": "Custom name", "remote_path": h.home + "/docs/site"})

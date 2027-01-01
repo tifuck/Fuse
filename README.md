@@ -146,12 +146,13 @@ not project files, artifact contents, running jobs, schedules or permissions.
 Open a project from chat and the agent reads, edits and runs commands in it.
 Changes appear in the transcript as diffs tagged with the machine they ran on.
 
-You can also start in a regular chat. On the agent's first successful file edit,
-Fuse reuses the most specific saved project containing that file on that machine.
+You can also start in a regular chat. After a successful file edit, Fuse reuses
+the most specific saved project containing that file on that machine.
 For a new project, the agent can name the root with `project_root`. Otherwise
-Fuse checks for a checkout or package manifest, then uses the working directory
-and folder layout. Writing `~/work/demo/src/main.py` can start a **demo** project
-without creating a separate **src** project. The chat keeps its messages.
+Fuse looks for a checkout, a package manifest or a project layout (`src`,
+`tests` or `.github`). Writing `~/work/demo/src/main.py` can start a **demo**
+project. Without those signals, a one-off edit like saving a desktop launcher
+leaves the chat unbound. The chat keeps its messages either way.
 
 Only writes already allowed in the working directory can create a project.
 Reading files, running shell commands, editing temp files or delegating to a
