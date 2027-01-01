@@ -103,11 +103,11 @@ html[data-chat-view="tail"] body.is-chat {
     box-shadow: var(--tl-shadow) !important; color: var(--mist); font-family: var(--mono); font-size: var(--tl-fs) !important;
   }
   /* A row of any menu. */
-  & :is(.chat-pop > button, .user-dock-nav > a, .user-dock-out > button, .chat-picker-row > button[role="option"], .chat-slash-item, .chat-rewind-item, .chat-perms-row) {
+  & :is(:is(.chat-pop, .chat-pop-list) > button, .user-dock-nav > a, .user-dock-out > button, .chat-picker-row > button[role="option"], .chat-slash-item, .chat-rewind-item, .chat-perms-row) {
     min-height: var(--tl-row) !important; border: 0 !important; border-radius: var(--tl-r-in) !important; background: none; color: var(--mist); font-size: var(--tl-fs) !important; text-transform: none !important; letter-spacing: 0 !important;
   }
-  & :is(.chat-pop > button, .user-dock-nav > a, .user-dock-out > button, .chat-picker-row > button[role="option"], .chat-slash-item, .chat-rewind-item):is(:hover, .is-active, :focus-visible) { background: var(--tl-soft) !important; color: var(--mist); }
-  & :is(.chat-pop > button, .user-dock-nav > a, .user-dock-out > button, .chat-slash-item, .chat-rewind-item):focus-visible { outline: 2px solid var(--tl-ac) !important; outline-offset: -2px; }
+  & :is(:is(.chat-pop, .chat-pop-list) > button, .user-dock-nav > a, .user-dock-out > button, .chat-picker-row > button[role="option"], .chat-slash-item, .chat-rewind-item):is(:hover, .is-active, :focus-visible) { background: var(--tl-soft) !important; color: var(--mist); }
+  & :is(:is(.chat-pop, .chat-pop-list) > button, .user-dock-nav > a, .user-dock-out > button, .chat-slash-item, .chat-rewind-item):focus-visible { outline: 2px solid var(--tl-ac) !important; outline-offset: -2px; }
   /* A small heading inside a menu: sentence case, quiet. */
   & :is(.user-dock-label, .chat-picker-group > p, .chat-perms-group > p, .chat-slash-kicker, .chat-context-pop-kicker, .chat-picker-thinking-label, .chat-perms-mode-label) {
     color: var(--mute) !important; font-size: var(--tl-fs-sm) !important; font-weight: 400 !important; text-transform: none !important; letter-spacing: 0 !important;
@@ -116,7 +116,7 @@ html[data-chat-view="tail"] body.is-chat {
 
   /* The row menu (a chat's ⋯, an artifact's ⋯). */
   & .chat-pop { padding: 4px !important; min-width: 11.5rem; }
-  & .chat-pop > button { display: flex; align-items: center; width: 100%; height: var(--tl-row) !important; padding: 0 0.6rem !important; text-align: left; }
+  & :is(.chat-pop, .chat-pop-list) > button { display: flex; align-items: center; width: 100%; height: var(--tl-row) !important; padding: 0 0.6rem !important; text-align: left; }
   & .chat-pop > button.danger { color: var(--fault); }
   & .chat-pop > button.danger:hover { background: color-mix(in srgb, var(--fault) 12%, transparent) !important; color: var(--fault); }
   & .chat-pop-sep { height: 1px; margin: 4px 0 !important; background: var(--line) !important; border: 0 !important; }

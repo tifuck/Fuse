@@ -1,5 +1,6 @@
 // Mobile sheets and overlay layer stack (push/drop/back).
 import { S } from './state.js';
+import { escapeHtml, sep } from './core.js';
 import { closePool } from './poolbadge.js';
 
 // Full-screen mobile sheets follow a downward drag on their head and close
@@ -174,6 +175,48 @@ export function createOverlays(ctx) {
     S.historyList && S.historyList.querySelectorAll(".is-menu").forEach((el) => el.classList.remove("is-menu"));
   }
 
+    // One item of a pop menu: its label, with an icon (markup) before it and a
+  // quiet note at the row's end when it has them.
+  function popItem(item) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    // A choice among several (a sort, a filter) shows which one is on.
+    if ("checked" in item) {
+      btn.setAttribute("role", "menuitemradio");
+      btn.setAttribute("aria-checked", String(Boolean(item.checked)));
+    } else btn.setAttribute("role", "menuitem");
+    btn.tabIndex = -1;
+    if (item.icon) {
+      btn.innerHTML = `${item.icon}<span>${escapeHtml(item.label)}</span>${item.note ? ` <small>${escapeHtml(item.note)}</small>` : ""}`;
+      // A long name or note is cut in its row.
+      if (item.note) btn.title = item.label + sep() + item.note;
+    } else btn.textContent = item.label;
+    if (item.danger) btn.className = "danger";
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
+      // A command that opens its own UI (Rename, a dialog) takes focus itself.
+      closePop(true);
+      Promise.resolve(item.run()).catch((error) => sync.showFailure(`Could not ${item.label.charAt(0).toLowerCase()}${item.label.slice(1)}`, error));
+    });
+    return btn;
+  }
+
+    // Choices that belong together ({ label, items }): a switch beside its
+  // label, or with `list` rows that scroll inside the menu.
+  function popGroup({ label, items, list }) {
+    const group = document.createElement("div");
+    group.className = list ? "chat-pop-list" : "chat-pop-seg";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    group.append(...items.map(popItem));
+    if (list) return group;
+    const head = document.createElement("div");
+    head.className = "chat-pop-head";
+    head.innerHTML = `<p aria-hidden="true">${escapeHtml(label)}</p>`;
+    head.append(group);
+    return head;
+  }
+
     function showPop(anchor, items, at) {
     closePop();
     // The row whose menu is open keeps .is-menu while the pop is up. closePop()
@@ -191,37 +234,25 @@ export function createOverlays(ctx) {
     items.forEach((item, index) => {
       // A destructive item always stands apart from the ones above it.
       const prev = items[index - 1];
-      if (item.sep || (item.danger && prev && !prev.sep && !prev.danger)) {
+      if (item.danger && prev && !prev.danger) {
         const rule = document.createElement("div");
         rule.className = "chat-pop-sep";
         rule.setAttribute("role", "separator");
         S.pop.appendChild(rule);
-        if (item.sep) return;
       }
-      const btn = document.createElement("button");
-      btn.type = "button";
-      // A choice among several (a sort, a filter) shows which one is on.
-      if ("checked" in item) {
-        btn.setAttribute("role", "menuitemradio");
-        btn.setAttribute("aria-checked", String(Boolean(item.checked)));
-      } else btn.setAttribute("role", "menuitem");
-      btn.tabIndex = -1;
-      btn.textContent = item.label;
-      if (item.danger) btn.className = "danger";
-      btn.addEventListener("click", (event) => {
-        event.preventDefault();
-        // A command that opens its own UI (Rename, a dialog) takes focus itself.
-        closePop(true);
-        Promise.resolve(item.run()).catch((error) => sync.showFailure(`Could not ${item.label.charAt(0).toLowerCase()}${item.label.slice(1)}`, error));
-      });
-      S.pop.appendChild(btn);
+      S.pop.appendChild(item.items ? popGroup(item) : popItem(item));
     });
-    // Arrow keys walk the items; Tab or Escape leaves and returns to the trigger.
+    // Arrow keys walk the items (sideways too in a switch); Tab or Escape
+    // leaves and returns to the trigger.
     S.pop.addEventListener("keydown", (event) => {
       const list = [...S.pop.querySelectorAll('[role^="menuitem"]')];
       const i = list.indexOf(document.activeElement);
       const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: list.length - 1 }[event.key];
-      if (to !== undefined) {
+      const side = { ArrowLeft: "previousElementSibling", ArrowRight: "nextElementSibling" }[event.key];
+      if (side && list[i]?.parentElement.matches(".chat-pop-seg")) {
+        event.preventDefault();
+        list[i][side]?.focus();
+      } else if (to !== undefined) {
         event.preventDefault();
         list[(to + list.length) % list.length]?.focus();
       } else if (event.key === "Escape" || event.key === "Tab") {
@@ -246,6 +277,7 @@ export function createOverlays(ctx) {
     if (top + height > window.innerHeight - 8) top = Math.max(8, (at ? at.y : rect.top) - height - 4);
     S.pop.style.left = left + "px";
     S.pop.style.top = top + "px";
+    S.pop.querySelector('.chat-pop-list > [aria-checked="true"]')?.scrollIntoView({ block: "nearest" });
     S.pop.querySelector('[role^="menuitem"]')?.focus({ preventScroll: true });
   }
 

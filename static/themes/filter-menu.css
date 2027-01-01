@@ -1,0 +1,36 @@
+/* The sidebar's sort and filter menu, the same in every view: a switch for the
+   order, over the projects to narrow the list to, which scroll. The surface and
+   a row's height, hover and focus ring are each view's own .chat-pop. */
+html[data-chat-view] body.is-chat.is-chat.is-chat > .chat-pop:has(> .chat-pop-list) {
+  --pop-r: var(--dk-row-r, var(--tl-r, 0px));
+  display: flex;
+  flex-direction: column;
+  width: min(var(--pop-w, 20rem), calc(100vw - 1rem));
+  max-height: min(30rem, 62vh);
+  padding: 0 !important;
+  overflow: hidden;
+  @media (max-width: 800px) { width: min(24rem, calc(100vw - 1rem)); }
+
+  & button:focus-visible { outline-offset: -2px; }
+
+  & .chat-pop-head { display: flex; flex: none; align-items: center; gap: 0.75rem; padding: 6px 6px 6px calc(4px + 0.6rem); border-bottom: 1px solid var(--dk-card-line, var(--line)); }
+  & .chat-pop-head > p { margin: 0; color: var(--mute); font-size: var(--con-kicker, 0.75rem); }
+  & .chat-pop-seg { display: grid; flex: 1; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; border-radius: var(--pop-r); background: color-mix(in srgb, var(--mist) 6%, transparent); }
+  & .chat-pop-seg > button { height: 1.5rem; min-height: 0; padding: 0; border-radius: var(--dk-ctl-r, var(--tl-r-in, 0px)); background: none; color: var(--mute); font-size: var(--con-menu, var(--tl-fs, 0.75rem)); font-weight: 500; text-align: center; }
+  & .chat-pop-seg > button::after { content: none; }
+  & .chat-pop-seg > button:hover { color: var(--mist); }
+  & .chat-pop-seg > [aria-checked="true"] { background: color-mix(in srgb, var(--mist) 14%, transparent); color: var(--mist); }
+  @media (max-width: 800px), (pointer: coarse) { & .chat-pop-seg > button { height: 2.25rem; } }
+
+  & .chat-pop-list { min-height: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 2rem; scrollbar-width: thin; }
+  & .chat-pop-list > button { display: flex; align-items: center; gap: 0.6rem; padding-inline: 0.6rem; border-radius: var(--pop-r); }
+  & .chat-pop-list .chat-history-glyph { width: 14px; height: 14px; opacity: 1; }
+  & .chat-pop-list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .chat-pop-list small { flex: none; max-width: 50%; overflow: hidden; color: var(--mute); font-size: 0.75rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+  & .chat-pop-list > [aria-checked="true"] { color: var(--dk-text, var(--brass)); font-weight: 500; }
+  & .chat-pop-list > [aria-checked="true"] > svg { color: inherit; }
+  & .chat-pop-list > [aria-checked="true"]::after { float: none; margin: 0; padding: 0; }
+}
+/* Desktop's type is narrower: as wide as the sidebar's rows. */
+html[data-chat-view="desktop"] { --pop-w: 17rem; }
+html[data-chat-view="console"] .chat-pop-head > p { text-transform: lowercase; }
