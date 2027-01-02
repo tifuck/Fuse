@@ -1,6 +1,6 @@
 import { scriptCallCounts, stripPromotedEnvelopes, toolTitle, writeSize } from '../../chat/traces/semantics.js';
 import { resultHtml, resultText } from '../../chat/traces/results.js';
-import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
+import { scriptFailure, scriptSourceHtml } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -399,12 +399,12 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key, promote
     // calls: the source row names it, and opens to it under the line that threw.
     const failure = failed && !notRun ? scriptFailure(trace, parts, failures.map((c) => c.trace)) : null;
     const own = failure?.child ? null : failure;
-    if (parts.code) {
-      const n = parts.code.split("\n").length;
+    const source = scriptSourceHtml(parts.code, failure, deps, () => consoleTruncationNote(trace));
+    if (source) {
+      const n = parts.code ? parts.code.split("\n").length : 0;
+      const label = n ? `${n} ${n === 1 ? "line" : "lines"} of JavaScript` : "console";
       const said = own ? `<span class="chat-console-dim chat-console-codemeta">${own.line ? `line ${own.line}: ` : ""}${deps.escapeHtml(own.message)}</span>` : "";
-      items.push({ key: `${key}:code`, state: own ? "error" : "done", head: `<span class="chat-console-call"><span class="chat-tool-action">source</span><span class="chat-console-val">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span></span>${said}`,
-        body: own ? `${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${consoleTruncationNote(trace)}`
-          : `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>` });
+      items.push({ key: `${key}:code`, state: own ? "error" : "done", head: `<span class="chat-console-call"><span class="chat-tool-action">source</span><span class="chat-console-val">${label}</span></span>${said}`, body: source });
     }
     for (let at = 0; at < calls.length;) {
       // Three or more finished reads in a row are one row; it opens to them.
@@ -436,9 +436,8 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key, promote
         body: said === value ? "" : `<pre class="chat-console-out is-stdout">${deps.escapeHtml(returned)}</pre>${consoleTruncationNote(trace)}` });
     }
     const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");
-    const extra = failure?.child ? failure.rest : "";
     const full = (items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "") +
-      (detail || extra ? `<pre class="chat-console-out is-stdout${detail ? " is-error" : ""}">${deps.escapeHtml(detail || extra)}</pre>${consoleTruncationNote(trace)}` : "");
+      (detail ? `<pre class="chat-console-out is-stdout is-error">${deps.escapeHtml(detail)}</pre>${consoleTruncationNote(trace)}` : "");
     return { status: statusHtml.replace(/<[^>]*>/g, ""), statusHtml, preview: "", full, errorDetail: failed || failures.length > 0 };
   }
 

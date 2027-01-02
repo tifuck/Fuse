@@ -1,6 +1,6 @@
 import { scriptCallCounts, stripPromotedEnvelopes, toolTitle, writeSize } from '../../chat/traces/semantics.js';
 import { isState, resultHtml, resultText } from '../../chat/traces/results.js';
-import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
+import { scriptFailure, scriptSourceHtml } from '../../chat/traces/script-error.js';
 
 // tool-results presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -366,9 +366,8 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key, promote
     }
     const failure = failed && !notRun ? scriptFailure(trace, parts, made.map((c) => c.trace).filter(failedCall)) : null;
     const own = failure?.child ? null : failure;
-    // A child owns its failure, but not the script's separate console logs.
     const value = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n")
-      : failure?.child ? failure.rest : !failed && !made.length && out ? parts.result : "");
+      : !failed && !made.length && out ? parts.result : "");
     const n = parts.code ? parts.code.split("\n").length : 0;
     // A failure of some other kind (a call that drew no row) is not the script's.
     const ownLabel = !trace.kind || trace.kind === "code_error" ? "Script error" : "Error";
@@ -390,12 +389,11 @@ function consoleCodeFold(trace, presentation, calls, live, openMap, key, promote
     // Folded, the source's line says what it holds; opened, the error is in it.
     const ownMsg = own ? String(own.message || "").replace(/^Error:\s*/i, "").trim() : "";
     const sourceTag = own ? `<span class="chat-console-codemeta chat-console-codeerr">error${ownWhere}: ${deps.escapeHtml(ownMsg)}</span>` : "";
-    const sourceBody = own
-      ? `${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${consoleTruncationNote(trace)}`
-      : `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre>`;
+    const sourceBody = scriptSourceHtml(parts.code, failure, deps, () => consoleTruncationNote(trace));
+    const sourceLabel = n ? `${n} ${n === 1 ? "line" : "lines"} of JavaScript` : "Console";
     const full = (items.length ? `<div class="chat-console-codetree">${tree(items)}</div>` : "") +
       (value ? `<div class="chat-console-codetree is-value"><pre class="chat-console-out is-stdout${own || notRun ? " is-error" : ""}">${deps.escapeHtml(value)}</pre>${consoleTruncationNote(trace)}</div>` : "") +
-      (n ? `<div class="chat-console-codetree is-source${items.length ? "" : " is-sole"}">${row(`${key}:code`, items.length ? "\u00a0" : "", `<span class="chat-console-dim">${n} ${n === 1 ? "line" : "lines"} of JavaScript</span>${sourceTag}`, sourceBody, "done")}</div>` : "");
+      (sourceBody ? `<div class="chat-console-codetree is-source${items.length ? "" : " is-sole"}">${row(`${key}:code`, items.length ? "\u00a0" : "", `<span class="chat-console-dim">${sourceLabel}</span>${sourceTag}`, sourceBody, "done")}</div>` : "");
     // Opened, a failed or interrupted script drops its top-line outcome tag
     // when the calls underneath carry it. A count of failed calls stays: it is
     // part of what the line adds up to.
