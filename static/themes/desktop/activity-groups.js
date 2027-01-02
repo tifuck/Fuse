@@ -1,6 +1,6 @@
 import { skillTally } from '../../chat/traces/results.js';
 import { stripPromotedEnvelopes } from '../../chat/traces/semantics.js';
-import { scriptErrorCodeHtml, scriptFailure } from '../../chat/traces/script-error.js';
+import { scriptFailure, scriptSourceHtml } from '../../chat/traces/script-error.js';
 
 // activity-groups presentation. Dependencies are live getters supplied by index.js.
 export function create(deps) {
@@ -595,7 +595,7 @@ function scriptRowHtml(item, live, openMap) {
     // script's own, and its source row carries it: neither gets a row of its own.
     const failure = presentation.failed && !notRun ? scriptFailure(trace, parts, [...failures.map((c) => c.trace), ...promoted.filter((call) => failedCall(call, deps.toolPresentation(call, live)))]) : null;
     const own = failure?.child ? null : failure;
-    const rows = parts.code ? [codeRowHtml(trace, parts, `${key}:code`, deps.stepOpenAt(openMap, `${key}:code`), own)] : [];
+    const rows = parts.code ? [codeRowHtml(trace, parts, `${key}:code`, deps.stepOpenAt(openMap, `${key}:code`), failure)] : [];
     for (let at = 0; at < calls.length;) {
       let end = at;
       const reading = (c) => c && c.trace.name === "read_file" && !c.trace.image && deps.toolPresentation(c.trace, live).state === "done";
@@ -611,7 +611,7 @@ function scriptRowHtml(item, live, openMap) {
     }
     const detail = notRun || (own && !parts.code ? [own.message, own.rest].filter(Boolean).join("\n") : "");
     if (detail) rows.push(`<li>${deps.callBoxHtml({ note: detail, bad: true })}</li>`);
-    const output = failure?.child ? failure.rest : !presentation.failed && parts.code ? stripPromotedEnvelopes(parts.result, promoted) : "";
+    const output = !parts.code && failure?.child ? failure.rest : !presentation.failed && parts.code ? stripPromotedEnvelopes(parts.result, promoted) : "";
     if (output.trim()) rows.push(resultRowHtml(trace, { ...parts, result: output }, `${key}:out`, deps.stepOpenAt(openMap, `${key}:out`)));
     // A description reads as a sentence, like a described command's.
     // One the step gate held back says it did not run.
@@ -674,21 +674,19 @@ function skillsRowHtml(item, live, openMap) {
     return boxRowHtml(item.key, line, `<ol class="chat-timeline dk-script-calls">${rows}</ol>`, deps.stepOpenAt(openMap, item.key));
   }
 
-function codeRowHtml(trace, parts, key, open, own = null) {
+function codeRowHtml(trace, parts, key, open, failure) {
+    const own = failure?.child ? null : failure;
     const lines = parts.code.split("\n").length;
     // The source row owns the reason until it opens to the failing line.
     const said = own ? `<span class="dk-script-end">${own.line ? `line ${own.line}: ` : ""}${deps.escapeHtml(deps.ccClip(own.message, 80))}</span>` : "";
     const line = `${deps.rowIconHtml(trace)}<span class="chat-console-call is-described"><span class="chat-tool-action">The script</span></span>` +
       `<span class="chat-console-result-text"><span>JavaScript · ${lines} ${lines === 1 ? "line" : "lines"}</span>${said}</span>`;
-    const body = own
-      ? `<div class="dk-code-part">${scriptErrorCodeHtml(parts.code, own, { escapeHtml: deps.escapeHtml, highlightCode: deps.highlightCode })}${own.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(own.rest)}</pre>` : ""}${deps.consoleTruncationNote(trace)}</div>`
-      : `<div class="dk-code-part"><pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", parts.code)}</code></pre></div>`;
+    const body = `<div class="dk-code-part">${scriptSourceHtml(parts.code, failure, deps, () => deps.consoleTruncationNote(trace))}</div>`;
     return boxRowHtml(key, line, deps.callBoxHtml({ body }), open, " is-dk-coderow");
   }
 
 // What the script returned, as in Console: a one-line value itself, else how
-// long it is. A failed run's text is its error, the calls that finished before
-// it and its console output: shown, not dropped.
+// long it is. Only a run without source needs a separate row for its logs.
 function resultRowHtml(trace, parts, key, open) {
     const said = parts.result.trim().split("\n");
     const meta = said.length === 1 ? deps.ccClip(deps.ccFlat(said[0]), 80) : `${said.length} lines`;

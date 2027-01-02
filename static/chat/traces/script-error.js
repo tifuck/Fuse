@@ -67,4 +67,15 @@ function scriptErrorCodeHtml(code, error, { escapeHtml, highlightCode }) {
   return `<div class="chat-console-out is-code"><div class="chat-console-lines is-diff is-errsrc">${rows.join("")}${error.line ? "" : note(error.message)}</div></div>`;
 }
 
-export { scriptErrorCodeHtml, scriptErrorParts, scriptFailure };
+// The script's logs belong inside its source disclosure even when a child
+// owns the error. Older rows without source can still open to the logs alone.
+function scriptSourceHtml(code, failure, deps, truncationNote) {
+  if (!code && !failure?.child) return "";
+  const own = failure && !failure.child;
+  const source = own ? scriptErrorCodeHtml(code, failure, deps)
+    : code ? `<pre class="chat-console-out is-code"><code>${deps.highlightCode("javascript", code)}</code></pre>` : "";
+  const rest = failure?.rest ? `<pre class="chat-console-out is-stdout">${deps.escapeHtml(failure.rest)}</pre>` : "";
+  return source + rest + (own || rest ? truncationNote() : "");
+}
+
+export { scriptErrorCodeHtml, scriptErrorParts, scriptFailure, scriptSourceHtml };
